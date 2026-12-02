@@ -1,0 +1,279 @@
+// Configuration from the environment only (documented in .env.example). Secrets are parsed here into key objects and
+// never kept as strings on the config object that gets logged; `describeConfig` prints a redacted summary.
+import { readFileSync } from 'node:fs';
+import { Keypair } from '@solana/web3.js';
+import bs58 from 'bs58';
+import { z } from 'zod';
+import { PM_AMM_USDC } from './sdk.js';
+
+export type Cluster = 'devnet' | 'mainnet' | 'localnet';
+export const DEFAULT_VEILED_PROGRAM_ID = 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i';
+/** Cluster tag bound in attestations and extDataHash (§6): 1 = devnet, 2 = mainnet, 3 = localnet. */
+export const CLUSTER_CODE: Record<Cluster, number> = { devnet: 1, mainnet: 2, localnet: 3 };
+
+const bool = z
+  .enum(['1', '0', 'true', 'false', 'yes', 'no', ''])
+  .optional()
+  .transform((v) => v === '1' || v === 'true' || v === 'yes');
+const int = (def: number, min = 0, max = Number.MAX_SAFE_INTEGER) =>
+  z.coerce.number().int().min(min).max(max).default(def);
+const num = (def: number, min = 0) => z.coerce.number().min(min).default(def);
+const optStr = z
+  .string()
+  .optional()
+  .transform((v) => (v && v.trim() ? v.trim() : undefined));
+const pubkey = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, 'base58 public key');
+
+const Env = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  HOST: z.string().default('0.0.0.0'),
+  PORT: int(8787, 1, 65535),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  CLUSTER: z.enum(['devnet', 'mainnet', 'localnet']).default('devnet'),
+  RPC_URL: z.string().url(),
+  RPC_WS_URL: optStr,
+  MAINNET_RPC_URL: optStr,
+  DATABASE_URL: z.string().default('sqlite:./data/veiled-api.db'),
+  USDC_MINT: optStr.pipe(pubkey.optional()),
+  // ARCHITECTURE §2: the Veiled program (same ID on devnet and localnet). Set to "none" to run markets/Radar only.
+  VEILED_PROGRAM_ID: z.string().trim().default(DEFAULT_VEILED_PROGRAM_ID),
+  VEILED_IDL_PATH: optStr,
+  VK_PATH: optStr,
+  CORS_ORIGINS: z.string().default('*'),
+  TRUSTED_PROXIES: int(1, 0, 10),
+  ADMIN_TOKEN: optStr,
+
+  // Market index + Radar
+  MARKETS_REFRESH_SEC: int(20, 5),
+  MARKET_HISTORY_MAX_TX: int(150, 0, 1000),
+  RADAR_CACHE_SEC: int(30, 0),
+
+  // Screening (A1/A3)
+  SCREENING_SECRET_KEY: optStr,
+  SCREENING_KEYPAIR_PATH: optStr,
+  SCREEN_TTL_SEC: int(600, 30, 86_400),
+  RANGE_API_KEY: optStr,
+  RANGE_API_URL: z.string().url().default('https://api.range.org/v1'),
+  RANGE_RISK_THRESHOLD: num(7, 0),
+  RANGE_TIMEOUT_MS: int(5000, 100),
+  SCREEN_DENYLIST: z.string().default(''),
+  SCREEN_DENYLIST_FILE: optStr,
+
+  // Indexer
+  INDEXER_ENABLED: bool,
+  INDEXER_POLL_SEC: int(10, 1),
+  INDEXER_FINALIZE_SEC: int(30, 5),
+
+  // Relayer
+  RELAYER_ENABLED: bool,
+  RELAYER_PAUSED: bool,
+  RELAYER_SECRET_KEY: optStr,
+  RELAYER_KEYPAIR_PATH: optStr,
+  // SOL price used to convert the relayer's SOL costs to micro-USDC; 0 = charge only the fee floors (devnet).
+  RELAYER_SOL_USD: num(150, 0),
+  RELAYER_FEE_ACCOUNT: optStr.pipe(pubkey.optional()),
+  RELAYER_FEE_MARGIN_BPS: int(2000, 0, 100_000),
+  RELAYER_MIN_FEE: int(10_000, 0),
+  RELAYER_PRIORITY_MICROLAMPORTS: int(20_000, 0),
+  RELAYER_CU_LIMIT: int(1_000_000, 200_000, 1_400_000),
+  RELAYER_MIN_VALIDITY_SEC: int(20, 0),
+  RELAYER_MARKET_END_MARGIN_SEC: int(30, 0),
+  RELAYER_CONFIRM_TIMEOUT_SEC: int(45, 5),
+  RELAYER_MAX_INFLIGHT: int(8, 1),
+  RELAYER_ALERT_SOL: num(0.5, 0),
+  RELAYER_REFUSE_SOL: num(0.05, 0),
+  RELAYER_ATA_CREATES_PER_HOUR: int(30, 0),
+  ALERT_WEBHOOK_URL: optStr,
+
+  // Rate limits (per client IP unless noted)
+  RATE_READ_PER_MIN: int(600, 1),
+  RATE_SCREEN_PER_MIN: int(20, 1),
+  RATE_RELAY_PER_MIN: int(10, 1),
+  RATE_RELAY_GLOBAL_PER_MIN: int(120, 1),
+  RATE_NULLIFIER_PER_10MIN: int(6, 1),
+});
+
+export interface Config {
+  env: 'development' | 'production' | 'test';
+  host: string;
+  port: number;
+  logLevel: string;
+  cluster: Cluster;
+  clusterCode: number;
+  rpcUrl: string;
+  rpcWsUrl?: string;
+  mainnetRpcUrl?: string;
+  databaseUrl: string;
+  usdcMint: string;
+  veiledProgramId?: string;
+  /** spend_v2 verifying key for the relayer's off-chain proof check (default circuits/build/verification_key.json). */
+  vkPath?: string;
+  veiledIdlPath?: string;
+  corsOrigins: string[] | '*';
+  trustedProxies: number;
+  adminToken?: string;
+  markets: { refreshSec: number; historyMaxTx: number; radarCacheSec: number };
+  screening: {
+    secretKey?: Uint8Array;
+    ttlSec: number;
+    range?: { apiKey: string; url: string; threshold: number; timeoutMs: number };
+    denylist: Set<string>;
+  };
+  indexer: { enabled: boolean; pollSec: number; finalizeSec: number };
+  relayer: {
+    enabled: boolean;
+    paused: boolean;
+    keypair?: Keypair;
+    solUsd: number;
+    /** USDC token account receiving fees (default: the fee payer's USDC ATA). */
+    feeAccount?: string;
+    feeMarginBps: number;
+    minFee: bigint;
+    priorityMicroLamports: number;
+    cuLimit: number;
+    minValiditySec: number;
+    marketEndMarginSec: number;
+    confirmTimeoutSec: number;
+    maxInflight: number;
+    alertSol: number;
+    refuseSol: number;
+    ataCreatesPerHour: number;
+    alertWebhookUrl?: string;
+  };
+  rate: { readPerMin: number; screenPerMin: number; relayPerMin: number; relayGlobalPerMin: number; nullifierPer10Min: number };
+}
+
+export class ConfigError extends Error {}
+
+/** A 64-byte ed25519 secret key from base58 or a JSON byte array (solana-keygen format). */
+export function parseSecretKey(value: string, name: string): Uint8Array {
+  const v = value.trim();
+  let bytes: Uint8Array;
+  try {
+    bytes = v.startsWith('[') ? Uint8Array.from(JSON.parse(v) as number[]) : bs58.decode(v);
+  } catch {
+    throw new ConfigError(`${name} is not a base58 string or a JSON byte array`);
+  }
+  if (bytes.length !== 64) throw new ConfigError(`${name} must be a 64-byte ed25519 secret key (got ${bytes.length} bytes)`);
+  return bytes;
+}
+
+function parseList(s: string): string[] {
+  return s
+    .split(/[\s,]+/)
+    .map((x) => x.trim())
+    .filter((x) => x && !x.startsWith('#'));
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const parsed = Env.safeParse(env);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    throw new ConfigError(`invalid environment: ${issues}`);
+  }
+  const e = parsed.data;
+  const usdcMint = e.USDC_MINT ?? (e.CLUSTER === 'localnet' ? undefined : PM_AMM_USDC[e.CLUSTER]);
+  if (!usdcMint) throw new ConfigError('USDC_MINT is required on localnet');
+
+  const denylist = new Set(parseList(e.SCREEN_DENYLIST));
+  if (e.SCREEN_DENYLIST_FILE) {
+    for (const a of parseList(readFileSync(e.SCREEN_DENYLIST_FILE, 'utf8'))) denylist.add(a);
+  }
+
+  let keypair: Keypair | undefined;
+  if (e.RELAYER_SECRET_KEY) keypair = Keypair.fromSecretKey(parseSecretKey(e.RELAYER_SECRET_KEY, 'RELAYER_SECRET_KEY'));
+  else if (e.RELAYER_KEYPAIR_PATH) {
+    keypair = Keypair.fromSecretKey(parseSecretKey(readFileSync(e.RELAYER_KEYPAIR_PATH, 'utf8'), 'RELAYER_KEYPAIR_PATH'));
+  }
+  const programId = e.VEILED_PROGRAM_ID === '' || e.VEILED_PROGRAM_ID.toLowerCase() === 'none' ? undefined : e.VEILED_PROGRAM_ID;
+  if (programId !== undefined && !pubkey.safeParse(programId).success) throw new ConfigError('VEILED_PROGRAM_ID is not a base58 public key');
+  if (e.RELAYER_ENABLED && !keypair) throw new ConfigError('RELAYER_ENABLED needs RELAYER_SECRET_KEY or RELAYER_KEYPAIR_PATH');
+  if (e.RELAYER_ENABLED && !programId) throw new ConfigError('RELAYER_ENABLED needs VEILED_PROGRAM_ID');
+  if (e.RELAYER_ENABLED && e.CLUSTER === 'mainnet') throw new ConfigError('the relayer is devnet/localnet only in v1');
+  const screeningKey = e.SCREENING_SECRET_KEY
+    ? parseSecretKey(e.SCREENING_SECRET_KEY, 'SCREENING_SECRET_KEY')
+    : e.SCREENING_KEYPAIR_PATH
+      ? parseSecretKey(readFileSync(e.SCREENING_KEYPAIR_PATH, 'utf8'), 'SCREENING_KEYPAIR_PATH')
+      : undefined;
+  if (e.RELAYER_ENABLED && !screeningKey) throw new ConfigError('RELAYER_ENABLED needs SCREENING_SECRET_KEY (withdrawals carry an attestation)');
+
+  return {
+    env: e.NODE_ENV,
+    host: e.HOST,
+    port: e.PORT,
+    logLevel: e.LOG_LEVEL,
+    cluster: e.CLUSTER,
+    clusterCode: CLUSTER_CODE[e.CLUSTER],
+    rpcUrl: e.RPC_URL,
+    rpcWsUrl: e.RPC_WS_URL,
+    mainnetRpcUrl: e.MAINNET_RPC_URL ?? (e.CLUSTER === 'mainnet' ? e.RPC_URL : undefined),
+    databaseUrl: e.DATABASE_URL,
+    usdcMint,
+    veiledProgramId: programId,
+    vkPath: e.VK_PATH,
+    veiledIdlPath: e.VEILED_IDL_PATH,
+    corsOrigins: e.CORS_ORIGINS.trim() === '*' ? '*' : parseList(e.CORS_ORIGINS),
+    trustedProxies: e.TRUSTED_PROXIES,
+    adminToken: e.ADMIN_TOKEN,
+    markets: { refreshSec: e.MARKETS_REFRESH_SEC, historyMaxTx: e.MARKET_HISTORY_MAX_TX, radarCacheSec: e.RADAR_CACHE_SEC },
+    screening: {
+      secretKey: screeningKey,
+      ttlSec: e.SCREEN_TTL_SEC,
+      range: e.RANGE_API_KEY
+        ? { apiKey: e.RANGE_API_KEY, url: e.RANGE_API_URL, threshold: e.RANGE_RISK_THRESHOLD, timeoutMs: e.RANGE_TIMEOUT_MS }
+        : undefined,
+      denylist,
+    },
+    indexer: { enabled: e.INDEXER_ENABLED && !!programId, pollSec: e.INDEXER_POLL_SEC, finalizeSec: e.INDEXER_FINALIZE_SEC },
+    relayer: {
+      enabled: e.RELAYER_ENABLED,
+      paused: e.RELAYER_PAUSED,
+      keypair,
+      solUsd: e.RELAYER_SOL_USD,
+      feeAccount: e.RELAYER_FEE_ACCOUNT,
+      feeMarginBps: e.RELAYER_FEE_MARGIN_BPS,
+      minFee: BigInt(e.RELAYER_MIN_FEE),
+      priorityMicroLamports: e.RELAYER_PRIORITY_MICROLAMPORTS,
+      cuLimit: e.RELAYER_CU_LIMIT,
+      minValiditySec: e.RELAYER_MIN_VALIDITY_SEC,
+      marketEndMarginSec: e.RELAYER_MARKET_END_MARGIN_SEC,
+      confirmTimeoutSec: e.RELAYER_CONFIRM_TIMEOUT_SEC,
+      maxInflight: e.RELAYER_MAX_INFLIGHT,
+      alertSol: e.RELAYER_ALERT_SOL,
+      refuseSol: e.RELAYER_REFUSE_SOL,
+      ataCreatesPerHour: e.RELAYER_ATA_CREATES_PER_HOUR,
+      alertWebhookUrl: e.ALERT_WEBHOOK_URL,
+    },
+    rate: {
+      readPerMin: e.RATE_READ_PER_MIN,
+      screenPerMin: e.RATE_SCREEN_PER_MIN,
+      relayPerMin: e.RATE_RELAY_PER_MIN,
+      relayGlobalPerMin: e.RATE_RELAY_GLOBAL_PER_MIN,
+      nullifierPer10Min: e.RATE_NULLIFIER_PER_10MIN,
+    },
+  };
+}
+
+/** Summary safe to log: no secrets, no URLs with embedded API keys. */
+export function describeConfig(c: Config): Record<string, unknown> {
+  const host = (u?: string) => {
+    if (!u) return undefined;
+    try {
+      return new URL(u).host;
+    } catch {
+      return 'invalid';
+    }
+  };
+  return {
+    env: c.env,
+    cluster: c.cluster,
+    rpc: host(c.rpcUrl),
+    mainnetRpc: host(c.mainnetRpcUrl),
+    db: c.databaseUrl.startsWith('postgres') ? 'postgres' : 'sqlite',
+    usdcMint: c.usdcMint,
+    veiledProgramId: c.veiledProgramId ?? null,
+    indexer: c.indexer.enabled,
+    relayer: c.relayer.enabled ? { paused: c.relayer.paused, feePayer: c.relayer.keypair?.publicKey.toBase58() } : false,
+    screening: { signer: !!c.screening.secretKey, provider: c.screening.range ? 'range' : 'denylist', denylist: c.screening.denylist.size },
+  };
+}

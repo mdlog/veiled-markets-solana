@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": false,
+    "baseUrl": ".",
+    "typeRoots": ["./node_modules/@types"],
+    "paths": {
+      "@solana/web3.js": ["./node_modules/@solana/web3.js"],
+      "@pm-amm/sdk/math": ["./node_modules/@pm-amm/sdk/dist/math.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "../../packages/sdk/src/pmamm/**/*.ts", "../../packages/sdk/src/api/**/*.ts"]
+}

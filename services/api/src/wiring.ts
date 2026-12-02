@@ -1,0 +1,191 @@
+// Builds every component from Config: storage, RPC, market indexes (primary + read-only mainnet), Radar, screening,
+// the Veiled program view, the indexer and the relayer. server.ts starts them; tests build pieces directly.
+import { existsSync } from 'node:fs';
+import { PublicKey } from '@solana/web3.js';
+import { fileURLToPath } from 'node:url';
+import type { FastifyBaseLogger } from 'fastify';
+import { buildApp, type AppDeps, type ClusterView } from './app.js';
+import { makeConnection, rpcStatus } from './chain/rpc.js';
+import type { Config } from './config.js';
+import { Repository } from './db/repository.js';
+import { Indexer } from './indexer/indexer.js';
+import { SwapHistory } from './markets/history.js';
+import { MarketIndex } from './markets/market-index.js';
+import { Radar } from './markets/radar.js';
+import { AltManager } from './relayer/alt.js';
+import { RelayService } from './relayer/relayer.js';
+import { TxSender } from './relayer/sender.js';
+import { ScreeningSigner } from './screening/attestation.js';
+import { DenylistProvider, RangeProvider, ScreeningService } from './screening/screening.js';
+import { PM_AMM_USDC, type ClusterName } from './sdk.js';
+import { ProofVerifier } from './veiled/ext.js';
+import { VeiledProgram } from './veiled/program.js';
+import { VeiledState } from './veiled/state.js';
+
+export const VERSION = '0.1.0';
+const DEFAULT_VK = fileURLToPath(new URL('../../../circuits/build/verification_key.json', import.meta.url));
+
+export interface Service {
+  app: Awaited<ReturnType<typeof buildApp>>;
+  deps: AppDeps;
+  start(): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export async function createService(cfg: Config, opts: { vkPath?: string } = {}): Promise<Service> {
+  const repo = await Repository.open(cfg.databaseUrl);
+  const conn = makeConnection(cfg.rpcUrl, cfg.rpcWsUrl);
+
+  const program = cfg.veiledProgramId ? VeiledProgram.load(cfg.veiledProgramId, cfg.veiledIdlPath) : undefined;
+  const state = program ? new VeiledState(program, conn) : undefined;
+
+  const signer = cfg.screening.secretKey ? new ScreeningSigner(cfg.screening.secretKey) : undefined;
+  const provider = cfg.screening.range ? new RangeProvider(cfg.screening.range) : new DenylistProvider(cfg.screening.denylist);
+  const screening = new ScreeningService(provider, signer, { ttlSec: cfg.screening.ttlSec, cluster: cfg.clusterCode });
+
+  // Placeholder logger until the app exists (components log through the app logger once built).
+  const deps = {} as AppDeps;
+  const log = () => (deps as { app?: { log: FastifyBaseLogger } }).app?.log;
+  const proxyLog = new Proxy({} as FastifyBaseLogger, {
+    get: (_t, k) => {
+      const l = log() as unknown as Record<string, unknown> | undefined;
+      const v = l?.[k as string];
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(l) : () => undefined;
+    },
+  });
+
+  const clusters: Partial<Record<ClusterName, ClusterView>> = {};
+  const authority = program?.authorityPda.toBase58();
+  const primaryIndex = new MarketIndex({
+    cluster: cfg.cluster,
+    rpc: conn,
+    usdcMint: cfg.usdcMint,
+    repo,
+    registrations: state,
+    log: proxyLog,
+    refreshSec: cfg.markets.refreshSec,
+  });
+  clusters[cfg.cluster] = {
+    index: primaryIndex,
+    radar: new Radar({ index: primaryIndex, rpc: conn, veiledAuthority: authority, cacheSec: cfg.markets.radarCacheSec }),
+    history: new SwapHistory({ cluster: cfg.cluster, rpc: conn, repo, maxTx: cfg.markets.historyMaxTx, log: proxyLog }),
+  };
+  if (cfg.cluster !== 'mainnet' && cfg.mainnetRpcUrl) {
+    // Read-only: real public positions on mainnet. No relayer, no indexer, no transactions.
+    const mconn = makeConnection(cfg.mainnetRpcUrl);
+    const mindex = new MarketIndex({ cluster: 'mainnet', rpc: mconn, usdcMint: PM_AMM_USDC.mainnet, repo, log: proxyLog, refreshSec: Math.max(cfg.markets.refreshSec, 60) });
+    clusters.mainnet = {
+      index: mindex,
+      radar: new Radar({ index: mindex, rpc: mconn, veiledAuthority: authority, cacheSec: cfg.markets.radarCacheSec }),
+      history: new SwapHistory({ cluster: 'mainnet', rpc: mconn, repo, maxTx: cfg.markets.historyMaxTx, log: proxyLog }),
+    };
+  }
+
+  let relayer: RelayService | undefined;
+  let indexer: Indexer | undefined;
+  if (program && state && cfg.relayer.enabled && cfg.relayer.keypair) {
+    const payer = cfg.relayer.keypair;
+    const sender = new TxSender(conn, payer, { priorityMicroLamports: cfg.relayer.priorityMicroLamports, confirmTimeoutSec: cfg.relayer.confirmTimeoutSec });
+    const vkPath = opts.vkPath ?? cfg.vkPath ?? DEFAULT_VK;
+    relayer = new RelayService({
+      program,
+      state,
+      rpc: conn,
+      repo,
+      payer,
+      sender,
+      alts: new AltManager({ rpc: conn, repo, payer, sender, log: proxyLog }),
+      screening,
+      verifier: existsSync(vkPath) ? ProofVerifier.fromFile(vkPath) : undefined,
+      readMarket: (m) => primaryIndex.fetch(m, true),
+      log: proxyLog,
+      clusterCode: cfg.clusterCode,
+      fees: {
+        solUsd: cfg.relayer.solUsd,
+        marginBps: cfg.relayer.feeMarginBps,
+        priorityMicroLamports: cfg.relayer.priorityMicroLamports,
+        cuLimit: cfg.relayer.cuLimit,
+        minFee: cfg.relayer.minFee,
+      },
+      minValiditySec: cfg.relayer.minValiditySec,
+      marketEndMarginSec: cfg.relayer.marketEndMarginSec,
+      maxInflight: cfg.relayer.maxInflight,
+      refuseSol: cfg.relayer.refuseSol,
+      alertSol: cfg.relayer.alertSol,
+      ataCreatesPerHour: cfg.relayer.ataCreatesPerHour,
+      nullifierPer10Min: cfg.rate.nullifierPer10Min,
+      paused: cfg.relayer.paused,
+      alertWebhookUrl: cfg.relayer.alertWebhookUrl,
+      onSent: (sig) => indexer?.notify(sig),
+      feeAccount: cfg.relayer.feeAccount ? new PublicKey(cfg.relayer.feeAccount) : undefined,
+    });
+  }
+  if (program && cfg.indexer.enabled) {
+    indexer = new Indexer({
+      program,
+      rpc: conn,
+      repo,
+      log: proxyLog,
+      pollSec: cfg.indexer.pollSec,
+      finalizeSec: cfg.indexer.finalizeSec,
+      onApplied: ({ registered, events }) => {
+        if (events.includes('Leaves') || events.includes('Deposited')) state?.invalidateTree();
+        if (events.includes('ConfigChanged')) state?.invalidateConfig();
+        if (events.includes('Settled') || events.includes('ConfigChanged')) state?.invalidateRecords();
+        if (!registered.length) return;
+        state?.invalidateRecords();
+        for (const m of registered) {
+          // Extend the lookup table now so the market's first private trade does not wait for it.
+          relayer?.prepareMarket(m).catch((e) => proxyLog.warn({ market: m, err: (e as Error).message }, 'could not extend lookup table'));
+        }
+      },
+    });
+  }
+
+  Object.assign(deps, {
+    config: cfg,
+    repo,
+    clusters,
+    screening,
+    program,
+    state,
+    relayer,
+    indexer,
+    rpcStatus: () => rpcStatus(conn),
+    version: VERSION,
+  } satisfies AppDeps);
+  const app = await buildApp(deps);
+  (deps as { app?: unknown }).app = app;
+
+  return {
+    app,
+    deps,
+    async start() {
+      for (const c of Object.values(clusters)) c?.index.start();
+      indexer?.start();
+      if (relayer) {
+        await relayer.balanceSol().catch(() => undefined);
+        const stale = await repo.staleRelays(60_000);
+        for (const r of stale) {
+          // Outcome unknown after a restart: mark failed unless the chain shows it (the indexer will record it).
+          await repo.updateRelay(r.id, { status: r.signature ? 'sent' : 'failed', error: 'interrupted by restart' });
+        }
+      }
+      app.log.info(
+        {
+          program: program?.programId.toBase58() ?? null,
+          idl: program?.idlSource ?? null,
+          proofCheck: relayer?.opts.verifier ? (relayer.opts.verifier.setup ?? 'on') : 'off',
+          clusters: Object.keys(clusters),
+        },
+        'service started',
+      );
+    },
+    async stop() {
+      for (const c of Object.values(clusters)) c?.index.stop();
+      await indexer?.stop();
+      await app.close();
+      await repo.close();
+    },
+  };
+}

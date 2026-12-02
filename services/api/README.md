@@ -1,0 +1,180 @@
+# services/api
+
+The Veiled Markets service for Solana (ARCHITECTURE.md §8). It has four parts:
+
+- **Market index and Radar.** Every pm-AMM binary market, with prices from pm-AMM's own math, liquidity, price
+  history from indexed swaps, holders by wallet with the Veiled pool labelled, and positions per wallet. It covers
+  the primary cluster and, read-only, mainnet.
+- **Screening.** Signed A1/A3 attestations, using the Range risk API or a deny list.
+- **Indexer.** Leaves, roots, spent nullifiers and markets registered with Veiled, reorg-safe.
+- **Relayer.** The only signer of private trades. It validates, checks the Groth16 proof off-chain, simulates,
+  then sends a v0 transaction with lookup tables. It is idempotent per note pair.
+
+Node 22, TypeScript, Fastify 5. Storage: SQLite (`node:sqlite`) for dev and tests, Postgres for deployment, both
+behind one repository.
+
+## Run
+
+```bash
+cd services/api
+npm ci                      # in this checkout node_modules is a symlink into the build cache: run npm there
+npm run build               # esbuild → dist/server.js, dist/cli.js
+RPC_URL=https://api.devnet.solana.com MAINNET_RPC_URL=https://api.mainnet-beta.solana.com npm start
+curl localhost:8787/v1/health
+```
+
+With only `RPC_URL` set, the service runs the market index, Radar, screening (only if a key is set) and the indexer
+for the Veiled program. The relayer is off by default.
+
+`npm test` runs vitest (158 tests; the 8 Postgres repository tests run when `PG_TEST_URL` is set). `npm run typecheck` runs tsc.
+
+Local Postgres for the tests (throwaway, data in tmpfs):
+
+```bash
+docker run -d --rm --name veiled-pg --tmpfs /var/lib/postgresql/data -e POSTGRES_PASSWORD=$(openssl rand -hex 16 | tee /tmp/pgpw) \
+  -e POSTGRES_DB=veiled_test -p 127.0.0.1:55433:5432 postgres:16-alpine
+PG_TEST_URL="postgres://postgres:$(cat /tmp/pgpw)@127.0.0.1:55433/veiled_test" npm test
+```
+
+End-to-end on localnet (real pm-AMM, p-token and Metaplex binaries, plus B's Veiled build when present). Everything
+the harness writes goes to `$E2E_DIR`, outside the repo:
+
+```bash
+scripts/e2e/run.sh     # validator → pm-AMM market + public trades → service → smoke checks → private-flow status
+scripts/e2e/stop.sh
+```
+
+## Configure
+
+All configuration comes from the environment, documented in `.env.example`. These are the main groups:
+
+| Group | Variables |
+|---|---|
+| Chain | `CLUSTER`, `RPC_URL`, `MAINNET_RPC_URL` (read-only Radar), `USDC_MINT`, `VEILED_PROGRAM_ID`, `VEILED_IDL_PATH`, `VK_PATH` |
+| Storage | `DATABASE_URL` (`sqlite:./data/x.db` or `postgres://…`). Migrations run at startup, or with `npm run migrate`. |
+| Screening | `SCREENING_SECRET_KEY` or `SCREENING_KEYPAIR_PATH` (must equal `Config.screening_signer`), `RANGE_API_KEY` (else `SCREEN_DENYLIST`) |
+| Relayer | `RELAYER_ENABLED`, `RELAYER_KEYPAIR_PATH` or `RELAYER_SECRET_KEY`, fee policy (`RELAYER_SOL_USD`, `RELAYER_FEE_MARGIN_BPS`, `RELAYER_MIN_FEE`), safety limits |
+| Ops | `ADMIN_TOKEN` (pause endpoint), `ALERT_WEBHOOK_URL` (low balance), `RATE_*` |
+
+The service validates its config at startup and exits with code 2, naming the variable but never its value, when it
+is wrong. In particular:
+
+- the relayer needs a fee-payer key, the program ID and the screening key;
+- the relayer is refused on mainnet in v1.
+
+Secrets are only ever read from the environment or from key files. Logs redact authorization headers. Request
+logs carry the route pattern, status and latency only: no URL (it may contain a wallet), no client IP. IPs are used
+in memory for rate limits and never stored.
+
+Operator CLI: `node dist/cli.js <command>`, where the command is one of:
+
+- `migrate`
+- `keygen <file>`: writes a 0600 keypair and prints only the public key. It refuses paths inside a git work tree.
+- `config`: prints the effective configuration, redacted.
+- `check`: checks the RPC, the database, the program and the fee payer.
+
+## Deploy
+
+1. **Postgres 16.** Point `DATABASE_URL` at it. Schema migrations are versioned (`schema_migrations`) and applied at
+   startup.
+2. **Keys.** Generate two keys outside the repo, for example on the host:
+   `node dist/cli.js keygen /etc/veiled/relayer.json` and `… keygen /etc/veiled/screening.json`.
+   - Fund the relayer with SOL.
+   - Create its USDC ATA, or set `RELAYER_FEE_ACCOUNT`.
+   - Set the screening pubkey as `screening_signer` in the program config (B's `initialize` / `update_config`).
+3. **Run** `node --enable-source-maps dist/server.js` under systemd, Docker or Railway, behind one reverse proxy
+   (`TRUSTED_PROXIES=1`). Keep a single instance: idempotency claims are in the database, but the lookup-table
+   writer and the in-memory rate limits assume one process.
+4. **Health.** `GET /v1/health` returns 200 for `ok` and `degraded`, and 503 for `down` (RPC or DB failing).
+   - `degraded` means one of: indexer lag over 150 slots or an indexer error, a low relayer balance, or a stale
+     market index.
+   - Alert on `degraded` and on log lines containing `ALERT`.
+
+## Endpoints
+
+Encoding:
+
+- u64 values are decimal strings.
+- 32-byte values are 64-char hex.
+- Pubkeys are base58.
+- Errors are `{ "error": { "code", "message", "details"? } }`.
+- 429 and 503 responses carry `Retry-After`.
+
+| Method + path | Returns |
+|---|---|
+| `GET /v1/config` | Cluster, program and PDAs, USDC mint, DAO USDC, screening signer, `min_fee`, caps, the deposits-paused flag, the relayer's fee payer and the `fee_account` to bind in proofs, the ALT addresses |
+| `GET /v1/screen?address=` | A signed attestation (`message` is the 57 signed bytes), or 403 `screening_refused`. When screening is down: 503 (fails closed) |
+| `GET /v1/quote?action=buy\|sell\|redeem\|withdraw&amount=&market=&side=&slippage_bps=&recipient=` | Expected output, `min_output`, the relayer fee (cost at relay time), the pm-AMM fee, price impact, `fee_recipient`, a suggested `valid_until` |
+| `POST /v1/relay` | Takes `{nf1, nf2, market?, args}` and returns `{signature, status: confirmed\|sent, idempotent, slot?}` |
+| `GET /v1/tree?from=&limit=` | Leaves in order `{index, commitment, memo, minted_amount, action, market, side, slot, signature, finalized}`, `next`, `complete`. It stops at the first gap |
+| `GET /v1/tree/root` | The latest root, `next_index`, and the last 128 roots |
+| `GET /v1/nullifiers?from=` | Spent nullifiers by sequence (for wallet scans) |
+| `GET /v1/markets?cluster=&status=&collateral=&registered=&q=&offset=&limit=` | Every pm-AMM binary market with price, liquidity, `end_ts`, status, and the registered, curated, listed and tradable flags |
+| `GET /v1/markets/:market` | Detail, price history (swap fills plus index snapshots), the last 50 swaps |
+| `GET /v1/radar/market/:market` | Holders by wallet and side, labelled `veiled_pool`, `market_creator` or `pm_amm_dao`, with totals and the Veiled pool's position |
+| `GET /v1/radar/wallet/:wallet` | That wallet's pm-AMM positions with value |
+| `GET /v1/health` | RPC, DB, indexer lag and leaves, relayer balance and last relay, market index age, screening |
+| `POST /v1/admin/relayer/pause` | `{paused: bool}` with `Authorization: Bearer $ADMIN_TOKEN` |
+
+`?cluster=mainnet` serves the read-only mainnet index when `MAINNET_RPC_URL` is set.
+
+A relay is checked in this order. Nothing is spent before every check passes.
+
+1. Paused? Is the per-nullifier limit reached? Is `nf1 ≠ nf2`? Is this pair a replay (if so, return the first
+   result)?
+2. Action, side, reveal and recipient rules. `valid_until` is at least now + 20 s. `out_amount > fee`. The fee
+   payer's balance is above the refuse level.
+3. The program is initialized. The market is a pm-AMM market, registered, with USDC collateral, and listed (for
+   BUY). BUY/SELL: not settled, and more than 30 s before the end. REDEEM: resolved, and the winning side.
+4. Fee ≥ the quote at relay time, and ≥ the on-chain `min_fee`.
+5. The root is one of the on-chain tree's last 128 roots. Both nullifiers are unspent (index and PDA).
+6. The Groth16 proof verifies for the statement the program will rebuild (`circuits/build/verification_key.json`).
+7. WITHDRAW: `origin_out == origin(recipient)`, and the recipient passes screening (attestation instruction).
+8. The pair is claimed, then: ATAs if needed (budgeted), lookup table, simulation (a failure is a 422 with the
+   program error, and the notes stay unspent), send, rebroadcast, confirm, notify the indexer.
+
+## Ops runbook
+
+- **Refill the fee payer.** Health shows `relayer.balance_sol`, and `low_balance` turns true below
+  `RELAYER_ALERT_SOL`. An `ALERT` log line and the webhook fire once per crossing.
+  - Below `RELAYER_REFUSE_SOL`, relays get 503 `relayer_underfunded`.
+  - To refill: `solana transfer <fee_payer from /v1/config> <SOL>`. No restart is needed.
+- **Pause relaying** (incident, or a bad program upgrade):
+  `curl -XPOST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' -d '{"paused":true}' $API/v1/admin/relayer/pause`.
+  - To make it persist across restarts, set `RELAYER_PAUSED=true`.
+  - Pausing deposits is on-chain (`set_deposits_paused`, by the guardian or the admin).
+- **Rotate the relayer key.**
+  1. `keygen` a new key and fund it.
+  2. Create its USDC ATA.
+  3. Point `RELAYER_KEYPAIR_PATH` at it and restart.
+  4. Sweep the old key's SOL and USDC.
+
+  Proofs already made for the old fee account fail with `invalid_proof` (the fee account is bound in
+  extDataHash), so tell clients to re-quote. Lookup tables are owned by the old key: the new key creates new ones
+  (old tables keep working read-only).
+- **Rotate the screening key.**
+  1. `keygen`.
+  2. `update_config { screening_signer }` on-chain (admin).
+  3. Swap `SCREENING_KEYPAIR_PATH` and restart. Do this right after the on-chain change: attestations signed by the
+     old key stop verifying.
+- **Rotate `RANGE_API_KEY` or `ADMIN_TOKEN`.** Change the environment variable and restart.
+- **Indexer stuck** (`health.indexer.lag_slots` grows, or an `ALERT indexer blocked on truncated logs` line
+  appears): the transaction named in the log could not be decoded from logs. Fix the RPC (some providers truncate),
+  or ship `emit_cpi!` in the program. Never skip it, because that leaves a hole in the tree.
+- **Reorgs.** Rows are written at `confirmed`. The finalize sweep promotes them, and rolls back a transaction the
+  cluster dropped (an `ERROR` line names it). Leaves after a rollback are re-served when the replacement lands.
+- **Back up** the Postgres database. Everything in it can be rebuilt from chain, except relay bookkeeping
+  (idempotency records and the ALT list), and that can be rebuilt too: the ALTs are on-chain, owned by the fee payer.
+
+## Reused from `backend/` (the NEAR/Aleo version)
+
+- `clientIp` (X-Forwarded-For with a trusted-proxy count) and the sliding-window limiter, from
+  `backend/src/relay-guards.ts`. See `src/util/rate-limit.ts`.
+- Checking the proof off-chain before spending gas and rate-limiting per nullifier, from
+  `backend/src/near-relayer.ts`.
+- Everything else (pm-AMM index, Radar, indexer, ALTs, Solana relayer) is new: the NEAR and Aleo backends have no
+  equivalent.
+
+Layout: `src/app.ts` (routes), `src/wiring.ts` (components from config), `src/markets/`, `src/indexer/`,
+`src/relayer/`, `src/screening/`, `src/veiled/` (IDL-driven program view), `src/db/`. Integration notes for the
+other workstreams are in `NOTES.md`.

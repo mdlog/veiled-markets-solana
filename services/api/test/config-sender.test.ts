@@ -1,0 +1,92 @@
+// Env configuration (validation, redaction) and the transaction sender (size limit, simulate-first, confirmation).
+import bs58 from 'bs58';
+import { Keypair, SystemProgram, TransactionInstruction, PublicKey } from '@solana/web3.js';
+import { describe, expect, it, vi } from 'vitest';
+import { ConfigError, DEFAULT_VEILED_PROGRAM_ID, describeConfig, loadConfig } from '../src/config.js';
+import { SendFailed, SimulationFailed, TxSender, TxTooLarge } from '../src/relayer/sender.js';
+
+describe('config', () => {
+  const base = { RPC_URL: 'https://rpc.example/?api-key=SECRET123' };
+
+  it('defaults: devnet, mUSDC, the Veiled program id, relayer off', () => {
+    const c = loadConfig(base);
+    expect(c.cluster).toBe('devnet');
+    expect(c.usdcMint).toBe('3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ');
+    expect(c.veiledProgramId).toBe(DEFAULT_VEILED_PROGRAM_ID);
+    expect(c.relayer.enabled).toBe(false);
+    expect(loadConfig({ ...base, VEILED_PROGRAM_ID: 'none' }).veiledProgramId).toBeUndefined();
+  });
+
+  it('refuses unsafe or incomplete relayer setups', () => {
+    const kp = bs58.encode(Keypair.generate().secretKey);
+    expect(() => loadConfig({ ...base, RELAYER_ENABLED: 'true' })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...base, RELAYER_ENABLED: 'true', RELAYER_SECRET_KEY: kp })).toThrow(/SCREENING_SECRET_KEY/);
+    expect(() => loadConfig({ ...base, CLUSTER: 'mainnet', RELAYER_ENABLED: 'true', RELAYER_SECRET_KEY: kp, SCREENING_SECRET_KEY: kp })).toThrow(/devnet/);
+    expect(() => loadConfig({ ...base, RELAYER_SECRET_KEY: 'not-a-key' })).toThrow();
+    expect(() => loadConfig({ ...base, CLUSTER: 'localnet' })).toThrow(/USDC_MINT/);
+  });
+
+  it('describeConfig never contains secrets or RPC API keys', () => {
+    const relayer = Keypair.generate();
+    const screen = Keypair.generate();
+    const c = loadConfig({
+      ...base,
+      RELAYER_ENABLED: 'true',
+      RELAYER_SECRET_KEY: bs58.encode(relayer.secretKey),
+      SCREENING_SECRET_KEY: JSON.stringify([...screen.secretKey]),
+      RANGE_API_KEY: 'range-secret',
+      ADMIN_TOKEN: 'admin-secret',
+    });
+    const text = JSON.stringify(describeConfig(c));
+    for (const secret of ['SECRET123', 'range-secret', 'admin-secret', bs58.encode(relayer.secretKey), bs58.encode(screen.secretKey)]) {
+      expect(text).not.toContain(secret);
+    }
+    expect(text).toContain(relayer.publicKey.toBase58()); // the fee payer address is public
+  });
+});
+
+describe('TxSender', () => {
+  const payer = Keypair.generate();
+  const ix = SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: Keypair.generate().publicKey, lamports: 1 });
+  const rpc = (over: Record<string, unknown> = {}) => ({
+    getLatestBlockhash: async () => ({ blockhash: bs58.encode(Buffer.alloc(32, 1)), lastValidBlockHeight: 100 }),
+    simulateTransaction: vi.fn(async () => ({ value: { err: null, logs: [], unitsConsumed: 100_000 } })),
+    sendRawTransaction: vi.fn(async () => 'sig'),
+    getSignatureStatuses: async () => ({ value: [{ slot: 7, confirmations: 1, err: null, confirmationStatus: 'confirmed' }] }),
+    getBlockHeight: async () => 50,
+    ...over,
+  });
+
+  it('simulates, tunes the CU limit from the simulation, sends and confirms', async () => {
+    const r = rpc();
+    const s = new TxSender(r as never, payer, { priorityMicroLamports: 1000, confirmTimeoutSec: 5 });
+    const out = await s.run([ix], [], 1_000_000);
+    expect(out).toMatchObject({ slot: 7, unitsConsumed: 100_000 });
+    expect(r.simulateTransaction).toHaveBeenCalledTimes(1);
+    expect(r.sendRawTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('never sends when the simulation fails', async () => {
+    const r = rpc({ simulateTransaction: async () => ({ value: { err: { InstructionError: [2, { Custom: 6007 }] }, logs: ['Program log: AnchorError occurred. Error Code: SlippageExceeded. Error Number: 6007. Error Message: Slippage exceeded.'], unitsConsumed: 1 } }) });
+    const s = new TxSender(r as never, payer, { priorityMicroLamports: 0, confirmTimeoutSec: 5 });
+    const e = await s.run([ix], [], 200_000).catch((x) => x);
+    expect(e).toBeInstanceOf(SimulationFailed);
+    expect(e.message).toBe('SlippageExceeded (6007): Slippage exceeded.');
+    expect(r.sendRawTransaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses transactions over 1232 bytes', async () => {
+    const big = new TransactionInstruction({ programId: PublicKey.unique(), keys: [], data: Buffer.alloc(1200) });
+    const s = new TxSender(rpc() as never, payer, { priorityMicroLamports: 0, confirmTimeoutSec: 5 });
+    await expect(s.build([big], [], 200_000)).rejects.toBeInstanceOf(TxTooLarge);
+  });
+
+  it('reports an on-chain failure and an expired blockhash', async () => {
+    const failed = new TxSender(rpc({ getSignatureStatuses: async () => ({ value: [{ slot: 1, err: { InstructionError: [0, 'x'] }, confirmationStatus: 'confirmed' }] }) }) as never, payer, { priorityMicroLamports: 0, confirmTimeoutSec: 5 });
+    await expect(failed.run([ix], [], 200_000)).rejects.toMatchObject({ onChainError: { InstructionError: [0, 'x'] } });
+    const expired = new TxSender(rpc({ getSignatureStatuses: async () => ({ value: [null] }), getBlockHeight: async () => 101 }) as never, payer, { priorityMicroLamports: 0, confirmTimeoutSec: 5 });
+    const e = await expired.run([ix], [], 200_000).catch((x) => x);
+    expect(e).toBeInstanceOf(SendFailed);
+    expect(e.message).toMatch(/expired/);
+  });
+});

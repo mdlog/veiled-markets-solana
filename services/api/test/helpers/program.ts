@@ -1,0 +1,38 @@
+// Builds Anchor-encoded accounts, events and log lines with the program's IDL (B's solana/idl/veiled.json, else
+// the provisional one), as the program would emit them.
+import { BorshCoder, type Idl } from '@anchor-lang/core';
+import { VeiledProgram } from '../../src/veiled/program.js';
+import { PROGRAM_ID } from './fixtures.js';
+
+export const program = VeiledProgram.load(PROGRAM_ID, undefined);
+export const coder = new BorshCoder({ ...program.idl, address: PROGRAM_ID } as Idl);
+
+/** `Program data:` payload of an Anchor `emit!`. */
+export function eventData(name: string, data: Record<string, unknown>): string {
+  const ev = (program.idl.events as unknown as { name: string; discriminator: number[] }[]).find((e) => e.name === name)!;
+  const layout = (coder.types as unknown as { encode(n: string, d: unknown): Buffer }).encode(name, data);
+  return Buffer.concat([Buffer.from(ev.discriminator), layout]).toString('base64');
+}
+
+export async function accountData(name: string, data: Record<string, unknown>): Promise<Buffer> {
+  return coder.accounts.encode(name, data);
+}
+
+/** A successful transaction's logs: our program invoked at depth 1, pm-AMM CPI'd at depth 2. */
+export function txLogs(payloads: string[], opts: { forgedByCpi?: string[] } = {}): string[] {
+  const PM = 'GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y';
+  return [
+    'Program ComputeBudget111111111111111111111111111111 invoke [1]',
+    'Program ComputeBudget111111111111111111111111111111 success',
+    `Program ${PROGRAM_ID} invoke [1]`,
+    'Program log: Instruction: Transact',
+    `Program ${PM} invoke [2]`,
+    'Program log: Instruction: Swap',
+    ...(opts.forgedByCpi ?? []).map((p) => `Program data: ${p}`),
+    `Program ${PM} consumed 473918 of 1000000 compute units`,
+    `Program ${PM} success`,
+    ...payloads.map((p) => `Program data: ${p}`),
+    `Program ${PROGRAM_ID} consumed 636941 of 1000000 compute units`,
+    `Program ${PROGRAM_ID} success`,
+  ];
+}

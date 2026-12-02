@@ -1,0 +1,196 @@
+// Typed HTTP client for services/api (ARCHITECTURE.md §8, §9 `api`). No dependencies: global fetch (browsers,
+// Node >= 18). Every method maps to one endpoint; errors surface as ApiClientError with the server's code.
+import type {
+  ActionName,
+  ClusterName,
+  ConfigResponse,
+  HealthResponse,
+  MarketDetailResponse,
+  MarketsResponse,
+  MarketStatus,
+  NullifiersResponse,
+  QuoteResponse,
+  RadarMarketResponse,
+  RadarWalletResponse,
+  RelayRequest,
+  RelayResponse,
+  ScreenResponse,
+  TreeLeaf,
+  TreeResponse,
+  TreeRootResponse,
+} from './types.js';
+
+export interface ApiClientOptions {
+  /** Service base URL, e.g. https://api.example.com (no trailing /v1). */
+  baseUrl: string;
+  /** Per-request timeout (ms). Default 30 s; relays wait for confirmation, so give them at least 60 s. */
+  timeoutMs?: number;
+  fetch?: typeof fetch;
+  /** Extra headers (e.g. Authorization for the admin endpoint). */
+  headers?: Record<string, string>;
+}
+
+/** A non-2xx response: `code` is the server's machine-readable code (`invalid_proof`, `fee_too_low`, ...). */
+export class ApiClientError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly details?: unknown,
+    /** Seconds, from Retry-After on 429/503. */
+    readonly retryAfter?: number,
+  ) {
+    super(message);
+    this.name = 'ApiClientError';
+  }
+
+  /** Worth retrying later with the same request (rate limits, RPC trouble, relayer busy). */
+  get retryable(): boolean {
+    return this.status === 429 || this.status === 502 || this.status === 503;
+  }
+}
+
+type Query = Record<string, string | number | boolean | undefined | null>;
+
+export class VeiledApi {
+  private readonly base: string;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(private readonly opts: ApiClientOptions) {
+    this.base = opts.baseUrl.replace(/\/+$/, '');
+    this.fetchFn = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
+  }
+
+  private async request<T>(method: 'GET' | 'POST', path: string, query?: Query, body?: unknown, timeoutMs?: number): Promise<T> {
+    const qs = query
+      ? Object.entries(query)
+          .filter(([, v]) => v !== undefined && v !== null)
+          .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+          .join('&')
+      : '';
+    const url = `${this.base}${path}${qs ? `?${qs}` : ''}`;
+    let res: Response;
+    try {
+      res = await this.fetchFn(url, {
+        method,
+        headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...this.opts.headers },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(timeoutMs ?? this.opts.timeoutMs ?? 30_000),
+      });
+    } catch (e) {
+      const timeout = (e as Error).name === 'TimeoutError';
+      throw new ApiClientError(0, timeout ? 'timeout' : 'network_error', timeout ? `${method} ${path} timed out` : `${method} ${path} failed: ${(e as Error).message}`);
+    }
+    const text = await res.text();
+    let json: unknown;
+    try {
+      json = text ? JSON.parse(text) : undefined;
+    } catch {
+      json = undefined;
+    }
+    if (!res.ok) {
+      const err = (json as { error?: { code?: string; message?: string; details?: unknown } } | undefined)?.error;
+      const ra = Number(res.headers.get('retry-after'));
+      throw new ApiClientError(res.status, err?.code ?? `http_${res.status}`, err?.message ?? (text.slice(0, 200) || res.statusText), err?.details, Number.isFinite(ra) && ra > 0 ? ra : undefined);
+    }
+    return json as T;
+  }
+
+  // ---- configuration and status ----
+
+  config(): Promise<ConfigResponse> {
+    return this.request('GET', '/v1/config');
+  }
+
+  health(): Promise<HealthResponse> {
+    return this.request('GET', '/v1/health');
+  }
+
+  // ---- screening ----
+
+  /** Attestation for `address` (A1/A3); throws ApiClientError 403 `screening_refused` for a refused address. */
+  screen(address: string): Promise<ScreenResponse> {
+    return this.request('GET', '/v1/screen', { address });
+  }
+
+  // ---- relayer ----
+
+  quote(q: { action: ActionName; amount: bigint | string; market?: string; side?: 1 | 2; slippageBps?: number; recipient?: string }): Promise<QuoteResponse> {
+    return this.request('GET', '/v1/quote', {
+      action: q.action,
+      amount: q.amount.toString(),
+      market: q.market,
+      side: q.side,
+      slippage_bps: q.slippageBps,
+      recipient: q.recipient,
+    });
+  }
+
+  /** Submits a proven action. Idempotent on (nf1, nf2): resubmitting returns the first signature. */
+  relay(req: RelayRequest, timeoutMs = 90_000): Promise<RelayResponse> {
+    return this.request('POST', '/v1/relay', undefined, req, timeoutMs);
+  }
+
+  // ---- tree and nullifiers (wallet sync) ----
+
+  tree(from = 0, limit?: number): Promise<TreeResponse> {
+    return this.request('GET', '/v1/tree', { from, limit });
+  }
+
+  treeRoot(): Promise<TreeRootResponse> {
+    return this.request('GET', '/v1/tree/root');
+  }
+
+  nullifiers(from = 0, limit?: number): Promise<NullifiersResponse> {
+    return this.request('GET', '/v1/nullifiers', { from, limit });
+  }
+
+  /** Every leaf from `from` to the current end, paging through /v1/tree. */
+  async allLeaves(from = 0, pageSize = 5000): Promise<TreeLeaf[]> {
+    const out: TreeLeaf[] = [];
+    let next = from;
+    for (;;) {
+      const page = await this.tree(next, pageSize);
+      out.push(...page.leaves);
+      if (page.complete || page.leaves.length === 0) return out;
+      next = page.next;
+    }
+  }
+
+  /** Every spent nullifier from sequence `from` (hex), paging through /v1/nullifiers. */
+  async allNullifiers(from = 0, pageSize = 20_000): Promise<{ nullifiers: string[]; next: number }> {
+    const out: string[] = [];
+    let next = from;
+    for (;;) {
+      const page = await this.nullifiers(next, pageSize);
+      out.push(...page.nullifiers.map((n) => n.nullifier));
+      if (page.nullifiers.length < pageSize) return { nullifiers: out, next: page.next };
+      next = page.next;
+    }
+  }
+
+  // ---- markets and Radar ----
+
+  markets(f: { cluster?: ClusterName; status?: MarketStatus; collateral?: string; registered?: boolean; q?: string; offset?: number; limit?: number } = {}): Promise<MarketsResponse> {
+    return this.request('GET', '/v1/markets', f);
+  }
+
+  market(address: string, cluster?: ClusterName): Promise<MarketDetailResponse> {
+    return this.request('GET', `/v1/markets/${encodeURIComponent(address)}`, { cluster });
+  }
+
+  radarMarket(address: string, cluster?: ClusterName): Promise<RadarMarketResponse> {
+    return this.request('GET', `/v1/radar/market/${encodeURIComponent(address)}`, { cluster });
+  }
+
+  radarWallet(address: string, cluster?: ClusterName): Promise<RadarWalletResponse> {
+    return this.request('GET', `/v1/radar/wallet/${encodeURIComponent(address)}`, { cluster });
+  }
+
+  // ---- operator ----
+
+  /** Pauses or resumes the relayer (needs `headers: { authorization: 'Bearer <ADMIN_TOKEN>' }`). */
+  setRelayerPaused(paused: boolean): Promise<{ paused: boolean }> {
+    return this.request('POST', '/v1/admin/relayer/pause', undefined, { paused });
+  }
+}

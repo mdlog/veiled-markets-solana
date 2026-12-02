@@ -1,0 +1,78 @@
+// Contract test: the SDK's typed client (packages/sdk/src/api) against the real server over HTTP.
+import type { AddressInfo } from 'node:net';
+import { Keypair } from '@solana/web3.js';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ApiClientError, VeiledApi } from '../../../packages/sdk/src/api/index.js';
+import { buildApp } from '../src/app.js';
+import { loadConfig } from '../src/config.js';
+import { MarketIndex } from '../src/markets/market-index.js';
+import { Radar } from '../src/markets/radar.js';
+import { DenylistProvider, ScreeningService } from '../src/screening/screening.js';
+import { ScreeningSigner } from '../src/screening/attestation.js';
+import { stopProofWorkers } from '../src/veiled/ext.js';
+import { fx } from './helpers/fixtures.js';
+import { program } from './helpers/program.js';
+import { body, makeEnv, USDC } from './helpers/relay-env.js';
+
+let app: FastifyInstance;
+let api: VeiledApi;
+const DENIED = Keypair.generate().publicKey.toBase58();
+
+beforeAll(async () => {
+  const env = await makeEnv();
+  const rpc = { getProgramAccounts: async () => [], getMultipleAccountsInfo: async () => [], getAccountInfo: async () => null, getTokenAccountsByOwner: async () => ({ value: [] }) };
+  const index = new MarketIndex({ cluster: 'localnet', rpc: rpc as never, usdcMint: USDC, refreshSec: 3600 });
+  await index.refresh();
+  const signer = Keypair.generate();
+  app = await buildApp({
+    config: loadConfig({ RPC_URL: 'http://rpc.invalid', CLUSTER: 'localnet', USDC_MINT: USDC, LOG_LEVEL: 'silent' }),
+    repo: env.repo,
+    clusters: { localnet: { index, radar: new Radar({ index, rpc: rpc as never, cacheSec: 0 }) } },
+    screening: new ScreeningService(new DenylistProvider(new Set([DENIED])), new ScreeningSigner(signer.secretKey), { ttlSec: 600, cluster: 3 }),
+    program,
+    state: { getConfig: async () => env.state.config } as never,
+    relayer: env.svc,
+    rpcStatus: async () => ({ ok: true, latencyMs: 1, slot: 1 }),
+    version: 'client-test',
+  });
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  api = new VeiledApi({ baseUrl: `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/` });
+});
+afterAll(async () => {
+  await app.close();
+  await stopProofWorkers();
+});
+
+describe('SDK api client ↔ services/api', () => {
+  it('reads config, health, tree, root, nullifiers, markets', async () => {
+    expect((await api.config()).program_id).toBe(fx.placeholders.programId.base58);
+    expect((await api.health()).version).toBe('client-test');
+    expect(await api.allLeaves()).toEqual([]);
+    expect((await api.treeRoot()).next_index).toBe(0);
+    expect(await api.allNullifiers()).toEqual({ nullifiers: [], next: 0 });
+    expect((await api.markets({ status: 'live' })).count).toBe(0);
+  });
+
+  it('screens, quotes and relays', async () => {
+    const me = Keypair.generate().publicKey.toBase58();
+    expect((await api.screen(me)).address).toBe(me);
+    const q = await api.quote({ action: 'withdraw', amount: 2_000_000n });
+    expect(q.relayer_fee).toBe('10000');
+    const r = await api.relay(body(fx.transacts.SELL) as never);
+    expect(r.status).toBe('confirmed');
+    expect((await api.relay(body(fx.transacts.SELL) as never)).idempotent).toBe(true);
+  });
+
+  it('surfaces server errors as ApiClientError with the code', async () => {
+    const e = await api.screen(DENIED).catch((x) => x);
+    expect(e).toBeInstanceOf(ApiClientError);
+    expect(e).toMatchObject({ status: 403, code: 'screening_refused', retryable: false });
+    const p = await api.relay(body(fx.negative.withdraw_wrong_origin) as never).catch((x) => x);
+    expect(p).toMatchObject({ status: 400, code: 'origin_mismatch' });
+    const nf = await api.market(Keypair.generate().publicKey.toBase58()).catch((x) => x);
+    expect(nf).toMatchObject({ status: 404, code: 'not_a_market' });
+    const down = await new VeiledApi({ baseUrl: 'http://127.0.0.1:1' }).health().catch((x) => x);
+    expect(down).toMatchObject({ status: 0, code: 'network_error' });
+  });
+});

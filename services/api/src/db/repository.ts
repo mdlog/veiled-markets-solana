@@ -1,0 +1,449 @@
+// The service's single storage interface. One implementation over SqlDriver serves both SQLite (dev/tests) and
+// Postgres (deployment). Everything stored here is public chain data or relayer bookkeeping: no IPs, no secrets.
+import { migrate } from './migrations.js';
+import { openDriver, type Queryable, type SqlDriver } from './driver.js';
+
+export interface LeafRow {
+  index: number;
+  commitment: string;
+  memo: string;
+  mintedAmount: string | null;
+  action: number;
+  market: string | null;
+  side: number | null;
+  slot: number;
+  signature: string;
+  finalized: boolean;
+}
+
+export interface IndexedTx {
+  signature: string;
+  slot: number;
+  blockTime: number | null;
+  finalized: boolean;
+  leaves: Omit<LeafRow, 'slot' | 'signature' | 'finalized'>[];
+  /** Root after each inserted pair; leafCount = next_index after it. */
+  roots: { leafCount: number; root: string }[];
+  nullifiers: string[];
+  events: { name: string; data: unknown }[];
+  registered: { market: string; marketId: string; curated: boolean }[];
+}
+
+export type RelayStatus = 'pending' | 'sent' | 'confirmed' | 'failed';
+
+export interface RelayRecord {
+  id: string;
+  nf1: string;
+  nf2: string;
+  action: number;
+  market: string | null;
+  status: RelayStatus;
+  signature: string | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SwapRow {
+  signature: string;
+  ix: number;
+  market: string;
+  slot: number;
+  blockTime: number | null;
+  trader: string;
+  direction: string;
+  amountIn: string;
+  amountOut: string;
+  priceYes: number | null;
+}
+
+const n = (v: unknown): number => (v === null || v === undefined ? 0 : Number(v));
+const nn = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+const s = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+
+/** Keeps placeholders portable: `inList(3, 1)` → `$1, $2, $3`. */
+const inList = (count: number, start = 1) => Array.from({ length: count }, (_, i) => `$${i + start}`).join(', ');
+
+export class Repository {
+  private constructor(readonly db: SqlDriver) {}
+
+  static async open(url: string, opts: { migrate?: boolean } = {}): Promise<Repository> {
+    const repo = new Repository(await openDriver(url));
+    if (opts.migrate !== false) await migrate(repo.db);
+    return repo;
+  }
+
+  get dialect() {
+    return this.db.dialect;
+  }
+
+  async close(): Promise<void> {
+    await this.db.close();
+  }
+
+  async ping(): Promise<boolean> {
+    try {
+      await this.db.all('SELECT 1 AS ok');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // ---- cursors ----
+
+  async getCursor(name: string): Promise<string | null> {
+    const [r] = await this.db.all<{ value: string }>('SELECT value FROM cursors WHERE name = $1', [name]);
+    return r ? String(r.value) : null;
+  }
+
+  async setCursor(name: string, value: string, q: Queryable = this.db): Promise<void> {
+    await q.run(
+      'INSERT INTO cursors (name, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT (name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+      [name, value, Date.now()],
+    );
+  }
+
+  // ---- indexer ----
+
+  async getTx(signature: string): Promise<{ slot: number; finalized: boolean } | null> {
+    const [r] = await this.db.all('SELECT slot, finalized FROM txs WHERE signature = $1', [signature]);
+    return r ? { slot: n(r.slot), finalized: n(r.finalized) === 1 } : null;
+  }
+
+  /**
+   * Stores everything one transaction produced, atomically. Idempotent: a signature already stored is only promoted
+   * to finalized (when `tx.finalized`). Returns true when the transaction was new.
+   */
+  async applyTx(tx: IndexedTx): Promise<boolean> {
+    return this.db.tx(async (q) => {
+      const [existing] = await q.all('SELECT finalized FROM txs WHERE signature = $1', [tx.signature]);
+      if (existing) {
+        if (tx.finalized && n(existing.finalized) === 0) {
+          await q.run('UPDATE txs SET finalized = 1 WHERE signature = $1', [tx.signature]);
+        }
+        return false;
+      }
+      await q.run('INSERT INTO txs (signature, slot, block_time, finalized, seen_at) VALUES ($1, $2, $3, $4, $5)', [
+        tx.signature,
+        tx.slot,
+        tx.blockTime,
+        tx.finalized ? 1 : 0,
+        Date.now(),
+      ]);
+      for (const l of tx.leaves) {
+        await q.run(
+          'INSERT INTO leaves (idx, commitment, memo, minted_amount, action, market, side, slot, signature) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (idx) DO NOTHING',
+          [l.index, l.commitment, l.memo, l.mintedAmount, l.action, l.market, l.side, tx.slot, tx.signature],
+        );
+      }
+      for (const r of tx.roots) {
+        await q.run(
+          'INSERT INTO roots (leaf_count, root, slot, signature) VALUES ($1, $2, $3, $4) ON CONFLICT (leaf_count) DO NOTHING',
+          [r.leafCount, r.root, tx.slot, tx.signature],
+        );
+      }
+      if (tx.nullifiers.length) {
+        // seq never goes backwards, even after a rollback deleted the newest rows: clients page by seq.
+        const [m] = await q.all('SELECT COALESCE(MAX(seq), 0) AS m FROM nullifiers');
+        const [c] = await q.all("SELECT value FROM cursors WHERE name = 'nullifiers:seq'");
+        let seq = Math.max(n(m?.m), c ? Number(c.value) : 0);
+        for (const nf of tx.nullifiers) {
+          seq += 1;
+          await q.run(
+            'INSERT INTO nullifiers (nullifier, seq, slot, signature) VALUES ($1, $2, $3, $4) ON CONFLICT (nullifier) DO NOTHING',
+            [nf, seq, tx.slot, tx.signature],
+          );
+        }
+        await this.setCursor('nullifiers:seq', String(seq), q);
+      }
+      let ord = 0;
+      for (const e of tx.events) {
+        await q.run('INSERT INTO events (signature, ord, name, data, slot) VALUES ($1, $2, $3, $4, $5)', [
+          tx.signature,
+          ord++,
+          e.name,
+          JSON.stringify(e.data, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)),
+          tx.slot,
+        ]);
+      }
+      for (const r of tx.registered) {
+        await q.run(
+          'INSERT INTO registered_markets (market, market_id, curated, slot, signature) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (market) DO NOTHING',
+          [r.market, r.marketId, r.curated ? 1 : 0, tx.slot, tx.signature],
+        );
+      }
+      return true;
+    });
+  }
+
+  async markFinalized(signatures: string[]): Promise<number> {
+    let count = 0;
+    for (let i = 0; i < signatures.length; i += 200) {
+      const batch = signatures.slice(i, i + 200);
+      count += await this.db.run(`UPDATE txs SET finalized = 1 WHERE finalized = 0 AND signature IN (${inList(batch.length)})`, batch);
+    }
+    return count;
+  }
+
+  /** Removes everything a (rolled back) transaction produced. */
+  async rollbackTx(signature: string): Promise<void> {
+    await this.db.tx(async (q) => {
+      for (const t of ['leaves', 'roots', 'nullifiers', 'events', 'registered_markets', 'txs']) {
+        await q.run(`DELETE FROM ${t} WHERE signature = $1`, [signature]);
+      }
+    });
+  }
+
+  async unfinalizedTxs(maxSlot: number): Promise<{ signature: string; slot: number }[]> {
+    const rows = await this.db.all('SELECT signature, slot FROM txs WHERE finalized = 0 AND slot <= $1 ORDER BY slot', [maxSlot]);
+    return rows.map((r) => ({ signature: String(r.signature), slot: n(r.slot) }));
+  }
+
+  async lastIndexedSlot(): Promise<{ confirmed: number | null; finalized: number | null }> {
+    const [a] = await this.db.all('SELECT MAX(slot) AS m FROM txs');
+    const [b] = await this.db.all('SELECT MAX(slot) AS m FROM txs WHERE finalized = 1');
+    return { confirmed: nn(a?.m), finalized: nn(b?.m) };
+  }
+
+  /** Leaves from `from`, in order, stopping at the first gap (a backfill still in progress) so no client skips one. */
+  async leaves(from: number, limit: number): Promise<LeafRow[]> {
+    const rows = await this.db.all(
+      'SELECT l.*, t.finalized FROM leaves l JOIN txs t ON t.signature = l.signature WHERE l.idx >= $1 ORDER BY l.idx LIMIT $2',
+      [from, limit],
+    );
+    const out: LeafRow[] = [];
+    let expect = from;
+    for (const r of rows) {
+      const idx = n(r.idx);
+      if (idx !== expect) break;
+      expect++;
+      out.push({
+        index: idx,
+        commitment: String(r.commitment),
+        memo: String(r.memo),
+        mintedAmount: s(r.minted_amount),
+        action: n(r.action),
+        market: s(r.market),
+        side: nn(r.side),
+        slot: n(r.slot),
+        signature: String(r.signature),
+        finalized: n(r.finalized) === 1,
+      });
+    }
+    return out;
+  }
+
+  /** Number of leaves stored contiguously from 0 (the tree size a client can safely sync to). */
+  async contiguousLeafCount(): Promise<number> {
+    const [r] = await this.db.all('SELECT COUNT(*) AS c, MAX(idx) AS m FROM leaves');
+    const c = n(r?.c);
+    if (c === 0) return 0;
+    if (n(r?.m) === c - 1) return c;
+    // A gap exists: find the first missing index.
+    const [g] = await this.db.all(
+      'SELECT MIN(l.idx) + 1 AS g FROM leaves l WHERE NOT EXISTS (SELECT 1 FROM leaves x WHERE x.idx = l.idx + 1)',
+    );
+    const [z] = await this.db.all('SELECT COUNT(*) AS c FROM leaves WHERE idx = 0');
+    return n(z?.c) === 0 ? 0 : n(g?.g);
+  }
+
+  async latestRoot(): Promise<{ root: string; leafCount: number; slot: number } | null> {
+    const [r] = await this.db.all('SELECT root, leaf_count, slot FROM roots ORDER BY leaf_count DESC LIMIT 1');
+    return r ? { root: String(r.root), leafCount: n(r.leaf_count), slot: n(r.slot) } : null;
+  }
+
+  async recentRoots(limit = 128): Promise<string[]> {
+    const rows = await this.db.all('SELECT root FROM roots ORDER BY leaf_count DESC LIMIT $1', [limit]);
+    return rows.map((r) => String(r.root));
+  }
+
+  async spentNullifiers(nfs: string[]): Promise<Set<string>> {
+    if (!nfs.length) return new Set();
+    const rows = await this.db.all(`SELECT nullifier FROM nullifiers WHERE nullifier IN (${inList(nfs.length)})`, nfs);
+    return new Set(rows.map((r) => String(r.nullifier)));
+  }
+
+  async nullifiersFrom(seq: number, limit: number) {
+    const rows = await this.db.all('SELECT nullifier, seq, slot, signature FROM nullifiers WHERE seq >= $1 ORDER BY seq LIMIT $2', [
+      seq,
+      limit,
+    ]);
+    return rows.map((r) => ({ seq: n(r.seq), nullifier: String(r.nullifier), slot: n(r.slot), signature: String(r.signature) }));
+  }
+
+  async registeredMarkets(): Promise<Map<string, { marketId: string; curated: boolean }>> {
+    const rows = await this.db.all('SELECT market, market_id, curated FROM registered_markets');
+    return new Map(rows.map((r) => [String(r.market), { marketId: String(r.market_id), curated: n(r.curated) === 1 }]));
+  }
+
+  async eventCount(): Promise<number> {
+    const [r] = await this.db.all('SELECT COUNT(*) AS c FROM events');
+    return n(r?.c);
+  }
+
+  async lastEventAt(): Promise<number | null> {
+    const [r] = await this.db.all('SELECT MAX(seen_at) AS m FROM txs');
+    return nn(r?.m);
+  }
+
+  // ---- relays ----
+
+  private relay(r: Record<string, unknown>): RelayRecord {
+    return {
+      id: String(r.id),
+      nf1: String(r.nf1),
+      nf2: String(r.nf2),
+      action: n(r.action),
+      market: s(r.market),
+      status: String(r.status) as RelayStatus,
+      signature: s(r.signature),
+      error: s(r.error),
+      createdAt: n(r.created_at),
+      updatedAt: n(r.updated_at),
+    };
+  }
+
+  async getRelay(id: string): Promise<RelayRecord | null> {
+    const [r] = await this.db.all('SELECT * FROM relays WHERE id = $1', [id]);
+    return r ? this.relay(r) : null;
+  }
+
+  /**
+   * Claims (nf1, nf2) for one relay attempt. Returns false when another attempt holds it (pending/sent/confirmed);
+   * a failed attempt can be retried.
+   */
+  async claimRelay(rec: Omit<RelayRecord, 'createdAt' | 'updatedAt' | 'status' | 'signature' | 'error'>): Promise<boolean> {
+    const now = Date.now();
+    return this.db.tx(async (q) => {
+      const [cur] = await q.all('SELECT status FROM relays WHERE id = $1', [rec.id]);
+      if (cur && String(cur.status) !== 'failed') return false;
+      if (cur) {
+        await q.run("UPDATE relays SET status = 'pending', signature = NULL, error = NULL, updated_at = $2 WHERE id = $1", [rec.id, now]);
+      } else {
+        await q.run(
+          "INSERT INTO relays (id, nf1, nf2, action, market, status, signature, error, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, 'pending', NULL, NULL, $6, $6)",
+          [rec.id, rec.nf1, rec.nf2, rec.action, rec.market, now],
+        );
+      }
+      return true;
+    });
+  }
+
+  async updateRelay(id: string, patch: { status: RelayStatus; signature?: string | null; error?: string | null }): Promise<void> {
+    await this.db.run('UPDATE relays SET status = $2, signature = COALESCE($3, signature), error = $4, updated_at = $5 WHERE id = $1', [
+      id,
+      patch.status,
+      patch.signature ?? null,
+      patch.error ?? null,
+      Date.now(),
+    ]);
+  }
+
+  async lastRelay(): Promise<RelayRecord | null> {
+    const [r] = await this.db.all('SELECT * FROM relays ORDER BY updated_at DESC LIMIT 1');
+    return r ? this.relay(r) : null;
+  }
+
+  /** Relays left pending by a crash: their outcome must be re-checked on chain at startup. */
+  async staleRelays(olderThanMs: number): Promise<RelayRecord[]> {
+    const rows = await this.db.all("SELECT * FROM relays WHERE status IN ('pending', 'sent') AND updated_at < $1", [Date.now() - olderThanMs]);
+    return rows.map((r) => this.relay(r));
+  }
+
+  // ---- address lookup tables ----
+
+  async listAlts(): Promise<{ address: string; kind: string; entries: number }[]> {
+    const rows = await this.db.all('SELECT address, kind, entries FROM alts ORDER BY created_at');
+    return rows.map((r) => ({ address: String(r.address), kind: String(r.kind), entries: n(r.entries) }));
+  }
+
+  async upsertAlt(address: string, kind: string, entries: number): Promise<void> {
+    const now = Date.now();
+    await this.db.run(
+      'INSERT INTO alts (address, kind, entries, created_at, updated_at) VALUES ($1, $2, $3, $4, $4) ON CONFLICT (address) DO UPDATE SET entries = excluded.entries, updated_at = excluded.updated_at',
+      [address, kind, entries, now],
+    );
+  }
+
+  async getMarketAlt(market: string): Promise<{ alt: string; extendedSlot: number } | null> {
+    const [r] = await this.db.all('SELECT alt, extended_slot FROM market_alts WHERE market = $1', [market]);
+    return r ? { alt: String(r.alt), extendedSlot: n(r.extended_slot) } : null;
+  }
+
+  async setMarketAlt(market: string, alt: string, extendedSlot: number): Promise<void> {
+    await this.db.run(
+      'INSERT INTO market_alts (market, alt, extended_slot, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (market) DO UPDATE SET alt = excluded.alt, extended_slot = excluded.extended_slot',
+      [market, alt, extendedSlot, Date.now()],
+    );
+  }
+
+  async recordAtaCreation(address: string, owner: string, mint: string, signature: string): Promise<void> {
+    await this.db.run(
+      'INSERT INTO ata_creations (address, owner, mint, signature, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (address) DO NOTHING',
+      [address, owner, mint, signature, Date.now()],
+    );
+  }
+
+  async ataCreationsSince(ts: number): Promise<number> {
+    const [r] = await this.db.all('SELECT COUNT(*) AS c FROM ata_creations WHERE created_at >= $1', [ts]);
+    return n(r?.c);
+  }
+
+  // ---- market history ----
+
+  async insertSwaps(cluster: string, swaps: SwapRow[]): Promise<number> {
+    if (!swaps.length) return 0;
+    return this.db.tx(async (q) => {
+      let c = 0;
+      for (const w of swaps) {
+        c += await q.run(
+          'INSERT INTO swaps (cluster, signature, ix, market, slot, block_time, trader, direction, amount_in, amount_out, price_yes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (cluster, signature, ix) DO NOTHING',
+          [cluster, w.signature, w.ix, w.market, w.slot, w.blockTime, w.trader, w.direction, w.amountIn, w.amountOut, w.priceYes],
+        );
+      }
+      return c;
+    });
+  }
+
+  async swaps(cluster: string, market: string, limit: number): Promise<SwapRow[]> {
+    const rows = await this.db.all(
+      'SELECT * FROM swaps WHERE cluster = $1 AND market = $2 ORDER BY slot DESC, signature DESC, ix DESC LIMIT $3',
+      [cluster, market, limit],
+    );
+    return rows.map((r) => ({
+      signature: String(r.signature),
+      ix: n(r.ix),
+      market: String(r.market),
+      slot: n(r.slot),
+      blockTime: nn(r.block_time),
+      trader: String(r.trader),
+      direction: String(r.direction),
+      amountIn: String(r.amount_in),
+      amountOut: String(r.amount_out),
+      priceYes: nn(r.price_yes),
+    }));
+  }
+
+  /** Records a price sample unless the last one for this market has the same price. */
+  async snapshotPrice(cluster: string, market: string, ts: number, priceYes: number): Promise<boolean> {
+    const [last] = await this.db.all(
+      'SELECT price_yes FROM price_snapshots WHERE cluster = $1 AND market = $2 ORDER BY ts DESC LIMIT 1',
+      [cluster, market],
+    );
+    if (last && Math.abs(Number(last.price_yes) - priceYes) < 1e-6) return false;
+    await this.db.run(
+      'INSERT INTO price_snapshots (cluster, market, ts, price_yes) VALUES ($1, $2, $3, $4) ON CONFLICT (cluster, market, ts) DO NOTHING',
+      [cluster, market, ts, priceYes],
+    );
+    return true;
+  }
+
+  async priceSnapshots(cluster: string, market: string, sinceTs: number): Promise<{ ts: number; priceYes: number }[]> {
+    const rows = await this.db.all(
+      'SELECT ts, price_yes FROM price_snapshots WHERE cluster = $1 AND market = $2 AND ts >= $3 ORDER BY ts',
+      [cluster, market, sinceTs],
+    );
+    return rows.map((r) => ({ ts: n(r.ts), priceYes: Number(r.price_yes) }));
+  }
+}

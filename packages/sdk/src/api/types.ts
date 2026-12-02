@@ -4,7 +4,8 @@
 // - u64 amounts are decimal strings (JSON numbers lose precision above 2^53); times are unix seconds (number).
 // - 32-byte field elements (commitments, roots, nullifiers, blinds, origins) are 64-char lowercase hex, big-endian,
 //   no 0x prefix in responses. Requests accept the same, or `0x`-prefixed hex, or standard base64.
-// - Variable byte strings (memos, proof) are lowercase hex in responses; requests accept `0x` hex or base64.
+// - Variable byte strings (memos, proof) are lowercase hex in responses; requests accept bare hex (even length), `0x` hex
+//   or standard base64 (a string of hex digits only is read as hex).
 // - Pubkeys are base58.
 
 export type ClusterName = 'devnet' | 'mainnet' | 'localnet';
@@ -73,8 +74,8 @@ export interface RelayArgs {
   mint_owner_blind: string;
   reveal_origin: number;
   origin_out: string;
-  /** Unix seconds. */
-  valid_until: number;
+  /** Unix seconds (number or decimal string). */
+  valid_until: number | string;
   /** base58; the system program id (all ones) unless WITHDRAW. */
   recipient: string;
   new_memo: string;

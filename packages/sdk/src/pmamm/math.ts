@@ -104,7 +104,7 @@ export interface SwapQuote {
   out: bigint;
   /** pm-AMM fee charged on the USDC leg, raw units. */
   fee: bigint;
-  /** out / amountIn. */
+  /** Average fill price in USDC per share, fees included (buy: amountIn / out; sell: out / amountIn). */
   avgPrice: number;
   /** YES price before and after the trade. */
   priceBefore: number;
@@ -112,8 +112,8 @@ export interface SwapQuote {
 }
 
 export class MarketClosedError extends Error {
-  constructor(readonly reason: 'resolved' | 'expired') {
-    super(`market is ${reason}: pm-AMM accepts no swaps`);
+  constructor(readonly reason: 'resolved' | 'expired' | 'no_liquidity') {
+    super(reason === 'no_liquidity' ? 'market has no liquidity: pm-AMM cannot fill a swap' : `market is ${reason}: pm-AMM accepts no swaps`);
   }
 }
 
@@ -126,6 +126,7 @@ export function quoteSwap(m: PmAmmMarket, direction: SwapDirection, amountIn: bi
   const s = marketState(m, now);
   if (s.resolved) throw new MarketClosedError('resolved');
   if (s.expired) throw new MarketClosedError('expired');
+  if (!(s.lEff > 0) || !(s.x > 0) || !(s.y > 0)) throw new MarketClosedError('no_liquidity');
   const usdcIn = direction === 'usdcToYes' || direction === 'usdcToNo';
   const usdcOut = direction === 'yesToUsdc' || direction === 'noToUsdc';
   const amt = Number(amountIn);
@@ -139,7 +140,8 @@ export function quoteSwap(m: PmAmmMarket, direction: SwapDirection, amountIn: bi
     amountIn,
     out: BigInt(out),
     fee: BigInt(feeIn + feeOut),
-    avgPrice: amt > 0 ? out / amt : 0,
+    // USDC per share: what a buy paid, what a sell received (shares per share for YES<->NO).
+    avgPrice: amt > 0 && out > 0 ? (usdcIn ? amt / out : out / amt) : 0,
     priceBefore: s.price,
     priceAfter: amt > 0 ? c.priceAfter : s.price,
   };

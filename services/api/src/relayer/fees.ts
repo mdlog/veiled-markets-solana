@@ -1,0 +1,44 @@
+// The relayer's fee: what one private action costs it in SOL, priced in micro-USDC, plus a margin; never below the
+// program's min_fee or the operator floor. The fee is bound in the proof (extDataHash), so the client asks
+// /v1/quote first and proves with that fee; /v1/relay then requires fee >= the quote at relay time.
+
+export const LAMPORTS_PER_SOL = 1_000_000_000;
+/** Rent-exempt minimum for an account of `size` bytes (Solana rent: 3480 lamports/byte-year, 2 years). */
+export const rentExempt = (size: number) => (128 + size) * 3480 * 2;
+/** Nullifier PDA: 8-byte Anchor discriminator, no data (§5.1). */
+export const NULLIFIER_RENT = rentExempt(8);
+export const TOKEN_ACCOUNT_RENT = rentExempt(165);
+
+export interface FeePolicy {
+  solUsd: number;
+  marginBps: number;
+  priorityMicroLamports: number;
+  cuLimit: number;
+  /** Operator floor (micro-USDC). */
+  minFee: bigint;
+}
+
+export interface FeeQuote {
+  fee: bigint;
+  lamports: number;
+  breakdown: { signature: number; priority: number; nullifierRent: number; ataRent: number };
+}
+
+/** Lamports the relayer spends on one transact, and the fee that covers it. */
+export function quoteRelayFee(
+  p: FeePolicy,
+  opts: { onchainMinFee?: bigint; createAtas?: number; ed25519Signatures?: number } = {},
+): FeeQuote {
+  // Base fee: 5000 lamports per transaction signature and per precompile (Ed25519) signature verified.
+  const signature = 5_000 * (1 + (opts.ed25519Signatures ?? 0));
+  const priority = Math.ceil((p.cuLimit * p.priorityMicroLamports) / 1_000_000);
+  const nullifierRent = 2 * NULLIFIER_RENT;
+  const ataRent = (opts.createAtas ?? 0) * TOKEN_ACCOUNT_RENT;
+  const lamports = signature + priority + nullifierRent + ataRent;
+  const usd = (lamports / LAMPORTS_PER_SOL) * p.solUsd * (1 + p.marginBps / 10_000);
+  const costFee = BigInt(Math.ceil(usd * 1_000_000));
+  let fee = costFee;
+  if (fee < p.minFee) fee = p.minFee;
+  if (opts.onchainMinFee !== undefined && fee < opts.onchainMinFee) fee = opts.onchainMinFee;
+  return { fee, lamports, breakdown: { signature, priority, nullifierRent, ataRent } };
+}

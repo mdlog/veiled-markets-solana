@@ -1,0 +1,7 @@
+# local SQLite (DATABASE_URL default) and build output
+data/
+*.db
+*.db-wal
+*.db-shm
+dist/
+.env
