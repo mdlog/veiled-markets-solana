@@ -1084,6 +1084,31 @@ export type Veiled = {
           "address": "Sysvar1nstructions1111111111111111111111111"
         },
         {
+          "name": "venueMarket",
+          "docs": [
+            "venue program. Writable because the program marks it `mut` in the CPI (create writes it)."
+          ],
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "venueProgram",
+          "optional": true
+        },
+        {
+          "name": "venueConfig",
+          "docs": [
+            "market's rent."
+          ],
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "venueVault",
+          "writable": true,
+          "optional": true
+        },
+        {
           "name": "eventAuthority"
         },
         {
@@ -1656,6 +1681,36 @@ export type Veiled = {
       "code": 6055,
       "name": "badProofEncoding",
       "msg": "Proof is not three canonical compressed BN254 points"
+    },
+    {
+      "code": 6056,
+      "name": "badVenueAccount",
+      "msg": "The venue account is not a market of the venue program"
+    },
+    {
+      "code": 6057,
+      "name": "badVenueProgram",
+      "msg": "The venue program account is not the venue program"
+    },
+    {
+      "code": 6058,
+      "name": "badVenueReturn",
+      "msg": "The venue returned no result, or one from another program"
+    },
+    {
+      "code": 6059,
+      "name": "venueMismatch",
+      "msg": "The venue's result does not match the action's account movements"
+    },
+    {
+      "code": 6060,
+      "name": "zeroMintBlind",
+      "msg": "The mint owner blind must not be zero"
+    },
+    {
+      "code": 6061,
+      "name": "badOutcomeCount",
+      "msg": "Outcomes must be between 2 and 4"
     }
   ],
   "types": [

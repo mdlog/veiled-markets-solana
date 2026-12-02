@@ -42,7 +42,10 @@ import type { VeiledState } from '../veiled/state.js';
 import type { AltManager } from './alt.js';
 import { quoteRelayFee, type FeePolicy } from './fees.js';
 import type { RelayInput } from './request.js';
-import { isTransientRpcError, SendFailed, SimulationFailed, TxTooLarge, type TxSender } from './sender.js';
+import { cuLimitFor, isTransientRpcError, SendFailed, SimulationFailed, TxTooLarge, type TxSender } from './sender.js';
+import { checkVenueChain, checkVenueMarket, checkVenueShape, QUOTE_ACTION, quoteError, VENUE_ERRORS, type VenuePlan, type VenueRelayDeps } from './venue.js';
+import { isVenueAction, VENUE_ACTION, VENUE_ACTION_NAMES, VENUE_PAUSE, type VenueActionName } from '../venue/program.js';
+import { quoteVenue, withSlippage, type VenueQuote } from '../venue/quote.js';
 
 type Rpc = Pick<Connection, 'getBalance' | 'getAccountInfo' | 'getTokenAccountsByOwner'>;
 
@@ -57,6 +60,8 @@ export interface RelayerOptions {
   screening: ScreeningService;
   verifier?: ProofVerifier;
   readMarket: (market: string) => Promise<PmAmmMarket | null>;
+  /** The venue (actions 5–11); absent = those actions are refused with `venue_disabled`. */
+  venue?: VenueRelayDeps;
   log: FastifyBaseLogger;
   clusterCode: number;
   fees: FeePolicy;
@@ -76,6 +81,19 @@ export interface RelayerOptions {
   onSent?: (signature: string) => void;
   now?: () => number;
 }
+
+/** The lookup-table slot that holds the venue's shared entries (venue program, VenueConfig, vault; NEAR-PORT §2.4). */
+export const VENUE_ALT_KEY = '__venue__';
+export type QuoteAction = 'buy' | 'sell' | 'redeem' | 'withdraw' | VenueActionName;
+const VENUE_ACTION_CODES: Record<VenueActionName, number> = {
+  mkt_buy: VENUE_ACTION.MKT_BUY,
+  mkt_sell: VENUE_ACTION.MKT_SELL,
+  mkt_redeem: VENUE_ACTION.MKT_REDEEM,
+  mkt_refund: VENUE_ACTION.MKT_REFUND,
+  lp_add: VENUE_ACTION.LP_ADD,
+  lp_withdraw: VENUE_ACTION.LP_WITHDRAW,
+  mkt_create: VENUE_ACTION.MKT_CREATE,
+};
 
 /** §12 F-02: rollover is allowed in the last ROLLOVER_MARGIN leaves of the active tree (IDL constant). */
 const DEFAULT_ROLLOVER_MARGIN = 131_072;
@@ -212,7 +230,8 @@ export class RelayService {
     return getAssociatedTokenAddressSync(new PublicKey(m.collateralMint), new PublicKey(m.authority), true);
   }
 
-  async quote(q: { action: 'buy' | 'sell' | 'redeem' | 'withdraw'; market?: string; side?: number; amount: bigint; slippageBps: number; recipient?: string }): Promise<QuoteResponse> {
+  async quote(q: { action: QuoteAction; market?: string; side?: number; amount: bigint; slippageBps: number; recipient?: string }): Promise<QuoteResponse> {
+    if (q.action in VENUE_ACTION_CODES) return this.quoteVenueAction({ ...q, action: q.action as VenueActionName });
     const cfg = await this.opts.state.getConfig().catch(() => null);
     const onchainMinFee = cfg?.minFee;
     const usdcMint = cfg ? new PublicKey(cfg.usdcMint) : null;
@@ -308,6 +327,99 @@ export class RelayService {
     };
   }
 
+  /**
+   * /v1/quote for a venue action (5–11): the relayer fee (with the action's CU limit, and the new Market's rent for
+   * mkt_create) and, on the live Market account, what the venue returns. `amount` is the note amount the proof releases
+   * (out_amount): USDC for mkt_buy / lp_add / mkt_create (the fee comes off it), shares or LP units otherwise (the fee
+   * comes off the USDC proceeds).
+   */
+  private async quoteVenueAction(q: { action: VenueActionName; market?: string; side?: number; amount: bigint; slippageBps: number }): Promise<QuoteResponse> {
+    const venue = this.opts.venue;
+    if (!venue) throw unavailable('venue_disabled', 'the venue is not enabled on this server');
+    const action = VENUE_ACTION_CODES[q.action];
+    const now = this.nowSec();
+    const [cfg, vcfg] = await Promise.all([this.opts.state.getConfig().catch(() => null), venue.state.getConfig().catch(() => null)]);
+    const create = action === VENUE_ACTION.MKT_CREATE;
+    const rent = create ? await venue.state.marketRentLamports() : 0;
+    const fq = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg?.minFee, cuLimit: cuLimitFor(action, this.opts.fees.cuLimit), marketRentLamports: rent });
+    const maxFee = this.maxFee(cfg);
+    // The fee is capped at the program's max_fee (exits are never priced out, §12 F-01); for a new market the cap may
+    // cut the margin, never the network cost: when the rent alone exceeds max_fee the relayer does not create it.
+    if (create && fq.networkUsdc > maxFee) throw createAboveMax(fq.networkUsdc, maxFee);
+    const fee = fq.fee > maxFee ? maxFee : fq.fee;
+    const spends = action === VENUE_ACTION.MKT_BUY || action === VENUE_ACTION.LP_ADD || create;
+    if (spends && q.amount <= fee) throw badRequest('amount_too_small', `amount must exceed the relayer fee (${fee})`);
+    let expected: bigint;
+    let minOut = 0n;
+    let vq: VenueQuote | null = null;
+    let cap: bigint | null = null;
+    if (create) {
+      if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
+      if (vcfg.paused & VENUE_PAUSE.CREATE) throw badRequest('venue_paused', 'market creation is paused on the venue');
+      // A new market's LP units equal its liquidity (out_amount − fee). The proof's min_output for mkt_create is
+      // packCreateTimes(close_ts, resolution_deadline), not a slippage bound.
+      expected = q.amount - fee;
+      if (expected < vcfg.minLiquidity) {
+        throw badRequest('below_min_liquidity', `a market needs at least ${vcfg.minLiquidity} micro-USDC of liquidity (amount − relayer fee)`, {
+          min_liquidity: vcfg.minLiquidity.toString(),
+        });
+      }
+    } else {
+      if (!q.market) throw badRequest('market_required', 'market (the venue Market account) is required');
+      if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
+      const read = await venue.state.readMarket(new PublicKey(q.market));
+      if (read.kind === 'missing') throw badRequest('market_not_found', 'no venue market at this address');
+      if (read.kind === 'foreign') throw badRequest('not_a_venue_market', `this account is not a venue market (${read.reason})`);
+      const m = read.market;
+      const lp = action === VENUE_ACTION.LP_ADD || action === VENUE_ACTION.LP_WITHDRAW;
+      checkVenueMarket(vcfg, m, action, now, this.opts.marketEndMarginSec);
+      try {
+        vq = quoteVenue(m, vcfg, { action: QUOTE_ACTION[action]!, outcome: lp ? null : (q.side ?? null), amountIn: spends ? q.amount - fee : q.amount, now });
+      } catch (e) {
+        throw quoteError(e);
+      }
+      if (!spends && vq.out <= fee) {
+        throw badRequest('proceeds_below_fee', `this action releases ${vq.out} micro-USDC, not more than the relayer fee (${fee})`, {
+          expected_proceeds: vq.out.toString(),
+          fee: fee.toString(),
+        });
+      }
+      expected = spends ? vq.out : vq.out - fee;
+      if (action === VENUE_ACTION.MKT_SELL) minOut = withSlippage(vq.gross ?? 0n, q.slippageBps);
+      else if (action !== VENUE_ACTION.MKT_REDEEM && action !== VENUE_ACTION.MKT_REFUND) minOut = withSlippage(vq.out, q.slippageBps);
+      if (action === VENUE_ACTION.MKT_BUY) cap = (BigInt(vcfg.maxBuyBps) * m.reserves.reduce((x, y) => x + y, 0n)) / 10_000n;
+    }
+    const side = vq?.outcome ?? null;
+    return {
+      action: q.action,
+      market: create ? null : (q.market ?? null),
+      side,
+      amount: q.amount.toString(),
+      expected_output: expected.toString(),
+      min_output: minOut.toString(),
+      slippage_bps: q.slippageBps,
+      relayer_fee: fee.toString(),
+      pmamm_fee: '0',
+      venue_fee: vq ? (vq.fees.protocol + vq.fees.creator + vq.fees.lp).toString() : '0',
+      network_rent_lamports: fq.rentLamports.toString(),
+      network_fee_lamports: fq.txFeeLamports.toString(),
+      network_cost_usdc: fq.networkUsdc.toString(),
+      relayer_margin_usdc: (fee - fq.networkUsdc).toString(),
+      sol_usd: this.opts.fees.solUsd,
+      creates_token_account: false,
+      creates_market_account: create,
+      price_before: vq && side ? vq.pricesBefore[side - 1]! / 10_000 : null,
+      price_after: vq && side ? vq.pricesAfter[side - 1]! / 10_000 : null,
+      avg_price: vq?.avgPrice ?? null,
+      fee_recipient: cfg ? this.feeAccount(cfg).toBase58() : null,
+      valid_until_suggested: now + Math.min(600, this.maxValidFor - 60),
+      max_fee: cfg ? maxFee.toString() : null,
+      listed: null,
+      buy_cap: cap === null ? null : cap.toString(),
+      cu_limit: cuLimitFor(action, this.opts.fees.cuLimit),
+    };
+  }
+
   // ---- relay ----
 
   static relayId(nf1: Uint8Array, nf2: Uint8Array): string {
@@ -336,7 +448,11 @@ export class RelayService {
 
     const action = args.action;
     const isWithdraw = action === ACTION.WITHDRAW;
-    if (isWithdraw) {
+    const venue = isVenueAction(action);
+    if (venue) {
+      if (!this.opts.venue) throw unavailable('venue_disabled', 'the venue is not enabled on this server');
+      checkVenueShape(input);
+    } else if (isWithdraw) {
       if (args.side !== 0) throw badRequest('bad_side', 'side must be 0 for a withdrawal');
       if (args.revealOrigin !== 1) throw badRequest('bad_reveal', 'a withdrawal must reveal the origin (reveal_origin = 1)');
       if (args.recipient.equals(PublicKey.default)) throw badRequest('recipient_required', 'a withdrawal needs a recipient');
@@ -357,7 +473,9 @@ export class RelayService {
     }
     // Amount rule (ARCHITECTURE §12): same unit for BUY/REDEEM/WITHDRAW (micro-USDC); a SELL's out_amount is shares,
     // so it only has to be > 0 here and its proceeds are checked against the fee once the market is read.
-    if (action === ACTION.SELL) {
+    if (venue) {
+      // Checked with the venue's own amount rule in checkVenueShape.
+    } else if (action === ACTION.SELL) {
       if (args.outAmount === 0n) throw badRequest('bad_amount', 'out_amount must be > 0');
     } else if (args.outAmount <= args.fee) {
       throw badRequest('bad_amount', 'out_amount must exceed the fee');
@@ -379,7 +497,10 @@ export class RelayService {
     let market: PmAmmMarket | null = null;
     let record: MarketRecordInfo | null = null;
     let creator: { address: PublicKey; missing: boolean } | null = null;
-    if (!isWithdraw) {
+    let venuePlan: VenuePlan | null = null;
+    if (venue) {
+      venuePlan = await checkVenueChain(this.opts.venue!, input, { now, marginSec: this.opts.marketEndMarginSec, sellGuardBps: this.opts.sellGuardBps ?? 100 });
+    } else if (!isWithdraw) {
       const mk = input.market!;
       [market, record] = await Promise.all([this.opts.readMarket(mk.toBase58()), this.opts.state.getRecord(mk)]);
       if (!market) throw badRequest('not_a_market', 'market is not a pm-AMM market');
@@ -421,7 +542,18 @@ export class RelayService {
     const recipientAta = isWithdraw ? getAssociatedTokenAddressSync(usdcMint, args.recipient, true) : null;
     const recipientMissing = recipientAta ? !(await this.opts.rpc.getAccountInfo(recipientAta, 'confirmed')) : false;
     const createAtas = (creator?.missing ? 1 : 0) + (recipientMissing ? 1 : 0);
-    const quoted = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg.minFee, createAtas, ed25519Signatures: isWithdraw ? 1 : 0 }).fee;
+    const cuLimit = cuLimitFor(action, this.opts.fees.cuLimit);
+    const fq = quoteRelayFee(this.opts.fees, {
+      onchainMinFee: cfg.minFee,
+      createAtas,
+      ed25519Signatures: isWithdraw ? 1 : 0,
+      cuLimit,
+      marketRentLamports: venuePlan?.marketRentLamports ?? 0,
+    });
+    const quoted = fq.fee;
+    // Every action's fee is capped at max_fee (exits are never priced out, §12 F-01). MKT_CREATE: the cap may cut the
+    // margin but never the network cost (the new Market's rent): above max_fee the relayer does not create it.
+    if (action === VENUE_ACTION.MKT_CREATE && fq.networkUsdc > this.maxFee(cfg)) throw createAboveMax(fq.networkUsdc, this.maxFee(cfg));
     const required = quoted > this.maxFee(cfg) ? this.maxFee(cfg) : quoted;
     if (args.fee < required) throw badRequest('fee_too_low', `fee must be at least ${required} micro-USDC (see /v1/quote)`, { required: required.toString() });
 
@@ -448,18 +580,23 @@ export class RelayService {
     if (spentDb.size || spentChain.some(Boolean)) throw conflict('nullifier_spent', 'a note in this request is already spent');
 
     // The exact statement the program verifies (kind/asset/sub derived from action + market record).
-    const [kind, asset, sub] =
-      action === ACTION.BUY || isWithdraw ? [1n, 1n, 0n] : [2n, record!.marketId, BigInt(args.side)];
+    // Venue actions: the class comes from the action and the venue market (V1), as `veiled` derives it.
+    const [kind, asset, sub] = venuePlan
+      ? [venuePlan.kind, venuePlan.asset, venuePlan.sub]
+      : action === ACTION.BUY || isWithdraw
+        ? [1n, 1n, 0n]
+        : [2n, record!.marketId, BigInt(args.side)];
     const ext = extDataHash({
       programId: this.opts.program.programId,
       cluster: this.opts.clusterCode,
       action,
       side: args.side,
-      market: isWithdraw ? null : input.market,
+      market: isWithdraw ? null : (venuePlan?.market ?? input.market),
       minOutput: args.minOutput,
       fee: args.fee,
       feeRecipient: feeAccount,
-      recipient: isWithdraw ? args.recipient : null,
+      // MKT_CREATE binds the metadata hash here (F2).
+      recipient: isWithdraw ? args.recipient : (venuePlan?.extRecipient ?? null),
       validUntil: args.validUntil,
       newMemo: args.newMemo,
       changeMemo: args.changeMemo,
@@ -506,7 +643,8 @@ export class RelayService {
     }
 
     // Claim (nf1, nf2): exactly one attempt at a time; a failed attempt can be retried.
-    if (!(await this.opts.repo.claimRelay({ id, nf1, nf2, action, market: input.market?.toBase58() ?? null }))) {
+    const relayMarket = venuePlan?.market ?? input.market;
+    if (!(await this.opts.repo.claimRelay({ id, nf1, nf2, action, market: relayMarket?.toBase58() ?? null }))) {
       throw conflict('relay_in_progress', 'this note pair is being relayed');
     }
     this.inflight++;
@@ -518,21 +656,21 @@ export class RelayService {
       if (recipientMissing && recipientAta) {
         prep.push(createAssociatedTokenAccountIdempotentInstruction(this.feePayer, recipientAta, args.recipient, usdcMint));
       }
-      const transactIx = this.transactIx(input, cfg, feeAccount, market, record, creator?.address ?? null, recipientAta);
-      const alts = await this.lookupTables(cfg, feeAccount, market, record, creator?.address ?? null, args.treeId);
+      const transactIx = this.transactIx(input, cfg, feeAccount, market, record, creator?.address ?? null, recipientAta, venuePlan);
+      const alts = await this.lookupTables(cfg, feeAccount, market, record, creator?.address ?? null, args.treeId, !!venuePlan);
       const main = [...(attestationIx ? [attestationIx] : []), transactIx];
 
       // BUY/SELL swap on pm-AMM, whose CU depends on the second the transaction lands in: keep the full limit.
       const send = { tune: !(action === ACTION.BUY || action === ACTION.SELL) };
       let result;
       try {
-        result = await this.opts.sender.run([...prep, ...main], alts, this.opts.fees.cuLimit, send);
+        result = await this.opts.sender.run([...prep, ...main], alts, cuLimit, send);
       } catch (e) {
         if (!(e instanceof TxTooLarge) || !prep.length) throw e;
         // Too big with the token-account setup inline: create the accounts first, then relay.
         const pre = await this.opts.sender.run(prep, alts, 200_000);
         this.opts.log.info({ signature: pre.signature }, 'relayer created missing token accounts');
-        result = await this.opts.sender.run(main, alts, this.opts.fees.cuLimit, send);
+        result = await this.opts.sender.run(main, alts, cuLimit, send);
       }
       if (creator?.missing && market) await this.opts.repo.recordAtaCreation(creator.address.toBase58(), market.authority, cfg.usdcMint, result.signature);
       if (recipientMissing && recipientAta) await this.opts.repo.recordAtaCreation(recipientAta.toBase58(), args.recipient.toBase58(), cfg.usdcMint, result.signature);
@@ -541,9 +679,13 @@ export class RelayService {
       this.lastRelay = { at: this.nowSec(), signature: result.signature, status: 'confirmed' };
       this.balance = null;
       this.opts.state.invalidateTree();
+      if (venuePlan) this.opts.venue?.state.invalidateMarkets();
       this.opts.onSent?.(result.signature);
       // No IP, no request metadata: the log line carries only what the chain shows anyway.
-      this.opts.log.info({ signature: result.signature, action: ACTION_NAMES[action], cu: result.unitsConsumed, bytes: result.size }, 'relayed');
+      this.opts.log.info(
+        { signature: result.signature, action: ACTION_NAMES[action] ?? VENUE_ACTION_NAMES[action], cu: result.unitsConsumed, bytes: result.size },
+        'relayed',
+      );
       return { signature: result.signature, status: 'confirmed', idempotent: false, slot: result.slot };
     } catch (e) {
       const err = this.mapFailure(e);
@@ -677,9 +819,9 @@ export class RelayService {
       const code = custom ? Number(custom[1]) : null;
       // The tree moved on between our root check and the simulation: same plain answer as before sending.
       if (e.logs.some((l) => /Error Code: UnknownRoot\b/.test(l))) return unknownRoot(null);
-      const named = e.logs.map((l) => /Error Code: (\w+)\./.exec(l)?.[1]).find((n) => n && VEILED_ERRORS[n]);
+      const named = e.logs.map((l) => /Error Code: (\w+)\./.exec(l)?.[1]).find((n) => n && (VEILED_ERRORS[n] || VENUE_ERRORS[n]));
       if (named) {
-        const [apiCode, text] = VEILED_ERRORS[named];
+        const [apiCode, text] = VEILED_ERRORS[named] ?? VENUE_ERRORS[named];
         this.opts.log.warn({ err: named, cu: e.unitsConsumed }, 'relay simulation failed (nothing sent)');
         return new ApiError(422, apiCode, `${text} (notes are not spent)`, { program_error: code, anchor_error: named, logs: e.logs.slice(-12) });
       }
@@ -709,6 +851,7 @@ export class RelayService {
     record: MarketRecordInfo | null,
     creatorUsdc: PublicKey | null,
     recipientAta: PublicKey | null,
+    venuePlan: VenuePlan | null = null,
   ): TransactionInstruction {
     const p = this.opts.program;
     const a = input.args;
@@ -733,7 +876,14 @@ export class RelayService {
       record: null, pool_yes: null, pool_no: null, pm_amm_program: null, market: null, collateral_mint: null,
       yes_mint: null, no_mint: null, market_vault: null, dao_usdc: null, creator_usdc: null, recipient_usdc: null,
       instructions_sysvar: a.action === ACTION.WITHDRAW ? SYSVAR_INSTRUCTIONS_PUBKEY : null,
+      venue_market: null, venue_program: null, venue_config: null, venue_vault: null,
     };
+    if (venuePlan) {
+      // NEAR-PORT §2.2: the venue market (the new PDA for MKT_CREATE), the venue program (V5: `veiled` checks it is
+      // the constant), VenueConfig (the venue PDA, the CPI's signer) and the vault.
+      const v = this.opts.venue!.program;
+      Object.assign(accounts, { venue_market: venuePlan.market, venue_program: v.programId, venue_config: v.configPda, venue_vault: v.vaultPda });
+    }
     if (market && record) {
       Object.assign(accounts, {
         collateral_mint: usdcMint,
@@ -783,14 +933,24 @@ export class RelayService {
     record: MarketRecordInfo | null,
     creatorUsdc: PublicKey | null,
     inputTree = cfg.activeTree,
+    venue = false,
   ): Promise<AddressLookupTableAccount[]> {
     const p = this.opts.program;
     const global = [...p.globalAccounts(cfg, feeAccount), new PublicKey(cfg.treasuryUsdc ?? p.treasuryUsdcPda)];
     // After a rollover the tables lack the new active tree (and a proof may name a closed one): append on demand.
     const trees = dedupe([p.activeTreeAddress(cfg), ...(p.multiTree ? [p.treeAddress(inputTree)] : [])]);
+    // Venue actions: the global entries plus the venue program, VenueConfig and the vault (one table, NEAR-PORT §2.4).
+    // The venue Market stays a static key (one per market; MKT_CREATE's does not exist before the transaction).
+    if (venue) return [await this.opts.alts.ensureMarket(VENUE_ALT_KEY, global, [...this.venueKeys(), ...trees])];
     if (!market || !record) return [await this.opts.alts.ensureMarket('__global__', global, trees)];
     const keys = [...this.marketKeys(market, record, creatorUsdc), ...trees];
     return [await this.opts.alts.ensureMarket(market.address, global, keys)];
+  }
+
+  /** The venue's shared lookup-table entries. */
+  venueKeys(): PublicKey[] {
+    const v = this.opts.venue?.program;
+    return v ? [v.programId, v.configPda, v.vaultPda] : [];
   }
 
   marketKeys(market: PmAmmMarket, record: MarketRecordInfo, creatorUsdc: PublicKey | null): PublicKey[] {
@@ -817,6 +977,23 @@ export class RelayService {
     if (!cfg) return null;
     const [table] = await this.lookupTables(cfg, this.feeAccount(cfg), null, null, null);
     return table ? { address: table.key.toBase58(), entries: table.state.addresses.length } : null;
+  }
+
+  /**
+   * The venue's lookup-table entries (venue program, VenueConfig, vault) in the relayer's table, created or extended
+   * when missing: deployment bootstrap (POST /v1/admin/alts/venue), else the first venue relay does it.
+   */
+  async prepareVenue(): Promise<{ address: string; entries: number } | null> {
+    if (!this.opts.venue) return null;
+    const cfg = await this.opts.state.getConfig(true);
+    if (!cfg) return null;
+    const [table] = await this.lookupTables(cfg, this.feeAccount(cfg), null, null, null, cfg.activeTree, true);
+    return table ? { address: table.key.toBase58(), entries: table.state.addresses.length } : null;
+  }
+
+  /** The table holding the venue entries, if one was prepared. */
+  async venueAlt(): Promise<string | null> {
+    return (await this.opts.repo.getMarketAlt(VENUE_ALT_KEY))?.alt ?? null;
   }
 
   /** Extends the lookup table with a registered market (indexer callback, registration); returns the table. */
@@ -925,6 +1102,14 @@ export class RelayService {
     this.opts.log.warn({ signature: res.signature, tree: id, calls, cu: res.unitsConsumed }, id === 0 ? 'tree 0 created (bootstrap)' : 'tree rolled over');
     return res.signature;
   }
+}
+
+/** MKT_CREATE whose network cost (rent included) exceeds the program's max_fee: the relayer would pay the difference. */
+function createAboveMax(cost: bigint, maxFee: bigint): ApiError {
+  return new ApiError(503, 'create_fee_above_max', `creating a market costs the relayer ${cost} micro-USDC in rent and fees, above the program's max_fee (${maxFee})`, {
+    network_cost: cost.toString(),
+    max_fee: maxFee.toString(),
+  });
 }
 
 /** UnknownRoot in words a client acts on: re-sync the tree and prove again (A's SDK re-proves on this code). */

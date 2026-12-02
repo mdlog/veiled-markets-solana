@@ -1,0 +1,315 @@
+// Relay checks for the venue actions 5–11 (NEAR-PORT §2.2). The proof binds action, side, amounts, fee, market and
+// recipient, so the relayer cannot change a request: it refuses early, with a stable code, whatever `veiled`'s precheck
+// (instructions/transact.rs) or `veiled_venue::execute` (execute.rs, market_ops.rs) would refuse, before any SOL is
+// spent. Simulation stays the last line: a rule missed here still costs nothing.
+import { PublicKey } from '@solana/web3.js';
+import { assetIdFromHash, unpackCreateTimes } from '../sdk.js';
+import { hex } from '../util/bytes.js';
+import { ApiError, badRequest, unavailable } from '../util/errors.js';
+import { be32ToBig } from '../veiled/ext.js';
+import {
+  CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, VENUE_ACTION, VENUE_PAUSE, VENUE_STATUS,
+  VENUE_STATUS_NAMES, venueSpendsUsdc, type VenueConfigInfo, type VenueMarket, type VenueProgram,
+} from '../venue/program.js';
+import { quoteVenue, VenueQuoteError, withSlippage, type VenueQuote, type VenueQuoteAction } from '../venue/quote.js';
+import type { VenueState } from '../venue/state.js';
+import type { RelayInput } from './request.js';
+
+export interface VenueRelayDeps {
+  program: VenueProgram;
+  state: VenueState;
+  /**
+   * The number of outcome labels of the metadata posted under this hash (64 hex), or null when it was never posted:
+   * the relayer refuses MKT_CREATE for an unknown hash (NEAR-PORT §2.2, metadata off chain).
+   */
+  metadataOutcomes(hashHex: string): Promise<number | null>;
+}
+
+/** Note kinds (I-2): the spent note's class per action (V1, `veiled` handle_transact). */
+const KIND_USDC = 1n;
+const KIND_VENUE_LP = 3n;
+const KIND_VENUE_SHARES = 6n;
+const USDC_ASSET = 1n;
+
+/** What a checked venue relay needs to build and verify its transaction. */
+export interface VenuePlan {
+  action: number;
+  /** The venue Market PDA (for MKT_CREATE, the new market's). */
+  market: PublicKey;
+  marketId: bigint;
+  /** The spent note's class, as the program derives it (V1). */
+  kind: bigint;
+  asset: bigint;
+  sub: bigint;
+  /** extDataHash `recipient`: the metadata hash for MKT_CREATE, else none. */
+  extRecipient: PublicKey | null;
+  /** Rent of the Market account MKT_CREATE creates (lamports, from the cluster); 0 otherwise. */
+  marketRentLamports: number;
+}
+
+/** The venue math action of each relay action 5–10 (MKT_CREATE has none: it creates the market). */
+export const QUOTE_ACTION: Record<number, VenueQuoteAction> = {
+  [VENUE_ACTION.MKT_BUY]: 'buy',
+  [VENUE_ACTION.MKT_SELL]: 'sell',
+  [VENUE_ACTION.MKT_REDEEM]: 'redeem',
+  [VENUE_ACTION.MKT_REFUND]: 'refund',
+  [VENUE_ACTION.LP_ADD]: 'lp_add',
+  [VENUE_ACTION.LP_WITHDRAW]: 'lp_withdraw',
+};
+
+const isZero = (k: PublicKey) => k.equals(PublicKey.default);
+
+/**
+ * The request-only rules (`veiled` precheck for 5–11 and the brief's extra rules). `market` may be null only for
+ * MKT_CREATE (it is derived from the metadata hash then).
+ */
+export function checkVenueShape(input: RelayInput): void {
+  const a = input.args;
+  const act = a.action;
+  // B1: positions are never revealed; the minted note's owner field must be a real blinding (R-1/R-2).
+  if (a.revealOrigin !== 0 || be32ToBig(a.originOut) !== 0n) throw badRequest('bad_reveal', 'only withdrawals reveal the origin');
+  if (be32ToBig(a.mintOwnerBlind) === 0n) throw badRequest('zero_mint_blind', 'mint_owner_blind must not be zero');
+  if (act === VENUE_ACTION.MKT_CREATE) {
+    if (a.side < 2 || a.side > 4) throw badRequest('bad_outcome_count', 'side is the number of outcomes for MKT_CREATE: 2, 3 or 4');
+    if (isZero(a.recipient)) throw badRequest('metadata_hash_required', 'MKT_CREATE carries the metadata hash as recipient: it must not be zero');
+  } else {
+    if (act === VENUE_ACTION.LP_ADD || act === VENUE_ACTION.LP_WITHDRAW) {
+      if (a.side !== 0) throw badRequest('bad_side', 'side must be 0 for LP_ADD and LP_WITHDRAW');
+    } else if (a.side < 1 || a.side > 4) {
+      throw badRequest('bad_side', 'side must be an outcome, 1..4');
+    }
+    if (!isZero(a.recipient)) throw badRequest('unexpected_recipient', 'only withdrawals and MKT_CREATE have a recipient');
+    if (!input.market) throw badRequest('market_required', 'market (the venue Market account) is required');
+  }
+  // §2.2: REDEEM and REFUND pay a fixed amount; their min_output is 0.
+  if ((act === VENUE_ACTION.MKT_REDEEM || act === VENUE_ACTION.MKT_REFUND) && a.minOutput !== 0n) {
+    throw badRequest('bad_min_output', 'min_output must be 0 for MKT_REDEEM and MKT_REFUND');
+  }
+  // Amount rule (veiled precheck): USDC-spending actions pay the fee out of out_amount; the others spend shares or LP
+  // units and pay the fee from the USDC proceeds (checked against the market below).
+  if (venueSpendsUsdc(act)) {
+    if (a.outAmount <= a.fee) throw badRequest('bad_amount', 'out_amount must exceed the fee');
+  } else if (a.outAmount === 0n) {
+    throw badRequest('bad_amount', 'out_amount must be > 0');
+  }
+}
+
+/** A quote refusal as an API error (400, its own code). */
+export function quoteError(e: unknown): ApiError {
+  if (e instanceof VenueQuoteError) return badRequest(e.code, e.message, e.details);
+  throw e;
+}
+
+/**
+ * The chain rules: the venue's config and the market account, read now. `now` is the relayer clock; `marginSec`
+ * keeps a margin before a market's close time (trading) and above the create minimum (the transaction lands a few
+ * seconds after this check); `sellGuardBps` is the price move a SELL's proceeds must survive and still cover the fee.
+ */
+export async function checkVenueChain(
+  deps: VenueRelayDeps,
+  input: RelayInput,
+  o: { now: number; marginSec: number; sellGuardBps: number },
+): Promise<VenuePlan> {
+  const a = input.args;
+  const act = a.action;
+  const cfg = await deps.state.getConfig();
+  if (!cfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
+
+  if (act === VENUE_ACTION.MKT_CREATE) return checkCreate(deps, cfg, input, o);
+
+  const market = input.market!;
+  const read = await deps.state.readMarket(market);
+  if (read.kind === 'missing') throw badRequest('market_not_found', 'no venue market at this address');
+  if (read.kind === 'foreign') throw badRequest('not_a_venue_market', `this account is not a venue market (${read.reason})`, { owner: read.owner });
+  const m = read.market;
+  if (a.side > m.n) throw badRequest('bad_side', `this market has ${m.n} outcomes: side must be 1..${m.n}`, { n: m.n });
+
+  checkVenueMarket(cfg, m, act, o.now, o.marginSec);
+
+  // The amount that enters the venue: USDC after the fee (buy, LP add), or the full shares / LP units (V1, F4).
+  const amountIn = venueSpendsUsdc(act) ? a.outAmount - a.fee : a.outAmount;
+  let q: VenueQuote;
+  try {
+    q = quoteVenue(m, cfg, { action: QUOTE_ACTION[act]!, outcome: a.side === 0 ? null : a.side, amountIn, now: o.now });
+  } catch (e) {
+    throw quoteError(e);
+  }
+  checkOutputs(act, a.minOutput, a.fee, q, cfg, o.sellGuardBps);
+
+  const [kind, asset, sub] =
+    act === VENUE_ACTION.MKT_BUY || act === VENUE_ACTION.LP_ADD
+      ? [KIND_USDC, USDC_ASSET, 0n]
+      : act === VENUE_ACTION.LP_WITHDRAW
+        ? [KIND_VENUE_LP, m.id, 0n]
+        : [KIND_VENUE_SHARES, m.id, BigInt(a.side)];
+  return { action: act, market, marketId: m.id, kind, asset, sub, extRecipient: null, marketRentLamports: 0 };
+}
+
+/**
+ * The rules on the market before the venue math: pauses (never on exits, D-8), and for trading (buy, sell, LP add) the
+ * status ACTIVE (the program's rule) and the close time not reached. The program only checks the status, which moves to
+ * CLOSED when close_market is called after close_ts; the relayer does not relay (nor quote) a trade it knows is late
+ * (the pm-AMM path keeps the same margin before a market's end).
+ */
+export function checkVenueMarket(cfg: VenueConfigInfo, m: VenueMarket, act: number, now: number, marginSec: number): void {
+  if ((act === VENUE_ACTION.MKT_BUY || act === VENUE_ACTION.MKT_SELL) && cfg.paused & VENUE_PAUSE.TRADING) {
+    throw badRequest('venue_paused', 'trading is paused on the venue');
+  }
+  if (act === VENUE_ACTION.LP_ADD && cfg.paused & VENUE_PAUSE.LP_ADD) throw badRequest('venue_paused', 'adding liquidity is paused on the venue');
+  const trading = act === VENUE_ACTION.MKT_BUY || act === VENUE_ACTION.MKT_SELL || act === VENUE_ACTION.LP_ADD;
+  if (trading && m.status !== VENUE_STATUS.ACTIVE) {
+    throw badRequest('market_closed', `the market is ${VENUE_STATUS_NAMES[m.status] ?? `in status ${m.status}`}: no more trading`, { status: m.status });
+  }
+  if (trading && now >= m.closeTs - marginSec) {
+    throw badRequest('market_closed', 'the market has reached its close time: no more trading', { close_ts: m.closeTs });
+  }
+}
+
+/** min_output against what the market gives now, and the fee against the USDC an exit releases. */
+function checkOutputs(act: number, minOutput: bigint, fee: bigint, q: VenueQuote, cfg: VenueConfigInfo, sellGuardBps: number): void {
+  // `got` is what min_output binds: shares (buy), LP units (deposit, withdrawal: USDC), USDC released before fees (sale).
+  const slip = (what: string, got: bigint = q.out) =>
+    badRequest('slippage_exceeded', `at the current price this ${what} returns ${got}, below min_output ${minOutput}: quote again and prove again`, {
+      expected_output: got.toString(),
+      min_output: minOutput.toString(),
+    });
+  switch (act) {
+    case VENUE_ACTION.MKT_BUY:
+      if (q.out < minOutput) throw slip('buy');
+      return;
+    case VENUE_ACTION.LP_ADD:
+      if (q.out < minOutput) throw slip('deposit');
+      return;
+    case VENUE_ACTION.MKT_SELL: {
+      // The venue refuses a sale releasing less than min_output (before its fees); the pool then mints net − fee, which
+      // must be > 0 (veiled: increase > fee). Worst case accepted here: the quote less `sellGuardBps`, or the net of
+      // min_output if that is higher (the sale never releases less than min_output).
+      if ((q.gross ?? 0n) < minOutput) throw slip('sale', q.gross ?? 0n);
+      const atMin = minOutput - feesOn(minOutput, cfg);
+      const guarded = withSlippage(q.out, sellGuardBps);
+      const worst = atMin > guarded ? atMin : guarded;
+      if (worst <= fee) {
+        throw badRequest('proceeds_below_fee', 'the sale would not return more than the relayer fee', {
+          expected_proceeds: q.out.toString(),
+          min_proceeds: worst.toString(),
+          fee: fee.toString(),
+        });
+      }
+      return;
+    }
+    case VENUE_ACTION.LP_WITHDRAW:
+      if (q.out < minOutput) throw slip('withdrawal');
+      if (q.out <= fee) throw proceedsBelowFee(q.out, fee);
+      return;
+    default:
+      // REDEEM pays the shares 1:1, REFUND pro rata; neither moves with the price.
+      if (q.out <= fee) throw proceedsBelowFee(q.out, fee);
+  }
+}
+
+/** The venue's sell fees on `released` (protocol + creator + LP, each floored), as `sell_fee_split`. */
+function feesOn(released: bigint, cfg: VenueConfigInfo): bigint {
+  const f = (bps: number) => (released * BigInt(bps)) / 10_000n;
+  return f(cfg.protocolFeeBps) + f(cfg.creatorFeeBps) + f(cfg.lpFeeBps);
+}
+
+const proceedsBelowFee = (out: bigint, fee: bigint) =>
+  badRequest('proceeds_below_fee', `this action releases ${out} micro-USDC, not more than the relayer fee (${fee})`, {
+    expected_proceeds: out.toString(),
+    fee: fee.toString(),
+  });
+
+/** MKT_CREATE (`veiled` precheck + venue `create_market`): times, liquidity, pause, and a market that does not exist. */
+async function checkCreate(
+  deps: VenueRelayDeps,
+  cfg: VenueConfigInfo,
+  input: RelayInput,
+  o: { now: number; marginSec: number },
+): Promise<VenuePlan> {
+  const a = input.args;
+  const hash = a.recipient.toBytes();
+  const id = assetIdFromHash(hash);
+  const pda = deps.program.marketPda(id);
+  if (input.market && !input.market.equals(pda)) {
+    throw badRequest('bad_market_pda', 'market must be the PDA of the id the metadata hash gives (marketPda(assetIdFromHash(recipient)))', {
+      expected: pda.toBase58(),
+    });
+  }
+  if (cfg.paused & VENUE_PAUSE.CREATE) throw badRequest('venue_paused', 'market creation is paused on the venue');
+  // The body must be on this server first (POST /v1/venue/metadata): a market nobody can read is not created.
+  const outcomes = await deps.metadataOutcomes(hex(hash));
+  if (outcomes === null) {
+    throw badRequest('metadata_unknown', 'post the market metadata to /v1/venue/metadata first: its hash is unknown here', { hash: hex(hash) });
+  }
+  if (outcomes !== a.side) {
+    throw badRequest('metadata_outcome_mismatch', `the metadata has ${outcomes} outcome labels but side (n) is ${a.side}`, { outcomes, n: a.side });
+  }
+
+  // F2: min_output packs (close_ts u32) << 32 | (resolution_deadline u32). The bounds are the venue's, at landing time.
+  const { closeTs: c, resolutionDeadline: d } = unpackCreateTimes(a.minOutput);
+  const closeTs = Number(c);
+  const deadline = Number(d);
+  const bad = (reason: string, extra: Record<string, unknown> = {}) =>
+    badRequest('bad_create_times', `bad create times: ${reason}`, { close_ts: closeTs, resolution_deadline: deadline, ...extra });
+  const minClose = o.now + CREATE_CLOSE_MIN_DELAY + o.marginSec;
+  if (closeTs < minClose) throw bad('close_ts must be at least 1 hour ahead', { min_close_ts: minClose });
+  if (closeTs > o.now + CREATE_CLOSE_MAX_DELAY) throw bad('close_ts must be at most 366 days ahead', { max_close_ts: o.now + CREATE_CLOSE_MAX_DELAY });
+  const minResolution = 2 * cfg.voteWindow + cfg.disputeWindow;
+  const resolutionDelay = deadline - closeTs;
+  if (resolutionDelay < minResolution) {
+    throw bad(`the resolution deadline must be at least ${minResolution} s after close_ts (2 × vote window + dispute window)`, { min_resolution_delay: minResolution });
+  }
+  if (resolutionDelay > CREATE_RESOLUTION_MAX_DELAY) throw bad('the resolution deadline must be at most 90 days after close_ts');
+
+  // The pool sends out_amount − fee to the vault; that is the market's liquidity, split evenly over n outcomes.
+  const liquidity = a.outAmount - a.fee;
+  if (liquidity < cfg.minLiquidity) {
+    throw badRequest('below_min_liquidity', `a market needs at least ${cfg.minLiquidity} micro-USDC of liquidity (out_amount − fee)`, {
+      min_liquidity: cfg.minLiquidity.toString(),
+    });
+  }
+  if (liquidity / BigInt(a.side) === 0n) throw badRequest('below_min_liquidity', 'the liquidity does not cover one unit per outcome');
+
+  // The PDA must not exist yet (the venue creates it, paid by the relayer: any account there makes create fail).
+  const read = await deps.state.readMarket(pda);
+  if (read.kind !== 'missing') throw badRequest('market_exists', 'a market with this metadata already exists (or its address is in use)', { market: pda.toBase58() });
+  const rent = await deps.state.marketRentLamports();
+  return {
+    action: a.action,
+    market: pda,
+    marketId: id,
+    kind: KIND_USDC,
+    asset: USDC_ASSET,
+    sub: 0n,
+    extRecipient: a.recipient,
+    marketRentLamports: rent,
+  };
+}
+
+/** Venue program errors (execute.rs, market_ops.rs) and `veiled`'s venue errors a client acts on, by Anchor name. */
+export const VENUE_ERRORS: Record<string, [string, string]> = {
+  MarketNotActive: ['market_closed', 'the market is not open for this action'],
+  NotResolved: ['market_not_resolved', 'the market is not resolved yet'],
+  NotCancelled: ['market_not_cancelled', 'the market is not cancelled'],
+  BadOutcome: ['bad_side', 'the outcome is not valid for this market (or is not the winner)'],
+  BadOutcomeCount: ['bad_outcome_count', 'a market has 2 to 4 outcomes'],
+  BadCloseTime: ['bad_create_times', 'the close time is outside the venue bounds'],
+  BadResolutionDeadline: ['bad_create_times', 'the resolution deadline is outside the venue bounds'],
+  BadMetadataHash: ['metadata_hash_required', 'the metadata hash must not be zero'],
+  BadMarketId: ['bad_market_pda', 'the market account is not the PDA of the metadata hash'],
+  MarketExists: ['market_exists', 'a market with this metadata already exists'],
+  BelowMinTrade: ['below_min_trade', 'the amount is below the venue minimum trade'],
+  BelowMinLiquidity: ['below_min_liquidity', 'the amount is below the venue minimum liquidity'],
+  Slippage: ['slippage_exceeded', 'the price moved: the output is below min_output'],
+  InsufficientCollateral: ['insufficient_collateral', 'the market does not hold enough collateral'],
+  NothingToWithdraw: ['nothing_to_withdraw', 'no LP units to withdraw'],
+  Paused: ['venue_paused', 'this action is paused on the venue'],
+  TradingOpen: ['lp_withdraw_locked', 'not yet: the winners-first window has not passed'],
+  MathError: ['math_error', 'the market maker math refused this trade'],
+  MarketMismatch: ['not_a_venue_market', 'the account is not a venue market'],
+  BadVenueAccount: ['not_a_venue_market', 'the venue market account is not owned by the venue (or not the PDA of the hash)'],
+  BadVenueProgram: ['bad_venue_program', 'the venue program account is not the venue'],
+  BadVenueReturn: ['venue_failed', 'the venue returned no result'],
+  VenueMismatch: ['venue_failed', 'the venue moved a different amount than it reported'],
+  ZeroMintBlind: ['zero_mint_blind', 'mint_owner_blind must not be zero'],
+};

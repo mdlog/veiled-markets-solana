@@ -11,3 +11,16 @@ export { proofFrom128, proofFrom256, proof128To256, proof256To128, proofTo128 } 
 export { PUBLIC_SIGNALS } from '../../../packages/sdk/src/constants.js';
 // Workstream B's event decoder: the one used by the indexer, wallets and tests.
 export { IDL as VEILED_IDL, eventsFromTransaction, type VeiledEvent } from '../../../packages/sdk/src/program/index.js';
+// The venue (NEAR-PORT §2.2): ids/PDAs, the FPMM math twin (the numbers the program computes), the IDL and the
+// event decoder. One copy of each, shared with wallets.
+export {
+  assetIdFromHash, marketPda as venueMarketPda, metadataBytes, metadataHash, packCreateTimes, unpackCreateTimes,
+  vaultPda as venueVaultPda, venueConfigPda,
+} from '../../../packages/sdk/src/venue/ids.js';
+export * as venueMath from '../../../packages/sdk/src/venue/math.js';
+export { FpmmError, type Reserves as VenueReserves } from '../../../packages/sdk/src/venue/math.js';
+export {
+  VENUE_IDL, decodeVenueEvent, parseVenueEvents, venueLookupTableAddresses,
+  type VenueEvent, type KnownVenueEvent,
+} from '../../../packages/sdk/src/program/index.js';
+export { ACTION as SDK_ACTION, KIND, VENUE_PROGRAM_ID as SDK_VENUE_PROGRAM_ID } from '../../../packages/sdk/src/constants.js';
