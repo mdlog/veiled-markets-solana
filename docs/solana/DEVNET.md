@@ -19,6 +19,7 @@ source scripts/devnet/env.sh
 node scripts/devnet/run.mjs bootstrap   # idempotent: every step checks chain / service state first
 node scripts/devnet/run.mjs smoke       # demo user: deposit → BUY → SELL → WITHDRAW, with the privacy check
 node scripts/devnet/run.mjs venue-init      # veiled_venue initialize once (--check: read-only)
+node scripts/devnet/run.mjs venue-smoke     # metadata → private MKT_CREATE → MKT_BUY → MKT_SELL → LP_ADD, privacy-checked
 node scripts/devnet/run.mjs resolve short   # evidence → resolve_curated_market → settle → private REDEEM (--check: read-only)
 bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash scripts/devnet/stop.sh stops it
 ```
@@ -41,7 +42,7 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 
 | What | Address |
 |---|---|
-| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (ProgramData `EHWBKXqWwEboTuXSFovjS8W5DmeQbD6P3h1FaAWHUqTR`, 675,672 B) |
+| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (ProgramData `EHWBKXqWwEboTuXSFovjS8W5DmeQbD6P3h1FaAWHUqTR`; upgraded 3 Dec to binary `090f5e2c…` = commit e04dc17 with venue actions 5–13, 714,968 B; the pm-AMM smoke passed after it) |
 | Admin + upgrade authority | `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R` |
 | Guardian | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
 | Screening signer (`/v1/screen`) | `FjtjukKPmJeRwwtmiH7qJx7eoz8G4PD6RGT8gst83Ke6` |
@@ -56,7 +57,7 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 | mUSDC mint (pm-AMM devnet collateral) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
 | pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
 | pm-AMM DAO mUSDC (`dao_usdc`, ATA of `4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph`) | `8b3zL2mXyVC33xuobCRcDhSGxzFHm61HJvZWDEyYm7Dp` |
-| Venue program `veiled_venue` (deployed 2 Dec, binary sha256 `aefe24de…` = commit 2c8529a; upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 474,232 B) |
+| Venue program `veiled_venue` (deployed 2 Dec; upgraded 3 Dec to binary sha256 `8bb9facc…` = commit e04dc17: markets, resolution, turbo; upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 851,872 B) |
 | VenueConfig `["venue"]` (526 B; `caller_authority` = the Authority PDA above) | `fS5RpBUikiyLWo1ZCQ252aFmN3ix1bU4zJyVYNiejgB` |
 | Venue vault `["vault"]` (mUSDC token account owned by the VenueConfig PDA) | `C5NwwBJ5CBtwayrKvRvYcwjmZp97VW2wEjWCURHuyNmz` |
 
