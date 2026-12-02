@@ -12,7 +12,11 @@ import {
   commitment, deriveKeys, inner, keyMessageBytes, nullifier, origin, ownerBlind, pkOf, verifyKeySignature,
 } from '../src/notes.js';
 import { proveSpend, terminateProver, verifySpendProof, type VerificationKey } from '../src/prover.js';
-import { buildSpendInputs, proofFrom256, proofTo256, publicInputsBytes, type Groth16Proof } from '../src/spend.js';
+import { buildSpendCore } from '../src/internal/spend-core.js';
+import {
+  buildSpendInputs, compressG1, compressG2, decompressG1, decompressG2, proof128To256, proof256To128, proofFrom128, proofFrom256,
+  proofTo128, proofTo256, publicInputsBytes, type Groth16Proof,
+} from '../src/spend.js';
 import { IncrementalTree, rootFromPath, zeroHashes } from '../src/tree.js';
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url));
@@ -46,7 +50,7 @@ interface TransactFx {
   nf1: string;
   nf2: string;
   args: {
-    proof: string; root: string; change_commitment: string; out_amount: string; min_output: string; fee: string;
+    proof: string; proof256Hex: string | null; tree_id: number; root: string; change_commitment: string; out_amount: string; min_output: string; fee: string;
     mint_owner_blind: string; reveal_origin: number; origin_out: string; valid_until: string; recipientHex: string;
     new_memo: string; change_memo: string;
   };
@@ -196,7 +200,7 @@ describe('extDataHash (§6)', () => {
 
 describe('tree (§2)', () => {
   it('reproduces every root the fixture recorded, pair by pair', () => {
-    const t = new IncrementalTree();
+    const t = new IncrementalTree({ id: 0 });
     expect(t.root().toString()).toBe(fx.tree.roots[0]!.root);
     const leaves = fx.tree.leaves.map(BigInt);
     for (let i = 0; i < leaves.length; i += 2) {
@@ -207,7 +211,7 @@ describe('tree (§2)', () => {
   });
 
   it('paths hash to the root for every leaf', () => {
-    const t = IncrementalTree.fromLeaves(fx.tree.leaves.map(BigInt));
+    const t = IncrementalTree.fromLeaves(fx.tree.leaves.map(BigInt), { id: 0 });
     for (let i = 0; i < t.size; i++) expect(rootFromPath(t.leaf(i), t.pathFor(i))).toBe(t.root());
   });
 
@@ -229,7 +233,7 @@ describe('tree (§2)', () => {
 describe('spend inputs and proofs (§4, §5)', () => {
   let tree: IncrementalTree;
   beforeAll(() => {
-    tree = new IncrementalTree();
+    tree = new IncrementalTree({ id: 0 });
   });
 
   it('rebuilds the exact public signals of every positive fixture from its private data', () => {
@@ -237,8 +241,8 @@ describe('spend inputs and proofs (§4, §5)', () => {
     for (const [name, t] of Object.entries(fx.transacts)) {
       const w = fx.wallets[t.wallet];
       const k = keysOf(w);
-      const at = IncrementalTree.fromLeaves(leaves.slice(0, t.insert!.index));
-      const built = buildSpendInputs({
+      const at = IncrementalTree.fromLeaves(leaves.slice(0, t.insert!.index), { id: 0 });
+      const built = buildSpendCore({
         sk: k.sk,
         origin: origin(w.pubkey.base58),
         tree: at,
@@ -247,11 +251,9 @@ describe('spend inputs and proofs (§4, §5)', () => {
         sub: t.spends.sub,
         notes: t.spends.notes.map((n) => ({ amount: BigInt(n.amount), blinding: BigInt(n.blinding), index: n.index })),
         outAmount: BigInt(t.args.out_amount),
-        changeBlinding: BigInt(t.changeBlinding),
-        mintBlinding: BigInt(t.mintBlinding),
         revealOrigin: t.args.reveal_origin === 1,
         extDataHash: extDataHash(extOf(t)),
-      });
+      }, { changeBlinding: BigInt(t.changeBlinding), mintBlinding: BigInt(t.mintBlinding) });
       expect(built.publicSignals.map(String), name).toEqual(t.publicSignals);
       expect(publicInputsBytes(built.publicSignals).map(bytesToHex), name).toEqual(t.publicInputsHex);
       expect(fieldToHex(built.changeCommitment)).toBe(t.args.change_commitment);
@@ -261,11 +263,17 @@ describe('spend inputs and proofs (§4, §5)', () => {
     expect(tree.size).toBe(0);
   });
 
-  it('converts every fixture snarkjs proof to the exact 256-byte on-chain proof and back', async () => {
+  it('converts every fixture snarkjs proof to the exact 128-byte on-chain proof (and 256-byte form) and back', async () => {
     for (const [name, t] of Object.entries(fx.transacts)) {
       const p = t.snarkjsProof!;
-      expect(bytesToHex(proofTo256(p)), name).toBe(t.args.proof);
+      expect(bytesToHex(proofTo128(p)), name).toBe(t.args.proof);
+      expect(bytesToHex(proofTo256(p)), name).toBe(t.args.proof256Hex);
+      expect(bytesToHex(proof128To256(hexToBytes(t.args.proof))), name).toBe(t.args.proof256Hex);
+      expect(bytesToHex(proof256To128(hexToBytes(t.args.proof256Hex!))), name).toBe(t.args.proof);
+      expect(proofFrom128(hexToBytes(t.args.proof)), name).toEqual(proofFrom256(hexToBytes(t.args.proof256Hex!)));
       expect(await verifySpendProof(vk, t.publicSignals, hexToBytes(t.args.proof)), name).toBe(true);
+      expect(await verifySpendProof(vk, t.publicSignals, hexToBytes(t.args.proof256Hex!)), name).toBe(true);
+      expect(t.args.tree_id).toBe(0);
     }
   });
 
@@ -285,7 +293,7 @@ describe('spend inputs and proofs (§4, §5)', () => {
     const t = fx.transacts.WITHDRAW!;
     const w = fx.wallets.alice;
     const k = keysOf(w);
-    const at = IncrementalTree.fromLeaves(fx.tree.leaves.map(BigInt).slice(0, t.insert!.index));
+    const at = IncrementalTree.fromLeaves(fx.tree.leaves.map(BigInt).slice(0, t.insert!.index), { id: 0 });
     const n = t.spends.notes[0]!;
     expect(() =>
       buildSpendInputs({
@@ -303,22 +311,54 @@ describe('spend inputs and proofs (§4, §5)', () => {
     ).toThrow(/exceeds/);
   });
 
-  it('proves a fresh WITHDRAW in Node; the 256-byte proof verifies and progress reaches done', async () => {
+  it('compression: G1/G2 round trips, both flag values, and the not-on-curve fixture point is refused', () => {
+    const flags = { g1: new Set<number>(), g2: new Set<number>() };
+    for (const t of Object.values(fx.transacts)) {
+      const full = hexToBytes(t.args.proof256Hex!);
+      for (const off of [0, 192]) {
+        const c = compressG1(full.subarray(off, off + 64));
+        flags.g1.add(c[0]! & 0x80);
+        expect(bytesToHex(decompressG1(c))).toBe(bytesToHex(full.subarray(off, off + 64)));
+      }
+      const c2 = compressG2(full.subarray(64, 192));
+      flags.g2.add(c2[0]! & 0x80);
+      expect(bytesToHex(decompressG2(c2))).toBe(bytesToHex(full.subarray(64, 192)));
+    }
+    expect([...flags.g1].sort()).toEqual([0, 0x80]);
+    expect([...flags.g2].sort()).toEqual([0, 0x80]);
+    const off = hexToBytes(fx.negative.proof_not_on_curve!.args.proof);
+    expect(() => decompressG1(off.subarray(96, 128))).toThrow(/not on the curve/);
+    expect(() => proofFrom128(off)).toThrow(/not on the curve/);
+    // x >= q, both flags, wrong sizes, a 64-byte point off the curve
+    expect(() => decompressG1(new Uint8Array(32).fill(0x3f))).toThrow(/canonical/);
+    expect(() => decompressG1(Uint8Array.from([0xc0, ...new Uint8Array(31)]))).toThrow(/flags/);
+    expect(() => compressG1(new Uint8Array(63))).toThrow(/64 bytes/);
+    const bad = hexToBytes(fx.transacts.BUY!.args.proof256Hex!).slice(0, 64);
+    bad[63] = bad[63]! ^ 1;
+    expect(() => compressG1(bad)).toThrow(/not on the curve/);
+    // the identity is all zeros, as the syscall encodes it
+    expect(decompressG1(new Uint8Array(32))).toEqual(new Uint8Array(64));
+    expect(compressG2(new Uint8Array(128))).toEqual(new Uint8Array(64));
+  });
+
+  it('proves a fresh WITHDRAW in Node; the 128-byte proof verifies and progress reaches done', async () => {
     const t = fx.transacts.WITHDRAW!;
     const w = fx.wallets.alice;
     const k = keysOf(w);
-    const at = IncrementalTree.fromLeaves(fx.tree.leaves.map(BigInt).slice(0, t.insert!.index));
-    const built = buildSpendInputs({
+    const at = IncrementalTree.fromLeaves(fx.tree.leaves.map(BigInt).slice(0, t.insert!.index), { id: 0 });
+    const built = buildSpendCore({
       sk: k.sk, origin: origin(w.pubkey.base58), tree: at, kind: 1, asset: 1n, sub: 0,
       notes: t.spends.notes.map((n) => ({ amount: BigInt(n.amount), blinding: BigInt(n.blinding), index: n.index })),
-      outAmount: BigInt(t.args.out_amount), changeBlinding: BigInt(t.changeBlinding), mintBlinding: BigInt(t.mintBlinding),
-      revealOrigin: true, extDataHash: BigInt(t.ext.hash),
-    });
+      outAmount: BigInt(t.args.out_amount), revealOrigin: true, extDataHash: BigInt(t.ext.hash),
+    }, { changeBlinding: BigInt(t.changeBlinding), mintBlinding: BigInt(t.mintBlinding) });
     const stages: string[] = [];
     const t0 = performance.now();
     const res = await proveSpend(built.inputs, { wasmUrl: WASM, zkeyUrl: ZKEY, onProgress: (p) => stages.push(p.stage) });
     const ms = performance.now() - t0;
+    expect(res.proof128.length).toBe(128);
     expect(res.proof256.length).toBe(256);
+    expect(bytesToHex(proof256To128(res.proof256))).toBe(bytesToHex(res.proof128));
+    expect(await verifySpendProof(vk, res.publicSignals, res.proof128)).toBe(true);
     expect(res.publicSignals).toEqual(t.publicSignals);
     expect(await verifySpendProof(vk, res.publicSignals, res.proof256)).toBe(true);
     expect(bytesToHex(proofTo256(proofFrom256(res.proof256)))).toBe(bytesToHex(res.proof256));

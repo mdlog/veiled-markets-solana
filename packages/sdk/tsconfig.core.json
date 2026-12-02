@@ -6,6 +6,6 @@
   },
   "include": [
     "src/bytes.ts", "src/constants.ts", "src/notes.ts", "src/memo.ts", "src/ext.ts", "src/tree.ts", "src/spend.ts",
-    "src/prover.ts", "src/prover-worker.ts", "src/wallet.ts", "test/**/*.ts"
+    "src/prover.ts", "src/prover-worker.ts", "src/wallet.ts", "src/internal/*.ts", "test/**/*.ts"
   ]
 }

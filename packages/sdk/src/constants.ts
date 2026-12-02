@@ -3,8 +3,15 @@
 
 /** Depth of the commitment tree. */
 export const TREE_DEPTH = 20;
-/** The program keeps this many recent roots; a proof must use one of them. */
-export const ROOT_HISTORY = 128;
+/** The program keeps this many recent roots per tree; a proof must use one of them (§12, F-03). */
+export const ROOT_HISTORY = 2048;
+
+/** Upper bound of `Config.max_fee` (micro-USDC, 1 USDC); the program rejects any fee above `Config.max_fee` (§12, F-01). */
+export const MAX_FEE_CEILING = 1_000_000n;
+/** `valid_until` may be at most this many seconds after the cluster clock (§12, I-07). */
+export const MAX_VALID_FOR = 3_600n;
+/** What planTransact uses when no `validUntil` is given: leaves room for proving, relaying and clock skew. */
+export const DEFAULT_VALID_FOR = 600n;
 
 /**
  * The exact message the wallet signs (Solana `signMessage`) to derive the note keys. Changing one character gives

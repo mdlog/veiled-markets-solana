@@ -35,6 +35,29 @@ exactly. These points are things the contract leaves implicit. Each one now has 
 6. **Minted-note memos say amount 0** (§3). Change notes of amount 0 also exist, because the program inserts the
    change leaf on every spend. The SDK keeps both kinds of zero-amount note in the scan but never selects them
    for spending.
+7. **`tree_id` is not bound by the proof (§12 F-02), and does not need to be.**
+   - The program must check `root` against `input_tree`'s root ring. A relayer could name another tree, but that
+     only works if the other tree once had the same root.
+   - Distinct trees share no root, except the empty root that every new tree starts with. That would need two dummy
+     inputs, which the amount rule already excludes (issue 1).
+   - Outputs always go to the active tree, whatever `tree_id` says. The ext hash is therefore unchanged.
+8. **Blinding reuse (review I-02).** `nullifier = P(sk, commitment)`, so a blinding reused with the same amount
+   gives two equal leaves and only one of them can ever be spent. The circuit cannot prevent this; the SDK does:
+   - every blinding (deposit, change, minted note, dummy input) and memo IV comes from `crypto.getRandomValues`;
+   - no public API takes one (`prepareDeposit`, `planTransact` and `spend.buildSpendInputs` have no blinding
+     parameters);
+   - `wallet.rebasePlan` reuses a plan's blindings only for the same nullifiers, which the program accepts once.
+   - `scripts/prove-cli.mjs` and the fixtures do choose blindings. They are test tools, never wallet code.
+9. **The on-chain proof is 128 bytes (§12).**
+   - Layout: A negated ‖ B ‖ C, each compressed. This is solana-bn254's `alt_bn128_g{1,2}_compress_be` form, which
+     groth16-solana 0.3.1's `decompress_g1/_g2` read: arkworks flags (0x80 = the larger y; Fq2 compares c1, then c0),
+     big-endian, with x.c1 ‖ x.c0 for G2.
+   - Three independent implementations agree byte for byte: ffjavascript (generator), the SDK's BigInt code, and
+     solana-bn254 (`vkgen` test `compression_matches_groth16_solana_both_ways`).
+   - The fixtures cover both flag values for G1 and G2. `proof_not_on_curve` checks that decompression fails;
+     `bad_proof` decompresses but fails the pairing.
+10. **Fixture clock.** Fixture proofs bind `valid_until = 2,000,000,000`. With `valid_until ≤ now + 3600` (§12 I-07),
+    tests that submit them must set the cluster clock in `placeholders.submitClockWindow`.
 
 ## Build choices
 
@@ -56,8 +79,8 @@ exactly. These points are things the contract leaves implicit. Each one now has 
 | Check | Where | Implementation |
 |---|---|---|
 | circuit: valid spends, every §4 negative, R1CS tamper of all 12 public signals | `test/spend_v2.test.mjs` (32 tests) | circomlibjs + snarkjs |
-| fixtures verify with the program's verifier, inputs rebuilt from args, ext §6, deposit commitment, tree, nullifiers | `vkgen/tests/fixtures.rs` (7 tests) | groth16-solana + light-poseidon + sha2 |
-| SDK against the fixtures: keys, memos, ext, tree, public signals, proof encoding, scan, plan, prove | `packages/sdk/test` (34 tests) | poseidon-lite + @noble/* |
+| fixtures: 128-byte proofs decompress (groth16-solana) and verify with the program's verifier, compression matches solana-bn254, inputs rebuilt from args, ext §6, deposit commitment, tree, nullifiers | `vkgen/tests/fixtures.rs` (8 tests) | groth16-solana + solana-bn254 + light-poseidon + sha2 |
+| SDK against the fixtures (keys, memos, ext, tree, public signals, 128/256-byte proofs, compression), multi-tree scan and selection, planning rules, re-proving, I-02 | `packages/sdk/test` (59 tests) | poseidon-lite + @noble/* + own BN254 compression |
 | ceremony: transcript chain, contribution hashes, beacon slot/announcement order, `zkey verify` | `ceremony/ceremony.mjs verify` (dry run in `ceremony/README.md`) | snarkjs + Solana RPC |
 
 Re-run everything after a circuit or setup change:

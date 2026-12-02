@@ -9,6 +9,7 @@ mod vk {
 }
 
 use ark_bn254::Fr;
+use groth16_solana::decompression::{decompress_g1, decompress_g2};
 use groth16_solana::groth16::Groth16Verifier;
 use light_poseidon::{Poseidon, PoseidonBytesHasher};
 use num_bigint::BigUint;
@@ -50,6 +51,24 @@ fn origin(pubkey: &[u8; 32]) -> [u8; 32] {
     let mut lo = [0u8; 32];
     lo[16..].copy_from_slice(&pubkey[16..]);
     poseidon(&[hi, lo])
+}
+
+/// The program's path for the 128-byte proof (§12): decompress A, B, C with groth16-solana (the alt_bn128
+/// compression syscalls), then verify the 256-byte form. None when a point does not decompress.
+fn decompress(proof: &[u8]) -> Option<[u8; 256]> {
+    assert_eq!(proof.len(), 128, "args.proof is the 128-byte compressed proof");
+    let a = decompress_g1(proof[..32].try_into().unwrap()).ok()?;
+    let b = decompress_g2(proof[32..96].try_into().unwrap()).ok()?;
+    let c = decompress_g1(proof[96..128].try_into().unwrap()).ok()?;
+    let mut out = [0u8; 256];
+    out[..64].copy_from_slice(&a);
+    out[64..192].copy_from_slice(&b);
+    out[192..].copy_from_slice(&c);
+    Some(out)
+}
+
+fn verify_compressed(proof: &[u8], inputs: &[[u8; 32]; 12]) -> bool {
+    decompress(proof).map_or(false, |p| verify(&p, inputs))
 }
 
 fn verify(proof: &[u8], inputs: &[[u8; 32]; 12]) -> bool {
@@ -143,8 +162,10 @@ fn positive_proofs_verify_and_inputs_rebuild_from_args() {
         let rebuilt = rebuild_inputs(&fx, t);
         assert_eq!(rebuilt, inputs_of(t), "{name}: program-side public inputs");
         let proof = hex::decode(t["args"]["proof"].as_str().unwrap()).unwrap();
-        assert_eq!(proof.len(), 256);
-        assert!(verify(&proof, &rebuilt), "{name} must verify with groth16-solana");
+        assert_eq!(proof.len(), 128);
+        let full = decompress(&proof).unwrap_or_else(|| panic!("{name}: proof does not decompress"));
+        assert_eq!(hex::encode(full), t["args"]["proof256Hex"].as_str().unwrap(), "{name}: decompressed != proof256Hex");
+        assert!(verify_compressed(&proof, &rebuilt), "{name} must verify with groth16-solana");
     }
 }
 
@@ -155,7 +176,9 @@ fn negative_cases_behave_as_labelled() {
         let rebuilt = rebuild_inputs(&fx, t);
         let proof = hex::decode(t["args"]["proof"].as_str().unwrap()).unwrap();
         let expect = t["proofVerifies"].as_bool().unwrap();
-        assert_eq!(verify(&proof, &rebuilt), expect, "{name}: {}", t["expect"]);
+        // proof256Hex is null exactly when a point does not decompress (proof_not_on_curve).
+        assert_eq!(decompress(&proof).is_some(), !t["args"]["proof256Hex"].is_null(), "{name}: decompression");
+        assert_eq!(verify_compressed(&proof, &rebuilt), expect, "{name}: {}", t["expect"]);
     }
 }
 
@@ -225,5 +248,21 @@ fn nullifiers_are_poseidon_of_sk_and_commitment() {
         let nf = poseidon(&[sk, c]);
         let want = if i == 0 { t["nf1Hex"].as_str().unwrap() } else { t["nf2Hex"].as_str().unwrap() };
         assert_eq!(hex::encode(nf), want);
+    }
+}
+
+#[test]
+fn compression_matches_groth16_solana_both_ways() {
+    // The fixtures' compressed bytes (ffjavascript, circuits/lib/v2.mjs) are exactly what solana-bn254 produces
+    // from the uncompressed proof, so the SDK, the generator and the program agree on every flag bit.
+    use solana_bn254::compression::prelude::{alt_bn128_g1_compress_be, alt_bn128_g2_compress_be};
+    let fx = fixture();
+    for (name, t) in fx["transacts"].as_object().unwrap() {
+        let full = hex::decode(t["args"]["proof256Hex"].as_str().unwrap()).unwrap();
+        let mut c = Vec::with_capacity(128);
+        c.extend_from_slice(&alt_bn128_g1_compress_be(&full[..64]).unwrap());
+        c.extend_from_slice(&alt_bn128_g2_compress_be(&full[64..192]).unwrap());
+        c.extend_from_slice(&alt_bn128_g1_compress_be(&full[192..]).unwrap());
+        assert_eq!(hex::encode(c), t["args"]["proof"].as_str().unwrap(), "{name}");
     }
 }

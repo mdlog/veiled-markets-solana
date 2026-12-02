@@ -70,7 +70,23 @@ import { prepareDeposit } from '@veiled/sdk/wallet';
 
 const d = prepareDeposit(keys, 25_000_000n);           // 25 USDC (6 decimals)
 // program (B): deposit(amount = d.amount, inner = d.innerBytes, memo = d.memo), signed by the origin wallet
-// d.commitment is the leaf the program will insert
+// d.commitment is the leaf the program inserts into its active tree; Deposited says which (tree, index)
+```
+
+## Trees roll over
+
+The program's commitment tree is depth 20. When the active tree fills up, `advance_tree` opens tree `id + 1`
+(§12 F-02). Closed trees keep their roots, so their notes stay spendable.
+
+- A note is identified by `(tree, index)`.
+- One proof has one root, so **both inputs of an action must be in the same tree**.
+- The program keeps the last 2,048 roots of each tree (`ROOT_HISTORY`).
+
+```ts
+import { TreeSet } from '@veiled/sdk/tree';
+
+const trees = TreeSet.fromLeaves(leaves);   // leaves of every tree; refuses a gap rather than guess a root
+trees.get(0).root();                        // IncrementalTree for tree 0
 ```
 
 ## Find your notes
@@ -78,9 +94,9 @@ const d = prepareDeposit(keys, 25_000_000n);           // 25 USDC (6 decimals)
 ```ts
 import { scanNotes, balances } from '@veiled/sdk/wallet';
 
-// leaves: TreeLeaf[] = { index, commitment, memo, mintedAmount? } from the indexer (GET /v1/tree)
+// leaves: TreeLeaf[] = { tree, index, commitment, memo, mintedAmount? } from the indexer (GET /v1/tree), any trees
 // spent: the program's spent nullifiers (bigints or 32-byte hex) or a predicate
-const notes = scanNotes(keys, leaves, { spent: spentNullifiers });
+const notes = scanNotes(keys, leaves, { spent: spentNullifiers });   // ordered by (tree, index)
 balances(notes);                                       // Map 'kind:asset:sub' -> unspent amount
 ```
 
@@ -90,51 +106,125 @@ How `scanNotes` decides what is yours:
 - Minted notes have memo amount 0 (§3). Their amount comes from `mintedAmount`, which the indexer reads from the
   program's Leaves event.
 - With viewing keys only (no `sk`), notes come back with `status: 'unknown'`.
+- A leaf without a `tree` id is refused.
+
+## Choosing inputs
+
+```ts
+import { selectInputs } from '@veiled/sdk/wallet';
+
+const sel = selectInputs(notes, { kind: KIND.USDC, asset: 1n, sub: 0 }, 50_000_000n);
+// { status: 'ready', tree, notes }            one action: one or two notes of one tree
+// { status: 'split', reason, parts }          one action per part: [{ tree, notes, amount }], amounts add up
+// { status: 'insufficient', available, shortfall }
+```
+
+- **ready.** The smallest single note that covers the amount, otherwise the same-tree pair with the least change.
+- **split.** Returned when no single action can cover the amount. `reason` is either:
+  - `several-trees`: the notes are spread over trees;
+  - `more-than-two-notes`: one tree has enough, but in more than two notes.
+
+  Do one action per part; each part is one tree, with its own proof and fee. We split rather than ask the user to
+  consolidate first, because the program has no fee-free merge: consolidating would itself be a BUY or a WITHDRAW.
+  Every action puts its change into the active tree, so the balance gathers into fewer notes over time.
+- **`selectNotes(notes, cls, amount)`** is the short form. It returns the `ready` notes, returns `null` for a split,
+  and throws `InsufficientBalanceError` when the balance is short.
 
 ## A private action: plan, prove, submit
 
 ```ts
 import { ACTION, CLUSTER, KIND, SIDE } from '@veiled/sdk/constants';
-import { planTransact, selectNotes, withProof } from '@veiled/sdk/wallet';
+import { planTransact, proveAndSubmit } from '@veiled/sdk/wallet';
 import { createWorkerProver } from '@veiled/sdk/spend';
+import { TreeSet } from '@veiled/sdk/tree';
+import { VeiledApi, toRelayRequest, toWalletLeaves } from '@veiled/sdk/api';
 
-const inputs = selectNotes(notes, { kind: KIND.USDC, asset: 1n, sub: 0 }, 10_000_000n);
-// null: two notes are not enough, merge first. Throws InsufficientBalanceError if the class cannot cover the amount.
+const config = await api.config();   // /v1/config: relayer.fee_account (Treasury USDC), fees.max_fee
 const plan = planTransact({
-  keys, tree, notes: inputs!,
+  keys, tree: trees.get(sel.tree), notes: sel.notes,
   action: ACTION.BUY, side: SIDE.YES, market: marketPubkey, marketId: 7n,
-  outAmount: 10_000_000n, fee: relayerFee, minOutput: quote.minShares, recipient: null,
-  programId, cluster: CLUSTER.devnet, feeRecipient: relayerUsdcAccount, validUntil: BigInt(nowSeconds + 120),
+  outAmount: 10_000_000n, fee: relayerFee, maxFee: BigInt(config.fees.max_fee!), minOutput: minShares, recipient: null,
+  programId, cluster: CLUSTER.devnet, feeRecipient: config.relayer.fee_account!,
+  // validUntil: optional, default now + 600 s; at most now + 3600 s
 });
 
 const prover = createWorkerProver(new Worker(new URL('@veiled/sdk/prover-worker', import.meta.url), { type: 'module' }));
-const { proof256 } = await prover.proveSpend(plan.built.inputs, {
-  wasmUrl: new URL('/zk/spend_v2.wasm', location.origin).href,   // absolute: the worker resolves URLs itself
-  zkeyUrl: new URL('/zk/spend_v2_final.zkey', location.origin).href,
-  onProgress: ({ stage, fraction }) => setProgress(stage, fraction),   // 'witness' -> 'prove' -> 'done'
+const { result, attempts } = await proveAndSubmit(plan, {
+  prove: (inputs) => prover.proveSpend(inputs, {
+    wasmUrl: new URL('/zk/spend_v2.wasm', location.origin).href,   // absolute: the worker resolves URLs itself
+    zkeyUrl: new URL('/zk/spend_v2_final.zkey', location.origin).href,
+    onProgress: ({ stage, fraction }) => setProgress(stage, fraction),   // 'witness' -> 'prove' -> 'done'
+  }),
+  submit: (args, p) => api.relay(toRelayRequest(args, p.nf1, p.nf2, marketPubkey)),   // throws on failure
+  latestTree: async (id) => TreeSet.fromLeaves(toWalletLeaves(await api.allLeaves(0, 5000, id))).get(id),
+  // maxAttempts: 3 submissions in all
 });
-const args = withProof(plan, proof256);   // transact args; nf1/nf2 are plan.nf1/plan.nf2 (the nullifier PDAs' seeds)
-// submit through the relayer (C, /api types) or directly with the program client (B)
 ```
 
 What `planTransact` does:
 - It encrypts the change memo, and the minted note's memo for BUY / SELL / REDEEM. The minted memo has amount 0;
   the program decides that amount.
-- It builds extData with §6 bytes and fills in every public input.
+- It builds extData with §6 bytes, fills in every public input, and sets `args.treeId` to `tree.id`. `treeId` is
+  not in the ext hash, because a root already determines its tree.
+- It draws every blinding (change, minted note, dummy input) and every memo IV from the CSPRNG. None can be passed in
+  (review I-02: a reused blinding with the same amount gives a duplicate commitment, hence a duplicate nullifier).
 - It refuses anything the program would reject:
   - a WITHDRAW whose recipient is not the notes' origin wallet;
-  - `outAmount ≤ fee`;
-  - notes of a different class than the action spends;
+  - `outAmount ≤ fee` (for SELL: shares `> 0` and `minOutput > fee`);
+  - `fee > maxFee`, or `maxFee > MAX_FEE_CEILING` (1 USDC);
+  - `validUntil` not after now, or more than 3,600 s ahead;
+  - notes of a different class or tree than the action spends;
   - more than two notes, or notes that are not the leaf they point at.
 - A WITHDRAW reveals the origin (`revealOrigin = 1`) and pays only that wallet (B1).
+- `feeRecipient` must be `/v1/config.fee_account`. That is always the program's Treasury USDC, and the program
+  rejects any other.
+
+### The proof is 128 bytes
+
+`TransactArgs.proof` is the compressed proof: A negated as a compressed G1 (32 B) ‖ B as a compressed G2 (64 B) ‖ C
+as a compressed G1 (32 B). This is the big-endian form that groth16-solana's `decompress_g1` / `decompress_g2` (the
+alt_bn128 compression syscalls) accept:
+- **G1:** x, with 0x80 set in byte 0 when y is the larger of y and −y.
+- **G2:** x.c1 ‖ x.c0, with the same flag, where Fq2 compares c1 first, then c0.
+
+Helpers and behaviour:
+- `proveSpend` and the worker prover return `proof128` (and `proof256`).
+- `withProof` stores the 128-byte form, and compresses a 256-byte proof for you.
+- `proofTo128` / `proofFrom128`, `proof256To128` / `proof128To256`, `compressG1/G2` and `decompressG1/G2` are
+  exported from `@veiled/sdk/spend`.
+- Decompression refuses a non-canonical x and an x with no curve point.
+
+### Re-proving on `UnknownRoot`
+
+A proof names one root. The program accepts the last 2,048 roots of the proof's tree; a busy tree, or an indexer
+ahead of the relayer's RPC node, can make that root unknown.
+
+`proveAndSubmit` handles this. When `submit` throws an error that `isUnknownRootError` recognises, it does one of
+two things:
+- If the latest root it can fetch for the same tree has moved, it calls `rebasePlan`, which rebuilds the Merkle
+  paths against that root and proves again.
+- If the root has not moved, it waits (`retryDelayMs`, default 2 s) and resends the same proof.
+
+It stops in these cases:
+- after `maxAttempts` submissions, with `UnknownRootError`;
+- when the plan has passed its `validUntil`, with `PlanExpiredError` (plan the action again);
+- on any other error, which it throws at once. The program rejected the action, so the notes stay unspent.
+
+`isUnknownRootError` recognises the relayer's `unknown_root`, a relayed simulation failing with `UnknownRoot`, and
+Anchor's `UnknownRoot`.
+
+`rebasePlan(plan, latestTree)` keeps the same notes, nullifiers, change and minted notes, memos and ext hash. It
+reuses the plan's blindings, which is safe only because they stay bound to the same nullifiers: the program accepts
+those nullifiers once, so no commitment can land twice. For that reason it accepts only plans returned by
+`planTransact` / `rebasePlan`, never hand-made or edited ones.
 
 ## Selective disclosure
 
 ```ts
 import { noteReceipt, verifyNoteReceipt, exportViewingKey, importViewingKey, scanNotes } from '@veiled/sdk/wallet';
 
-const receipt = noteReceipt(keys, wallet.publicKey, note);   // JSON; reveals one note: amount, class, origin wallet
-verifyNoteReceipt(receipt, leafCommitmentFromChain);         // anyone, no keys needed
+const receipt = noteReceipt(keys, wallet.publicKey, note);   // JSON; one note: (tree, index), amount, class, origin wallet
+verifyNoteReceipt(receipt, leafCommitmentFromChain);         // anyone, no keys: the leaf at (receipt.tree, receipt.index)
 const vk = exportViewingKey(keys);                           // full history, cannot spend
 scanNotes(importViewingKey(vk), leaves);                     // auditor: every note, status 'unknown'
 ```
@@ -146,7 +236,7 @@ scanNotes(importViewingKey(vk), leaves);                     // auditor: every n
 ```ts
 import { proveSpend, verifySpendProof, terminateProver } from '@veiled/sdk/prover';
 const p = await proveSpend(plan.built.inputs, { wasmUrl: 'circuits/build/spend_v2.wasm', zkeyUrl: 'circuits/build/spend_v2_final.zkey' });
-await verifySpendProof(vkJson, p.publicSignals, p.proof256);
+await verifySpendProof(vkJson, p.publicSignals, p.proof128);   // 128 or 256 bytes, or the snarkjs proof
 await terminateProver();   // stops snarkjs worker threads so the process can exit
 ```
 
@@ -154,7 +244,7 @@ await terminateProver();   // stops snarkjs worker threads so the process can ex
 
 | | |
 |---|---|
-| `proveSpend` in Node (vitest, multi-threaded) | 468–540 ms |
+| `proveSpend` in Node (vitest, multi-threaded) | 442–540 ms |
 | `createWorkerProver` in headless Chrome (Vite build, module worker) | 823 ms first proof, 484 ms second |
 | Main thread during browser proving | stays responsive (a 50 ms timer kept firing) |
 
@@ -163,22 +253,38 @@ await terminateProver();   // stops snarkjs worker threads so the process can ex
 ```sh
 npm ci            # node_modules is a symlink into the build cache
 npm run typecheck # strict; the SDK core also builds with noUncheckedIndexedAccess (tsconfig.core.json)
-npm test          # vitest: 34 tests in test/fixtures.test.ts and test/wallet.test.ts
+npm test          # vitest: 59 tests in test/{fixtures,wallet,reprove,blinding}.test.ts
 npm run build     # dist/ (ESM + .d.ts)
 ```
 
 The tests need `circuits/build/*` and `circuits/fixtures/v2.json`. They cover:
-- keys, origin, deposits and memos against the fixture bytes (including wrong key, tamper and length errors);
-- the ext preimage and hash of all 7 positive and 10 negative fixture cases, plus validation errors;
-- every tree root and path;
-- Poseidon (poseidon-lite) against circomlibjs on random inputs;
-- the exact public signals of every fixture transact, rebuilt from its private data;
-- the 256-byte proof encoding, and every fixture proof verifying (or not) as labelled;
-- a fresh proof in Node;
-- `scanNotes` over the whole fixture chain for Alice, Bob and a viewing key;
-- note selection;
-- a planned WITHDRAW proven and verified end to end;
-- a BUY plan;
-- planner refusals;
-- receipts;
-- the worker protocol through a structured-clone stand-in.
+- `fixtures.test.ts` (19 tests), checked against the fixture bytes:
+  - keys, origin, deposits and memos, including wrong key, tamper and length errors;
+  - the ext preimage and hash of all 5 positive and 11 negative cases, plus validation errors;
+  - every tree root and path;
+  - Poseidon (poseidon-lite) against circomlibjs on random inputs;
+  - the exact public signals of every transact, rebuilt from its private data;
+  - the 128- and 256-byte proof forms, with G1/G2 compression covering both flag values;
+  - the not-on-curve point;
+  - every fixture proof verifying (or not) as labelled;
+  - a fresh proof in Node.
+- `wallet.test.ts` (24 tests):
+  - `scanNotes` over the fixture chain and over two trees;
+  - `TreeSet`;
+  - selection (ready, split across trees, split within one tree, insufficient);
+  - planning, with the fee cap, the valid_until window, the tree id and refusals;
+  - a two-note WITHDRAW, and a tree-1 action, proven and verified end to end;
+  - receipts;
+  - the worker protocol through a structured-clone stand-in.
+- `reprove.test.ts` (8 tests):
+  - `rebasePlan`;
+  - `isUnknownRootError`;
+  - `proveAndSubmit`: a real re-proof against a newer root verifies; resending when the root has not moved;
+    `maxAttempts`; other errors; expiry.
+- `blinding.test.ts` (8 tests), for I-02:
+  - every blinding and IV is the CSPRNG's output (the fixture deposits are reproduced from a stubbed
+    `getRandomValues`);
+  - no secure random source means no notes are created;
+  - 300 deposits and 20 identical plans never repeat a blinding;
+  - old blinding options have no effect;
+  - `rebasePlan` refuses forged plans.

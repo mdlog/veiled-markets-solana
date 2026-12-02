@@ -3,8 +3,8 @@
 import * as snarkjs from 'snarkjs';
 import { FIELD } from './bytes.js';
 import {
-  type Groth16Proof, type ProveOptions, type ProveStage, type SpendCircuitInputs, type SpendProof, proofFrom256,
-  proofTo256, publicSignalsOf, serializeInputs,
+  type Groth16Proof, type ProveOptions, type ProveStage, type SpendCircuitInputs, type SpendProof, proof256To128,
+  proofFrom128, proofFrom256, proofTo256, publicSignalsOf, serializeInputs,
 } from './spend.js';
 
 export * from './spend.js';
@@ -45,17 +45,23 @@ export async function proveSpend(inputs: SpendCircuitInputs, opts: ProveOptions)
   }
   const p = proof as unknown as Groth16Proof;
   report('done', 1);
-  return { proof256: proofTo256(p), publicSignals: [...publicSignals], proof: p };
+  const proof256 = proofTo256(p);
+  return { proof128: proof256To128(proof256), proof256, publicSignals: [...publicSignals], proof: p };
 }
 
 /** snarkjs verifying-key JSON (circuits/build/verification_key.json). */
 export type VerificationKey = Record<string, unknown> & { protocol: string; curve: string; nPublic: number };
 
-/** Verifies a snarkjs proof (or a 256-byte on-chain proof) against the verifying key. */
+/** Verifies a snarkjs proof, a 128-byte on-chain proof or a 256-byte uncompressed one; false for an invalid point. */
 export async function verifySpendProof(
   vk: VerificationKey, publicSignals: readonly (string | bigint)[], proof: Groth16Proof | Uint8Array,
 ): Promise<boolean> {
-  const p = proof instanceof Uint8Array ? proofFrom256(proof) : proof;
+  let p: Groth16Proof;
+  try {
+    p = !(proof instanceof Uint8Array) ? proof : proof.length === 128 ? proofFrom128(proof) : proofFrom256(proof);
+  } catch {
+    return false;
+  }
   for (const s of publicSignals) if (BigInt(s) >= FIELD) return false;
   return snarkjs.groth16.verify(vk, publicSignals.map(String), p as unknown as snarkjs.Groth16Proof);
 }

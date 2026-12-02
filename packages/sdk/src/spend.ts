@@ -1,11 +1,13 @@
-// spend_v2 without snarkjs (ARCHITECTURE §4, §5): circuit input building, the program's 256-byte proof format
-//   A (negated, 64) || B (x.c1, x.c0, y.c1, y.c0; 128) || C (64), all big-endian
-// (the conversion spikes/solana-zk/native does for groth16-solana 0.3.1), and the main-thread client of the prover
-// Web Worker. Proving itself (snarkjs) lives in prover.ts, so importing this module stays light.
+// spend_v2 without snarkjs (ARCHITECTURE §4, §5): circuit input building, the proof formats, and the main-thread
+// client of the prover Web Worker. Proving itself (snarkjs) lives in prover.ts, so importing this module stays light.
+//   on-chain proof (128 B, §12): A negated, compressed G1 (32) || B compressed G2 (64) || C compressed G1 (32)
+//                                 (what groth16-solana 0.3.1's decompress_g1 / decompress_g2 accept)
+//   uncompressed (256 B, tools):  A negated (64) || B (x.c1, x.c0, y.c1, y.c0; 128) || C (64), all big-endian
 import { BASE_FIELD, FIELD, assertField, bigIntToBytes, bytesToBigInt, concatBytes, randomField } from './bytes.js';
 import { PUBLIC_SIGNALS, TREE_DEPTH } from './constants.js';
-import { commitment, nullifier, ownerBlindFor, pkOf } from './notes.js';
-import { type IncrementalTree, type MerklePath, emptyPath, rootFromPath } from './tree.js';
+import { compressG1, compressG2, decompressG1, decompressG2 } from './internal/bn254.js';
+import { buildSpendCore } from './internal/spend-core.js';
+import type { IncrementalTree } from './tree.js';
 
 /** snarkjs Groth16 proof (decimal strings, projective coordinates). */
 export interface Groth16Proof {
@@ -59,9 +61,6 @@ export interface BuildSpendRequest {
   /** One or two notes; one is padded with a dummy. */
   notes: readonly SpendNoteInput[];
   outAmount: bigint;
-  /** Fresh random values when omitted. */
-  changeBlinding?: bigint;
-  mintBlinding?: bigint;
   /** WITHDRAW only. */
   revealOrigin: boolean;
   extDataHash: bigint;
@@ -81,89 +80,16 @@ export interface BuiltSpend {
   inputCommitments: [bigint, bigint];
 }
 
-const U64_MAX = (1n << 64n) - 1n;
-
 /**
  * Builds the circuit inputs for spending up to two notes of one (kind, asset, sub) owned by (sk, origin). Checks
  * everything the circuit checks, so a bad request fails here with a clear message instead of in the prover.
+ *
+ * The change and mint blindings are always fresh from the CSPRNG (review I-02: a reused blinding with the same amount
+ * gives the same commitment, hence the same nullifier, and one of the two notes could never be spent). No public API
+ * takes a blinding for a new note; wallet.rebasePlan re-proves one planned spend with its own blindings.
  */
 export function buildSpendInputs(req: BuildSpendRequest): BuiltSpend {
-  if (req.notes.length < 1 || req.notes.length > 2) throw new Error('spend one or two notes');
-  if (req.outAmount < 0n || req.outAmount > U64_MAX) throw new RangeError('outAmount must be a u64');
-  const pk = pkOf(req.sk);
-  const asset = req.asset;
-  const notes: SpendNoteInput[] = [...req.notes];
-  if (notes.length === 1) notes.push({ amount: 0n, blinding: randomField(), index: null });
-  const inAmount: bigint[] = [];
-  const inBlinding: bigint[] = [];
-  const pathElements: bigint[][] = [];
-  const pathIndices: number[][] = [];
-  const commitments: bigint[] = [];
-  const nullifiers: bigint[] = [];
-  const root = req.tree.root();
-  for (const [i, n] of notes.entries()) {
-    const c = commitment({ kind: req.kind, asset, sub: req.sub, amount: n.amount, ownerBlind: ownerBlindFor(pk, n.blinding, req.origin) });
-    let path: MerklePath;
-    if (n.index === null) {
-      if (n.amount !== 0n) throw new Error(`note ${i}: a note without a leaf index must be a dummy with amount 0`);
-      path = emptyPath(req.tree.depth);
-    } else {
-      if (req.tree.leaf(n.index) !== c) {
-        throw new Error(`note ${i}: leaf ${n.index} is not this note (wrong keys, origin, blinding, amount or kind/asset/sub)`);
-      }
-      path = req.tree.pathFor(n.index);
-      if (rootFromPath(c, path) !== root) throw new Error('internal: path does not reach the root');
-    }
-    commitments.push(c);
-    nullifiers.push(nullifier(req.sk, c));
-    inAmount.push(n.amount);
-    inBlinding.push(n.blinding);
-    pathElements.push(path.pathElements);
-    pathIndices.push(path.pathIndices);
-  }
-  const total = (inAmount[0] as bigint) + (inAmount[1] as bigint);
-  if (req.outAmount > total) throw new Error(`outAmount ${req.outAmount} exceeds the notes' ${total}`);
-  const changeAmount = total - req.outAmount;
-  const changeBlinding = req.changeBlinding ?? randomField();
-  const mintBlinding = req.mintBlinding ?? randomField();
-  const changeCommitment = commitment({
-    kind: req.kind, asset, sub: req.sub, amount: changeAmount, ownerBlind: ownerBlindFor(pk, changeBlinding, req.origin),
-  });
-  const mintOwnerBlind = ownerBlindFor(pk, mintBlinding, req.origin);
-  const reveal = req.revealOrigin ? 1n : 0n;
-  const inputs: SpendCircuitInputs = {
-    root,
-    nullifier1: nullifiers[0] as bigint,
-    nullifier2: nullifiers[1] as bigint,
-    changeCommitment,
-    kind: BigInt(req.kind),
-    asset,
-    sub: BigInt(req.sub),
-    outAmount: req.outAmount,
-    extDataHash: assertField(req.extDataHash, 'extDataHash'),
-    mintOwnerBlind,
-    revealOrigin: reveal,
-    originOut: reveal * req.origin,
-    sk: req.sk,
-    origin: req.origin,
-    inAmount: inAmount as [bigint, bigint],
-    inBlinding: inBlinding as [bigint, bigint],
-    pathElements: pathElements as [bigint[], bigint[]],
-    pathIndices: pathIndices as [number[], number[]],
-    changeBlinding,
-    mintBlinding,
-  };
-  return {
-    inputs,
-    publicSignals: publicSignalsOf(inputs),
-    changeAmount,
-    changeBlinding,
-    changeCommitment,
-    mintBlinding,
-    mintOwnerBlind,
-    nullifiers: nullifiers as [bigint, bigint],
-    inputCommitments: commitments as [bigint, bigint],
-  };
+  return buildSpendCore(req, { changeBlinding: randomField(), mintBlinding: randomField() });
 }
 
 export const publicSignalsOf = (inputs: SpendCircuitInputs): bigint[] => PUBLIC_SIGNALS.map((k) => inputs[k]);
@@ -200,6 +126,27 @@ export function proofTo256(proof: Groth16Proof): Uint8Array {
     bigIntToBytes(n(proof.pi_c[1])),
   );
 }
+
+/** Solana alt_bn128 compression (big-endian, arkworks flags) of one point: 64 -> 32 bytes (G1), 128 -> 64 (G2). */
+export { compressG1, compressG2, decompressG1, decompressG2 };
+
+/** 256-byte uncompressed proof -> the 128-byte on-chain proof. Throws for a point that is not on the curve. */
+export function proof256To128(p256: Uint8Array): Uint8Array {
+  if (p256.length !== 256) throw new Error('proof must be 256 bytes');
+  return concatBytes(compressG1(p256.subarray(0, 64)), compressG2(p256.subarray(64, 192)), compressG1(p256.subarray(192, 256)));
+}
+
+/** 128-byte on-chain proof -> 256-byte uncompressed proof (what groth16-solana verifies after decompressing). */
+export function proof128To256(p128: Uint8Array): Uint8Array {
+  if (p128.length !== 128) throw new Error('proof must be 128 bytes');
+  return concatBytes(decompressG1(p128.subarray(0, 32)), decompressG2(p128.subarray(32, 96)), decompressG1(p128.subarray(96, 128)));
+}
+
+/** snarkjs proof -> the program's 128-byte proof (§12). */
+export const proofTo128 = (proof: Groth16Proof): Uint8Array => proof256To128(proofTo256(proof));
+
+/** Inverse of proofTo128: lets snarkjs verify what the program will verify. Throws for an invalid point. */
+export const proofFrom128 = (bytes: Uint8Array): Groth16Proof => proofFrom256(proof128To256(bytes));
 
 /** Inverse of proofTo256 (un-negates A): lets snarkjs verify what the program will verify. */
 export function proofFrom256(bytes: Uint8Array): Groth16Proof {
@@ -242,6 +189,9 @@ export interface ProveOptions {
 
 export interface SpendProof {
   /** The program's 256-byte proof. */
+  /** The program's 128-byte proof (TransactArgs.proof). */
+  proof128: Uint8Array;
+  /** The same proof uncompressed (tools, logs). */
   proof256: Uint8Array;
   /** Decimal strings in circuit order. */
   publicSignals: string[];
@@ -296,7 +246,7 @@ export function deserializeInputs(raw: Record<string, string | string[] | string
 /**
  * Main-thread client for a worker running `@veiled/sdk/prover-worker`. In Vite:
  *   const prover = createWorkerProver(new Worker(new URL('@veiled/sdk/prover-worker', import.meta.url), { type: 'module' }));
- *   const { proof256 } = await prover.proveSpend(built.inputs, { wasmUrl, zkeyUrl, onProgress });
+ *   const { proof128 } = await prover.proveSpend(built.inputs, { wasmUrl, zkeyUrl, onProgress });
  * Relative artifact URLs are resolved by the worker against its own location: pass absolute URLs.
  */
 export function createWorkerProver(worker: WorkerLike): WorkerProver {
@@ -312,7 +262,10 @@ export function createWorkerProver(worker: WorkerLike): WorkerProver {
     }
     waiting.delete(msg.id);
     if (msg.type === 'error') w.reject(new Error(`proof failed: ${msg.message}`));
-    else w.resolve({ proof256: proofTo256(msg.proof), publicSignals: msg.publicSignals, proof: msg.proof });
+    else {
+      const proof256 = proofTo256(msg.proof);
+      w.resolve({ proof128: proof256To128(proof256), proof256, publicSignals: msg.publicSignals, proof: msg.proof });
+    }
   });
   worker.addEventListener('error', (e: { message?: string }) => {
     for (const w of waiting.values()) w.reject(new Error(`prover worker crashed: ${e.message ?? 'unknown error'}`));

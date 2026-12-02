@@ -834,6 +834,7 @@ dependencies = [
  "num-bigint",
  "serde_json",
  "sha2",
+ "solana-bn254",
 ]
 
 [[package]]

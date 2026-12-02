@@ -16,7 +16,7 @@ import {
   ACTION, CLUSTER, DEPTH, EXT_DOMAIN, EXT_VERSION, FIELD, KEY_MESSAGE, KIND, MerkleTree, PUBLIC_ORDER, base58,
   bigIntToBe, commitmentOf, decryptMemo, deriveKeys, encodeExt, encryptMemo, extDataHash, fieldOf, hex, initPoseidon,
   innerOf, loadVkey, nullifierOf, originOf, ownerBlindOf, pkOf, proofFrom256, proofTo256, prove, publicInputsHex,
-  sha256, spendInput, terminateCurve, testWallet, unbase58, verify, beToBigInt,
+  sha256, spendInput, terminateCurve, testWallet, unbase58, verify, beToBigInt, BASE_FIELD, proof256To128, proof128To256,
 } from '../lib/v2.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,18 +39,30 @@ if (programId.length !== 32) throw new Error('PROGRAM_ID must be a 32-byte base5
 const cluster = Number(process.env.CLUSTER ?? CLUSTER.localnet);
 const market = label32('market');
 const marketId = 7n;
-const feeRecipient = label32('relayer-usdc');
+// The fee recipient is always Treasury USDC, the token account at PDA ["treasury"] of the program (§12, F-01).
+const TREASURY_USDC = { [VEILED_PROGRAM_ID]: 'CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85' };
+const treasuryB58 = process.env.FEE_RECIPIENT ?? TREASURY_USDC[base58(programId)];
+if (!treasuryB58) throw new Error('with PROGRAM_ID, also pass FEE_RECIPIENT = the Treasury USDC PDA ["treasury"] of that program');
+const feeRecipient = unbase58(treasuryB58);
+if (feeRecipient.length !== 32) throw new Error('FEE_RECIPIENT must be a 32-byte base58 pubkey');
+const MAX_FEE_CEILING = 1_000_000n; // §12 F-01: fee <= Config.max_fee <= 1 USDC
+const MAX_VALID_FOR = 3_600n; // §12 I-07: valid_until <= now + 3600
+const TREE_ID = 0; // §12 F-02: every fixture note is in tree 0
 const validUntil = 2_000_000_000n; // 2033-05-18T03:33:20Z
 const placeholders = {
   note:
-    'programId is the veiled program (ARCHITECTURE §2). market and feeRecipientTokenAccount are placeholders: ' +
-    'sha256("veiled-v2-fixture:<label>") (not necessarily on the curve). Re-run with PROGRAM_ID / CLUSTER to rebind.',
+    'programId is the veiled program (ARCHITECTURE §2); feeRecipientTokenAccount is its Treasury USDC (PDA ["treasury"], ' +
+    '§12 F-01). market is a placeholder: sha256("veiled-v2-fixture:market") (not necessarily on the curve). Every note ' +
+    'is in tree 0. valid_until is fixed: submit with the cluster clock in [validUntil - 3600, validUntil) (§12 I-07). ' +
+    'Re-run with PROGRAM_ID + FEE_RECIPIENT / CLUSTER to rebind.',
   programId: pubkeyJson(programId, process.env.PROGRAM_ID ? 'PROGRAM_ID env' : 'veiled program id (ARCHITECTURE §2)'),
   cluster,
   market: pubkeyJson(market, 'sha256("veiled-v2-fixture:market")'),
   marketId: s(marketId),
-  feeRecipientTokenAccount: pubkeyJson(feeRecipient, 'sha256("veiled-v2-fixture:relayer-usdc")'),
+  feeRecipientTokenAccount: pubkeyJson(feeRecipient, process.env.FEE_RECIPIENT ? 'FEE_RECIPIENT env' : 'Treasury USDC: PDA ["treasury"] of programId'),
+  treeId: TREE_ID,
   validUntil: s(validUntil),
+  submitClockWindow: { from: s(validUntil - MAX_VALID_FOR), until: s(validUntil) },
 };
 
 // ------------------------------------------------------------------ wallets
@@ -107,6 +119,7 @@ function deposit(name, w, amount) {
     commitment: s(commitment),
     commitmentHex: h32(commitment),
     memoHex: hex(memo),
+    tree: TREE_ID,
     index,
     rootAfter: s(tree.root()),
   });
@@ -158,6 +171,9 @@ async function transact(name, {
   if (!(await verify(publicSignals, proof, vkey))) throw new Error(`${name}: proof does not verify`);
   const proof256 = proofTo256(proof);
   if (!(await verify(publicSignals, proofFrom256(proof256), vkey))) throw new Error(`${name}: 256-byte round trip`);
+  // The on-chain proof is the 128-byte compressed form (§12); proof256Hex keeps the uncompressed bytes for reference.
+  const proof128 = await proof256To128(proof256);
+  if (hex(await proof128To256(proof128)) !== hex(proof256)) throw new Error(`${name}: 128-byte round trip`);
 
   const rootUsed = input.root;
   let left = changeCommitment;
@@ -193,8 +209,10 @@ async function transact(name, {
     nf1Hex: h32(nullifiers[0]),
     nf2Hex: h32(nullifiers[1]),
     args: {
-      proof: hex(proof256),
+      proof: hex(proof128),
+      proof256Hex: hex(proof256),
       root: h32(rootUsed),
+      tree_id: TREE_ID,
       change_commitment: h32(changeCommitment),
       out_amount: s(outAmount),
       action,
@@ -224,7 +242,7 @@ async function transact(name, {
     changeBlinding: s(changeB),
     mintBlinding: s(mintB),
     minted: mint ? { kind: mint.kind, asset: s(mint.asset), sub: Number(mint.sub), assumedAmount: s(mintedAmount), commitment: mintedCommitment === null ? null : s(mintedCommitment) } : null,
-    insert: insert ? { index, left: s(left), right: s(right), leftHex: h32(left), rightHex: h32(right), rootAfter: s(tree.root()) } : null,
+    insert: insert ? { tree: TREE_ID, index, left: s(left), right: s(right), leftHex: h32(left), rightHex: h32(right), rootAfter: s(tree.root()) } : null,
   };
   transacts[name] = entry;
   return entry;
@@ -264,10 +282,25 @@ const withdrawBob = await transact('WITHDRAW_BOB', {
 // ------------------------------------------------------------------ negative cases
 // Valid proofs whose action the program must refuse, and tampered arguments whose proof must fail to verify.
 // Each is proven against the final tree (none of them inserts), or derived from a positive entry above.
-const flip = (hexStr, byte) => {
-  const b = Buffer.from(hexStr, 'hex');
-  b[byte] ^= 0x01;
+const powmod = (b, e, m) => {
+  let r = 1n;
+  for (b %= m; e > 0n; e >>= 1n, b = (b * b) % m) if (e & 1n) r = (r * b) % m;
+  return r;
+};
+/** True when some G1 point has this x (x^3 + 3 is a square mod q). */
+const isG1X = (x) => x < BASE_FIELD && powmod((x * x * x + 3n) % BASE_FIELD, (BASE_FIELD - 1n) / 2n, BASE_FIELD) !== BASE_FIELD - 1n;
+/** Replaces the x of compressed C (bytes 96..128 of the 128-byte proof), keeping its flag bits. */
+const withCx = (proofHex, x) => {
+  const b = Buffer.from(proofHex, 'hex');
+  const flags = b[96] & 0xc0;
+  Buffer.from(bigIntToBe(x)).copy(b, 96);
+  b[96] |= flags;
   return b.toString('hex');
+};
+const cxOf = (proofHex) => {
+  const b = Buffer.from(proofHex, 'hex').subarray(96, 128);
+  b[0] &= 0x3f;
+  return beToBigInt(b);
 };
 const negative = {};
 {
@@ -327,17 +360,35 @@ const negative = {};
   negative.transfer_change_to_other_pk = { ...e, expect: 'reject: proof does not verify', proofVerifies: false };
 }
 {
+  // Flip the lowest bit of compressed C's x that still gives a curve point, so this case reaches the pairing check.
   const e = structuredClone(buy);
-  e.args.proof = flip(buy.args.proof, 255); // last byte of C.y
-  // Only the 256-byte form is corrupted; there is no snarkjs form of a corrupted point.
+  const x = cxOf(buy.args.proof);
+  const bit = [0, 1, 2, 3, 4, 5, 6, 7].find((k) => isG1X(x ^ (1n << BigInt(k))));
+  if (bit === undefined) throw new Error('bad_proof: no single-bit flip of C.x is on the curve');
+  e.args.proof = withCx(buy.args.proof, x ^ (1n << BigInt(bit)));
+  e.args.proof256Hex = hex(await proof128To256(Buffer.from(e.args.proof, 'hex')));
+  // Only the on-chain bytes are corrupted; there is no snarkjs form of the corrupted proof.
   e.snarkjsProof = null;
   e.insert = null;
-  e.description = 'BUY with one bit of proof point C flipped in args.proof (snarkjsProof is null: only the on-chain bytes are corrupted). Must fail (invalid point or failed pairing).';
+  e.description = `BUY with bit ${bit} of compressed C's x flipped in args.proof (byte 127). C still decompresses to a curve point (proof256Hex), so the pairing check must fail. snarkjsProof is null.`;
   negative.bad_proof = { ...e, expect: 'reject: proof does not verify', proofVerifies: false };
+}
+{
+  // Compressed C with an x that has no curve point: decompression itself must fail.
+  const e = structuredClone(buy);
+  let x = cxOf(buy.args.proof) + 1n;
+  while (isG1X(x)) x += 1n;
+  e.args.proof = withCx(buy.args.proof, x);
+  e.args.proof256Hex = null;
+  e.snarkjsProof = null;
+  e.insert = null;
+  e.description = "BUY whose compressed C carries an x with no point on the curve (x^3 + 3 is not a square mod q). groth16-solana's decompress_g1 must fail (DecompressingG1Failed); proof256Hex and snarkjsProof are null.";
+  negative.proof_not_on_curve = { ...e, expect: 'reject: proof point C does not decompress', proofVerifies: false };
 }
 {
   const e = structuredClone(buy);
   e.args.proof = sell.args.proof; // a valid proof, of a different statement
+  e.args.proof256Hex = sell.args.proof256Hex;
   e.snarkjsProof = sell.snarkjsProof;
   e.insert = null;
   e.description = "BUY arguments with SELL's (valid) proof. Must fail to verify.";
@@ -432,9 +483,15 @@ const fixture = {
   deposits,
   transacts,
   negative,
-  tree: { leaves: tree.leaves.map(s), roots },
+  tree: { id: TREE_ID, leaves: tree.leaves.map(s), roots },
   timings: { proveMs: proofTimesMs.map((t) => Math.round(t)) },
 };
+for (const [name, e] of [...Object.entries(transacts), ...Object.entries(negative)]) {
+  if (BigInt(e.args.fee) > MAX_FEE_CEILING) throw new Error(`${name}: fee above MAX_FEE_CEILING`);
+  if (e.args.proof.length !== 256) throw new Error(`${name}: args.proof must be the 128-byte compressed proof`);
+  if (e.args.tree_id !== TREE_ID) throw new Error(`${name}: tree_id`);
+  if (e.ext.feeRecipient !== hex(feeRecipient)) throw new Error(`${name}: fee recipient is not Treasury USDC`);
+}
 mkdirSync(path.dirname(OUT), { recursive: true });
 writeFileSync(OUT, JSON.stringify(fixture, null, 2) + '\n');
 console.log(`wrote ${OUT}: ${deposits.length} deposits, ${Object.keys(transacts).length} transacts, ${Object.keys(negative).length} negative`);

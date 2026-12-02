@@ -4,11 +4,12 @@
 import {
   type PublicKeyLike, bigIntToBytes, bytesToHex, hexToBytes, pubkeyBytes, randomField,
 } from './bytes.js';
-import { ACTION, KIND, USDC_ASSET } from './constants.js';
+import { ACTION, DEFAULT_VALID_FOR, KIND, MAX_FEE_CEILING, MAX_VALID_FOR, USDC_ASSET } from './constants.js';
 import { type ExtFields, extDataHash } from './ext.js';
+import { type NewNoteBlindings, buildSpendCore } from './internal/spend-core.js';
 import { decryptMemo, encryptMemo } from './memo.js';
 import { commitment, inner as innerOf, nullifier, origin as originOf, ownerBlind, ownerBlindFor } from './notes.js';
-import { type BuiltSpend, buildSpendInputs } from './spend.js';
+import { type BuildSpendRequest, type BuiltSpend, type SpendCircuitInputs, type SpendNoteInput, proof256To128 } from './spend.js';
 import type { IncrementalTree } from './tree.js';
 
 /** What a memo holder can see: decrypt memos and rebuild commitments, but not spend or compute nullifiers. */
@@ -24,8 +25,10 @@ export interface SpendingKeys extends ViewingKeys {
   sk: bigint;
 }
 
-/** One tree leaf as the indexer serves it (GET /v1/tree). */
+/** One tree leaf as the indexer serves it (GET /v1/tree). A leaf is identified by (tree, index) (§12, F-02). */
 export interface TreeLeaf {
+  /** The program's tree id (u32). */
+  tree: number;
   index: number;
   commitment: bigint;
   /** The memo bytes attached to this leaf (empty when none). */
@@ -37,6 +40,8 @@ export interface TreeLeaf {
 export type NoteStatus = 'unspent' | 'spent' | 'unknown';
 
 export interface OwnedNote {
+  /** The tree the note's leaf is in; a proof spends notes of one tree. */
+  tree: number;
   index: number;
   commitment: bigint;
   kind: number;
@@ -71,12 +76,15 @@ const isSpending = (k: ViewingKeys | SpendingKeys): k is SpendingKeys => typeof 
 
 /**
  * The notes in `leaves` that belong to `keys`. A memo that opens but does not rebuild its leaf's commitment is
- * ignored (it is not this wallet's note). Notes are returned in leaf order.
+ * ignored (it is not this wallet's note). `leaves` may span several trees; notes come back ordered by (tree, index).
  */
 export function scanNotes(keys: ViewingKeys | SpendingKeys, leaves: Iterable<TreeLeaf>, opts: ScanOptions = {}): OwnedNote[] {
   const isSpent = spentPredicate(opts.spent);
   const out: OwnedNote[] = [];
   for (const leaf of leaves) {
+    if (typeof leaf.tree !== 'number' || !Number.isInteger(leaf.tree) || leaf.tree < 0) {
+      throw new Error(`leaf ${leaf.index} has no tree id (TreeLeaf.tree)`);
+    }
     if (leaf.memo.length === 0) continue;
     const plain = decryptMemo(keys.memoKey, leaf.memo);
     if (!plain) continue;
@@ -95,6 +103,7 @@ export function scanNotes(keys: ViewingKeys | SpendingKeys, leaves: Iterable<Tre
       if (c !== leaf.commitment) continue;
       const nf = isSpending(keys) ? nullifier(keys.sk, c) : null;
       out.push({
+        tree: leaf.tree,
         index: leaf.index,
         commitment: c,
         kind: plain.kind,
@@ -109,7 +118,7 @@ export function scanNotes(keys: ViewingKeys | SpendingKeys, leaves: Iterable<Tre
       break;
     }
   }
-  return out;
+  return out.sort((a, b) => a.tree - b.tree || a.index - b.index);
 }
 
 export class InsufficientBalanceError extends Error {
@@ -129,26 +138,91 @@ const U64_MAX = (1n << 64n) - 1n;
 
 const sameClass = (n: NoteClass, c: NoteClass) => n.kind === c.kind && n.asset === c.asset && n.sub === c.sub;
 
-/** Unspent, non-zero notes of one class, largest first. */
+/** Unspent, non-zero notes of one class, largest first (then by tree, index). */
 export const spendable = (notes: readonly OwnedNote[], cls: NoteClass): OwnedNote[] =>
   notes
     .filter((n) => n.status === 'unspent' && n.amount > 0n && sameClass(n, cls))
-    .sort((a, b) => (a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : a.index - b.index));
+    .sort((a, b) => (a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : a.tree - b.tree || a.index - b.index));
+
+/** One action's inputs: one or two notes of one tree. */
+export interface SelectionPart {
+  tree: number;
+  notes: OwnedNote[];
+  /** What this action takes from its notes (its outAmount before fees); at most the notes' sum. */
+  amount: bigint;
+}
 
 /**
- * One or two unspent notes of `cls` covering `amount`: the smallest single note that does, else the two largest.
- * Returns null when two notes are not enough (merge first: spend the two largest with outAmount 0); throws
- * InsufficientBalanceError when the class total is short.
+ * How to cover an amount with the circuit's limits: two input notes, one tree (one root) per proof.
+ * - `ready`: one action. `notes` are one or two notes of tree `tree`.
+ * - `split`: no single action can. Do one action per part (each with its own fee and proof); the parts' amounts add
+ *   up to the request. `reason` says why: the notes are spread over several trees, or one tree needs more than two
+ *   notes. There is no fee-free merge in the program, so splitting is cheaper than consolidating first (which would
+ *   itself be a BUY / WITHDRAW). Each action's change lands in the active tree, so after a split the balance tends to
+ *   gather in fewer, larger notes.
+ * - `insufficient`: the class's unspent total is short by `shortfall`.
  */
-export function selectNotes(notes: readonly OwnedNote[], cls: NoteClass, amount: bigint): OwnedNote[] | null {
-  const pool = spendable(notes, cls);
-  const total = pool.reduce((s, n) => s + n.amount, 0n);
-  if (total < amount) throw new InsufficientBalanceError(total, amount);
+export type NoteSelection =
+  | { status: 'ready'; tree: number; notes: OwnedNote[] }
+  | { status: 'split'; reason: 'several-trees' | 'more-than-two-notes'; parts: SelectionPart[] }
+  | { status: 'insufficient'; available: bigint; shortfall: bigint };
+
+const sumOf = (ns: readonly OwnedNote[]) => ns.reduce((s, n) => s + n.amount, 0n);
+
+/** The cheapest cover of `amount` by one action: smallest single note, else the covering same-tree pair with the least change. */
+function bestCover(pool: readonly OwnedNote[], amount: bigint): OwnedNote[] | null {
   const single = [...pool].reverse().find((n) => n.amount >= amount);
   if (single) return [single];
-  const [a, b] = pool;
-  if (a && b && a.amount + b.amount >= amount) return [a, b];
-  return null;
+  let best: OwnedNote[] | null = null;
+  for (const tree of new Set(pool.map((n) => n.tree))) {
+    const [a, b] = pool.filter((n) => n.tree === tree);
+    if (a && b && a.amount + b.amount >= amount && (!best || a.amount + b.amount < sumOf(best))) best = [a, b];
+  }
+  return best;
+}
+
+/** Selects inputs for `amount` of class `cls`; see NoteSelection. */
+export function selectInputs(notes: readonly OwnedNote[], cls: NoteClass, amount: bigint): NoteSelection {
+  if (amount <= 0n) throw new RangeError('amount must be positive');
+  let pool = spendable(notes, cls);
+  const available = sumOf(pool);
+  if (available < amount) return { status: 'insufficient', available, shortfall: amount - available };
+  const one = bestCover(pool, amount);
+  if (one) return { status: 'ready', tree: (one[0] as OwnedNote).tree, notes: one };
+  const perTree = new Map<number, bigint>();
+  for (const n of pool) perTree.set(n.tree, (perTree.get(n.tree) ?? 0n) + n.amount);
+  const reason = [...perTree.values()].some((t) => t >= amount) ? 'more-than-two-notes' : 'several-trees';
+  // Greedy: finish with the cheapest cover once one exists, else take the largest same-tree pair (or single).
+  const parts: SelectionPart[] = [];
+  let remaining = amount;
+  while (remaining > 0n) {
+    const last = bestCover(pool, remaining);
+    if (last) {
+      parts.push({ tree: (last[0] as OwnedNote).tree, notes: last, amount: remaining });
+      break;
+    }
+    let take: OwnedNote[] = [];
+    for (const tree of new Set(pool.map((n) => n.tree))) {
+      const top = pool.filter((n) => n.tree === tree).slice(0, 2);
+      if (sumOf(top) > sumOf(take)) take = top;
+    }
+    const got = sumOf(take);
+    parts.push({ tree: (take[0] as OwnedNote).tree, notes: take, amount: got });
+    remaining -= got;
+    pool = pool.filter((n) => !take.includes(n));
+  }
+  return { status: 'split', reason, parts };
+}
+
+/**
+ * One or two unspent notes of `cls` from one tree covering `amount` (selectInputs' `ready` case). Returns null when
+ * one action cannot cover it (use selectInputs for the split); throws InsufficientBalanceError when the class total
+ * is short.
+ */
+export function selectNotes(notes: readonly OwnedNote[], cls: NoteClass, amount: bigint): OwnedNote[] | null {
+  const sel = selectInputs(notes, cls, amount);
+  if (sel.status === 'insufficient') throw new InsufficientBalanceError(sel.available, amount);
+  return sel.status === 'ready' ? sel.notes : null;
 }
 
 /** Unspent totals per note class, keyed "kind:asset:sub". */
@@ -175,16 +249,16 @@ export interface DepositPlan {
   commitment: bigint;
 }
 
-/** Arguments for a public deposit into the private balance from the keys' origin wallet. */
-export function prepareDeposit(keys: ViewingKeys, amount: bigint, opts: { blinding?: bigint; iv?: Uint8Array } = {}): DepositPlan {
+/**
+ * Arguments for a public deposit into the private balance from the keys' origin wallet. The blinding and the memo IV
+ * are always fresh from the CSPRNG and cannot be chosen (review I-02). The program inserts the leaf into its active
+ * tree; the note's (tree, index) is known from the Deposited event.
+ */
+export function prepareDeposit(keys: ViewingKeys, amount: bigint): DepositPlan {
   if (amount <= 0n || amount > U64_MAX) throw new RangeError('amount must be a positive u64');
-  const blinding = opts.blinding ?? randomField();
+  const blinding = randomField();
   const innerValue = innerOf(keys.pk, blinding);
-  const memo = encryptMemo(
-    keys.memoKey,
-    { kind: KIND.USDC, asset: USDC_ASSET, sub: 0, amount, blinding },
-    opts.iv ? { iv: opts.iv } : {},
-  );
+  const memo = encryptMemo(keys.memoKey, { kind: KIND.USDC, asset: USDC_ASSET, sub: 0, amount, blinding });
   return {
     amount,
     inner: innerValue,
@@ -199,9 +273,9 @@ export function prepareDeposit(keys: ViewingKeys, amount: bigint, opts: { blindi
 
 export interface TransactRequest {
   keys: SpendingKeys;
-  /** The program's tree, current. */
+  /** The tree the notes are in, as current as you have it (TreeSet.get(notes[0].tree)); its id becomes `treeId`. */
   tree: IncrementalTree;
-  /** The one or two notes to spend (same class, from scanNotes / selectNotes). */
+  /** The one or two notes to spend (same class, same tree, from scanNotes / selectInputs). */
   notes: readonly OwnedNote[];
   action: number;
   /** 1 YES / 2 NO for BUY, SELL, REDEEM; 0 for WITHDRAW. */
@@ -212,21 +286,28 @@ export interface TransactRequest {
   marketId: bigint | null;
   /** Value taken from the spent notes (USDC for BUY/WITHDRAW, shares for SELL/REDEEM). */
   outAmount: bigint;
+  /** Relayer fee in micro-USDC, paid to Treasury USDC. Must be ≤ maxFee. */
   fee: bigint;
+  /** `Config.max_fee` as /v1/config reports it (≤ MAX_FEE_CEILING). The proof binds the fee, so a larger one is refused here. */
+  maxFee: bigint;
   minOutput: bigint;
   /** WITHDRAW: the wallet paid (must be the notes' origin wallet). */
   recipient: PublicKeyLike | null;
   programId: PublicKeyLike;
   cluster: number;
+  /** /v1/config `fee_account`: always the program's Treasury USDC (§12 F-01); the program rejects any other. */
   feeRecipient: PublicKeyLike;
-  validUntil: bigint;
-  /** Deterministic blindings and memo IVs (tests only). */
-  testing?: { changeBlinding: bigint; mintBlinding: bigint; changeIv: Uint8Array; mintIv: Uint8Array };
+  /** Unix seconds; default now + DEFAULT_VALID_FOR (600). Must be after now and at most now + MAX_VALID_FOR (3600). */
+  validUntil?: bigint;
+  /** Unix seconds used for the validUntil checks; default the local clock. */
+  now?: bigint;
 }
 
 /** TransactArgs of `transact` (ARCHITECTURE §5.3), minus the proof. Byte fields are 32-byte big-endian. */
 export interface TransactArgsDraft {
   root: Uint8Array;
+  /** The tree `root` belongs to (`input_tree`, §12 F-02). Not in the ext hash: a root determines its tree. */
+  treeId: number;
   changeCommitment: Uint8Array;
   outAmount: bigint;
   action: number;
@@ -244,6 +325,7 @@ export interface TransactArgsDraft {
 }
 
 export interface TransactArgs extends TransactArgsDraft {
+  /** The 128-byte compressed proof (§12): A negated || B || C, Solana alt_bn128 compressed, big-endian. */
   proof: Uint8Array;
 }
 
@@ -261,7 +343,19 @@ export interface TransactPlan {
   mint: { kind: number; asset: bigint; sub: number; blinding: bigint; ownerBlind: bigint } | null;
 }
 
-/** Builds memos, extDataHash, circuit inputs and transact arguments for one private action. */
+/** What rebasePlan needs to re-prove a plan: only planTransact creates entries (review I-02, see rebasePlan). */
+interface PlanState {
+  request: BuildSpendRequest;
+  blindings: NewNoteBlindings;
+}
+const planStates = new WeakMap<TransactPlan, PlanState>();
+
+const nowSeconds = (): bigint => BigInt(Math.floor(Date.now() / 1000));
+
+/**
+ * Builds memos, extDataHash, circuit inputs and transact arguments for one private action. Every new blinding (change
+ * note, minted note, dummy input) and memo IV is fresh from the CSPRNG; none can be passed in (review I-02).
+ */
 export function planTransact(req: TransactRequest): TransactPlan {
   const { keys, action } = req;
   const withdraw = action === ACTION.WITHDRAW;
@@ -272,6 +366,12 @@ export function planTransact(req: TransactRequest): TransactPlan {
   // and the proceeds must exceed the fee; the program checks the real proceeds, here min_output > fee guards it.
   // Either way at least one real input is spent, which binds pk and origin (circuits/NOTES.md #1).
   if (req.fee < 0n) throw new Error('fee must not be negative');
+  if (req.maxFee < 0n || req.maxFee > MAX_FEE_CEILING) throw new Error(`maxFee must be between 0 and ${MAX_FEE_CEILING} (Config.max_fee)`);
+  if (req.fee > req.maxFee) throw new Error(`fee ${req.fee} is above the program's max_fee ${req.maxFee}`);
+  const now = req.now ?? nowSeconds();
+  const validUntil = req.validUntil ?? now + DEFAULT_VALID_FOR;
+  if (validUntil <= now) throw new Error('validUntil must be in the future');
+  if (validUntil > now + MAX_VALID_FOR) throw new Error(`validUntil may be at most ${MAX_VALID_FOR} s ahead (the program rejects it)`);
   if (action === ACTION.SELL) {
     if (req.outAmount <= 0n) throw new Error('outAmount must be positive');
     if (req.minOutput <= req.fee) throw new Error('minOutput (minimum proceeds) must exceed the fee');
@@ -284,11 +384,16 @@ export function planTransact(req: TransactRequest): TransactPlan {
       ? { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 }
       : { kind: KIND.SHARES, asset: marketId, sub: req.side };
   if (req.notes.length < 1 || req.notes.length > 2) throw new Error('spend one or two notes');
+  const treeId = req.tree.id;
   for (const n of req.notes) {
+    if (n.tree !== treeId) {
+      throw new Error(`note ${n.tree}:${n.index} is not in tree ${treeId}; one proof spends notes of one tree (selectInputs)`);
+    }
     if (!sameClass(n, spends)) throw new Error(`note ${n.index} is not a ${spends.kind}:${spends.asset}:${spends.sub} note`);
     if (n.status === 'spent') throw new Error(`note ${n.index} is already spent`);
   }
   if (req.notes.length === 2 && req.notes[0]?.index === req.notes[1]?.index) throw new Error('the same note twice');
+  if (!(req.notes.every((n) => typeof n.tree === 'number'))) throw new Error('notes need their tree id');
   if (withdraw) {
     if (req.recipient === null) throw new Error('WITHDRAW needs a recipient');
     if (originOf(req.recipient) !== keys.origin) {
@@ -301,14 +406,12 @@ export function planTransact(req: TransactRequest): TransactPlan {
   const total = req.notes.reduce((s, n) => s + n.amount, 0n);
   if (req.outAmount > total) throw new InsufficientBalanceError(total, req.outAmount);
   const changeAmount = total - req.outAmount;
-  const t = req.testing;
   // Blindings first (the memos carry them), then memos, then the ext hash (binds the memos), then the inputs.
-  const cb = t?.changeBlinding ?? randomField();
-  const mb = t?.mintBlinding ?? randomField();
-  const changeMemo = encryptMemo(keys.memoKey, { ...spends, amount: changeAmount, blinding: cb }, t ? { iv: t.changeIv } : {});
-  const newMemo = mintClass
-    ? encryptMemo(keys.memoKey, { ...mintClass, amount: 0n, blinding: mb }, t ? { iv: t.mintIv } : {})
-    : new Uint8Array(0);
+  const blindings: NewNoteBlindings = { changeBlinding: randomField(), mintBlinding: randomField() };
+  const cb = blindings.changeBlinding;
+  const mb = blindings.mintBlinding;
+  const changeMemo = encryptMemo(keys.memoKey, { ...spends, amount: changeAmount, blinding: cb });
+  const newMemo = mintClass ? encryptMemo(keys.memoKey, { ...mintClass, amount: 0n, blinding: mb }) : new Uint8Array(0);
   const ext: ExtFields = {
     programId: req.programId,
     cluster: req.cluster,
@@ -319,27 +422,29 @@ export function planTransact(req: TransactRequest): TransactPlan {
     fee: req.fee,
     feeRecipient: req.feeRecipient,
     recipient: withdraw ? req.recipient : null,
-    validUntil: req.validUntil,
+    validUntil,
     newMemo,
     changeMemo,
   };
   const hash = extDataHash(ext);
-  const built = buildSpendInputs({
+  const notes: SpendNoteInput[] = req.notes.map((n) => ({ amount: n.amount, blinding: n.blinding, index: n.index }));
+  // A single note is padded with a dummy; fix its blinding here so a re-proof keeps the same nullifier2.
+  if (notes.length === 1) notes.push({ amount: 0n, blinding: randomField(), index: null });
+  const request: BuildSpendRequest = {
     sk: keys.sk,
     origin: keys.origin,
     tree: req.tree,
     kind: spends.kind,
     asset: spends.asset,
     sub: spends.sub,
-    notes: req.notes.map((n) => ({ amount: n.amount, blinding: n.blinding, index: n.index })),
+    notes,
     outAmount: req.outAmount,
-    changeBlinding: cb,
-    mintBlinding: mb,
     revealOrigin: withdraw,
     extDataHash: hash,
-  });
+  };
+  const built = buildSpendCore(request, blindings);
   const b32 = (x: bigint) => bigIntToBytes(x, 32);
-  return {
+  const plan: TransactPlan = {
     built,
     ext,
     extDataHash: hash,
@@ -347,6 +452,7 @@ export function planTransact(req: TransactRequest): TransactPlan {
     nf2: b32(built.nullifiers[1]),
     args: {
       root: b32(built.inputs.root),
+      treeId,
       changeCommitment: b32(built.changeCommitment),
       outAmount: req.outAmount,
       action,
@@ -356,7 +462,7 @@ export function planTransact(req: TransactRequest): TransactPlan {
       mintOwnerBlind: b32(built.mintOwnerBlind),
       revealOrigin: withdraw ? 1 : 0,
       originOut: b32(built.inputs.originOut),
-      validUntil: req.validUntil,
+      validUntil,
       recipient: withdraw && req.recipient !== null ? pubkeyBytes(req.recipient) : new Uint8Array(32),
       newMemo,
       changeMemo,
@@ -364,12 +470,147 @@ export function planTransact(req: TransactRequest): TransactPlan {
     change: { ...spends, amount: changeAmount, blinding: cb, commitment: built.changeCommitment },
     mint: mintClass ? { ...mintClass, blinding: mb, ownerBlind: built.mintOwnerBlind } : null,
   };
+  planStates.set(plan, { request, blindings });
+  return plan;
 }
 
-/** The plan's arguments with the proof attached (the program's TransactArgs). */
-export function withProof(plan: TransactPlan, proof256: Uint8Array): TransactArgs {
-  if (proof256.length !== 256) throw new Error('proof must be 256 bytes');
-  return { ...plan.args, proof: proof256 };
+/** The plan's arguments with the proof attached (the program's TransactArgs); a 256-byte proof is compressed. */
+export function withProof(plan: TransactPlan, proof: Uint8Array): TransactArgs {
+  if (proof.length === 256) return { ...plan.args, proof: proof256To128(proof) };
+  if (proof.length !== 128) throw new Error('proof must be the 128-byte on-chain proof (or 256 bytes uncompressed)');
+  return { ...plan.args, proof: proof.slice() };
+}
+
+// ------------------------------------------------------------------ re-proving on UnknownRoot (§12 F-03)
+
+/**
+ * The same planned spend against a newer root of the same tree: same notes, nullifiers, change and minted notes,
+ * memos and ext hash; only `root` and the Merkle paths change. Use it when the program or relayer answers
+ * `UnknownRoot` (the root left the program's 2,048-root window, or the client's view was not the program's).
+ *
+ * It reuses the plan's blindings. That is safe because they stay bound to the same nullifiers, which the program
+ * accepts once, so the change and minted commitments can land at most once (review I-02). For that reason it only
+ * accepts plans returned by planTransact or rebasePlan, never a plan object built or edited by hand.
+ */
+export function rebasePlan(plan: TransactPlan, tree: IncrementalTree): TransactPlan {
+  const st = planStates.get(plan);
+  if (!st) throw new Error('rebasePlan takes a plan returned by planTransact or rebasePlan (blindings cannot be supplied)');
+  if (tree.id !== plan.args.treeId) throw new Error(`tree ${tree.id} is not the plan's tree ${plan.args.treeId}`);
+  const request: BuildSpendRequest = { ...st.request, tree };
+  const built = buildSpendCore(request, st.blindings);
+  const same =
+    built.nullifiers[0] === plan.built.nullifiers[0] &&
+    built.nullifiers[1] === plan.built.nullifiers[1] &&
+    built.changeCommitment === plan.built.changeCommitment &&
+    built.mintOwnerBlind === plan.built.mintOwnerBlind &&
+    built.inputs.extDataHash === plan.extDataHash;
+  if (!same) throw new Error('internal: the rebased spend differs from the plan');
+  const next: TransactPlan = { ...plan, built, args: { ...plan.args, root: bigIntToBytes(built.inputs.root, 32) } };
+  planStates.set(next, { request, blindings: st.blindings });
+  return next;
+}
+
+/**
+ * True for a rejection because the proof's root is not in the tree's recent roots: the relayer's `unknown_root`
+ * (api ApiClientError.code), a relayed simulation that failed with the program's `UnknownRoot`, or an Anchor error.
+ */
+export function isUnknownRootError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const e = err as { code?: unknown; message?: unknown; logs?: unknown; details?: unknown; error?: { errorCode?: { code?: unknown } } };
+  if (e.code === 'unknown_root' || e.code === 'UnknownRoot' || e.error?.errorCode?.code === 'UnknownRoot') return true;
+  let text = typeof e.message === 'string' ? e.message : '';
+  if (Array.isArray(e.logs)) text += '\n' + e.logs.join('\n');
+  try {
+    text += '\n' + JSON.stringify(e.details ?? null);
+  } catch {
+    // details that do not serialize carry no error code
+  }
+  return /\bUnknownRoot\b|\bunknown_root\b/.test(text);
+}
+
+/** `UnknownRoot` every time, maxAttempts times: the client cannot see a root the program accepts. */
+export class UnknownRootError extends Error {
+  constructor(readonly attempts: number, cause: unknown) {
+    super(`the program rejected the proof's root ${attempts} times (UnknownRoot); re-sync the tree and try again`, { cause });
+    this.name = 'UnknownRootError';
+  }
+}
+
+/** The plan's validUntil has passed, so re-proving it is pointless: plan the action again. */
+export class PlanExpiredError extends Error {
+  constructor(readonly validUntil: bigint) {
+    super(`the plan expired at ${validUntil}; plan the action again`);
+    this.name = 'PlanExpiredError';
+  }
+}
+
+export interface ProveAndSubmitOptions<R> {
+  /** Proves circuit inputs, e.g. `(i) => workerProver.proveSpend(i, { wasmUrl, zkeyUrl, onProgress })`. */
+  prove: (inputs: SpendCircuitInputs) => Promise<{ proof128: Uint8Array }>;
+  /** Sends the proven action (POST /v1/relay or the program client) and throws on failure. */
+  submit: (args: TransactArgs, plan: TransactPlan) => Promise<R>;
+  /** The newest state of tree `treeId` you can get (from GET /v1/tree; TreeSet.fromLeaves(...).get(treeId)). */
+  latestTree: (treeId: number) => Promise<IncrementalTree>;
+  /** Submissions in total, the first included (default 3). */
+  maxAttempts?: number;
+  /** Wait before resending when the newest root you can see is the one just rejected (default 2,000 ms). */
+  retryDelayMs?: number;
+  /** Default isUnknownRootError. */
+  isUnknownRoot?: (err: unknown) => boolean;
+  /** Unix seconds (default the local clock): a plan past its validUntil is not retried. */
+  now?: () => bigint;
+  /** Called before each retry; `reproved` is false when the same proof is resent. */
+  onRetry?: (e: { attempt: number; reproved: boolean; root: bigint; error: unknown }) => void;
+}
+
+export interface ProveAndSubmitResult<R> {
+  result: R;
+  /** The plan that was accepted (a rebased one after a retry). */
+  plan: TransactPlan;
+  attempts: number;
+  proofs: number;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Proves `plan`, submits it, and on `UnknownRoot` rebuilds the paths against the latest root of the same tree and
+ * proves again (rebasePlan), at most `maxAttempts` submissions in all. When the latest root it can fetch is the one
+ * that was rejected, it waits and resends the same proof instead (the relayer's node may be behind the indexer). Any
+ * other error is thrown at once; nullifiers stay unspent because the program rejected the action.
+ */
+export async function proveAndSubmit<R>(plan: TransactPlan, opts: ProveAndSubmitOptions<R>): Promise<ProveAndSubmitResult<R>> {
+  const maxAttempts = opts.maxAttempts ?? 3;
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) throw new RangeError('maxAttempts must be a positive integer');
+  const isUnknown = opts.isUnknownRoot ?? isUnknownRootError;
+  const now = opts.now ?? nowSeconds;
+  if (!planStates.has(plan)) throw new Error('proveAndSubmit takes a plan returned by planTransact or rebasePlan');
+  let current = plan;
+  let args: TransactArgs | null = null;
+  let proofs = 0;
+  for (let attempt = 1; ; attempt++) {
+    if (args === null) {
+      const { proof128 } = await opts.prove(current.built.inputs);
+      proofs++;
+      args = withProof(current, proof128);
+    }
+    try {
+      return { result: await opts.submit(args, current), plan: current, attempts: attempt, proofs };
+    } catch (err) {
+      if (!isUnknown(err)) throw err;
+      if (attempt >= maxAttempts) throw new UnknownRootError(attempt, err);
+      if (now() >= current.args.validUntil) throw new PlanExpiredError(current.args.validUntil);
+      const tree = await opts.latestTree(current.args.treeId);
+      if (tree.root() === current.built.inputs.root) {
+        opts.onRetry?.({ attempt, reproved: false, root: tree.root(), error: err });
+        await sleep(opts.retryDelayMs ?? 2_000);
+      } else {
+        current = rebasePlan(current, tree);
+        args = null;
+        opts.onRetry?.({ attempt, reproved: true, root: tree.root(), error: err });
+      }
+    }
+  }
 }
 
 // ------------------------------------------------------------------ selective disclosure (A5)
@@ -377,6 +618,8 @@ export function withProof(plan: TransactPlan, proof256: Uint8Array): TransactArg
 /** Everything needed to show one note is in the tree and owned by a wallet, without the spending key. */
 export interface NoteReceipt {
   version: 1;
+  /** The leaf's position: (tree, index). */
+  tree: number;
   index: number;
   commitment: string;
   kind: number;
@@ -395,6 +638,7 @@ export function noteReceipt(keys: ViewingKeys, wallet: PublicKeyLike, note: Owne
   const innerValue = innerOf(keys.pk, note.blinding);
   return {
     version: 1,
+    tree: note.tree,
     index: note.index,
     commitment: note.commitment.toString(),
     kind: note.kind,
@@ -407,7 +651,7 @@ export function noteReceipt(keys: ViewingKeys, wallet: PublicKeyLike, note: Owne
 }
 
 /**
- * True when the receipt's opening rebuilds `leafCommitment` (read from chain at receipt.index) with the receipt's
+ * True when the receipt's opening rebuilds `leafCommitment` (read from chain at (receipt.tree, receipt.index)) with the receipt's
  * wallet as origin: the note of that amount and class came from that wallet.
  */
 export function verifyNoteReceipt(receipt: NoteReceipt, leafCommitment: bigint): boolean {

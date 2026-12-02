@@ -371,6 +371,44 @@ export function proofFrom256(bytes) {
   };
 }
 
+// ---- 128-byte on-chain proof (ARCHITECTURE §12): A negated, compressed G1 (32) || B compressed G2 (64) ||
+// C compressed G1 (32). Reference encoder: ffjavascript's own point compression (the snarkjs curve), independent of
+// the SDK's BigInt implementation; vkgen/tests/fixtures.rs decompresses with groth16-solana (arkworks) and verifies.
+async function bn128() {
+  const { getCurveFromName } = await import('../node_modules/snarkjs/src/curves.js');
+  return getCurveFromName('bn128');
+}
+const words = (bytes) => Array.from({ length: bytes.length / 32 }, (_, i) => beToBigInt(bytes.subarray(i * 32, i * 32 + 32)));
+
+/** 256-byte uncompressed proof -> 128-byte compressed proof. */
+export async function proof256To128(p256) {
+  const curve = await bn128();
+  const [ax, ay, bx1, bx0, by1, by0, cx, cy] = words(p256);
+  const g1 = (x, y) => {
+    const out = new Uint8Array(32);
+    curve.G1.toRprCompressed(out, 0, curve.G1.fromObject([x, y, 1n]));
+    return out;
+  };
+  const g2 = new Uint8Array(64);
+  curve.G2.toRprCompressed(g2, 0, curve.G2.fromObject([[bx0, bx1], [by0, by1], [1n, 0n]]));
+  return concat(g1(ax, ay), g2, g1(cx, cy));
+}
+
+/** 128-byte compressed proof -> 256-byte uncompressed proof. */
+export async function proof128To256(p128) {
+  const curve = await bn128();
+  const a = curve.G1.toObject(curve.G1.fromRprCompressed(p128, 0));
+  const b = curve.G2.toObject(curve.G2.fromRprCompressed(p128, 32));
+  const c = curve.G1.toObject(curve.G1.fromRprCompressed(p128, 96));
+  return concat(
+    bigIntToBe(a[0]), bigIntToBe(a[1]),
+    bigIntToBe(b[0][1]), bigIntToBe(b[0][0]), bigIntToBe(b[1][1]), bigIntToBe(b[1][0]),
+    bigIntToBe(c[0]), bigIntToBe(c[1]),
+  );
+}
+
+export const proofTo128 = async (proof) => proof256To128(proofTo256(proof));
+
 export const publicInputsHex = (publicSignals) => publicSignals.map((s) => hex(bigIntToBe(s)));
 
 export async function terminateCurve() {

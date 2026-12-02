@@ -20,7 +20,9 @@ export { ACTION, CLUSTER, KEY_MESSAGE, KIND, SIDE, TREE_DEPTH } from './constant
 export { commitment, deriveKeys, inner, keyMessageBytes, nullifier, origin, ownerBlind, verifyKeySignature } from './notes.js';
 export { decryptMemo, encryptMemo } from './memo.js';
 export { encodeExt, extDataHash } from './ext.js';
-export { IncrementalTree } from './tree.js';
-export { buildSpendInputs, createWorkerProver, proofTo256 } from './spend.js';
+export { IncrementalTree, TreeSet } from './tree.js';
+export { buildSpendInputs, createWorkerProver, proofFrom128, proofTo128, proofTo256 } from './spend.js';
 export { proveSpend, verifySpendProof } from './prover.js';
-export { planTransact, prepareDeposit, scanNotes, selectNotes, withProof } from './wallet.js';
+export {
+  isUnknownRootError, planTransact, prepareDeposit, proveAndSubmit, rebasePlan, scanNotes, selectInputs, selectNotes, withProof,
+} from './wallet.js';

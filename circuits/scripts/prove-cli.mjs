@@ -16,13 +16,13 @@
 //             "new_memo":"<hex>","change_memo":"<hex>"}
 //   }
 // Result:
-//   {"proof":"<256-byte hex>","public_inputs":["<32-byte hex>" x12],"public_signals":[".." x12],
+//   {"proof":"<128-byte compressed hex>","proof256":"<256-byte hex>","public_inputs":["<32-byte hex>" x12],"public_signals":[".." x12],
 //    "root","nullifier1","nullifier2","change_commitment","change_amount","mint_owner_blind","origin_out",
 //    "ext_data_hash" (all hex except change_amount, decimal)}
 import path from 'node:path';
 import {
   BUILD, MerkleTree, bigIntToBe, commitmentOf, extDataHash, hex, initPoseidon, innerOf, originOf, ownerBlindOf,
-  pkOf, proofTo256, prove, publicInputsHex, spendInput, terminateCurve, unbase58, unhex,
+  pkOf, proof256To128, proofTo256, prove, publicInputsHex, spendInput, terminateCurve, unbase58, unhex,
 } from '../lib/v2.mjs';
 
 const ZK = process.env.VEILED_ZK_DIR ?? BUILD;
@@ -82,7 +82,8 @@ const { input, changeAmount, changeCommitment, mintOwnerBlind } = spendInput({
 const { proof, publicSignals } = await prove(input, path.join(ZK, 'spend_v2.wasm'), path.join(ZK, 'spend_v2_final.zkey'));
 const h = (x) => hex(bigIntToBe(x));
 process.stdout.write(JSON.stringify({
-  proof: hex(proofTo256(proof)),
+  proof: hex(await proof256To128(proofTo256(proof))),
+  proof256: hex(proofTo256(proof)),
   public_inputs: publicInputsHex(publicSignals),
   public_signals: publicSignals,
   root: h(input.root),
