@@ -1,0 +1,14 @@
+[package]
+name = "veiled-fpmm"
+version = "0.1.0"
+edition = "2021"
+description = "Veiled's FPMM market-maker math: a pure, no_std port of the NEAR contract's math.rs"
+license = "MIT"
+publish = false
+
+[lib]
+name = "veiled_fpmm"
+
+# No dependencies at all: the Solana program links this into an SBF build, and every
+# function here is integer arithmetic over `core`.
+[dependencies]
