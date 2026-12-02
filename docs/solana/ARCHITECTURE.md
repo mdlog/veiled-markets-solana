@@ -330,3 +330,8 @@ api:      client for §8
     `update_config` keeps guardian, max_deposit, wallet_cap_24h, tvl_cap, min_deposit, max_buy_bps, dao_usdc.
   - IDL constants: `ROLLOVER_MARGIN`, `TREE_ACCOUNT_SIZE`, `TREE_GROWTH_STEP`, `ROOTS`, `MAX_FEE_CEILING`,
     `MAX_VALID_FOR`.
+- 2026-12-02 — **compressed proof.** On-chain proof format is now 128 B: `A (negated, compressed G1, 32) || B
+  (compressed G2, 64) || C (compressed G1, 32)`, decompressed on chain with groth16-solana 0.3.1
+  `decompress_g1`/`decompress_g2` (alt_bn128 compression syscalls; feature status recorded in `solana/NOTES.md`).
+  Reason: WITHDRAW after the review fixes measured 1,228–1,229 B of 1,232; this saves 128 B on every action for
+  ~14k CU. SDK: `spend.proofTo128` / `proofFrom128`; `proofTo256` kept for tools.
