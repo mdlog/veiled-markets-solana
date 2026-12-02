@@ -840,3 +840,138 @@ Changed existing tests:
 - **No devnet reads.** They wait for the reviewer to say ParlayGlobals exists.
 - **No parlay index.** There are no ticket tables. The parlay events stay in the generic log, keyed to the ticket,
   as merged before this wave.
+
+# Wave 4: trades, the venue settings, votes by wallet, the market phase, fewer RPC calls
+
+Branch `port/services2`. Nothing is committed and nothing is deployed, and the live API on port 18790 was not
+touched. No devnet transaction was sent and no devnet read was made: every figure below comes from the fake
+cluster in `test/helpers/venue-env.ts`. The brief is `briefs/services-wave4.md`. No route mints, so the indexer's
+`MINTING` set (fixed in 33a7052) is not involved.
+
+## W4.1 What changed
+
+| Where | What |
+| --- | --- |
+| `src/chain/account-cache.ts` (new) | `AccountCache`: one short-lived cache of accounts read with `getMultipleAccountsInfoAndContext`. It batches reads, at most 100 keys per call. It coalesces concurrent identical reads, keeps entries bounded, and keeps stats. Details in W4.2. |
+| `src/venue/state.ts` | Every single-account read goes through one `AccountCache`. That covers VenueConfig, the committee, markets, rounds, tickets, ParlayGlobals, slips, Pyth prices and Vote PDAs. Each read is `'fresh'` (the default) or `'view'`. The getProgramAccounts lists (markets, rounds, feeds, parlay legs) now ask `withContext` and put each account into the cache. New: `viewMarkets`, `viewAccounts`, `accountStats`. `invalidateMarkets` clears every cached account; `invalidateConfig` clears VenueConfig and the committee. |
+| `src/config.ts`, `src/wiring.ts`, `.env.example` | `VENUE_ACCOUNT_CACHE_MS`: default 3000, range 0–10000. |
+| `src/relayer/venue.ts`, `src/relayer/relayer.ts`, `src/app.ts` | Relays and quotes read VenueConfig fresh, in the same batch as their market (or slip). Display routes read with `'view'`, and they ask for VenueConfig and the committee together with the market. |
+| `src/venue/advance.ts` | `Advanced.tier`: the escalation tier after the pass |
+| `src/venue/view.ts` | `venueNow`/`venuePhase`, `venueActivityView`, `parseActivityCursor`, `venueSettingsView`, `voterView` |
+| `src/db/migrations.ts` | Migration 7 `venue_wallet_indexes`: indexes on `venue_votes.voter`, `venue_disputes.disputer`, `venue_committee_votes.member` and `venue_bond_claims.claimant`. It adds no data. |
+| `src/db/repository.ts` | `venueActivity` (trades ∪ LP, cursor, bounded), `venueVotesBy`, `venueDisputesBy`, `venueCommitteeVotesBy`, `venueBondClaimsBy` (claimant and ≤ 400 markets). All are parameterised and each has a `LIMIT`. |
+| `packages/sdk/src/api/*` | Types `VenueSettings` (`ConfigResponse.venue`), `VenuePhase` (`phase` on the summary and on the votes response), `VenueActivity`/`VenueTradesResponse`, `VenueBondState` and `VenueVoter*`. Client: `venueTrades`, `venueVoter`, and `venueMarkets({phase})`. |
+
+## W4.2 The account cache: which reads may be cached
+
+**Batching.**
+- The reads asked for within 2 ms go out together, at most 100 keys per call.
+- A request of at most 100 keys stays in one call, so it answers at one slot. K-1 parlay pricing depends on that.
+- A larger request is split, and its slot is the lowest of its calls.
+
+**Coalescing and storage.**
+- A `view` joins a read of the same key that is in flight or still waiting to go out.
+- Results are stored either way, as of the time their call was sent.
+- An older read never replaces a newer one.
+- A read sent before an `invalidate` of its key is neither stored nor joined after it.
+- A failed call rejects every request in it and stores nothing.
+- At most 5,000 accounts are kept.
+
+| Read | How | May be |
+| --- | --- | --- |
+| VenueConfig, in relays (`checkVenueChain`), `/v1/quote` (venue actions), `/v1/venue/quote`, `/v1/venue/parlay/quote` | fresh | read now |
+| The market, round, slip (ParlayGlobals + legs + ticket) or ticket that a relay or a quote acts on | fresh | read now |
+| VenueConfig and the committee, for display (`/v1/config`, the market list, detail, votes, parlay pool, votes by wallet) | view | ≤ 15 s old (as before) |
+| A market for display (detail, votes, history and trades when not indexed, votes by wallet), a round (`/v1/venue/rounds/:id`), a ticket and its legs (`/v1/venue/parlay/tickets/:id`), Vote PDAs | view | ≤ `VENUE_ACCOUNT_CACHE_MS` (3 s) |
+| ParlayGlobals for `/v1/venue/parlay` and `/legs` | view | ≤ 5 s (as before) |
+| Pyth prices (`/v1/venue/turbo/feeds`) | view | ≤ 5 s (as before) |
+| The lists (markets, rounds, feeds, parlay legs) | getProgramAccounts, cached as before | 10 s (`VENUE_REFRESH_SEC`), 5 s, 30 s, 5 s |
+
+`fresh` never uses the cache or a read already in flight. It may share a call that has not gone out yet, because that
+call starts after it was asked. A relay never acts on a cached account. After a venue relay, and on every indexed
+venue event, `invalidateMarkets` drops every cached account.
+
+## W4.3 RPC calls per page (measured)
+
+`test/rpc-calls.test.ts` counts the calls on the fake RPC, with 20 markets and 3 live rounds and the production cache
+settings. Each page is loaded cold (a new VenueState), then again at once (warm). The market page is detail, votes,
+history and a buy quote, loaded together as the app does.
+
+| Page | Before (wave 3 code) | After |
+| --- | --- | --- |
+| `/v1/venue/markets` | cold: gPA 1 + getAccountInfo 1; warm: 0 | cold: gPA 1 + getMultipleAccounts 1; warm: 0 |
+| market page (detail, votes, history, quote) | cold: getAccountInfo **6**; warm: getAccountInfo **4** | cold: getMultipleAccounts **1**; warm: getMultipleAccounts **1** (the quote, read now) |
+| `/v1/venue/rounds` | cold: gPA 1; warm: 0 | cold: gPA 1; warm: 0 |
+
+The list cannot drop below 2 cold calls: the Market gPA cannot carry VenueConfig. The test asserts the "after"
+numbers. It also asserts that a quote makes exactly one getMultipleAccounts call and no getAccountInfo.
+
+**pm-AMM market index.** It is already batched.
+- One refresh of 315 markets is measured in the same test: 1 getProgramAccounts for every market, then the vault
+  balances of the live markets in getMultipleAccounts calls of 100. That is 4 calls when all 315 are live, and none
+  once they have ended.
+- The primary cluster adds the Veiled MarketRecord list (1 gPA).
+
+Ways it could read less, and why none was made:
+- **A USDC `collateralMint` filter on the gPA.** It sends fewer bytes in the same single call. But `/v1/markets`
+  lists every collateral and has a `collateral=` filter, so the list would change.
+- **Re-reading only the vaults of markets whose account bytes changed.** The answers match only if nothing else
+  moves a vault. A direct token transfer to a vault does, without touching the market, so it cannot be proven
+  unchanged.
+- **`dataSlice`.** Prices need the whole account.
+
+So the index is unchanged, as the brief asks when no test can prove the behaviour the same.
+
+## W4.4 Routes
+
+| Route | Notes |
+| --- | --- |
+| `GET /v1/venue/markets/:id/trades?limit=&before=` | MarketTraded ∪ LiquidityChanged, newest first by (slot, signature, ord). `kind` is buy / sell / lp_add / lp_withdraw. Each row has outcome, usdc, shares, LP units and total, fees, `reserves_after`, signature, slot and time. The limit is 1–200 (default 50). `before` is a slot or `next` (`slot:signature:ord`, so two events of one transaction page correctly). An unindexed market must exist on chain (404 otherwise). |
+| `/v1/config` `venue` | From VenueConfig (cached). Fees; `min_trade`, `min_liquidity`, `max_buy_bps`; the MKT_CREATE close bounds (1 h, 366 d, 2 × vote window + dispute window, 90 d); the vote bond, bond floor, dispute multiplier, vote and dispute windows, `committee_window_sec` = `disputed_timeout` (the escalation delay and the committee's time), `min_voters`, resolver reward and claim priority; the committee size and quorum; the pause bits; `parlay` (or null); and `turbo_feeds` (a count). Null before VenueConfig exists. |
+| `GET /v1/venue/votes?voter=&limit=` | Votes, disputes and committee votes, newest first, up to `limit` each (≤ 200). Each has the market's id, `phase` and `winner` now. Each bond has a `claim.state`, decided in this order: `slashed` when the market resolved to another outcome; `claimed` when a claim is indexed, or the Vote PDA is gone, or `dispute_claimed` is set; `claimable` when final (resolved or cancelled, after `advance`); otherwise `locked`. `unknown` means the market cannot be read. `paid` and `signature` come from the indexed BondClaimed. One batched view read covers the markets and Vote PDAs. |
+| `phase` (list, detail, votes) | `advanceMarket` runs on the live account with VenueConfig and the clock, then the result is named: ACTIVE before close is trading; ACTIVE after close or CLOSED is closed; PENDING_RESOLUTION is voting (a window short of quorum stays open); PENDING_FINALIZATION is dispute_window; DISPUTED is committee when tier ≠ 0, otherwise disputed; then resolved and cancelled. A count the program would refuse (BadOutcome) leaves the stored state. `phase=` filters the list (400 for an unknown value). `vote_open` and `dispute_open` on the votes route now follow the phase. So a market whose dispute window is over shows `resolved` with no dispute open, as the program's `settle` would make it. |
+
+## W4.5 Privacy
+
+- **Trades route.** It reads only `venue_trades` and `venue_liquidity`. Their rows come from relayed actions and have
+  no wallet column, and the route joins nothing else. A test checks the exact key set of a row, and that no
+  voter, disputer or committee key appears in the body.
+- **Votes by wallet.** It serves only actions the wallet signed itself, which `/v1/venue/markets/:id/votes` already
+  lists per market: votes, disputes, committee votes and bond claims. Trades, LP, turbo bets and parlays are never
+  looked up. Migration 7 adds only indexes.
+
+## W4.6 Test counts (observed)
+
+| Suite | Result |
+| --- | --- |
+| `services/api`: `npx tsc --noEmit` | pass |
+| `services/api`: `npx vitest run` | 21 files, **368 passed**, 10 skipped (baseline 338 passed, 10 skipped) |
+| `services/api`: `npm run build` | pass |
+| `packages/sdk`: `npx tsc --noEmit` | pass |
+| `packages/sdk`: `npx vitest run` | 13 files, **179 passed** (baseline 179) |
+| `services/keeper` | not run: it imports only `packages/sdk/src/venue/**` and constants, which this wave did not touch |
+
+| File | Tests | What they cover |
+| --- | --- | --- |
+| `test/account-cache.test.ts` | 12 | Batching: one call for concurrent reads; 250 keys split 100/100/50 in order; whole requests packed into calls of ≤ 100; a repeated key asked once. TTL hits and a shorter `maxAge`. Missing accounts are cached too. Views join reads in flight. Fresh reads never join or hit. An older read never wins. Invalidation, including a read in flight across it. A failed call rejects all its requests and caches nothing. Eviction. |
+| `test/venue-wave4.test.ts` | 14 | Every phase (13 markets, including three moved by the clock), list and detail. The `phase=` filter, including SDK `venueMarkets({phase})`. Vote and dispute rules by phase. Trades: order, fields, paging through `next` and through a slot, an empty market, 404, bad cursors, the clamp, no wallet. Votes by wallet: every bond state, disputes, committee votes, limits, 400s. `/v1/config` `venue` in full, plus pause bits and the null cases. The cache under the routes: a display read stays cached while a quote sees the moved market, and `invalidateConfig`. |
+| `test/rpc-calls.test.ts` | 4 | W4.3: the three pages before and after (asserted), and the pm-AMM index refresh of 315 markets |
+
+Changed existing tests:
+- `venue-parlay-routes.test.ts`: the `advance` result now includes `tier`.
+- `helpers/venue-env.ts`: `accountMs: 0`, and it exposes `venueRpc` (the fake RPC) so a test can count calls.
+
+## W4.7 Left out, deviations
+
+- **More VenueConfig reads in some relays.** A relay of MKT_CREATE, turbo or parlay now reads VenueConfig at relay
+  time; it was cached for up to 15 s before. That is one more call each. Market actions 5–10 add it to their market
+  read at no extra call.
+- **Veiled (pm-AMM) program state is not in this cache.** That covers `VeiledState` config, records and nullifiers.
+  The brief scopes the cache to venue reads. `/v1/quote` still reads the Veiled config as before.
+- **pm-AMM index unchanged.** See W4.3.
+- **An extra bond state.** `unknown` (market unreadable) is added to locked, claimable, claimed and slashed.
+- **`paid` only when indexed.** A vote's `paid` comes only from the indexed BondClaimed. The Vote PDA is closed on
+  claim, so with no indexed claim it is `claimed` with `paid: null`.
+- **Votes by wallet has no cursor.** Each list is the newest ≤ 200.
+- **Display reads may be up to 3 s old.** That is `VENUE_ACCOUNT_CACHE_MS`; set it to 0 to read every time
+  (reads still batch and coalesce).

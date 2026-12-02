@@ -147,7 +147,9 @@ export async function checkVenueChain(
 ): Promise<VenuePlan> {
   const a = input.args;
   const act = a.action;
-  const cfg = await deps.state.getConfig();
+  // A relay acts on accounts read now, never cached: VenueConfig, and (5–10) the Market in the same batch.
+  const generic = act !== VENUE_ACTION.MKT_CREATE && !isTurboAction(act) && !isParlayAction(act);
+  const [cfg, read] = await Promise.all([deps.state.getConfig(true), generic ? deps.state.readMarket(input.market!) : null]);
   if (!cfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
 
   if (act === VENUE_ACTION.MKT_CREATE) return checkCreate(deps, cfg, input, o);
@@ -155,7 +157,7 @@ export async function checkVenueChain(
   if (isParlayAction(act)) return act === VENUE_ACTION.PARLAY_BUY ? checkParlayBuyRelay(deps, cfg, input, o) : checkParlayClaimRelay(deps, cfg, input, o);
 
   const market = input.market!;
-  const read = await deps.state.readMarket(market);
+  if (read === null) throw new Error('internal: the market of a venue trade was not read');
   if (read.kind === 'missing') throw badRequest('market_not_found', 'no venue market at this address');
   if (read.kind === 'foreign') throw badRequest('not_a_venue_market', `this account is not a venue market (${read.reason})`, { owner: read.owner });
   const m = read.market;

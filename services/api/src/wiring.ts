@@ -43,7 +43,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
   const state = program ? new VeiledState(program, conn) : undefined;
   // NEAR-PORT §2.1: the venue (private actions 5–13 CPI into it). Off when VENUE_PROGRAM_ID=none.
   const venueProgram = cfg.venueProgramId ? new VenueProgram(new PublicKey(cfg.venueProgramId)) : undefined;
-  const venueState = venueProgram ? new VenueState(venueProgram, conn, { marketsMs: cfg.venue.refreshSec * 1000 }) : undefined;
+  const venueState = venueProgram ? new VenueState(venueProgram, conn, { marketsMs: cfg.venue.refreshSec * 1000, accountMs: cfg.venue.accountCacheMs }) : undefined;
   const venue = venueProgram && venueState ? { program: venueProgram, state: venueState } : undefined;
 
   const signer = cfg.screening.secretKey ? new ScreeningSigner(cfg.screening.secretKey) : undefined;

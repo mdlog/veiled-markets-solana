@@ -3,24 +3,26 @@
 // feeds. Round views are per-side aggregates only: no signature, amount or note of a single bet or claim.
 import { PublicKey } from '@solana/web3.js';
 import type {
-  IndexedRound, IndexedVenueState, VenueChangeRow, VenueMetadataRow, VenuePriceRow, VenueTradeRow,
+  IndexedRound, IndexedVenueState, VenueActivityRow, VenueChangeRow, VenueMetadataRow, VenuePriceRow, VenueTradeRow, VoterBondClaimRow,
+  VoterCommitteeVoteRow, VoterDisputeRow, VoterVoteRow,
 } from '../db/repository.js';
 import {
   parlayMath,
   type ParlayLeg, type ParlayPoolResponse, type ParlayTicketResponse, type TurboFeed, type TurboPrice, type TurboRound, type VenueMarketChange,
   type VenueMarketDetailResponse, type VenueMarketSummary, type VenueMetadata, type VenuePricePoint, type VenueQuoteResponse, type VenueResolution,
-  type VenueStatus, type VenueTrade,
+  type VenueActivity, type VenueBondState, type VenueSettings, type VenueStatus, type VenueTrade, type VenueVoterMarket, type VenueVoterResponse,
 } from '../sdk.js';
 import { badRequest } from '../util/errors.js';
 import { isPubkey, unhex } from '../util/bytes.js';
 import {
-  CANCEL_REASON_NAMES, LEG_STATE_NAMES, PARLAY, PARLAY_STATUS_NAMES, RESOLVED_BY_NAMES, ROUND_STATUS_NAMES, TURBO, TURBO_SIDE_NAMES, VENUE_PAUSE,
-  VENUE_STATUS, VENUE_STATUS_NAMES, type ParlayGlobalsAccount, type ParlayTicketAccount, type TurboFeedAccount, type TurboRoundAccount,
-  type VenueConfigInfo, type VenueMarket, type VenueProgram,
+  CANCEL_REASON_NAMES, CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, LEG_STATE_NAMES, PARLAY, PARLAY_STATUS_NAMES, RESOLVED_BY_NAMES, ROUND_STATUS_NAMES, TURBO, TURBO_SIDE_NAMES, VENUE_PAUSE,
+  VENUE_STATUS, VENUE_STATUS_NAMES, type CommitteeAccount, type ParlayGlobalsAccount, type ParlayTicketAccount, type TurboFeedAccount,
+  type TurboRoundAccount, type VenueConfigInfo, type VenueMarket, type VenueProgram,
 } from './program.js';
 import { legCapBps, legMaxPayout, outcomeOdds, PARLAY_ERRORS, pricingReserves, type ClaimCheck } from './parlay.js';
 import { scaledPrice, type PythPrice } from './pyth.js';
 import type { PriceRead } from './state.js';
+import { advanceMarket } from './advance.js';
 import { pricesOf, withSlippage, type VenueQuote } from './quote.js';
 
 const s = (v: bigint) => v.toString();
@@ -72,6 +74,217 @@ export function venueResolution(m: VenueMarket, cfg: VenueConfigInfo | null, idx
   };
 }
 
+/** The phases a venue market goes through (SDK `VenuePhase`). */
+export const VENUE_PHASES = ['trading', 'closed', 'voting', 'dispute_window', 'disputed', 'committee', 'resolved', 'cancelled'] as const;
+export type VenuePhaseName = (typeof VENUE_PHASES)[number];
+
+/**
+ * Where a market is now: its stored status moved with the clock by the program's own state machine (`advance`, as the
+ * next vote, dispute, claim or crank would move it), then named. Without VenueConfig the stored status is named as is.
+ */
+export function venuePhase(m: VenueMarket, cfg: PhaseConfig | null, now: number): VenuePhaseName {
+  return venueNow(m, cfg, now).phase;
+}
+
+type PhaseConfig = Pick<VenueConfigInfo, 'minVoters' | 'disputeWindow' | 'disputedTimeout'>;
+
+/** The status, winner and phase the clock has moved `m` to (what the program's next call on it would see). */
+export function venueNow(m: VenueMarket, cfg: PhaseConfig | null, now: number): { status: number; winner: number; phase: VenuePhaseName } {
+  let status = m.status;
+  let winner = m.winner;
+  let tier = m.escalationTier;
+  if (cfg) {
+    const a = advanceMarket(m, cfg, now);
+    // A count the program would refuse (BadOutcome) fails the whole call: the stored state stands.
+    if (!a.error) {
+      status = a.status;
+      winner = a.winner;
+      tier = a.tier;
+    }
+  }
+  return { status, winner, phase: phaseOf(status, tier, m.closeTs, now) };
+}
+
+function phaseOf(status: number, tier: number, closeTs: number, now: number): VenuePhaseName {
+  switch (status) {
+    case VENUE_STATUS.ACTIVE:
+      return now < closeTs ? 'trading' : 'closed';
+    case VENUE_STATUS.CLOSED:
+      return 'closed';
+    case VENUE_STATUS.PENDING_RESOLUTION:
+      return 'voting';
+    case VENUE_STATUS.PENDING_FINALIZATION:
+      return 'dispute_window';
+    case VENUE_STATUS.DISPUTED:
+      return tier !== 0 ? 'committee' : 'disputed';
+    case VENUE_STATUS.RESOLVED:
+      return 'resolved';
+    default:
+      return 'cancelled';
+  }
+}
+
+/** One row of GET /v1/venue/markets/:id/trades. */
+export function venueActivityView(r: VenueActivityRow): VenueActivity {
+  return {
+    kind: r.kind,
+    outcome: r.outcome,
+    usdc: r.usdc,
+    shares: r.shares,
+    lp: r.lp,
+    total_lp: r.totalLp,
+    fees: r.fees,
+    reserves_after: r.reserves,
+    signature: r.signature,
+    slot: r.slot,
+    block_time: r.blockTime,
+  };
+}
+
+/** The `before` cursor of the trades route: `slot` or `slot:signature:ord` (a previous page's `next`). */
+export function parseActivityCursor(v: string | undefined): { slot: number; signature?: string; ord?: number } | undefined {
+  if (v === undefined || v === '') return undefined;
+  const m = /^(\d{1,16})(?::([1-9A-HJ-NP-Za-km-z]{32,100}):(\d{1,6}))?$/.exec(v);
+  if (!m) throw badRequest('bad_input', 'before must be a slot or a previous page\'s next (slot:signature:ord)');
+  const slot = Number(m[1]);
+  if (!Number.isSafeInteger(slot)) throw badRequest('bad_input', 'before: slot out of range');
+  return m[2] === undefined ? { slot } : { slot, signature: m[2], ord: Number(m[3]) };
+}
+
+/** The `venue` block of /v1/config. */
+export function venueSettingsView(
+  cfg: VenueConfigInfo,
+  committee: CommitteeAccount | null,
+  globals: ParlayGlobalsAccount | null,
+  turboFeeds: number,
+): VenueSettings {
+  return {
+    fees: { protocol_bps: cfg.protocolFeeBps, creator_bps: cfg.creatorFeeBps, lp_bps: cfg.lpFeeBps },
+    min_trade: s(cfg.minTrade),
+    min_liquidity: s(cfg.minLiquidity),
+    max_buy_bps: cfg.maxBuyBps,
+    close_time: {
+      min_delay_sec: CREATE_CLOSE_MIN_DELAY,
+      max_delay_sec: CREATE_CLOSE_MAX_DELAY,
+      min_resolution_delay_sec: 2 * cfg.voteWindow + cfg.disputeWindow,
+      max_resolution_delay_sec: CREATE_RESOLUTION_MAX_DELAY,
+    },
+    resolution: {
+      vote_bond: s(cfg.voteBond),
+      bond_floor_bps: cfg.bondFloorBps,
+      dispute_bond_multiplier: cfg.disputeBondMultiplier,
+      vote_window_sec: cfg.voteWindow,
+      dispute_window_sec: cfg.disputeWindow,
+      committee_window_sec: cfg.disputedTimeout,
+      min_voters: cfg.minVoters,
+      resolver_reward_bps: cfg.resolverRewardBps,
+      winner_claim_priority_sec: cfg.winnerClaimPriority,
+    },
+    committee: committee ? { size: committee.members.length, quorum: committee.quorum } : null,
+    paused: {
+      bits: cfg.paused,
+      trading: (cfg.paused & VENUE_PAUSE.TRADING) !== 0,
+      create: (cfg.paused & VENUE_PAUSE.CREATE) !== 0,
+      lp_add: (cfg.paused & VENUE_PAUSE.LP_ADD) !== 0,
+      turbo: (cfg.paused & VENUE_PAUSE.TURBO) !== 0,
+      parlay: (cfg.paused & VENUE_PAUSE.PARLAY) !== 0,
+    },
+    parlay: globals
+      ? {
+          enabled: globals.enabled,
+          min_stake: s(globals.minStake),
+          max_payout: s(globals.maxPayout),
+          fee_bps: globals.feeBps,
+          default_leg_cap_bps: globals.defaultLegCapBps,
+          max_combined_odds_bps: s(globals.maxCombinedOddsBps),
+          min_legs: PARLAY.MIN_LEGS,
+          max_legs: PARLAY.MAX_LEGS,
+        }
+      : null,
+    turbo_feeds: turboFeeds,
+  };
+}
+
+/**
+ * GET /v1/venue/votes?voter=: a wallet's votes, disputes and committee votes (all public: each is signed by that
+ * wallet), each with its market's phase and winner now and what its bond can do now.
+ * - vote: slashed when the market resolved to another outcome; else claimed once the Vote PDA is closed (or a claim
+ *   is indexed); else claimable once final; else locked.
+ * - dispute: slashed when it resolved to another outcome than the one disputed for; claimed once `dispute_claimed`
+ *   (or a claim is indexed); claimable once final; else locked.
+ */
+export function voterView(
+  voter: string,
+  rows: { votes: VoterVoteRow[]; disputes: VoterDisputeRow[]; committee: VoterCommitteeVoteRow[]; claims: VoterBondClaimRow[] },
+  chain: { markets: Map<string, VenueMarket | null>; votePdaOpen: Map<string, boolean | null> },
+  cfg: VenueConfigInfo | null,
+  now: number,
+): VenueVoterResponse {
+  const claimOf = (market: string, kind: number) => rows.claims.find((c) => c.market === market && c.kind === kind) ?? null;
+  const marketOf = (market: string): { head: VenueVoterMarket; m: VenueMarket | null; status: number | null; winner: number | null } => {
+    const m = chain.markets.get(market) ?? null;
+    if (!m) return { head: { market, market_id: null, phase: null, winner: null }, m: null, status: null, winner: null };
+    const at = venueNow(m, cfg, now);
+    const winner = at.status === VENUE_STATUS.RESOLVED ? at.winner : null;
+    return { head: { market, market_id: s(m.id), phase: at.phase, winner }, m, status: at.status, winner };
+  };
+  const final = (status: number | null) => status === VENUE_STATUS.RESOLVED || status === VENUE_STATUS.CANCELLED;
+  return {
+    voter,
+    votes: rows.votes.map((v) => {
+      const k = marketOf(v.market);
+      const c = claimOf(v.market, 1);
+      const open = chain.votePdaOpen.get(v.market) ?? null;
+      let state: VenueBondState;
+      if (!k.m) state = 'unknown';
+      else if (k.status === VENUE_STATUS.RESOLVED && k.winner !== v.outcome) state = 'slashed';
+      else if (c || open === false) state = 'claimed';
+      else if (final(k.status)) state = 'claimable';
+      else state = 'locked';
+      return {
+        ...k.head,
+        outcome: v.outcome,
+        bond: v.bond,
+        first: v.first,
+        evidence: v.evidence,
+        claim: { state, paid: c?.paid ?? null, signature: c?.signature ?? null },
+        signature: v.signature,
+        slot: v.slot,
+        block_time: v.blockTime,
+      };
+    }),
+    disputes: rows.disputes.map((d) => {
+      const k = marketOf(d.market);
+      const c = claimOf(d.market, 2);
+      let state: VenueBondState;
+      if (!k.m) state = 'unknown';
+      else if (k.status === VENUE_STATUS.RESOLVED && k.winner !== d.proposedOutcome) state = 'slashed';
+      else if (c || (k.m.disputer === voter && k.m.disputeClaimed)) state = 'claimed';
+      else if (final(k.status)) state = 'claimable';
+      else state = 'locked';
+      return {
+        ...k.head,
+        original_outcome: d.originalOutcome,
+        proposed_outcome: d.proposedOutcome,
+        bond: d.bond,
+        disputed_at: d.disputedAt,
+        claim: { state, paid: c?.paid ?? null, signature: c?.signature ?? null },
+        signature: d.signature,
+        slot: d.slot,
+        block_time: d.blockTime,
+      };
+    }),
+    committee_votes: rows.committee.map((c) => ({
+      ...marketOf(c.market).head,
+      outcome: c.outcome,
+      signature: c.signature,
+      slot: c.slot,
+      block_time: c.blockTime,
+    })),
+    read_at: now,
+  };
+}
+
 export function venueSummary(
   m: VenueMarket,
   meta: VenueMetadataRow | null | undefined,
@@ -97,7 +310,7 @@ export function venueSummary(
     resolved_at: m.resolvedAt > 0 ? m.resolvedAt : null,
     trades: s(m.trades),
     volume: volume ?? '0',
-    ...(res ? { resolution: venueResolution(m, res.cfg, res.idx, res.now) } : {}),
+    ...(res ? { resolution: venueResolution(m, res.cfg, res.idx, res.now), phase: venuePhase(m, res.cfg, res.now) } : {}),
   };
 }
 

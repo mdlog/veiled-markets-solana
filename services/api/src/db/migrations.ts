@@ -488,6 +488,18 @@ CREATE TABLE venue_round_bets (
 CREATE INDEX venue_round_bets_round ON venue_round_bets (round, slot);
 `,
   },
+  {
+    id: 7,
+    name: 'venue_wallet_indexes',
+    // Wave 4, GET /v1/venue/votes?voter=: a wallet's public resolution actions (votes, disputes, committee votes and
+    // bond claims are signed by that wallet). No new data: indexes on the columns that already name it.
+    sql: `
+CREATE INDEX venue_votes_voter ON venue_votes (voter, slot);
+CREATE INDEX venue_disputes_disputer ON venue_disputes (disputer, slot);
+CREATE INDEX venue_committee_votes_member ON venue_committee_votes (member, slot);
+CREATE INDEX venue_bond_claims_claimant ON venue_bond_claims (claimant, slot);
+`,
+  },
 ];
 
 export async function migrate(db: SqlDriver): Promise<number[]> {

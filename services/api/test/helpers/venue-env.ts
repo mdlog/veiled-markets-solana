@@ -455,6 +455,8 @@ export interface VenueChain {
 export interface VenueEnv extends Env {
   chain: VenueChain;
   venueState: VenueState;
+  /** The fake RPC behind `venueState` (a test may wrap it, e.g. to count calls). */
+  venueRpc: VenueRpc;
   /** Metadata outcome counts by hash, as the store answers the relayer. */
   metadata: Map<string, number>;
   setMarket(f: MarketFields, address?: PublicKey): Promise<void>;
@@ -466,6 +468,9 @@ export interface VenueEnv extends Env {
   /** Stores a Ticket at the PDA of its legs and nf1 and returns that address. */
   setTicket(t: TicketFields): Promise<PublicKey>;
 }
+
+/** The RPC methods the venue reads use. */
+export type VenueRpc = ConstructorParameters<typeof VenueState>[1];
 
 export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<VenueEnv> {
   const chain: VenueChain = { accounts: new Map(), rentCalls: [], slot: 1_000 };
@@ -492,7 +497,7 @@ export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<
       return rentFor(bytes);
     },
   };
-  const venueState = new VenueState(venueProgram, rpc as never, { configMs: 0, marketsMs: 0, roundsMs: 0, feedsMs: 0, priceMs: 0, parlayMs: 0 });
+  const venueState = new VenueState(venueProgram, rpc as never, { configMs: 0, marketsMs: 0, roundsMs: 0, feedsMs: 0, priceMs: 0, parlayMs: 0, accountMs: 0 });
   const metadata = new Map<string, number>();
   const env = (await makeEnv({
     venue: { program: venueProgram, state: venueState, metadataOutcomes: async (h) => metadata.get(h) ?? null },
@@ -500,6 +505,7 @@ export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<
   })) as VenueEnv;
   env.chain = chain;
   env.venueState = venueState;
+  env.venueRpc = rpc as unknown as VenueRpc;
   env.metadata = metadata;
   env.setMarket = async (f, address = venueProgram.marketPda(f.id)) => {
     chain.accounts.set(address.toBase58(), { owner: venueProgram.programId, data: await encodeMarket(f) });

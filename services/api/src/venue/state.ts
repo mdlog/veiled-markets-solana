@@ -1,8 +1,17 @@
 // On-chain state of the venue program, read directly (authoritative, independent of the indexer): VenueConfig, single
-// Market accounts (fresh, for relays and quotes) and the list of every Market (cached, for /v1/venue/markets); turbo
-// rounds and feeds, the committee, and the Pyth prices the feeds name (short caches); the parlay pool, its approved
-// legs and tickets (fresh with the slot they were read at, for quotes, relays and claims: K-1 prices on that slot).
+// Market accounts and the list of every Market (cached, for /v1/venue/markets); turbo rounds and feeds, the committee,
+// and the Pyth prices the feeds name; the parlay pool, its approved legs and tickets, with the slot they were read at
+// (K-1 prices on that slot).
+//
+// Every single-account read goes through one AccountCache (wave 4): batched getMultipleAccounts calls, a short-lived
+// cache, and concurrent reads of the same account joined. Each read says how it may be served:
+// - 'fresh' (the default): read now. Relays, /v1/quote, /v1/venue/quote and /v1/venue/parlay/quote read this way, so
+//   they never act on a cached account.
+// - 'view': display reads (market detail, votes, history, rounds, parlay pool and tickets, /v1/config). They may be
+//   served an account read up to `accountMs` ago (VENUE_ACCOUNT_CACHE_MS; VenueConfig and the committee up to
+//   `configMs`).
 import { PublicKey, type AccountInfo, type Connection } from '@solana/web3.js';
+import { AccountCache, type AccountCacheStats, type CachedInfo } from '../chain/account-cache.js';
 import { assetIdFromHash, base58 } from '../sdk.js';
 import { unhex } from '../util/bytes.js';
 import {
@@ -11,7 +20,7 @@ import {
 } from './program.js';
 import { parsePriceUpdate, PythParseError, type PythPrice } from './pyth.js';
 
-type Rpc = Pick<Connection, 'getAccountInfo' | 'getProgramAccounts' | 'getMinimumBalanceForRentExemption' | 'getMultipleAccountsInfoAndContext'>;
+type Rpc = Pick<Connection, 'getProgramAccounts' | 'getMinimumBalanceForRentExemption' | 'getMultipleAccountsInfoAndContext'>;
 type Info = Pick<AccountInfo<Buffer>, 'owner' | 'data'>;
 
 class Cached<T> {
@@ -81,39 +90,51 @@ export type PriceRead = { ok: true; price: PythPrice } | { ok: false; reason: 'm
 
 /** Pyth accounts read at most this often each (the feed list holds a handful). */
 const PRICE_TTL_MS = 5_000;
-/** Distinct price accounts cached at once (feeds are admin-set, so this is never reached in practice). */
-const MAX_PRICE_ENTRIES = 64;
+/** How old a display read of a venue account may be by default (ms). */
+export const DEFAULT_ACCOUNT_CACHE_MS = 3_000;
+
+/** How a single-account read may be served: read now, or (display only) from the short-lived cache. */
+export type ReadMode = 'fresh' | 'view';
+
+export interface VenueStateTtl {
+  /** VenueConfig and the committee, for display. */
+  configMs?: number;
+  /** The getProgramAccounts list of every Market. */
+  marketsMs?: number;
+  roundsMs?: number;
+  feedsMs?: number;
+  priceMs?: number;
+  /** ParlayGlobals (display) and the approved legs list. */
+  parlayMs?: number;
+  /** Any other account read for display (markets, rounds, tickets). */
+  accountMs?: number;
+  /** How long reads wait to go out together. */
+  batchMs?: number;
+}
 
 export class VenueState {
-  private readonly config: Cached<VenueConfigInfo | null>;
+  private readonly accounts: AccountCache;
   private readonly markets: Cached<Map<string, VenueMarket>>;
   private readonly rounds: Cached<Map<string, TurboRoundAccount>>;
   private readonly feeds: Cached<TurboFeedAccount[]>;
-  private readonly committee: Cached<CommitteeAccount | null>;
-  private readonly prices = new Map<string, Cached<PriceRead>>();
   private readonly rent: Cached<number>;
   private readonly ticketRent: Cached<number>;
-  private readonly parlayGlobals: Cached<{ slot: number; read: GlobalsRead }>;
   private readonly parlayLegs: Cached<ParlayLegsRead>;
+  private readonly configMs: number;
+  private readonly parlayMs: number;
   private readonly priceTtl: number;
 
   constructor(
     readonly program: VenueProgram,
     private readonly rpc: Rpc,
-    ttl: { configMs?: number; marketsMs?: number; roundsMs?: number; feedsMs?: number; priceMs?: number; parlayMs?: number } = {},
+    ttl: VenueStateTtl = {},
   ) {
-    this.config = new Cached(ttl.configMs ?? 15_000, async () => {
-      const info = await this.rpc.getAccountInfo(this.program.configPda, 'confirmed');
-      if (!info || !info.owner.equals(this.program.programId)) return null;
-      return this.program.decodeConfig(Buffer.from(info.data));
-    });
+    this.accounts = new AccountCache(rpc, { ttlMs: ttl.accountMs ?? DEFAULT_ACCOUNT_CACHE_MS, batchMs: ttl.batchMs });
+    this.configMs = ttl.configMs ?? 15_000;
+    this.parlayMs = ttl.parlayMs ?? 5_000;
     this.markets = new Cached(ttl.marketsMs ?? 10_000, async () => {
-      const res = await this.rpc.getProgramAccounts(this.program.programId, {
-        commitment: 'confirmed',
-        filters: [{ memcmp: { offset: 0, bytes: base58(this.program.accountDiscriminator('Market')) } }],
-      });
       const out = new Map<string, VenueMarket>();
-      for (const { pubkey, account } of res) {
+      for (const { pubkey, account } of await this.accountsOf('Market')) {
         const r = this.classify(pubkey, account);
         if (r.kind === 'market') out.set(pubkey.toBase58(), r.market);
       }
@@ -140,22 +161,14 @@ export class VenueState {
       }
       return out.sort((a, b) => a.symbol.localeCompare(b.symbol));
     });
-    this.committee = new Cached(ttl.configMs ?? 15_000, async () => {
-      const info = await this.rpc.getAccountInfo(this.program.committeePda, 'confirmed');
-      if (!info || !info.owner.equals(this.program.programId)) return null;
-      return this.program.decodeCommittee(Buffer.from(info.data));
-    });
     this.priceTtl = ttl.priceMs ?? PRICE_TTL_MS;
     // Rent of a new Market (MKT_CREATE pays it): read from the cluster, refreshed hourly.
     this.rent = new Cached(3_600_000, () => this.rpc.getMinimumBalanceForRentExemption(MARKET_ACCOUNT_BYTES, 'confirmed'));
     // Rent of a new Ticket (PARLAY_BUY: the relayer pays it, `close_ticket` returns it once the ticket is finished).
     this.ticketRent = new Cached(3_600_000, () => this.rpc.getMinimumBalanceForRentExemption(PARLAY.TICKET_BYTES, 'confirmed'));
-    this.parlayGlobals = new Cached(ttl.parlayMs ?? 5_000, async () => {
-      const r = await this.rpc.getMultipleAccountsInfoAndContext([this.program.parlayGlobalsPda], 'confirmed');
-      return { slot: r.context.slot, read: this.classifyGlobals(r.value[0] ?? null) };
-    });
     // Approved legs only: the discriminator and `Market.parlay_leg` = 1, filtered by the RPC node.
-    this.parlayLegs = new Cached(ttl.parlayMs ?? 5_000, async () => {
+    this.parlayLegs = new Cached(this.parlayMs, async () => {
+      const at = Date.now();
       const res = await this.rpc.getProgramAccounts(this.program.programId, {
         commitment: 'confirmed',
         withContext: true,
@@ -166,6 +179,7 @@ export class VenueState {
       });
       const markets: VenueMarket[] = [];
       for (const { pubkey, account } of res.value) {
+        this.accounts.put(pubkey, account, res.context.slot, at);
         const r = this.classify(pubkey, account);
         if (r.kind === 'market' && r.market.parlayLeg) markets.push(r.market);
       }
@@ -173,9 +187,21 @@ export class VenueState {
     });
   }
 
-  /** VenueConfig, or null while the venue is not initialized on this cluster. */
-  getConfig(force = false): Promise<VenueConfigInfo | null> {
-    return this.config.get(force);
+  /** Reads `keys` as `mode` says. */
+  private read(keys: readonly PublicKey[], mode: ReadMode, maxAgeMs?: number) {
+    return mode === 'fresh' ? this.accounts.fresh(keys) : this.accounts.view(keys, maxAgeMs);
+  }
+
+  /** What the account cache has done (calls, keys, hits, joins). */
+  get accountStats(): AccountCacheStats {
+    return { ...this.accounts.stats };
+  }
+
+  /** VenueConfig, or null while the venue is not initialized on this cluster. `fresh` reads it now (relays, quotes). */
+  async getConfig(fresh = false): Promise<VenueConfigInfo | null> {
+    const info = (await this.read([this.program.configPda], fresh ? 'fresh' : 'view', this.configMs)).infos[0] ?? null;
+    if (!info || !info.owner.equals(this.program.programId)) return null;
+    return this.program.decodeConfig(Buffer.from(info.data));
   }
 
   /** Every Market of the venue (cached; `force` re-reads). */
@@ -193,42 +219,37 @@ export class VenueState {
     return this.feeds.get(force);
   }
 
-  /** The resolution committee, or null before it is set. */
-  getCommittee(force = false): Promise<CommitteeAccount | null> {
-    return this.committee.get(force);
+  /** The resolution committee, or null before it is set (display: up to `configMs` old unless `fresh`). */
+  async getCommittee(fresh = false): Promise<CommitteeAccount | null> {
+    const info = (await this.read([this.program.committeePda], fresh ? 'fresh' : 'view', this.configMs)).infos[0] ?? null;
+    if (!info || !info.owner.equals(this.program.programId)) return null;
+    return this.program.decodeCommittee(Buffer.from(info.data));
   }
 
-  /** The latest price in a Pyth `PriceUpdateV2` account (cached a few seconds per account). */
-  getPrice(account: string): Promise<PriceRead> {
-    let c = this.prices.get(account);
-    if (!c) {
-      if (this.prices.size >= MAX_PRICE_ENTRIES) this.prices.delete(this.prices.keys().next().value as string);
-      c = new Cached(this.priceTtl, async (): Promise<PriceRead> => {
-        const info = await this.rpc.getAccountInfo(new PublicKey(account), 'confirmed');
-        if (!info) return { ok: false, reason: 'missing' };
-        if (info.owner.toBase58() !== PYTH_RECEIVER) return { ok: false, reason: 'not_pyth' };
-        try {
-          return { ok: true, price: parsePriceUpdate(Uint8Array.from(info.data)) };
-        } catch (e) {
-          if (e instanceof PythParseError) return { ok: false, reason: 'unparsable' };
-          throw e;
-        }
-      });
-      this.prices.set(account, c);
+  /** The latest price in a Pyth `PriceUpdateV2` account (display: up to `priceMs` old). */
+  async getPrice(account: string): Promise<PriceRead> {
+    const info = (await this.accounts.view([new PublicKey(account)], this.priceTtl)).infos[0] ?? null;
+    if (!info) return { ok: false, reason: 'missing' };
+    if (info.owner.toBase58() !== PYTH_RECEIVER) return { ok: false, reason: 'not_pyth' };
+    try {
+      return { ok: true, price: parsePriceUpdate(Uint8Array.from(info.data)) };
+    } catch (e) {
+      if (e instanceof PythParseError) return { ok: false, reason: 'unparsable' };
+      throw e;
     }
-    return c.get();
   }
 
-  /** One round account, read now (never cached): what the relayer and the turbo quotes check. */
-  async readRound(address: PublicKey): Promise<RoundRead> {
-    const info = await this.rpc.getAccountInfo(address, 'confirmed');
+  /** One round account: read now by default (the relayer and the turbo quotes); 'view' for display. */
+  async readRound(address: PublicKey, mode: ReadMode = 'fresh'): Promise<RoundRead> {
+    const info = (await this.read([address], mode)).infos[0] ?? null;
     if (!info) return { kind: 'missing' };
     return this.classifyRound(address, info);
   }
 
-  /** ParlayGlobals as of a few seconds ago (GET /v1/venue/parlay), with the slot it was read at. */
-  getParlayGlobals(force = false): Promise<{ slot: number; read: GlobalsRead }> {
-    return this.parlayGlobals.get(force);
+  /** ParlayGlobals for display (up to `parlayMs` old unless `fresh`), with the slot it was read at. */
+  async getParlayGlobals(fresh = false): Promise<{ slot: number; read: GlobalsRead }> {
+    const r = await this.read([this.program.parlayGlobalsPda], fresh ? 'fresh' : 'view', this.parlayMs);
+    return { slot: r.slot, read: this.classifyGlobals(r.infos[0] ?? null) };
   }
 
   /** The markets approved as parlay legs (cached a few seconds), with the slot they were read at. */
@@ -242,15 +263,16 @@ export class VenueState {
   }
 
   /**
-   * ParlayGlobals, the leg markets and (optionally) the ticket address in one RPC call, read now (never cached): what
-   * a parlay quote, relay or claim depends on, all at the slot the node answered for.
+   * ParlayGlobals, the leg markets and (optionally) the ticket address in one RPC call: what a parlay quote, relay or
+   * claim depends on, read now (the default) at the slot the node answered for. 'view' (the tickets route) may serve
+   * them from the cache.
    */
-  async readSlip(legs: readonly PublicKey[], ticket: PublicKey | null = null): Promise<SlipRead> {
+  async readSlip(legs: readonly PublicKey[], ticket: PublicKey | null = null, mode: ReadMode = 'fresh'): Promise<SlipRead> {
     const keys = [this.program.parlayGlobalsPda, ...legs, ...(ticket ? [ticket] : [])];
-    const r = await this.rpc.getMultipleAccountsInfoAndContext(keys, 'confirmed');
-    const infos = r.value;
+    const r = await this.read(keys, mode);
+    const infos = r.infos;
     return {
-      slot: r.context.slot,
+      slot: r.slot,
       globals: this.classifyGlobals(infos[0] ?? null),
       legs: legs.map((k, i) => {
         const info = infos[i + 1] ?? null;
@@ -260,9 +282,9 @@ export class VenueState {
     };
   }
 
-  /** One ticket account, read now (never cached). */
-  async readTicket(address: PublicKey): Promise<TicketRead> {
-    const info = await this.rpc.getAccountInfo(address, 'confirmed');
+  /** One ticket account: read now by default (claims); 'view' for display. */
+  async readTicket(address: PublicKey, mode: ReadMode = 'fresh'): Promise<TicketRead> {
+    const info = (await this.read([address], mode)).infos[0] ?? null;
     if (!info) return { kind: 'missing' };
     return this.classifyTicket(address, info);
   }
@@ -300,16 +322,30 @@ export class VenueState {
     return this.rent.get();
   }
 
-  /** One market account, read now (never cached): what the relayer and the quote endpoints check. */
-  async readMarket(address: PublicKey): Promise<MarketRead> {
-    const info = await this.rpc.getAccountInfo(address, 'confirmed');
+  /** One market account: read now by default (the relayer and the quotes); 'view' for display. */
+  async readMarket(address: PublicKey, mode: ReadMode = 'fresh'): Promise<MarketRead> {
+    const info = (await this.read([address], mode)).infos[0] ?? null;
     if (!info) return { kind: 'missing' };
     return this.classify(address, info);
   }
 
+  /** Several market accounts in one call (display), each as `readMarket` tells them apart. */
+  async viewMarkets(addresses: readonly PublicKey[]): Promise<MarketRead[]> {
+    const r = await this.accounts.view(addresses);
+    return addresses.map((a, i) => {
+      const info = r.infos[i] ?? null;
+      return info ? this.classify(a, info) : { kind: 'missing' as const };
+    });
+  }
+
+  /** Accounts of any kind for display (e.g. vote PDAs: null = closed), batched with the other reads. */
+  async viewAccounts(addresses: readonly PublicKey[]): Promise<(CachedInfo | null)[]> {
+    return (await this.accounts.view(addresses)).infos;
+  }
+
   /** The market at `address`, or null when it is not a venue Market. */
-  async getMarket(address: PublicKey): Promise<VenueMarket | null> {
-    const r = await this.readMarket(address);
+  async getMarket(address: PublicKey, mode: ReadMode = 'fresh'): Promise<VenueMarket | null> {
+    const r = await this.readMarket(address, mode);
     return r.kind === 'market' ? r.market : null;
   }
 
@@ -327,12 +363,16 @@ export class VenueState {
     return { kind: 'market', market };
   }
 
-  /** The venue's (owner-checked) accounts of one type, by discriminator. */
-  private async accountsOf(name: 'TurboRound' | 'TurboFeed') {
-    return this.rpc.getProgramAccounts(this.program.programId, {
+  /** The venue's accounts of one type, by discriminator; each also goes into the account cache. */
+  private async accountsOf(name: 'Market' | 'TurboRound' | 'TurboFeed') {
+    const at = Date.now();
+    const res = await this.rpc.getProgramAccounts(this.program.programId, {
       commitment: 'confirmed',
+      withContext: true,
       filters: [{ memcmp: { offset: 0, bytes: base58(this.program.accountDiscriminator(name)) } }],
     });
+    for (const { pubkey, account } of res.value) this.accounts.put(pubkey, account, res.context.slot, at);
+    return res.value;
   }
 
   /** As the venue loads a round (`load_round`): owner, layout, the PDA of its id and bump, and the asset id of its id. */
@@ -351,15 +391,15 @@ export class VenueState {
     return { kind: 'round', round };
   }
 
+  /** After a relay: the lists and every cached account (the market, round, pool or ticket it changed). */
   invalidateMarkets(): void {
     this.markets.invalidate();
     this.rounds.invalidate();
-    this.parlayGlobals.invalidate();
     this.parlayLegs.invalidate();
+    this.accounts.invalidate();
   }
   invalidateConfig(): void {
-    this.config.invalidate();
     this.feeds.invalidate();
-    this.committee.invalidate();
+    this.accounts.invalidate([this.program.configPda, this.program.committeePda]);
   }
 }
