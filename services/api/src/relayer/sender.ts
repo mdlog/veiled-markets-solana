@@ -113,14 +113,19 @@ export class TxSender {
     }
   }
 
-  /** build → simulate → send; the CU limit is set from the simulation (+15%, capped at 1.4M). */
-  async run(ixs: TransactionInstruction[], alts: AddressLookupTableAccount[], cuLimit: number) {
+  /**
+   * build → simulate → send. With `tune` (default) the CU limit is lowered to the simulation's +15%; without it the
+   * transaction keeps `cuLimit`. Do not tune a pm-AMM swap: its accrual costs ~100k CU when the market was touched
+   * in the same second and 450k–750k CU otherwise, so a simulation in the last trade's second under-budgets the
+   * transaction that lands a second later (seen on localnet: a SELL simulated at 281k CU ran out at 323k).
+   */
+  async run(ixs: TransactionInstruction[], alts: AddressLookupTableAccount[], cuLimit: number, opts: { tune?: boolean } = {}) {
     const first = await this.build(ixs, alts, cuLimit);
     const sim = await this.simulate(first);
     const tuned = Math.min(1_400_000, Math.max(50_000, Math.ceil(sim.unitsConsumed * 1.15)));
-    const built = tuned < cuLimit ? await this.build(ixs, alts, tuned) : first;
+    const built = (opts.tune ?? true) && tuned < cuLimit ? await this.build(ixs, alts, tuned) : first;
     const sent = await this.sendAndConfirm(built);
-    return { ...sent, unitsConsumed: sim.unitsConsumed, size: built.size };
+    return { ...sent, unitsConsumed: sim.unitsConsumed, size: built.size, cuLimit: built === first ? cuLimit : tuned };
   }
 }
 

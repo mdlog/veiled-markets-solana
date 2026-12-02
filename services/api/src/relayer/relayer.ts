@@ -154,9 +154,7 @@ export class RelayService {
 
   /** creator_usdc for a market (§5.3): Treasury for curated markets, else a USDC account of market.authority. */
   async creatorUsdc(m: PmAmmMarket, record: MarketRecordInfo | null, cfg: VeiledConfig): Promise<{ address: PublicKey; missing: boolean }> {
-    if (record?.curated || m.authority === (cfg.authority ?? this.opts.program.authorityPda.toBase58())) {
-      return { address: new PublicKey(cfg.treasuryUsdc ?? this.opts.program.treasuryUsdcPda), missing: false };
-    }
+    if (this.curatedCreator(m, record, cfg)) return { address: this.creatorUsdcAddress(m, record, cfg), missing: false };
     const mint = new PublicKey(m.collateralMint);
     const owner = new PublicKey(m.authority);
     const ata = getAssociatedTokenAddressSync(mint, owner, true);
@@ -165,6 +163,16 @@ export class RelayService {
     const other = await this.opts.rpc.getTokenAccountsByOwner(owner, { mint }, 'confirmed');
     if (other.value.length) return { address: other.value[0].pubkey, missing: false };
     return { address: ata, missing: true };
+  }
+
+  private curatedCreator(m: PmAmmMarket, record: MarketRecordInfo | null, cfg: VeiledConfig): boolean {
+    return !!record?.curated || m.authority === (cfg.authority ?? this.opts.program.authorityPda.toBase58());
+  }
+
+  /** creator_usdc without RPC: Treasury for curated markets, else the authority's USDC ATA (it may not exist). */
+  private creatorUsdcAddress(m: PmAmmMarket, record: MarketRecordInfo | null, cfg: VeiledConfig): PublicKey {
+    if (this.curatedCreator(m, record, cfg)) return new PublicKey(cfg.treasuryUsdc ?? this.opts.program.treasuryUsdcPda);
+    return getAssociatedTokenAddressSync(new PublicKey(m.collateralMint), new PublicKey(m.authority), true);
   }
 
   async quote(q: { action: 'buy' | 'sell' | 'redeem' | 'withdraw'; market?: string; side?: number; amount: bigint; slippageBps: number; recipient?: string }): Promise<QuoteResponse> {
@@ -338,6 +346,9 @@ export class RelayService {
 
     // Fee: bound in the proof, must cover the relayer's cost at relay time.
     if (!isWithdraw && (action === ACTION.BUY || action === ACTION.SELL)) creator = await this.creatorUsdc(market!, record, cfg);
+    // REDEEM does not swap, but the program requires every market account; creator_usdc is unchecked then (never
+    // created, never paid). Found by the localnet flow: without it the program fails with MissingMarketAccounts.
+    if (action === ACTION.REDEEM) creator = { address: this.creatorUsdcAddress(market!, record, cfg), missing: false };
     const recipientAta = isWithdraw ? getAssociatedTokenAddressSync(usdcMint, args.recipient, true) : null;
     const recipientMissing = recipientAta ? !(await this.opts.rpc.getAccountInfo(recipientAta, 'confirmed')) : false;
     const createAtas = (creator?.missing ? 1 : 0) + (recipientMissing ? 1 : 0);
@@ -430,15 +441,17 @@ export class RelayService {
       const alts = await this.lookupTables(cfg, feeAccount, market, record, creator?.address ?? null);
       const main = [...(attestationIx ? [attestationIx] : []), transactIx];
 
+      // BUY/SELL swap on pm-AMM, whose CU depends on the second the transaction lands in: keep the full limit.
+      const send = { tune: !(action === ACTION.BUY || action === ACTION.SELL) };
       let result;
       try {
-        result = await this.opts.sender.run([...prep, ...main], alts, this.opts.fees.cuLimit);
+        result = await this.opts.sender.run([...prep, ...main], alts, this.opts.fees.cuLimit, send);
       } catch (e) {
         if (!(e instanceof TxTooLarge) || !prep.length) throw e;
         // Too big with the token-account setup inline: create the accounts first, then relay.
         const pre = await this.opts.sender.run(prep, alts, 200_000);
         this.opts.log.info({ signature: pre.signature }, 'relayer created missing token accounts');
-        result = await this.opts.sender.run(main, alts, this.opts.fees.cuLimit);
+        result = await this.opts.sender.run(main, alts, this.opts.fees.cuLimit, send);
       }
       if (creator?.missing && market) await this.opts.repo.recordAtaCreation(creator.address.toBase58(), market.authority, cfg.usdcMint, result.signature);
       if (recipientMissing && recipientAta) await this.opts.repo.recordAtaCreation(recipientAta.toBase58(), args.recipient.toBase58(), cfg.usdcMint, result.signature);

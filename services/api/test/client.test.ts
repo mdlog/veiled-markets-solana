@@ -3,7 +3,8 @@ import type { AddressInfo } from 'node:net';
 import { Keypair } from '@solana/web3.js';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ApiClientError, VeiledApi } from '../../../packages/sdk/src/api/index.js';
+import { ApiClientError, VeiledApi, toRelayRequest, toWalletLeaves } from '../../../packages/sdk/src/api/index.js';
+import { parseRelayBody } from '../src/relayer/request.js';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { MarketIndex } from '../src/markets/market-index.js';
@@ -90,5 +91,29 @@ describe('SDK api client ↔ services/api', () => {
     expect(nf).toMatchObject({ status: 404, code: 'not_a_market' });
     const down = await new VeiledApi({ baseUrl: 'http://127.0.0.1:1' }).health().catch((x) => x);
     expect(down).toMatchObject({ status: 0, code: 'network_error' });
+  });
+});
+
+describe('SDK conversions (api/convert.ts)', () => {
+  it('toRelayRequest encodes exactly what the relayer parses', () => {
+    for (const t of [fx.transacts.BUY, fx.transacts.SELL, fx.transacts.WITHDRAW]) {
+      const parsed = parseRelayBody(body(t));
+      const a = parsed.args;
+      const again = toRelayRequest(
+        { ...a, recipient: a.recipient.toBytes() },
+        parsed.nf1,
+        parsed.nf2,
+        parsed.market,
+      );
+      expect(parseRelayBody(again)).toEqual(parsed);
+      expect(again.market === undefined).toBe(t.action === 4);
+    }
+  });
+
+  it('toWalletLeaves: hex to bigint, empty memo, minted amount', () => {
+    const [l] = toWalletLeaves([
+      { index: 3, commitment: 'ff'.padStart(64, '0'), memo: '', minted_amount: '42', action: 1, market: null, side: 1, slot: 1, signature: 's', finalized: true },
+    ]);
+    expect(l).toEqual({ index: 3, commitment: 255n, memo: new Uint8Array(0), mintedAmount: 42n });
   });
 });

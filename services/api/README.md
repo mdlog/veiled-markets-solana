@@ -27,7 +27,7 @@ curl localhost:8787/v1/health
 With only `RPC_URL` set, the service runs the market index, Radar, screening (only if a key is set) and the indexer
 for the Veiled program. The relayer is off by default.
 
-`npm test` runs vitest (184 tests; the 8 Postgres repository tests run when `PG_TEST_URL` is set). `npm run typecheck` runs tsc.
+`npm test` runs vitest (185 tests; the 8 Postgres repository tests run when `PG_TEST_URL` is set). `npm run typecheck` runs tsc.
 
 Local Postgres for the tests (throwaway, data in tmpfs):
 
@@ -37,13 +37,22 @@ docker run -d --rm --name veiled-pg --tmpfs /var/lib/postgresql/data -e POSTGRES
 PG_TEST_URL="postgres://postgres:$(cat /tmp/pgpw)@127.0.0.1:55433/veiled_test" npm test
 ```
 
-End-to-end on localnet (real pm-AMM, p-token and Metaplex binaries, plus B's Veiled build when present). Everything
-the harness writes goes to `$E2E_DIR`, outside the repo:
+End-to-end on localnet (real pm-AMM, p-token and Metaplex binaries, plus B's Veiled build). Everything the harness
+writes goes to `$E2E_DIR`, outside the repo:
 
 ```bash
-scripts/e2e/run.sh     # validator → pm-AMM market + public trades → service → smoke checks → private-flow status
+scripts/e2e/run.sh     # validator → pm-AMM market + public trades → service → smoke checks → private flow (~8 min)
 scripts/e2e/stop.sh
 ```
+
+The private flow (`scripts/e2e/veiled-flow.mts`, run by `veiled-flow.mjs` with vite-node against the SDK sources)
+initializes Veiled, creates a 320-second pm-AMM market (pm-AMM refuses 300 s or less), registers it through
+`POST /v1/markets/:market/register`, makes a screened deposit, then plans with `planTransact`, proves with the real
+circuit and relays BUY, SELL, REDEEM (after resolve + settle) and a WITHDRAW to the origin wallet. Each relayed
+transaction is read back: size ≤ 1232 bytes, only the relayer signed, B's `eventsFromTransaction` agrees with what
+the indexer serves, and the wallet's tree root equals the chain's. It ends with four refusals that send nothing (a
+withdrawal re-addressed after proving, a validly proven withdrawal to a non-origin wallet, a spent note in a new
+pair, an expired `valid_until`). CU, size and signature per transaction go to `$E2E_DIR/veiled-flow.json`.
 
 ## Configure
 
@@ -135,7 +144,9 @@ A relay is checked in this order. Nothing is spent before every check passes.
 6. The Groth16 proof verifies for the statement the program will rebuild (`circuits/build/verification_key.json`).
 7. WITHDRAW: `origin_out == origin(recipient)`, and the recipient passes screening (attestation instruction).
 8. The pair is claimed, then: ATAs if needed (budgeted), lookup table, simulation (a failure is a 422 with the
-   program error, and the notes stay unspent), send, rebroadcast, confirm, notify the indexer.
+   program error, and the notes stay unspent), send, rebroadcast, confirm, notify the indexer. BUY and SELL keep
+   `RELAYER_CU_LIMIT`: pm-AMM's accrual cost depends on the second the transaction lands in, so a simulation cannot
+   size them. Other transactions get the simulated CU +15%.
 
 ## Ops runbook
 
@@ -162,14 +173,11 @@ A relay is checked in this order. Nothing is spent before every check passes.
   3. Swap `SCREENING_KEYPAIR_PATH` and restart. Do this right after the on-chain change: attestations signed by the
      old key stop verifying.
 - **Rotate `RANGE_API_KEY` or `ADMIN_TOKEN`.** Change the environment variable and restart.
-- **Indexer stuck** (`health.indexer.lag_slots` grows, or an `ALERT indexer blocked on truncated logs` line
-  appears).
-  - Tree events are `emit_cpi!` self-CPIs: the indexer reads them from inner instructions, so the 10 KB log cap
-    cannot hide a leaf.
-  - A truncated log only blocks the scan for an `emit!`-era program. Then the transaction named in the log could
-    not be decoded: fix the RPC (some providers truncate). Never skip it, because that leaves a hole in the tree.
-  - With the current program, a truncated log raises `ALERT logs truncated …`, because a `MarketRegistered` or
-    `ConfigChanged` event may be missing. Market records are read from chain anyway.
+- **Indexer stuck or suspicious** (`health.indexer.lag_slots` grows, or an `ALERT` line appears).
+  - Events are decoded by the SDK's `eventsFromTransaction` (B's decoder, the one wallets use). Tree events are
+    `emit_cpi!` self-CPIs read from inner instructions, so the 10 KB log cap cannot hide a leaf.
+  - A truncated log raises `ALERT logs truncated …`, because a `MarketRegistered` or `ConfigChanged` event may be
+    missing. Market records and Config are read from chain anyway.
   - `ALERT nullifier cross-check failed` means the events and the `transact` instruction disagree. The events are
     kept; report it to the program team.
 - **Registration budget.** Each relayer-paid registration locks about 0.0055 SOL of rent (the record plus 2 pool

@@ -1,20 +1,22 @@
 // Indexer: event decoding against getTransaction responses shaped exactly as a validator returns them (parsed by
-// web3.js), and the sync / finalize loop (ordering, idempotency, failed transactions, reorg rollback).
+// web3.js), and the sync / finalize loop (ordering, idempotency, failed transactions, reorg rollback). Events are
+// encoded with Anchor's BorshCoder from B's IDL and decoded by the SDK's program.eventsFromTransaction (the
+// indexer's decoder), so these tests also cross-check B's decoder against Anchor's encoding.
 import BN from 'bn.js';
 import { PublicKey } from '@solana/web3.js';
 import { describe, expect, it } from 'vitest';
 import { Repository } from '../src/db/repository.js';
 import { Indexer } from '../src/indexer/indexer.js';
-import { parseVeiledTx, TruncatedLogsError } from '../src/indexer/parse.js';
+import { parseVeiledTx } from '../src/indexer/parse.js';
 import { leavesEvent, parse, rawTx, transactData, withdrawnEvent } from './helpers/chain-tx.js';
 import { FIX_MARKET, fx } from './helpers/fixtures.js';
-import { coder, legacyProgram, program } from './helpers/program.js';
+import { coder, program } from './helpers/program.js';
 
 const T = fx.transacts;
 const D = fx.deposits[0];
 const hex32 = (dec: string) => BigInt(dec).toString(16).padStart(64, '0');
 
-function depositRaw(slot: number, mode: 'cpi' | 'legacy' = 'cpi') {
+function depositRaw(slot: number) {
   const ixData = coder.instruction.encode('deposit', {
     amount: new BN(D.amount),
     inner: [...Buffer.from(D.innerHex, 'hex')],
@@ -23,7 +25,6 @@ function depositRaw(slot: number, mode: 'cpi' | 'legacy' = 'cpi') {
   return rawTx({
     slot,
     ixData,
-    mode,
     events: [{
       name: 'Deposited',
       data: {
@@ -92,12 +93,16 @@ describe('parseVeiledTx', () => {
     expect(r.warnings?.[0]).toMatch(/nullifier cross-check failed in m/);
   });
 
-  it('legacy emit! program: events from the logs, nullifiers from the transact instruction', async () => {
-    const raw = rawTx({ slot: 12, ixData: transactData(T.BUY), events: [{ name: 'Leaves', data: leavesEvent(T.BUY) }], mode: 'legacy' });
-    const r = parseVeiledTx(legacyProgram, 'l', await parse(raw), false);
+  it('v0 transaction with the event authority loaded from a lookup table (how the relayer sends)', async () => {
+    const r = parseVeiledTx(program, 'v0', await parse(buyRaw(12, { authorityFromAlt: true })), false);
     expect(r.leaves.map((l) => l.commitment)).toEqual([T.BUY.insert.leftHex, T.BUY.insert.rightHex]);
     expect(r.nullifiers).toEqual([T.BUY.nf1Hex, T.BUY.nf2Hex]);
-    expect((r.events[0].data as { nf1: unknown }).nf1).toBeNull();
+    expect(r.warnings).toBeUndefined();
+  });
+
+  it('stored event JSON: bytes as hex, keys as base58', async () => {
+    const r = parseVeiledTx(program, 'j', await parse(buyRaw(13)), false);
+    expect(r.events[0]).toMatchObject({ name: 'Leaves', data: { nf1: T.BUY.nf1Hex, left: T.BUY.insert.leftHex, market: FIX_MARKET, action: 1 } });
   });
 
   it('register_market → registered market', async () => {
@@ -112,9 +117,7 @@ describe('parseVeiledTx', () => {
     expect(failed.nullifiers).toEqual([]);
   });
 
-  it('truncated logs: an error for an emit! program (never a silent gap); with emit_cpi! leaves are safe, only reported', async () => {
-    const legacy = buyRaw(8, { truncated: true, mode: 'legacy' });
-    await expect(parse(legacy).then((tx) => parseVeiledTx(legacyProgram, 't', tx, false))).rejects.toBeInstanceOf(TruncatedLogsError);
+  it('truncated logs cannot hide a leaf (self-CPI events); the possible loss of a log event is reported', async () => {
     const r = parseVeiledTx(program, 't2', await parse(buyRaw(8, { truncated: true })), false);
     expect(r.leaves).toHaveLength(2);
     expect(r.warnings?.[0]).toMatch(/logs truncated in t2/);
@@ -207,20 +210,6 @@ describe('Indexer', () => {
     expect(await repo.getTx('S2')).toBeNull();
     expect(await repo.spentNullifiers([T.BUY.nf1Hex])).toEqual(new Set());
     expect(await repo.getTx('S3')).toMatchObject({ finalized: true });
-  });
-
-  it('emit! program: a truncated-log transaction blocks the scan (no hole) and is reported', async () => {
-    const { ix, repo } = await indexer(
-      [
-        { sig: 'S1', slot: 10, raw: depositRaw(10, 'legacy'), finalized: true },
-        { sig: 'T', slot: 11, raw: buyRaw(11, { truncated: true, mode: 'legacy' }), finalized: true },
-      ],
-      legacyProgram,
-    );
-    await expect(ix.sync()).rejects.toBeInstanceOf(TruncatedLogsError);
-    expect(ix.lastError).toMatch(/truncated/);
-    expect(await repo.getCursor('indexer:confirmed')).toBeNull(); // will retry from the start; S1 is idempotent
-    expect(await repo.getTx('S1')).not.toBeNull();
   });
 
   it('notify() indexes a signature immediately (e.g. right after a relay)', async () => {

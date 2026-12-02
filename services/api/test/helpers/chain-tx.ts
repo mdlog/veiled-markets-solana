@@ -3,7 +3,7 @@
 import bs58 from 'bs58';
 import BN from 'bn.js';
 import { Connection, Keypair, PublicKey, type VersionedTransactionResponse } from '@solana/web3.js';
-import { EVENT_IX_TAG } from '../../src/veiled/program.js';
+import { EVENT_IX_TAG } from '../../../../packages/sdk/src/program/constants.js';
 import { FIX_MARKET, PROGRAM_ID } from './fixtures.js';
 import { coder, eventData, program, txLogs } from './program.js';
 
@@ -59,11 +59,8 @@ export interface RawTxOpts {
   events: { name: string; data: Record<string, unknown> }[];
   err?: unknown;
   truncated?: boolean;
-  /**
-   * 'cpi' (default): CPI_EVENTS as self-CPIs, the rest in logs, as B's program does. 'legacy': every event an
-   * `emit!` log line, encoded with the pre-§12 layout (legacyProgram).
-   */
-  mode?: 'cpi' | 'legacy';
+  /** The event authority is loaded from a lookup table (v0 transaction), as the relayer sends it. */
+  authorityFromAlt?: boolean;
   /** Make the self-CPIs carry the payer instead of the event authority as first account (forgery). */
   forgeAuthority?: boolean;
   /** Also put an EVENT_IX_TAG instruction at the top level (forgery). */
@@ -73,8 +70,10 @@ export interface RawTxOpts {
 /** The JSON `result` of getTransaction. */
 export function rawTx(o: RawTxOpts) {
   const payer = Keypair.generate().publicKey.toBase58();
-  const asCpi = (name: string) => (o.mode ?? 'cpi') === 'cpi' && CPI_EVENTS.has(name);
-  let logs = txLogs(o.events.filter((e) => !asCpi(e.name)).map((e) => eventData(e.name, e.data, o.mode === 'legacy')));
+  // CPI_EVENTS as self-CPIs, the rest as `emit!` log lines, as B's program does. Encoded with Anchor's BorshCoder
+  // (helpers/program.ts), independently of the SDK decoder under test.
+  const asCpi = (name: string) => CPI_EVENTS.has(name);
+  let logs = txLogs(o.events.filter((e) => !asCpi(e.name)).map((e) => eventData(e.name, e.data)));
   if (o.truncated) logs = [...logs.slice(0, 4), 'Log truncated'];
   const inner = o.events
     .filter((e) => asCpi(e.name))
@@ -84,28 +83,32 @@ export function rawTx(o: RawTxOpts) {
   return {
     slot: o.slot,
     blockTime: 1_800_000_000 + o.slot,
-    version: 'legacy',
+    version: o.authorityFromAlt ? 0 : 'legacy',
     transaction: {
       signatures: [bs58.encode(Buffer.alloc(64, o.slot % 256))],
       message: {
-        accountKeys: [payer, PROGRAM_ID, program.eventAuthorityPda.toBase58()],
-        header: { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 2 },
+        // Index 2 is the event authority either way: the third static key, or the first loaded (readonly) address.
+        accountKeys: o.authorityFromAlt ? [payer, PROGRAM_ID] : [payer, PROGRAM_ID, program.eventAuthorityPda.toBase58()],
+        header: { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: o.authorityFromAlt ? 1 : 2 },
         recentBlockhash: bs58.encode(Buffer.alloc(32, 7)),
         instructions: top,
+        ...(o.authorityFromAlt
+          ? { addressTableLookups: [{ accountKey: Keypair.generate().publicKey.toBase58(), writableIndexes: [], readonlyIndexes: [0] }] }
+          : {}),
       },
     },
     meta: {
       err: o.err ?? null,
       status: o.err ? { Err: o.err } : { Ok: null },
       fee: 5000,
-      preBalances: [10_000_000, 1, 0],
-      postBalances: [9_995_000, 1, 0],
+      preBalances: o.authorityFromAlt ? [10_000_000, 1] : [10_000_000, 1, 0],
+      postBalances: o.authorityFromAlt ? [9_995_000, 1] : [9_995_000, 1, 0],
       innerInstructions: inner.length ? [{ index: 0, instructions: inner }] : [],
       logMessages: logs,
       preTokenBalances: [],
       postTokenBalances: [],
       rewards: [],
-      loadedAddresses: { writable: [], readonly: [] },
+      loadedAddresses: { writable: [], readonly: o.authorityFromAlt ? [program.eventAuthorityPda.toBase58()] : [] },
       computeUnitsConsumed: 600_000,
     },
   };

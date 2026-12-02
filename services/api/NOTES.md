@@ -14,18 +14,15 @@
 2. **Events via `emit_cpi!`, with `nf1`/`nf2` in `Leaves` and `Withdrawn`.** Decided, and B has landed it
    (`Deposited`, `Leaves`, `Withdrawn` and `Settled` are self-CPIs; `MarketRegistered` and `ConfigChanged` are
    still `emit!`).
-   - Done in `src/indexer/parse.ts`:
-     - Events are decoded from inner instructions to the program whose first account is the event-authority PDA
-       (`__event_authority`). The data is `EVENT_IX_TAG ‖ discriminator ‖ borsh`. A top-level instruction, or one
-       with another first account, is ignored.
-     - Log events are still read for the `emit!` events. The two sources never overlap.
-     - Nullifiers come from the events. The `transact` instruction decode is now a cross-check: a mismatch logs an
-       `ALERT` and the events win. The instruction decode is also the source for a program whose events lack the
-       pair.
-   - Truncated logs:
-     - For a program with `#[event_cpi]` (its `transact` takes `event_authority`), a truncated log cannot hide a
-       leaf. It is reported (`ALERT`), and indexing continues.
-     - For an `emit!`-era program, a truncated log still blocks the scan.
+   - Done in `src/indexer/parse.ts`, round 3: one decoder. The indexer calls B's `program.eventsFromTransaction`
+     (self-CPI events with B's filter, ALT-loaded keys resolved, plus the `emit!` log events); my own decoder is
+     gone. `test/indexer.test.ts` encodes events with Anchor's BorshCoder from the IDL and decodes them with B's
+     function, so it cross-tests B's decoder too (including a v0 transaction whose event authority comes from a
+     lookup table). The e2e flow checks, for every relayed transaction, that B's decoder and `/v1/tree` agree.
+     - Nullifiers come from the events. The `transact` instruction decode is a cross-check: a mismatch logs an
+       `ALERT` and the events win.
+     - A truncated log cannot hide a leaf. It is reported (`ALERT`, a log event may be missing), and indexing
+       continues.
    - `buildInstruction` fills `event_authority` and `program` itself, and the event authority is in the global
      lookup table.
 3. **Amount rule.**
@@ -63,8 +60,9 @@
 
 | What | Where | Notes |
 |---|---|---|
-| B's IDL | `src/veiled/program.ts` `VeiledProgram.load` | Reads `solana/idl/veiled.json`, then `solana/target/idl`. A provisional IDL built from §5 is the fallback. Account aliases map `relayer_usdc`↔`fee_recipient` and `instructions`↔`instructions_sysvar`. `event_authority` and `program` (`#[event_cpi]`) are filled automatically. |
+| B's IDL | `src/veiled/program.ts` `VeiledProgram.load` | B's IDL from the SDK (`packages/sdk/src/program/idl.ts`), compiled into the bundle; `VEILED_IDL_PATH` overrides it. (Round 3 fix: the bundle resolved `solana/idl` one directory too high and silently used a provisional IDL, which decoded `Config` wrong. The provisional IDL is deleted; a wrong override path is an error.) Account aliases map `relayer_usdc`↔`fee_recipient` and `instructions`↔`instructions_sysvar`. `event_authority` and `program` (`#[event_cpi]`) are filled automatically. |
 | Proof check | `src/veiled/ext.ts` | Uses A's `extDataHash`, `origin`, `verifySpendProof` from `packages/sdk/src`. The statement is rebuilt the way `transact.rs` rebuilds it (kind, asset and sub come from the action and the record, never from the caller). |
 | pm-AMM | `packages/sdk/src/pmamm` | Market layout, quotes, gPA listing and holders. `avgPrice` is USDC per share. Quotes throw `MarketClosedError('no_liquidity')` on an empty pool (devnet has markets with L0 = 0). |
 | HTTP client | `packages/sdk/src/api` | `VeiledApi` covers every endpoint. `ApiClientError` carries `{status, code, details, retryAfter, retryable}`. |
-| e2e | `scripts/e2e` | Localnet with the real pm-AMM, p-token, Metaplex and B's `veiled.so`. Steps 1 to 4 of `veiled-flow.mjs` wait on B's builders in `packages/sdk/src/program/`. |
+| e2e | `scripts/e2e` | Localnet with the real pm-AMM, p-token, Metaplex and B's `veiled.so`. `veiled-flow.mts` runs the whole private flow and the relayer refusals (see README). |
+| CU limit | `src/relayer/sender.ts` | Round 3 fix: BUY/SELL keep `RELAYER_CU_LIMIT` (now 1.2M, B's `TRANSACT_COMPUTE_UNITS`) instead of the simulation +15%. pm-AMM's accrual costs ~100k CU in the second of the last trade and 450k–750k CU later, so a SELL simulated at 281k CU ran out at 323k on localnet. Other transactions are still tuned. |

@@ -1,6 +1,6 @@
 // POST /v1/relay validation, driven by the real spend_v2 proofs in circuits/fixtures/v2.json. Every rejection the
 // relayer makes before spending SOL has a case here; the chain (RPC, sender, lookup tables) is faked.
-import { Ed25519Program, PublicKey } from '@solana/web3.js';
+import { Ed25519Program, PublicKey, type TransactionInstruction } from '@solana/web3.js';
 import { afterAll, describe, expect, it } from 'vitest';
 import { RelayService } from '../src/relayer/relayer.js';
 import { SendFailed, SimulationFailed, TxTooLarge } from '../src/relayer/sender.js';
@@ -57,6 +57,16 @@ describe('relay: accepted (real proofs)', () => {
     await expect(env.relay(body(T.SELL))).resolves.toMatchObject({ status: 'confirmed' });
     env.market = { ...env.market!, resolved: true, winningSide: T.REDEEM.side };
     await expect(env.relay(body(T.REDEEM))).resolves.toMatchObject({ status: 'confirmed' });
+    // Swaps keep the full CU limit (pm-AMM accrual varies by second); a REDEEM may be tuned from its simulation.
+    expect(env.run.mock.calls.map((c) => c[3])).toEqual([{ tune: false }, { tune: true }]);
+    // Every market account is passed for REDEEM too: B's program fails with MissingMarketAccounts otherwise.
+    const names = (program.idl.instructions.find((i) => i.name === 'transact')!.accounts as { name: string }[]).map((a) => a.name);
+    for (const call of env.run.mock.calls) {
+      const keys = (call[0] as TransactionInstruction[]).at(-1)!.keys;
+      for (const n of ['record', 'market', 'pool_yes', 'pool_no', 'market_vault', 'dao_usdc', 'creator_usdc']) {
+        expect(keys[names.indexOf(n)].pubkey.equals(program.programId), n).toBe(false); // not Anchor's None
+      }
+    }
   });
 
   it('WITHDRAW: prepends the screening attestation for the recipient (Ed25519 program)', async () => {

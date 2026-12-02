@@ -1,0 +1,44 @@
+// Conversions between the HTTP shapes (api/types.ts) and the SDK's in-memory shapes (wallet.ts), so every client
+// encodes a relay body and reads the tree the same way.
+import { type PublicKeyLike, base58Encode, bytesToHex, hexToBytes, pubkeyBytes } from '../bytes.js';
+import type { TransactArgs, TreeLeaf as WalletLeaf } from '../wallet.js';
+import type { RelayRequest, TreeLeaf } from './types.js';
+
+/**
+ * POST /v1/relay body for a proven action: `args` = wallet.withProof(plan, proof256), `nf1`/`nf2` = plan.nf1/nf2,
+ * `market` for BUY/SELL/REDEEM. Bytes are hex, u64 decimal strings, the recipient base58.
+ */
+export function toRelayRequest(args: TransactArgs, nf1: Uint8Array, nf2: Uint8Array, market?: PublicKeyLike | null): RelayRequest {
+  return {
+    nf1: bytesToHex(nf1),
+    nf2: bytesToHex(nf2),
+    ...(market ? { market: base58Encode(pubkeyBytes(market)) } : {}),
+    args: {
+      proof: bytesToHex(args.proof),
+      root: bytesToHex(args.root),
+      change_commitment: bytesToHex(args.changeCommitment),
+      out_amount: args.outAmount.toString(),
+      action: args.action,
+      side: args.side,
+      min_output: args.minOutput.toString(),
+      fee: args.fee.toString(),
+      mint_owner_blind: bytesToHex(args.mintOwnerBlind),
+      reveal_origin: args.revealOrigin,
+      origin_out: bytesToHex(args.originOut),
+      valid_until: args.validUntil.toString(),
+      recipient: base58Encode(args.recipient),
+      new_memo: bytesToHex(args.newMemo),
+      change_memo: bytesToHex(args.changeMemo),
+    },
+  };
+}
+
+/** GET /v1/tree leaves as wallet.scanNotes / IncrementalTree.fromLeaves take them. */
+export function toWalletLeaves(leaves: readonly TreeLeaf[]): WalletLeaf[] {
+  return leaves.map((l) => ({
+    index: l.index,
+    commitment: BigInt('0x' + (l.commitment || '0')),
+    memo: l.memo ? hexToBytes(l.memo) : new Uint8Array(0),
+    mintedAmount: l.minted_amount === null ? null : BigInt(l.minted_amount),
+  }));
+}

@@ -7,3 +7,5 @@ export { encodeExt, extDataHash, type ExtFields } from '../../../packages/sdk/sr
 export { origin } from '../../../packages/sdk/src/notes.js';
 export { verifySpendProof, proofFrom256, terminateProver, type VerificationKey } from '../../../packages/sdk/src/prover.js';
 export { PUBLIC_SIGNALS } from '../../../packages/sdk/src/constants.js';
+// Workstream B's event decoder: the one used by the indexer, wallets and tests.
+export { IDL as VEILED_IDL, eventsFromTransaction, type VeiledEvent } from '../../../packages/sdk/src/program/index.js';

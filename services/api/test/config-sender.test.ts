@@ -1,6 +1,6 @@
 // Env configuration (validation, redaction) and the transaction sender (size limit, simulate-first, confirmation).
 import bs58 from 'bs58';
-import { Keypair, SystemProgram, TransactionInstruction, PublicKey } from '@solana/web3.js';
+import { Keypair, SystemProgram, TransactionInstruction, PublicKey, VersionedTransaction } from '@solana/web3.js';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfigError, DEFAULT_VEILED_PROGRAM_ID, describeConfig, loadConfig } from '../src/config.js';
 import { SendFailed, SimulationFailed, TxSender, TxTooLarge } from '../src/relayer/sender.js';
@@ -64,6 +64,17 @@ describe('TxSender', () => {
     expect(out).toMatchObject({ slot: 7, unitsConsumed: 100_000 });
     expect(r.simulateTransaction).toHaveBeenCalledTimes(1);
     expect(r.sendRawTransaction).toHaveBeenCalledTimes(1);
+    expect(out.cuLimit).toBe(115_000);
+  });
+
+  it('keeps the full CU limit when tuning is off (pm-AMM swaps)', async () => {
+    const r = rpc();
+    const s = new TxSender(r as never, payer, { priorityMicroLamports: 1000, confirmTimeoutSec: 5 });
+    const out = await s.run([ix], [], 1_200_000, { tune: false });
+    expect(out.cuLimit).toBe(1_200_000);
+    const sent = VersionedTransaction.deserialize((r.sendRawTransaction.mock.calls[0] as unknown as [Uint8Array])[0]);
+    const cb = sent.message.compiledInstructions[0];
+    expect(Buffer.from(cb.data).readUInt32LE(1)).toBe(1_200_000); // SetComputeUnitLimit
   });
 
   it('never sends when the simulation fails', async () => {

@@ -39,4 +39,9 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 solana -u "$E2E_RPC" cluster-version >/dev/null || { echo "validator did not start, see $E2E_DIR/validator.log"; exit 1; }
+# Genesis programs are only invocable a few slots in ("Program is not deployed" before that): wait for slot 10.
+for _ in $(seq 1 30); do
+  [ "$(solana -u "$E2E_RPC" slot 2>/dev/null || echo 0)" -ge 10 ] && break
+  sleep 1
+done
 echo "localnet up at $E2E_RPC (admin $ADMIN)"

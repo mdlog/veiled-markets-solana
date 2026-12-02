@@ -1,16 +1,16 @@
 // Everything the service knows about the `veiled` program, driven by its IDL: PDAs (§5.1), account decoding,
-// event decoding (§5.4), transact instruction decoding (nullifiers) and building (§5.3).
+// transact instruction decoding (nullifiers, the indexer's cross-check) and building (§5.3). Events are decoded by
+// the SDK's program.eventsFromTransaction (indexer/parse.ts), not here.
 //
-// Integration point with workstream B: load B's IDL (VEILED_IDL_PATH) and nothing else changes here; the
-// provisional IDL in provisional-idl.ts mirrors the contract until then. Account names are matched with aliases so
-// B's naming (e.g. `pool_authority` vs `authority`) does not matter; an IDL account the relayer cannot fill is a
-// build-time error (tested), never a silently wrong instruction.
+// The IDL is B's, compiled into the service from the SDK (packages/sdk/src/program/idl.ts, generated from
+// solana/idl/veiled.json), so the bundle never depends on a path at run time; VEILED_IDL_PATH overrides it (a newer
+// `anchor build`). Account names are matched with aliases; an IDL account the relayer cannot fill is a build-time
+// error (tested), never a silently wrong instruction.
 import { existsSync, readFileSync } from 'node:fs';
 import { BorshCoder, type Idl } from '@anchor-lang/core';
 import { PublicKey, SystemProgram, SYSVAR_INSTRUCTIONS_PUBKEY, TransactionInstruction } from '@solana/web3.js';
-import { PM_AMM_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../sdk.js';
+import { PM_AMM_PROGRAM_ID, TOKEN_PROGRAM_ID, VEILED_IDL } from '../sdk.js';
 import { hex } from '../util/bytes.js';
-import { PROVISIONAL_IDL } from './provisional-idl.js';
 
 type Named = { name: string; data: Record<string, unknown> };
 export const ACTION = { DEPOSIT: 0, BUY: 1, SELL: 2, REDEEM: 3, WITHDRAW: 4 } as const;
@@ -20,8 +20,6 @@ const enc = (s: string) => new TextEncoder().encode(s);
 const ZERO32 = '0'.repeat(64);
 const DEFAULT_PUBKEY = PublicKey.default.toBase58();
 
-/** Anchor `emit_cpi!` marker: sha256("anchor:event")[..8]. The self-CPI's data is TAG ‖ event discriminator ‖ borsh. */
-export const EVENT_IX_TAG = Uint8Array.from([0xe4, 0x45, 0xa5, 0x2e, 0x51, 0xcb, 0x9a, 0x1d]);
 /** Seed of the PDA that signs `emit_cpi!` self-CPIs (Anchor `#[event_cpi]`). */
 export const EVENT_AUTHORITY_SEED = '__event_authority';
 
@@ -67,30 +65,6 @@ export interface TreeInfo {
   roots: string[];
 }
 
-export type DecodedEvent =
-  | { name: 'Deposited'; index: number; commitment: string; amount: bigint; depositor: string; memo: string; root: string }
-  | {
-      name: 'Leaves';
-      index: number;
-      left: string;
-      right: string;
-      action: number;
-      market: string | null;
-      side: number;
-      mintedAmount: bigint;
-      root: string;
-      memoA: string;
-      memoB: string;
-      /** The spent pair (ARCHITECTURE §12); null while the program's IDL does not carry it. */
-      nf1: string | null;
-      nf2: string | null;
-    }
-  | { name: 'Withdrawn'; recipient: string; amount: bigint; fee: bigint; nf1: string | null; nf2: string | null }
-  | { name: 'Settled'; market: string; winningSide: number; amount: bigint }
-  | { name: 'MarketRegistered'; market: string; marketId: bigint; curated: boolean }
-  | { name: 'ConfigChanged'; field: string }
-  | { name: string; raw: Record<string, unknown> };
-
 /** Reads a decoded IDL field whatever casing the coder used. */
 function pick(o: Record<string, unknown>, ...names: string[]): unknown {
   for (const n of names) {
@@ -114,12 +88,6 @@ const keyOrNull = (v: unknown) => {
   const k = asKey(v);
   return k === DEFAULT_PUBKEY ? null : k;
 };
-/** nf1/nf2 of a Leaves/Withdrawn event, or nulls when the IDL's event has no such fields. */
-const nullifierPair = (d: Record<string, unknown>) => {
-  const [a, b] = [pick(d, 'nf1', 'nullifier1'), pick(d, 'nf2', 'nullifier2')];
-  return a === undefined || b === undefined ? { nf1: null, nf2: null } : { nf1: asHex(a), nf2: asHex(b) };
-};
-
 /** Account-name aliases for building instructions from an IDL we did not write. */
 const ALIASES: Record<string, string[]> = {
   relayer: ['relayer', 'payer', 'fee_payer'],
@@ -139,38 +107,22 @@ export class MissingAccountError extends Error {}
 
 export class VeiledProgram {
   readonly coder: BorshCoder;
-  readonly idlSource: 'file' | 'provisional';
+  readonly idlSource: 'file' | 'sdk';
 
   constructor(
     readonly programId: PublicKey,
     readonly idl: Idl,
-    source: 'file' | 'provisional' = 'provisional',
+    source: 'file' | 'sdk' = 'sdk',
   ) {
     this.coder = new BorshCoder({ ...idl, address: programId.toBase58() } as Idl);
     this.idlSource = source;
   }
 
-  /**
-   * True when the program emits its tree events with `emit_cpi!` (ARCHITECTURE §12): its `transact` takes the
-   * `#[event_cpi]` accounts. Then a truncated log can only lose log events (MarketRegistered, ConfigChanged), never
-   * a leaf.
-   */
-  get emitsCpiEvents(): boolean {
-    const ix = this.idl.instructions.find((i) => i.name === 'transact');
-    return !!ix && flattenAccounts(ix.accounts as IdlAccountNode[]).some((a) => a.name === 'event_authority');
-  }
-
-  /** B's IDL when present (explicit path, or the Anchor build output), else the provisional one. */
+  /** B's IDL from the SDK, or the file at `idlPath` (VEILED_IDL_PATH) when given. */
   static load(programId: string, idlPath?: string): VeiledProgram {
-    // B's committed IDL (solana/idl) first, then a fresh `anchor build` output.
-    const candidates = idlPath
-      ? [idlPath]
-      : ['../../../../solana/idl/veiled.json', '../../../../solana/target/idl/veiled.json'].map((p) => new URL(p, import.meta.url).pathname);
-    for (const p of candidates) {
-      if (existsSync(p)) return new VeiledProgram(new PublicKey(programId), JSON.parse(readFileSync(p, 'utf8')) as Idl, 'file');
-    }
-    if (idlPath) throw new Error(`VEILED_IDL_PATH not found: ${idlPath}`);
-    return new VeiledProgram(new PublicKey(programId), PROVISIONAL_IDL as unknown as Idl, 'provisional');
+    if (!idlPath) return new VeiledProgram(new PublicKey(programId), VEILED_IDL as unknown as Idl, 'sdk');
+    if (!existsSync(idlPath)) throw new Error(`VEILED_IDL_PATH not found: ${idlPath}`);
+    return new VeiledProgram(new PublicKey(programId), JSON.parse(readFileSync(idlPath, 'utf8')) as Idl, 'file');
   }
 
   // ---- PDAs (§5.1) ----
@@ -282,106 +234,6 @@ export class VeiledProgram {
     const a = (this.idl.accounts ?? []).find((x) => x.name === name);
     if (!a) throw new Error(`IDL has no account ${name}`);
     return Uint8Array.from(a.discriminator);
-  }
-
-  // ---- events ----
-
-  private normalizeEvent(name: string, d: Record<string, unknown>): DecodedEvent {
-    switch (name) {
-      case 'Deposited':
-        return {
-          name,
-          index: asNum(pick(d, 'index')),
-          commitment: asHex(pick(d, 'commitment')),
-          amount: asBig(pick(d, 'amount')),
-          depositor: asKey(pick(d, 'depositor')) ?? '',
-          memo: asHex(pick(d, 'memo')),
-          root: asHex(pick(d, 'root')),
-        };
-      case 'Leaves':
-        return {
-          name,
-          index: asNum(pick(d, 'index')),
-          left: asHex(pick(d, 'left')),
-          right: asHex(pick(d, 'right')),
-          action: asNum(pick(d, 'action')),
-          market: keyOrNull(pick(d, 'market')),
-          side: asNum(pick(d, 'side')),
-          mintedAmount: asBig(pick(d, 'minted_amount')),
-          root: asHex(pick(d, 'root')),
-          memoA: asHex(pick(d, 'memo_a')),
-          memoB: asHex(pick(d, 'memo_b')),
-          ...nullifierPair(d),
-        };
-      case 'Withdrawn':
-        return {
-          name,
-          recipient: asKey(pick(d, 'recipient')) ?? '',
-          amount: asBig(pick(d, 'amount')),
-          fee: asBig(pick(d, 'fee')),
-          ...nullifierPair(d),
-        };
-      case 'Settled':
-        return { name, market: asKey(pick(d, 'market')) ?? '', winningSide: asNum(pick(d, 'winning_side')), amount: asBig(pick(d, 'amount')) };
-      case 'MarketRegistered':
-        return { name, market: asKey(pick(d, 'market')) ?? '', marketId: asBig(pick(d, 'market_id')), curated: Boolean(pick(d, 'curated')) };
-      case 'ConfigChanged':
-        return { name, field: String(pick(d, 'field') ?? '') };
-      default:
-        return { name, raw: d };
-    }
-  }
-
-  /** Decodes one `Program data:` payload (base64); null if it is not one of this program's events. */
-  decodeEventData(base64: string): DecodedEvent | null {
-    let ev: Named | null = null;
-    try {
-      ev = this.coder.events.decode(base64) as Named | null;
-    } catch {
-      return null;
-    }
-    return ev ? this.normalizeEvent(ev.name, ev.data) : null;
-  }
-
-  /**
-   * Events emitted by this program in a transaction's logs. The invoke stack is tracked so a `Program data:` line
-   * is attributed to the program that logged it (a CPI'd program cannot forge our events).
-   */
-  eventsFromLogs(logs: readonly string[]): { events: DecodedEvent[]; truncated: boolean } {
-    const me = this.programId.toBase58();
-    const stack: string[] = [];
-    const events: DecodedEvent[] = [];
-    let truncated = false;
-    for (const line of logs) {
-      let m = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) invoke \[\d+\]$/.exec(line);
-      if (m) {
-        stack.push(m[1]);
-        continue;
-      }
-      m = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) (success|failed)/.exec(line);
-      if (m) {
-        stack.pop();
-        continue;
-      }
-      if (line === 'Log truncated') {
-        truncated = true;
-        continue;
-      }
-      if (line.startsWith('Program data: ') && stack[stack.length - 1] === me) {
-        const e = this.decodeEventData(line.slice('Program data: '.length));
-        if (e) events.push(e);
-      }
-    }
-    return { events, truncated };
-  }
-
-  /**
-   * `emit_cpi!` payload: data = EVENT_IX_TAG ‖ discriminator ‖ borsh. Only the caller can check where it came from
-   * (an inner instruction to this program whose first account is `eventAuthorityPda`), see indexer/parse.ts.
-   */
-  eventFromCpiData(data: Uint8Array): DecodedEvent | null {
-    if (data.length < 16 || !EVENT_IX_TAG.every((b, i) => data[i] === b)) return null;
-    return this.decodeEventData(Buffer.from(data.subarray(8)).toString('base64'));
   }
 
   // ---- instructions ----

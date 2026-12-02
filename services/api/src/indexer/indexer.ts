@@ -8,7 +8,7 @@ import type { Connection, Finality, PublicKey } from '@solana/web3.js';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Repository } from '../db/repository.js';
 import type { VeiledProgram } from '../veiled/program.js';
-import { parseVeiledTx, TruncatedLogsError } from './parse.js';
+import { parseVeiledTx } from './parse.js';
 
 type Rpc = Pick<
   Connection,
@@ -134,8 +134,7 @@ export class Indexer {
     } catch (e) {
       this.lastError = (e as Error).message;
       // Truncated logs block the scan on purpose: skipping the transaction would leave a hole in the tree.
-      if (e instanceof TruncatedLogsError) this.opts.log.error({ err: this.lastError }, 'ALERT indexer blocked on truncated logs');
-      else this.opts.log.warn({ err: this.lastError }, 'indexer sync failed');
+      this.opts.log.warn({ err: this.lastError }, 'indexer sync failed');
       throw e;
     }
   }

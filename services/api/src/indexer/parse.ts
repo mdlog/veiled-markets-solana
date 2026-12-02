@@ -1,14 +1,35 @@
 // Turns one confirmed transaction of the Veiled program into rows: tree leaves (pairs), roots, spent nullifiers,
 // registered markets and the decoded event list. Pure, so it is tested against recorded transactions.
+//
+// One decoder for the whole project: events come from the SDK's `program.eventsFromTransaction` (workstream B), the
+// same function wallets and tests use. It reads the self-CPI events (Deposited, Leaves, Withdrawn, Settled: an inner
+// instruction of the program whose single account is its event authority, stack height ≥ 2, ALT-loaded keys
+// resolved) and the `emit!` log events (MarketRegistered, ConfigChanged) printed while the program is the innermost
+// running one, so no other program can forge either kind.
 import bs58 from 'bs58';
 import type { VersionedTransactionResponse } from '@solana/web3.js';
 import type { IndexedTx } from '../db/repository.js';
-import type { DecodedEvent, VeiledProgram } from '../veiled/program.js';
+import { eventsFromTransaction, type VeiledEvent } from '../sdk.js';
+import { hex } from '../util/bytes.js';
+import type { VeiledProgram } from '../veiled/program.js';
 
 const ZERO_LEAF = '0'.repeat(64);
+const DEFAULT_KEY = '11111111111111111111111111111111';
 const MINTING = new Set([1, 2, 3]);
 
-export class TruncatedLogsError extends Error {}
+type Json = string | number | boolean | bigint | null | Json[] | { [k: string]: Json };
+
+/** An SDK event as storable JSON: bytes as hex, keys as base58 (u64 stay bigint; the repository writes strings). */
+export function eventJson(e: VeiledEvent): { name: string; data: Record<string, Json> } {
+  const data: Record<string, Json> = {};
+  for (const [k, v] of Object.entries(e)) {
+    if (k === 'name') continue;
+    if (v instanceof Uint8Array) data[k] = hex(v);
+    else if (v && typeof v === 'object' && 'toBase58' in v) data[k] = (v as { toBase58(): string }).toBase58();
+    else data[k] = v as Json;
+  }
+  return { name: e.name, data };
+}
 
 export function parseVeiledTx(
   program: VeiledProgram,
@@ -30,86 +51,70 @@ export function parseVeiledTx(
   // A failed transaction changed nothing; it is stored (empty) only so it is not fetched again.
   if (!tx.meta || tx.meta.err) return base;
 
-  const msg = tx.transaction.message;
-  const keys = msg.getAccountKeys({ accountKeysFromLookups: tx.meta.loadedAddresses ?? undefined });
   const me = program.programId.toBase58();
-  const eventAuthority = program.eventAuthorityPda.toBase58();
-  const isMe = (i: number) => keys.get(i)?.toBase58() === me;
-
-  // emit_cpi! events (ARCHITECTURE §12): an inner instruction to this program, signed by its event-authority PDA,
-  // data = EVENT_IX_TAG ‖ discriminator ‖ borsh. Only the program can sign for that PDA, so a top-level instruction
-  // or one with another first account is not our event (the program would also have failed it).
-  const cpiEvents: DecodedEvent[] = [];
-  const ixNullifiers: string[] = [];
-  const visit = (programIdIndex: number, accounts: readonly number[], data: Uint8Array, inner: boolean) => {
-    if (!isMe(programIdIndex)) return;
-    const ev = program.eventFromCpiData(data);
-    if (ev) {
-      if (inner && keys.get(accounts[0])?.toBase58() === eventAuthority) cpiEvents.push(ev);
-      return;
-    }
-    const nfs = program.decodeTransactNullifiers(data);
-    if (nfs) ixNullifiers.push(...nfs);
-  };
-  for (const c of msg.compiledInstructions) visit(c.programIdIndex, c.accountKeyIndexes, c.data, false);
-  for (const inner of tx.meta.innerInstructions ?? []) {
-    for (const c of inner.instructions) visit(c.programIdIndex, c.accounts, bs58.decode(c.data), true);
-  }
-
-  // `emit!` events from the logs: MarketRegistered and ConfigChanged (and every event of a program that predates
-  // emit_cpi!). emit_cpi! events never appear in the logs, so the two sources do not overlap. Logs are capped at
-  // 10 KB: with tree events in CPIs a truncated log only risks log events (reported); without, it could hide a
-  // leaf, so the transaction blocks the indexer instead of leaving a hole in the tree.
+  const events = eventsFromTransaction(tx, me);
   const warnings: string[] = [];
-  const fromLogs = program.eventsFromLogs(tx.meta.logMessages ?? []);
-  if (fromLogs.truncated) {
-    if (!program.emitsCpiEvents) {
-      throw new TruncatedLogsError(`logs truncated in ${signature}: switch the program to emit_cpi!`);
-    }
+  // Self-CPI events cannot be truncated; only a log event (MarketRegistered, ConfigChanged) can be lost.
+  if ((tx.meta.logMessages ?? []).includes('Log truncated')) {
     warnings.push(`logs truncated in ${signature}: a MarketRegistered/ConfigChanged event may be missing`);
   }
-  const events = [...cpiEvents, ...fromLogs.events];
 
-  // Spent nullifiers: from Leaves/Withdrawn (nf1, nf2) when the program emits them; the transact instruction data
-  // is then only a cross-check, and the source while the events do not carry them.
-  const fromEvents = [...new Set(events.flatMap((e) => ('nf1' in e && e.nf1 && e.nf2 ? [e.nf1, e.nf2] : [])))];
-  const fromIx = [...new Set(ixNullifiers)];
-  if (fromEvents.length) {
-    base.nullifiers = fromEvents;
-    const same = fromIx.length === fromEvents.length && fromIx.every((n) => fromEvents.includes(n));
-    if (fromIx.length && !same) {
-      warnings.push(`nullifier cross-check failed in ${signature}: events ${fromEvents.join(',')} vs instructions ${fromIx.join(',')}`);
-    }
-  } else {
-    base.nullifiers = fromIx;
+  // Spent nullifiers come from Leaves/Withdrawn (nf1, nf2). The transact instruction data is a cross-check.
+  const fromEvents = [
+    ...new Set(events.flatMap((e) => (e.name === 'Leaves' || e.name === 'Withdrawn' ? [hex(e.nf1), hex(e.nf2)] : []))),
+  ];
+  const fromIx = [...new Set(transactNullifiers(program, tx, me))];
+  base.nullifiers = fromEvents.length ? fromEvents : fromIx;
+  const same = fromIx.length === fromEvents.length && fromIx.every((n) => fromEvents.includes(n));
+  if (!same && (fromIx.length || fromEvents.length)) {
+    warnings.push(`nullifier cross-check failed in ${signature}: events [${fromEvents.join(',')}] vs instructions [${fromIx.join(',')}]`);
   }
-  if (warnings.length) base.warnings = warnings;
-  base.events = events.map((e) => ({ name: e.name, data: e }));
+
+  base.events = events.map(eventJson);
   for (const e of events) {
-    if (e.name === 'Deposited' && 'commitment' in e) {
+    if (e.name === 'Deposited') {
+      const index = Number(e.index);
       base.leaves.push(
-        { index: e.index, commitment: e.commitment, memo: e.memo, mintedAmount: null, action: 0, market: null, side: null },
-        { index: e.index + 1, commitment: ZERO_LEAF, memo: '', mintedAmount: null, action: 0, market: null, side: null },
+        { index, commitment: hex(e.commitment), memo: hex(e.memo), mintedAmount: null, action: 0, market: null, side: null },
+        { index: index + 1, commitment: ZERO_LEAF, memo: '', mintedAmount: null, action: 0, market: null, side: null },
       );
-      base.roots.push({ leafCount: e.index + 2, root: e.root });
-    } else if (e.name === 'Leaves' && 'left' in e) {
+      base.roots.push({ leafCount: index + 2, root: hex(e.root) });
+    } else if (e.name === 'Leaves') {
+      const index = Number(e.index);
+      const market = e.market.toBase58() === DEFAULT_KEY ? null : e.market.toBase58();
       const side = e.side || null;
       base.leaves.push(
-        { index: e.index, commitment: e.left, memo: e.memoA, mintedAmount: null, action: e.action, market: e.market, side },
+        { index, commitment: hex(e.left), memo: hex(e.memoA), mintedAmount: null, action: e.action, market, side },
         {
-          index: e.index + 1,
-          commitment: e.right || ZERO_LEAF,
-          memo: e.memoB,
+          index: index + 1,
+          commitment: hex(e.right),
+          memo: hex(e.memoB),
           mintedAmount: MINTING.has(e.action) ? e.mintedAmount.toString() : null,
           action: e.action,
-          market: e.market,
+          market,
           side,
         },
       );
-      base.roots.push({ leafCount: e.index + 2, root: e.root });
-    } else if (e.name === 'MarketRegistered' && 'marketId' in e) {
-      base.registered.push({ market: e.market, marketId: e.marketId.toString(), curated: e.curated });
+      base.roots.push({ leafCount: index + 2, root: hex(e.root) });
+    } else if (e.name === 'MarketRegistered') {
+      base.registered.push({ market: e.market.toBase58(), marketId: e.marketId.toString(), curated: e.curated });
     }
   }
+  if (warnings.length) base.warnings = warnings;
   return base;
+}
+
+/** Nullifiers in the transaction's `transact` instructions (top level or CPI'd), for the cross-check. */
+function transactNullifiers(program: VeiledProgram, tx: VersionedTransactionResponse, me: string): string[] {
+  const msg = tx.transaction.message;
+  const keys = msg.getAccountKeys({ accountKeysFromLookups: tx.meta?.loadedAddresses ?? undefined });
+  const out: string[] = [];
+  const visit = (programIdIndex: number, data: Uint8Array) => {
+    if (keys.get(programIdIndex)?.toBase58() !== me) return;
+    const nfs = program.decodeTransactNullifiers(data);
+    if (nfs) out.push(...nfs);
+  };
+  for (const c of msg.compiledInstructions) visit(c.programIdIndex, c.data);
+  for (const inner of tx.meta?.innerInstructions ?? []) for (const c of inner.instructions) visit(c.programIdIndex, bs58.decode(c.data));
+  return out;
 }

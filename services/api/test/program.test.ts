@@ -1,10 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { PublicKey } from '@solana/web3.js';
 import BN from 'bn.js';
 import { describe, expect, it } from 'vitest';
-import { MissingAccountError } from '../src/veiled/program.js';
-import { FIX_MARKET, fx } from './helpers/fixtures.js';
-import { cpiEventData } from './helpers/chain-tx.js';
-import { accountData, coder, eventData, legacyProgram, program, txLogs } from './helpers/program.js';
+import { MissingAccountError, VeiledProgram } from '../src/veiled/program.js';
+import { FIX_MARKET, PROGRAM_ID, fx } from './helpers/fixtures.js';
+import { accountData, coder, program } from './helpers/program.js';
 
 const b32 = (h: string) => [...Buffer.from(h, 'hex')];
 const leaves = (t: any) => ({
@@ -23,27 +23,15 @@ const leaves = (t: any) => ({
 });
 
 describe('VeiledProgram (IDL-driven)', () => {
-  it("loads B's IDL (solana/idl/veiled.json) with the fixed program id", () => {
-    expect(program.idlSource).toBe('file');
+  it("loads B's IDL from the SDK (compiled in, no run-time path) with the fixed program id", () => {
+    expect(program.idlSource).toBe('sdk');
+    const committed = new URL('../../../solana/idl/veiled.json', import.meta.url);
+    expect(program.idl).toEqual(JSON.parse(readFileSync(committed, 'utf8')));
+    // VEILED_IDL_PATH overrides it (a newer anchor build); a wrong path is an error, not a silent fallback.
+    expect(VeiledProgram.load(PROGRAM_ID, committed.pathname).idlSource).toBe('file');
+    expect(() => VeiledProgram.load(PROGRAM_ID, '/nonexistent/veiled.json')).toThrow(/VEILED_IDL_PATH/);
     expect(program.idl.instructions.map((i) => i.name)).toContain('transact');
     expect(program.programId.toBase58()).toBe(fx.placeholders.programId.base58);
-  });
-
-  it('decodes our events from logs and ignores Program data logged by a CPI callee', () => {
-    const t = fx.transacts.BUY;
-    const ours = eventData('Leaves', leaves(t));
-    const forged = eventData('Leaves', { ...leaves(t), index: new BN(999) });
-    const { events, truncated } = program.eventsFromLogs(txLogs([ours], { forgedByCpi: [forged] }));
-    expect(truncated).toBe(false);
-    expect(events).toHaveLength(1);
-    const e = events[0] as any;
-    expect(e.name).toBe('Leaves');
-    expect(e.index).toBe(t.insert.index);
-    expect(e.left).toBe(t.insert.leftHex);
-    expect(e.right).toBe(t.insert.rightHex);
-    expect(e.mintedAmount).toBe(BigInt(t.minted.assumedAmount));
-    expect(e.memoB).toBe(t.args.new_memo);
-    expect(e.market).toBe(FIX_MARKET);
   });
 
   it('round-trips the transact instruction and recovers the nullifiers', () => {
@@ -76,19 +64,10 @@ describe('VeiledProgram (IDL-driven)', () => {
     expect(sentinel.isWritable).toBe(false);
     expect(program.decodeTransactNullifiers(ix.data)).toEqual([t.nf1Hex, t.nf2Hex]);
     // #[event_cpi]: the event authority PDA and the program itself close the list, filled without being passed.
-    expect(program.emitsCpiEvents).toBe(true);
-    expect(legacyProgram.emitsCpiEvents).toBe(false);
     const [authority] = PublicKey.findProgramAddressSync([Buffer.from('__event_authority')], program.programId);
     expect(program.eventAuthorityPda.equals(authority)).toBe(true);
     expect(ix.keys.at(-2)).toMatchObject({ pubkey: authority, isSigner: false, isWritable: false });
     expect(ix.keys.at(-1)!.pubkey.equals(program.programId)).toBe(true);
-  });
-
-  it('decodes an emit_cpi! payload (EVENT_IX_TAG ‖ discriminator ‖ borsh) with the spent pair', () => {
-    const t = fx.transacts.BUY;
-    const e = program.eventFromCpiData(cpiEventData('Leaves', leaves(t))) as any;
-    expect(e).toMatchObject({ name: 'Leaves', index: t.insert.index, nf1: t.nf1Hex, nf2: t.nf2Hex, left: t.insert.leftHex });
-    expect(program.eventFromCpiData(Buffer.from(eventData('Leaves', leaves(t)), 'base64'))).toBeNull(); // no tag
   });
 
   it('refuses to build an instruction with a required account missing', () => {
@@ -103,7 +82,7 @@ describe('VeiledProgram (IDL-driven)', () => {
       dao_usdc: pk(), tree: pk(), authority: pk(), pool_usdc: pk(), treasury_usdc: pk(), min_fee: new BN(50_000),
       max_deposit: new BN(1_000_000_000), wallet_cap_24h: new BN(5_000_000_000), tvl_cap: new BN(100_000_000_000), tvl: new BN(42),
       attestation_max_ttl: new BN(900), deposits_paused: true,
-      // provisional-IDL-only names are ignored by B's coder
+      // names B's IDL does not have are ignored by its coder
     });
     const c = program.decodeConfig(cfg);
     expect(c.minFee).toBe(50_000n);
