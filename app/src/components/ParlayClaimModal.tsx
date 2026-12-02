@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react'
 import { useParlayStore, type ParlayRecord } from '@/lib/parlay-store'
 import { cn } from '@/lib/utils'
 import { formatParlayAmount, getShortParlayId } from '@/lib/parlay-helpers'
-import { claimParlay, getNearParlay, parlayStatusName, ticketNote } from '@/lib/near/parlay'
-import { tokenLabel } from '@/lib/near/config'
+import { claimParlay, getNearParlay, parlayStatusName, ticketNote } from '@/lib/solana/parlay'
+import { tokenLabel } from '@/lib/solana/config'
 import { TransactionLink } from './TransactionLink'
 
 interface ParlayClaimModalProps {

@@ -29,7 +29,7 @@ export function ProbabilityDonut({
   reserves,
   totalLiquidity,
   totalVolume,
-  tokenSymbol = 'NEAR',
+  tokenSymbol = 'USDC',
   className,
 }: ProbabilityDonutProps) {
   const size = 180

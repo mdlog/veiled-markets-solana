@@ -1,16 +1,15 @@
-// First: Aleo explorer reads are answered from the NEAR contract (lib/near/aleo-rest.ts).
-import './lib/near/boot'
+// First: the browser globals the Solana libraries expect (lib/solana/boot.ts).
+import './lib/solana/boot'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
-// The Aleo wallet provider/modal names resolve to the NEAR Connect stand-ins (see vite.config.ts).
-import { AleoWalletProvider } from '@provablehq/aleo-wallet-adaptor-react'
-import { WalletModalProvider } from '@provablehq/aleo-wallet-adaptor-react-ui'
+// The wallet provider/modal the pages use, on Solana (lib/solana/wallet-react*).
+import { AleoWalletProvider } from '@/lib/solana/wallet-react'
+import { WalletModalProvider } from '@/lib/solana/wallet-react-ui'
 import App from './App'
 import { WalletBridge } from './components/WalletBridge'
 import './styles/globals.css'
-import { initializeQuestionMappings } from './lib/question-mapping'
-import { initializeMarketIds } from './lib/aleo-client'
+import { initializeMarketIds } from './lib/solana/market-registry-client'
 
 // Keep walletName in localStorage so autoConnect can reconnect on refresh
 
@@ -21,10 +20,7 @@ function applyInitialTheme() {
   root.style.colorScheme = 'dark'
 }
 
-// Initialize question hash to text mappings on app startup
-initializeQuestionMappings()
-
-// Load the market list (ids, questions, labels, metadata) from the NEAR contract
+// Load the market list (ids, questions, labels, metadata) from the services API
 initializeMarketIds()
 
 // Apply persisted UI theme before the app renders.

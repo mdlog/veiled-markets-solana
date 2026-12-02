@@ -23,6 +23,9 @@ fi
   export INDEXER_ENABLED=true INDEXER_POLL_SEC="${DEVNET_INDEXER_POLL_SEC:-5}" INDEXER_FINALIZE_SEC=30
   export MARKETS_REFRESH_SEC="${DEVNET_MARKETS_REFRESH_SEC:-60}"
   export RELAYER_ENABLED=true RELAYER_KEYPAIR_PATH="$DEVNET_KEYS/devnet-relayer.json" RELAYER_ALERT_SOL=0.3
+  # Devnet SOL has no price: relay fees fall to the floors (min_fee), so MKT_CREATE's rent never hits max_fee (0.2 USDC).
+  export RELAYER_SOL_USD="${DEVNET_SOL_USD:-0}"
+  export VENUE_PROGRAM_ID="${VENUE_PROGRAM_ID:-8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos}"
   export SCREENING_KEYPAIR_PATH="$DEVNET_KEYS/devnet-screening.json"
   ADMIN_TOKEN="$(cat "$DEVNET_DIR/admin-token")"
   export ADMIN_TOKEN

@@ -7,6 +7,7 @@
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::set_return_data;
 
+use super::resolution::settle;
 use crate::constants::*;
 use crate::errors::VenueError;
 use crate::events::{LiquidityChanged, MarketCreated, MarketTraded};
@@ -110,8 +111,14 @@ pub fn handle_execute(ctx: Context<Execute>, call: VenueCall) -> Result<()> {
         ACTION_MKT_CREATE => create_market(&ctx, cfg, &call, now, slot)?,
         ACTION_MKT_BUY | ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND | ACTION_LP_ADD | ACTION_LP_WITHDRAW => {
             let mut m = load_market(&ctx.accounts.market)?;
+            // Settle on use (N-22): the stage the clock has reached is written before the action reads it, so a
+            // REDEEM pays only on a final winner and a REFUND only on a cancelled market, without a crank first.
+            settle(&mut m, cfg, now, ctx.accounts.caller.key(), ctx.accounts.market.key())?;
+            if matches!(call.action, ACTION_MKT_BUY | ACTION_MKT_SELL | ACTION_LP_ADD) {
+                market_ops::require_trading_open(&m, now)?;
+            }
             let r = match call.action {
-                ACTION_MKT_BUY => mkt_buy(&ctx, cfg, &mut m, &call, now, slot)?,
+                ACTION_MKT_BUY => mkt_buy(&ctx, cfg, &mut m, &call, slot)?,
                 ACTION_MKT_SELL => mkt_sell(&ctx, cfg, &mut m, &call, slot)?,
                 ACTION_MKT_REDEEM => mkt_redeem(&ctx, cfg, &mut m, &call)?,
                 ACTION_MKT_REFUND => mkt_refund(&ctx, cfg, &mut m, &call)?,
@@ -179,7 +186,7 @@ fn emit_trade(m: &Market, outcome: u8, direction: u8, d: &market_ops::TradeDone)
     });
 }
 
-fn mkt_buy(ctx: &Context<Execute>, cfg: &VenueConfig, m: &mut Market, call: &VenueCall, _now: i64, slot: u64) -> Result<VenueResult> {
+fn mkt_buy(ctx: &Context<Execute>, cfg: &VenueConfig, m: &mut Market, call: &VenueCall, slot: u64) -> Result<VenueResult> {
     require!(!cfg.is_paused(PAUSE_TRADING), VenueError::Paused);
     let d = market_ops::buy(m, cfg, call.side, call.amount_in, call.min_output, slot)?;
     check_usdc_in(ctx, cfg)?;
@@ -280,18 +287,14 @@ fn create_market(ctx: &Context<Execute>, cfg: &VenueConfig, call: &VenueCall, no
     // The new account is the market PDA, so it signs its own creation; the payer is the relayer.
     let market_bump = [bump];
     let market_seeds: [&[u8]; 3] = [MARKET_SEED, &id_bytes, &market_bump];
-    anchor_lang::system_program::create_account(
-        CpiContext::new_with_signer(
-            ctx.accounts.system_program.key(),
-            anchor_lang::system_program::CreateAccount {
-                from: ctx.accounts.payer.to_account_info(),
-                to: ctx.accounts.market.to_account_info(),
-            },
-            &[&market_seeds],
-        ),
-        Rent::get()?.minimum_balance(space) as u64,
-        space as u64,
-        &crate::ID,
+    // Not a plain create_account: market addresses are public once the metadata is posted, and 1 lamport sent there
+    // would make create_account fail for that market forever.
+    crate::pda::create_pda(
+        &ctx.accounts.payer.to_account_info(),
+        &ctx.accounts.market.to_account_info(),
+        &ctx.accounts.system_program,
+        &market_seeds,
+        space,
     )?;
     let mut m = Market::default_for_account();
     // The market's own liquidity is what reaches the vault: the pool sent `amount_in + fee` and the fee is

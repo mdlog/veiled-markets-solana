@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { getNearConfig } from '@/lib/near/chain'
-import { WINNER_CLAIM_PRIORITY_BLOCKS } from '@/lib/aleo-client'
+import { getNearConfig } from '@/lib/solana/near-config'
+import { WINNER_CLAIM_PRIORITY_BLOCKS } from '@/lib/solana/market-constants'
 
 /**
  * The contract's winner-claim priority window, in ticks (get_config winner_claim_priority): after a market's dispute

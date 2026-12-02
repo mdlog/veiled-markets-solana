@@ -1,25 +1,27 @@
 // ============================================================================
 // useAleoTransaction — the pages' single entry point for on-chain writes.
 // ============================================================================
-// On NEAR the call shapes stay the ones the pages build for Aleo ({ program,
-// function, inputs }); lib/near/executor.ts runs them: private trades are proven
-// in the browser and relayed, public steps are signed by the NEAR wallet.
+// The call shapes stay the ones the pages built for Aleo ({ program, function,
+// inputs }); lib/solana/executor.ts runs them on Solana: private trades are
+// proven in the browser and relayed, and the venue's public steps (not served
+// yet) throw VenueUnavailableError.
 // executeTransaction resolves only after the transaction has executed, so the
 // "polling" below reports the final state at once.
+//
+// NEAR-origin: the NEAR app's hook; the NEAR RPC lookup is replaced by Solana's.
 // ============================================================================
 
 import { useCallback } from 'react'
-import { executeAleoCall, knownTxOutcome } from '@/lib/near/executor'
-import { txStatus, outcomeFailure } from '@/lib/near/rpc'
-import { RELAYER_ACCOUNT } from '@/lib/near/config'
-import { currentAccountId } from '@/lib/near/near-wallet'
+import { executeAleoCall, knownTxOutcome } from '@/lib/solana/executor'
+import { diagnoseTransaction } from '@/lib/solana/market-extras'
 import { devWarn } from '../lib/logger'
 
 interface TransactionOptions {
   program: string
   function: string
   inputs: string[]
-  fee: number // Aleo fee field; NEAR gas is paid by the wallet (public calls) or the relayer (private calls)
+  /** The Aleo fee field: on Solana the relayer pays the network in SOL and charges it in USDC. */
+  fee: number
   privateFee?: boolean
   recordIndices?: number[]
 }
@@ -30,19 +32,10 @@ interface TransactionResult {
 
 export type TxStatus = 'pending' | 'confirmed' | 'failed' | 'unknown'
 
-/** Final state of a NEAR transaction this browser did not send itself (e.g. after a reload). */
+/** Final state of a transaction this browser did not send itself (e.g. after a reload). */
 async function lookupOutcome(txId: string): Promise<'confirmed' | 'failed' | null> {
-  const senders = [RELAYER_ACCOUNT, await currentAccountId().catch(() => null)].filter(Boolean) as string[]
-  for (const sender of senders) {
-    try {
-      const o = await txStatus(txId, sender)
-      if (typeof o.status !== 'object') continue
-      return outcomeFailure(o) ? 'failed' : 'confirmed'
-    } catch {
-      /* not this sender, or not indexed */
-    }
-  }
-  return null
+  const d = await diagnoseTransaction(txId)
+  return d.found ? (d.status === 'rejected' ? 'failed' : d.status === 'accepted' ? 'confirmed' : null) : null
 }
 
 export function useAleoTransaction() {

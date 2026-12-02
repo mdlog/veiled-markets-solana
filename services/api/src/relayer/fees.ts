@@ -21,8 +21,8 @@ export interface FeePolicy {
 export interface FeeQuote {
   fee: bigint;
   lamports: number;
-  breakdown: { signature: number; priority: number; nullifierRent: number; ataRent: number };
-  /** Rent the action locks for good: 2 nullifier PDAs, plus any token account created (lamports). */
+  breakdown: { signature: number; priority: number; nullifierRent: number; ataRent: number; marketRent: number };
+  /** Rent the action locks for good: 2 nullifier PDAs, plus any token account or venue Market created (lamports). */
   rentLamports: number;
   /** Transaction fees: signatures + priority (lamports). */
   txFeeLamports: number;
@@ -30,17 +30,22 @@ export interface FeeQuote {
   networkUsdc: bigint;
 }
 
-/** Lamports the relayer spends on one transact, and the fee that covers it. */
+/**
+ * Lamports the relayer spends on one transact, and the fee that covers it. `cuLimit` overrides the policy's limit for
+ * actions with their own (the venue actions, sender.ts `cuLimitFor`); `marketRentLamports` is the rent of an account the
+ * transaction creates on top (MKT_CREATE's Market, read from the cluster with getMinimumBalanceForRentExemption).
+ */
 export function quoteRelayFee(
   p: FeePolicy,
-  opts: { onchainMinFee?: bigint; createAtas?: number; ed25519Signatures?: number } = {},
+  opts: { onchainMinFee?: bigint; createAtas?: number; ed25519Signatures?: number; cuLimit?: number; marketRentLamports?: number } = {},
 ): FeeQuote {
   // Base fee: 5000 lamports per transaction signature and per precompile (Ed25519) signature verified.
   const signature = 5_000 * (1 + (opts.ed25519Signatures ?? 0));
-  const priority = Math.ceil((p.cuLimit * p.priorityMicroLamports) / 1_000_000);
+  const priority = Math.ceil(((opts.cuLimit ?? p.cuLimit) * p.priorityMicroLamports) / 1_000_000);
   const nullifierRent = 2 * NULLIFIER_RENT;
   const ataRent = (opts.createAtas ?? 0) * TOKEN_ACCOUNT_RENT;
-  const lamports = signature + priority + nullifierRent + ataRent;
+  const marketRent = opts.marketRentLamports ?? 0;
+  const lamports = signature + priority + nullifierRent + ataRent + marketRent;
   const usd = (lamports / LAMPORTS_PER_SOL) * p.solUsd;
   const networkUsdc = BigInt(Math.ceil(usd * 1_000_000));
   let fee = BigInt(Math.ceil(usd * (1 + p.marginBps / 10_000) * 1_000_000));
@@ -49,8 +54,8 @@ export function quoteRelayFee(
   return {
     fee,
     lamports,
-    breakdown: { signature, priority, nullifierRent, ataRent },
-    rentLamports: nullifierRent + ataRent,
+    breakdown: { signature, priority, nullifierRent, ataRent, marketRent },
+    rentLamports: nullifierRent + ataRent + marketRent,
     txFeeLamports: signature + priority,
     networkUsdc: networkUsdc > fee ? fee : networkUsdc,
   };

@@ -1,0 +1,669 @@
+// The private engine: everything that touches notes. Notes are read from the indexer's tree, proofs are built in the
+// browser (spend_v2), and the relayer submits the transaction (ARCHITECTURE §8). The wallet signs deposits only.
+//
+// NEAR-origin: web/src/private/{engine.ts, sdk-engine.ts, selection.ts, sdk-compat.ts}. The NEAR app's engine spoke to
+// its contract's tree; this one speaks to the Solana services API and the SDK (packages/sdk). Rules it follows:
+//  - a market not registered with Veiled is registered by the relayer before the first private trade (no wallet
+//    signature), shown as its own step;
+//  - the fee comes from /v1/quote, never below min_fee and never above Config.max_fee (F-01);
+//  - BUY only in listed markets, and at most max_buy_bps of the market's liquidity (F-05); SELL/REDEEM always;
+//  - one proof spends notes of one tree; a larger order runs as several private actions (F-02);
+//  - on UnknownRoot the proof is rebuilt against the current tree and sent again (F-03).
+import { ACTION, CLUSTER, KIND, SIDE, USDC_ASSET } from '@veiled/sdk/constants';
+import {
+  planTransact,
+  prepareDeposit,
+  proveAndSubmit,
+  UnknownRootError,
+  PlanExpiredError,
+  type TransactArgs,
+  type TransactPlan,
+  type TransactRequest,
+} from '@veiled/sdk/wallet';
+import { IncrementalTree } from '@veiled/sdk/tree';
+import { proof256To128, type SpendCircuitInputs } from '@veiled/sdk/spend';
+import { scanNotes as sdkScanNotes, type OwnedNote as SdkOwnedNote } from '@veiled/sdk/wallet';
+import type { Transaction } from '@solana/web3.js';
+import type { RelayRequest as WireRelayRequest } from '@veiled/sdk/api/types';
+import { readConfig, quote as readQuote, readScreen, createApi, type ApiConfig, type ApiTreeLeaf } from './api';
+import { RPC_URL, USDC_MINT, VEILED_PROGRAM } from './config';
+import { DataError } from './errors';
+import { proveSpend, type Prover } from './prover';
+import { partOf, MAX_PARTS, type Part, type Selection } from './selection';
+import { depositTransaction, confirmSignature, latestBlockhash, simulateDeposit, walletFunds, checkWalletFunds, checkDeposit } from './deposit-tx';
+import { sendWalletTransaction } from './wallet-store';
+import type { NoteKeys } from './private';
+
+export type { Part, Selection };
+
+// ------------------------------------------------------------------ steps and results
+
+export type StepId = 'register' | 'screen' | 'sign' | 'submit' | 'select' | 'download' | 'witness' | 'prove' | 'verify' | 'relay' | 'confirm' | 'refresh';
+
+export interface StepEvent {
+  step: StepId;
+  pct?: number;
+  detail?: string;
+  /** When one order goes as several private actions: which one this is, 0-based. */
+  part?: { index: number; count: number };
+}
+export type OnStep = (e: StepEvent) => void;
+
+/** An SDK note plus what the indexer says about the leaf it sits in. */
+export interface OwnedNote extends SdkOwnedNote {
+  /** leaf action that created it: 0 deposit, 1 BUY, 2 SELL, 3 REDEEM, 4 WITHDRAW */
+  action: number;
+  /** pm-AMM market account, for shares notes */
+  market: string | null;
+  t: number;
+}
+
+export interface PositionView {
+  marketId: string;
+  market: string | null;
+  side: 'yes' | 'no';
+  shares: bigint;
+  notes: OwnedNote[];
+}
+
+export type HistoryKind = 'deposit' | 'buy' | 'sell' | 'redeem' | 'withdraw';
+
+export interface HistoryEntry {
+  id: string;
+  t: number;
+  kind: HistoryKind;
+  usdc: bigint;
+  shares: bigint;
+  side?: 'yes' | 'no';
+  marketId?: string;
+  market?: string | null;
+  leafIndex: number;
+  tree: number;
+  signature?: string;
+}
+
+export interface PrivateSnapshot {
+  notes: OwnedNote[];
+  balance: bigint;
+  positions: PositionView[];
+  history: HistoryEntry[];
+  leafCount: number;
+  trees: number[];
+  treeCount: number;
+  syncedAt: number;
+}
+
+export interface FootprintLine {
+  label: string;
+  value: string;
+  mono?: boolean;
+}
+
+export interface ActionResult {
+  signature: string;
+  signatures?: string[];
+  signer: string;
+  simulated: boolean;
+  footprint: FootprintLine[];
+  proofMs?: number;
+}
+
+export interface TradeInput {
+  keys: NoteKeys;
+  wallet: string;
+  /** The pm-AMM market (base58 address, market id). */
+  market: { address: string; marketId: string; name: string; registered: boolean; listed?: boolean; endTs: number; price: number; liquidity: number };
+  action: 'buy' | 'sell';
+  side: 'yes' | 'no';
+  amount: bigint;
+  minOutput: bigint;
+  fee: bigint;
+  snapshot: PrivateSnapshot;
+}
+
+const hex32 = (x: bigint) => x.toString(16).padStart(64, '0');
+const ACTION_KIND: Record<number, HistoryKind> = { 0: 'deposit', 1: 'buy', 2: 'sell', 3: 'redeem', 4: 'withdraw' };
+
+// ------------------------------------------------------------------ scanning
+
+/** Find this wallet's notes among the tree's leaves (SDK scanNotes), then derive balance, positions and history. */
+export function scanNotes(
+  keys: NoteKeys,
+  leaves: readonly ApiTreeLeaf[],
+  spent: ReadonlySet<string>,
+  marketById: (marketId: string) => string | null = () => null,
+): PrivateSnapshot {
+  const trees = new Map<number, ApiTreeLeaf[]>();
+  for (const l of leaves) {
+    const t = l.tree ?? 0;
+    const list = trees.get(t) ?? [];
+    list.push(l);
+    trees.set(t, list);
+  }
+  const notes: OwnedNote[] = [];
+  for (const [tree, list] of [...trees.entries()].sort((a, b) => a[0] - b[0])) {
+    const found = scanTree(keys, tree, list, spent);
+    const leafAt = new Map(list.map((l) => [l.index, l]));
+    for (const n of found) {
+      const leaf = leafAt.get(n.index);
+      notes.push({
+        ...n,
+        tree,
+        market: n.kind === KIND.SHARES ? (leaf?.market ?? marketById(n.asset.toString())) : null,
+        action: leaf?.action ?? 0,
+        t: leaf?.t ?? 0,
+      });
+    }
+  }
+  const live = notes.filter((n) => n.status !== 'spent' && n.amount > 0n);
+  const balance = live.filter((n) => n.kind === KIND.USDC).reduce((s, n) => s + n.amount, 0n);
+  const posMap = new Map<string, PositionView>();
+  for (const n of live.filter((x) => x.kind === KIND.SHARES)) {
+    const key = `${n.asset}:${n.sub}`;
+    const p = posMap.get(key) ?? { marketId: n.asset.toString(), market: n.market, side: (n.sub === 2 ? 'no' : 'yes') as 'yes' | 'no', shares: 0n, notes: [] };
+    p.shares += n.amount;
+    p.notes.push(n);
+    posMap.set(key, p);
+  }
+
+  // History: one entry per transaction (leaf pair) that touched this wallet's notes, in every tree.
+  const byNullifier = new Map(notes.filter((n) => n.nullifier !== null).map((n) => [hex32(n.nullifier as bigint), n]));
+  const mine = new Map(notes.map((n) => [`${n.tree}:${n.index}`, n]));
+  const history: HistoryEntry[] = [];
+  for (const [tree, list] of trees) {
+    for (let i = 0; i < list.length; i += 2) {
+      const left = list[i];
+      if (!left) continue;
+      const change = mine.get(`${tree}:${left.index}`);
+      const minted = mine.get(`${tree}:${left.index + 1}`);
+      if (!change && !minted) continue;
+      const kind = ACTION_KIND[left.action] ?? 'deposit';
+      const spentInputs = (left.nullifiers ?? []).map((h) => byNullifier.get(h)).filter((n): n is OwnedNote => !!n);
+      const inputTotal = spentInputs.reduce((s, n) => s + n.amount, 0n);
+      const consumed = kind === 'deposit' || spentInputs.length === 0 ? 0n : inputTotal - (change?.amount ?? 0n);
+      const shareNote = kind === 'buy' ? minted : spentInputs[0];
+      const entry: HistoryEntry = {
+        id: `${tree}:${left.index}`,
+        t: left.t ?? 0,
+        ...(left.signature ? { signature: left.signature } : {}),
+        kind,
+        usdc:
+          kind === 'deposit'
+            ? (change?.amount ?? 0n)
+            : kind === 'buy' || kind === 'withdraw'
+              ? consumed
+              : (minted?.amount ?? 0n),
+        shares: kind === 'buy' ? (minted?.amount ?? 0n) : kind === 'sell' || kind === 'redeem' ? consumed : 0n,
+        leafIndex: left.index,
+        tree,
+      };
+      if (shareNote && shareNote.kind === KIND.SHARES) {
+        entry.side = shareNote.sub === 2 ? 'no' : 'yes';
+        entry.marketId = shareNote.asset.toString();
+        entry.market = shareNote.market;
+      }
+      history.push(entry);
+    }
+  }
+  history.sort((a, b) => b.t - a.t || b.tree - a.tree || b.leafIndex - a.leafIndex);
+
+  return {
+    notes,
+    balance,
+    positions: [...posMap.values()],
+    history,
+    leafCount: leaves.length,
+    trees: [...new Set(live.map((n) => n.tree))].sort((a, b) => a - b),
+    treeCount: trees.size,
+    syncedAt: Math.floor(Date.now() / 1000),
+  };
+}
+
+/** One tree's leaves scanned for this wallet; the SDK does the trial decryption and commitment rebuild. */
+function scanTree(keys: NoteKeys, tree: number, list: ApiTreeLeaf[], spent: ReadonlySet<string>): Omit<OwnedNote, 'market' | 'action' | 't'>[] {
+  return sdkScanNotes(
+    keys,
+    list.map((l) => ({
+      tree,
+      index: l.index,
+      commitment: BigInt('0x' + l.commitment),
+      memo: l.memo ? fromBase64(l.memo) : new Uint8Array(),
+      mintedAmount: l.mintedAmount > 0 ? BigInt(l.mintedAmount) : null,
+    })),
+    { spent: (nf) => spent.has(hex32(nf)) },
+  );
+}
+
+function fromBase64(s: string): Uint8Array {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+// ------------------------------------------------------------------ selection (SDK, with the app's fee fitting)
+
+/** The parts an order goes as: one private action, or several when one tree's notes cannot cover it (F-02). */
+export function partsFor(notes: readonly OwnedNote[], kind: number, asset: bigint, sub: number, amount: bigint, minPart = 0n): Part<OwnedNote>[] {
+  const sel = select(notes, { kind, asset, sub }, amount, { minPart });
+  if (sel.kind === 'ready') return [{ tree: sel.tree, notes: sel.notes, amount }];
+  if (sel.kind === 'split') {
+    if (sel.parts.length > MAX_PARTS) {
+      throw new DataError(
+        'note-fragmented',
+        `This amount is spread over many small notes and would need ${sel.parts.length} private actions.`,
+        'Place a smaller order first; each private action combines up to two notes into one.',
+      );
+    }
+    return sel.parts;
+  }
+  const shares = kind !== KIND.USDC;
+  if (sel.available >= amount) {
+    throw new DataError(
+      'note-fragmented',
+      'Part of this amount sits in notes too small to pay their own relayer fee.',
+      'Place a smaller order, or combine notes with a smaller trade first.',
+    );
+  }
+  throw new DataError('insufficient-balance', shares ? 'You hold fewer shares than that.' : 'Your private balance is too small for this.');
+}
+
+/** The SDK's own selection, normalised, with each part made to carry more than its own fee. */
+function select(
+  notes: readonly OwnedNote[],
+  cls: { kind: number; asset: bigint; sub: number },
+  amount: bigint,
+  opts: { minPart?: bigint } = {},
+): Selection<OwnedNote> {
+  return partOf(notes, cls, amount, opts);
+}
+
+/** Split a bound (min output) across parts in proportion to their amounts; rounds down, so each part stays safe. */
+export function shareOf(total: bigint, part: bigint, whole: bigint): bigint {
+  return whole === 0n ? 0n : (total * part) / whole;
+}
+
+/** Run one private action per part, in sequence; every step says which action it belongs to. */
+export async function runParts<P, T>(parts: readonly P[], on: OnStep, each: (part: P, index: number, on: OnStep) => Promise<T>): Promise<T[]> {
+  const out: T[] = [];
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index] as P;
+    const count = parts.length;
+    const onPart: OnStep = count > 1 ? (e) => on({ ...e, part: { index, count } }) : on;
+    out.push(await each(part, index, onPart));
+  }
+  return out;
+}
+
+/** The footprint line added when an order went as several private actions. */
+export function splitLine(n: number): FootprintLine[] {
+  return n > 1
+    ? [{ label: 'Private actions', value: `${n}, one after another: your notes sit in more than one tree or more than two notes` }]
+    : [];
+}
+
+/** SDK planner errors in words the UI can show. */
+export function planError(e: unknown): never {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/minimum proceeds/.test(msg)) throw new DataError('unknown', 'This sale would not cover the relayer fee.', 'Nothing was spent. Sell more shares, or allow less slippage.');
+  if (/exceed the fee/.test(msg)) throw new DataError('unknown', 'The amount must be larger than the relayer fee.', msg);
+  if (/origin mismatch/.test(msg)) throw new DataError('relayer-refused', 'Withdrawals go only to the wallet that deposited.', msg);
+  if (/max_fee|maxFee|above the cap|fee cap/i.test(msg)) throw new DataError('fee-too-high', "The relayer fee is above the program's fee cap.", 'Nothing was spent. Reload and try again.');
+  if (/one tree|same tree|different trees/i.test(msg)) throw new DataError('note-fragmented', 'These notes sit in different trees; one private action spends notes of one tree.', msg);
+  if (/Insufficient|insufficient/.test(msg)) throw new DataError('insufficient-balance', 'Your private balance is too small for this.');
+  throw new DataError('unknown', 'Could not prepare this private action.', msg);
+}
+
+// ------------------------------------------------------------------ the engine
+
+/** TransactArgs → the relayer's JSON (hex byte fields, decimal u64s, base58 recipient, the proof's tree id). */
+export function toRelayArgs(a: TransactArgs): WireRelayRequest['args'] {
+  return {
+    proof: toHex(a.proof),
+    root: toHex(a.root),
+    tree_id: a.treeId,
+    change_commitment: toHex(a.changeCommitment),
+    out_amount: a.outAmount.toString(),
+    action: a.action,
+    side: a.side,
+    min_output: a.minOutput.toString(),
+    fee: a.fee.toString(),
+    mint_owner_blind: toHex(a.mintOwnerBlind),
+    reveal_origin: a.revealOrigin,
+    origin_out: toHex(a.originOut),
+    valid_until: Number(a.validUntil),
+    recipient: a.revealOrigin ? encodeBase58(a.recipient) : SYSTEM_PROGRAM,
+    new_memo: toHex(a.newMemo),
+    change_memo: toHex(a.changeMemo),
+  };
+}
+
+const SYSTEM_PROGRAM = '11111111111111111111111111111111';
+
+export function toHex(b: Uint8Array): string {
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+function encodeBase58(bytes: Uint8Array): string {
+  const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  let n = 0n;
+  for (const b of bytes) n = n * 256n + BigInt(b);
+  let out = '';
+  while (n > 0n) {
+    out = ALPHABET[Number(n % 58n)] + out;
+    n /= 58n;
+  }
+  for (const b of bytes) {
+    if (b !== 0) break;
+    out = '1' + out;
+  }
+  return out || '1';
+}
+
+/** The fee for one action: the quote, never below min_fee; a quote above Config.max_fee is refused (F-01). */
+export function feeFor(quoted: bigint, floor: bigint, cfg: Pick<ApiConfig, 'maxFee'>): bigint {
+  const fee = quoted > floor ? quoted : floor;
+  const cap = BigInt(Math.min(cfg.maxFee || 1_000_000, 1_000_000));
+  if (fee > cap) throw new DataError('fee-too-high', `The relayer asked ${fee} micro-USDC, above the ${cap} fee cap.`, 'Nothing was spent. Try again later.');
+  return fee;
+}
+
+/** valid_until to bind: the relayer's suggestion, within the program's window (at most now + 3600). */
+export function validUntilFor(suggested: number, cfg: Pick<ApiConfig, 'maxValidFor'>, now = Math.floor(Date.now() / 1000)): bigint {
+  const max = now + (cfg.maxValidFor ?? 3_600) - 60;
+  const v = suggested > now + 60 ? suggested : now + 600;
+  return BigInt(Math.min(v, max));
+}
+
+interface Sent {
+  signature: string;
+  ms: number;
+  relayer: string;
+  fee: bigint;
+}
+
+export class SdkEngine {
+  readonly kind = 'sdk' as const;
+  private readonly api = createApi();
+
+  constructor(
+    private readonly prove: Prover = proveSpend,
+    private readonly sendTx: (tx: Transaction) => Promise<string> = sendWalletTransaction,
+    private readonly rpcUrl: string = RPC_URL,
+  ) {}
+
+  static async create(): Promise<SdkEngine> {
+    return new SdkEngine();
+  }
+
+  /** Read the pool: every tree's leaves, the spent nullifiers, and the market list that names share notes. */
+  async sync(keys: NoteKeys, _wallet: string): Promise<PrivateSnapshot> {
+    const [leaves, spent] = await Promise.all([this.allLeaves(), this.spentNullifiers()]);
+    return scanNotes(keys, leaves, spent);
+  }
+
+  /** Every leaf of every tree, oldest tree first (a note in a closed tree stays spendable, F-02). */
+  private async allLeaves(): Promise<ApiTreeLeaf[]> {
+    const every = await this.api.allTrees();
+    return every.map((l) => ({
+      tree: l.tree ?? 0,
+      index: l.index,
+      commitment: l.commitment,
+      memo: l.memo ?? '',
+      mintedAmount: Number(l.minted_amount ?? 0),
+      action: l.action,
+      market: l.market,
+      side: l.side ?? 0,
+      slot: l.slot,
+    }));
+  }
+
+  private async spentNullifiers(): Promise<Set<string>> {
+    const r = await this.api.allNullifiers(0);
+    return new Set(r.nullifiers.map((n) => n.replace(/^0x/, '').toLowerCase()));
+  }
+
+  private async latestTree(id: number): Promise<IncrementalTree> {
+    const leaves = await this.api.allLeaves(0, undefined, id);
+    return IncrementalTree.fromLeaves(leaves.map((l) => BigInt('0x' + l.commitment)), { id });
+  }
+
+  /** The relayer registers the market (and pays); the wallet is not involved. */
+  private async ensureRegistered(market: { address: string; registered: boolean }, on: OnStep) {
+    if (market.registered) return;
+    on({ step: 'register', detail: 'One time per market. The relayer signs and pays; your wallet does nothing.' });
+    await this.api.registerMarket(market.address);
+  }
+
+  /**
+   * The deposit: the one transaction the wallet signs: the screening attestation's Ed25519 instruction, then
+   * deposit(amount, inner, memo) into the active tree. Public by design (wallet and amount).
+   */
+  async deposit(a: { keys: NoteKeys; wallet: string; amount: bigint }, on: OnStep): Promise<ActionResult> {
+    const cfg = await readConfig();
+    checkDeposit(cfg, a.amount);
+    checkWalletFunds(await walletFunds(this.rpcUrl, a.wallet, cfg.usdcMint), a.amount, cfg.cluster);
+    on({ step: 'screen' });
+    const [, root, recentBlockhash] = await Promise.all([readScreen(a.wallet), this.api.treeRoot().catch(() => null), latestBlockhash(this.rpcUrl)]);
+    const plan = prepareDeposit(a.keys, a.amount);
+    const tx = await depositTransaction({
+      depositor: a.wallet,
+      programId: cfg.programId,
+      usdcMint: cfg.usdcMint,
+      cluster: cfg.clusterCode ?? CLUSTER[cfg.cluster] ?? CLUSTER.devnet,
+      activeTree: root?.active_tree ?? cfg.activeTree ?? 0,
+      amount: a.amount,
+      inner: plan.innerBytes,
+      memo: plan.memo,
+      attestation: await readScreen(a.wallet),
+      ...(cfg.screeningSigner ? { screeningSigner: cfg.screeningSigner } : {}),
+      recentBlockhash,
+    });
+    await simulateDeposit(this.rpcUrl, tx, cfg.cluster, cfg.usdcMint);
+    on({ step: 'sign', detail: 'Your wallet signs this one transaction. Deposits are public: wallet and amount.' });
+    const signature = await this.sendTx(tx);
+    on({ step: 'confirm' });
+    await confirmSignature(this.rpcUrl, signature);
+    return {
+      signature,
+      signer: a.wallet,
+      simulated: false,
+      footprint: [
+        { label: 'Transaction', value: `Deposit ${(Number(a.amount) / 1_000_000).toFixed(2)} USDC into the Veiled pool` },
+        { label: 'Signed by', value: a.wallet, mono: true },
+        { label: 'Visible to anyone', value: 'Your wallet and the amount. Deposits are public by design.' },
+      ],
+    };
+  }
+
+  /** Every private action of one order: checks, then one proof per part (usually one), each re-proved if stale. */
+  private async send(
+    keys: NoteKeys,
+    snapshot: PrivateSnapshot,
+    p: { action: number; side: number; market: TradeInput['market'] | null; outAmount: bigint; minOutput: bigint; fee: bigint },
+    on: OnStep,
+  ): Promise<Sent[]> {
+    const cfg = await readConfig();
+    const buy = p.action === ACTION.BUY;
+    if (p.market && (buy || p.action === ACTION.SELL)) await this.ensureRegistered(p.market, on);
+    on({ step: 'select' });
+    const spendsShares = p.action === ACTION.SELL || p.action === ACTION.REDEEM;
+    const marketId = p.market ? BigInt(p.market.marketId) : null;
+    const parts = partsFor(
+      snapshot.notes,
+      spendsShares ? KIND.SHARES : KIND.USDC,
+      spendsShares ? (marketId ?? 0n) : USDC_ASSET,
+      spendsShares ? p.side : 0,
+      p.outAmount,
+      p.action === ACTION.SELL ? 0n : p.fee,
+    );
+    return runParts(parts, on, async (part, index, onPart) => {
+      if (index > 0) onPart({ step: 'select' });
+      const quote = await readQuote({
+        action: (['', 'buy', 'sell', 'redeem', 'withdraw'] as const)[p.action] as 'buy' | 'sell' | 'redeem' | 'withdraw',
+        amount: part.amount,
+        ...(p.market ? { market: p.market.address } : {}),
+        ...(p.side === SIDE.YES || p.side === SIDE.NO ? { side: p.side as 1 | 2 } : {}),
+        ...(p.action === ACTION.WITHDRAW ? { recipient: keys.wallet } : {}),
+      });
+      const feeRecipient = cfg.relayerFeeAccount;
+      if (!feeRecipient) throw new DataError('relayer-down', 'The relayer has no fee account configured.', 'Nothing was spent. Try again later.');
+      if (quote.fee_recipient && quote.fee_recipient !== feeRecipient) {
+        throw new DataError('relayer-refused', 'The relayer quoted a different fee account than its config.', 'Nothing was spent. Reload and try again.');
+      }
+      if (buy && quote.listed === false) throw new DataError('market-unlisted', 'This market is not yet open for private buys.', 'Selling or redeeming shares you hold still works.');
+      const fee = feeFor(BigInt(quote.relayer_fee), p.fee, quote.max_fee != null ? { maxFee: Number(quote.max_fee) } : cfg);
+      if (buy && quote.buy_cap != null && part.amount - fee > BigInt(quote.buy_cap)) {
+        throw new DataError('buy-too-large', 'This buy is larger than a private buy can be in this market.', 'Enter a smaller amount.');
+      }
+      const minOutput =
+        parts.length === 1 ? p.minOutput : buy ? shareOf(p.minOutput, part.amount - fee, p.outAmount - p.fee) : shareOf(p.minOutput, part.amount, p.outAmount);
+      const validUntil = validUntilFor(quote.valid_until_suggested, cfg);
+      const tree = await this.latestTree(part.tree);
+      let plan: TransactPlan;
+      try {
+        const req: TransactRequest = {
+          keys,
+          tree,
+          notes: part.notes,
+          action: p.action,
+          side: p.side,
+          market: p.market?.address ?? null,
+          marketId,
+          outAmount: part.amount,
+          fee,
+          minOutput,
+          recipient: p.action === ACTION.WITHDRAW ? keys.wallet : null,
+          programId: cfg.programId,
+          cluster: cfg.clusterCode ?? CLUSTER[cfg.cluster],
+          feeRecipient,
+          validUntil,
+          maxFee: BigInt(Math.min(cfg.maxFee || 1_000_000, 1_000_000)),
+        };
+        plan = planTransact(req);
+      } catch (e) {
+        planError(e);
+      }
+      let registered = false;
+      const relay = async (args: TransactArgs, current: TransactPlan): Promise<string> => {
+        onPart({ step: 'relay' });
+        const wire: WireRelayRequest = {
+          nf1: toHex(current.nf1),
+          nf2: toHex(current.nf2),
+          args: toRelayArgs(args),
+          ...(p.market ? { market: p.market.address } : {}),
+        };
+        try {
+          return (await this.api.relay(wire)).signature;
+        } catch (e) {
+          if (!(e instanceof DataError) || e.code !== 'market-not-registered' || !p.market || registered) throw e;
+          registered = true;
+          await this.ensureRegistered({ ...p.market, registered: false }, onPart);
+          onPart({ step: 'relay' });
+          return (await this.api.relay(wire)).signature;
+        }
+      };
+      let ms = 0;
+      let signature: string;
+      try {
+        const result = await proveAndSubmit(plan, {
+          prove: async (inputs: SpendCircuitInputs) => {
+            const pr = await this.prove(inputs, { onProgress: (e) => onPart({ step: e.stage, pct: e.pct }) });
+            ms += pr.ms;
+            return { proof128: proof256To128(pr.proof256) };
+          },
+          submit: relay,
+          latestTree: (id: number) => this.latestTree(id),
+          maxAttempts: 3,
+          isUnknownRoot: (e: unknown) => e instanceof DataError && e.code === 'stale-root',
+          onRetry: (e: { reproved: boolean }) =>
+            onPart({
+              step: 'refresh',
+              detail: e.reproved ? 'The pool moved on while your proof was built. Nothing was spent.' : 'Waiting for the relayer to see the newest pool state. Nothing was spent.',
+            }),
+        });
+        signature = result.result;
+      } catch (e) {
+        if (e instanceof UnknownRootError) throw new DataError('stale-root', 'The pool kept moving while your proof was built.', 'Nothing was spent. Try again in a moment.');
+        if (e instanceof PlanExpiredError) throw new DataError('relayer-refused', 'This order expired before it was accepted.', 'Nothing was spent. Try again.');
+        throw e;
+      }
+      onPart({ step: 'confirm' });
+      return { signature, ms, relayer: cfg.relayer ?? 'the Veiled relayer', fee };
+    });
+  }
+
+  private result(sent: Sent[], footprint: FootprintLine[]): ActionResult {
+    const last = sent[sent.length - 1] as Sent;
+    return {
+      signature: last.signature,
+      ...(sent.length > 1 ? { signatures: sent.map((s) => s.signature) } : {}),
+      signer: last.relayer,
+      simulated: false,
+      proofMs: sent.reduce((s, x) => s + x.ms, 0),
+      footprint: [...footprint, ...splitLine(sent.length)],
+    };
+  }
+
+  async trade(a: TradeInput, on: OnStep): Promise<ActionResult> {
+    const buy = a.action === 'buy';
+    const sent = await this.send(
+      a.keys,
+      a.snapshot,
+      { action: buy ? ACTION.BUY : ACTION.SELL, side: a.side === 'yes' ? SIDE.YES : SIDE.NO, market: a.market, outAmount: a.amount, minOutput: a.minOutput, fee: a.fee },
+      on,
+    );
+    const fees = sent.reduce((s, x) => s + x.fee, 0n);
+    return this.result(sent, [
+      { label: 'Transaction', value: buy ? `Veiled pool bought ${a.side.toUpperCase()} with ${usdc(Number(a.amount - fees))}` : `Veiled pool sold ${shares(Number(a.amount), a.side)}` },
+      { label: 'Market', value: a.market.name },
+      { label: 'Signed and paid by', value: `${short(a.market.registered ? (sent[0] as Sent).relayer : 'the relayer')} (Veiled relayer)`, mono: true },
+      { label: 'Your wallet', value: 'Not in this transaction' },
+    ]);
+  }
+
+  async redeem(
+    a: { keys: NoteKeys; wallet: string; market: TradeInput['market']; side: 'yes' | 'no'; fee: bigint; snapshot: PrivateSnapshot },
+    on: OnStep,
+  ): Promise<ActionResult> {
+    const sharesHeld = a.snapshot.positions.find((p) => p.marketId === a.market.marketId && p.side === a.side)?.shares ?? 0n;
+    const sent = await this.send(
+      a.keys,
+      a.snapshot,
+      { action: ACTION.REDEEM, side: a.side === 'yes' ? SIDE.YES : SIDE.NO, market: a.market, outAmount: sharesHeld, minOutput: 0n, fee: a.fee },
+      on,
+    );
+    return this.result(sent, [
+      { label: 'Transaction', value: `Veiled pool redeemed ${shares(Number(sharesHeld), a.side)}` },
+      { label: 'Your wallet', value: 'Not in this transaction' },
+    ]);
+  }
+
+  async withdraw(a: { keys: NoteKeys; wallet: string; amount: bigint; fee: bigint; snapshot: PrivateSnapshot }, on: OnStep): Promise<ActionResult> {
+    on({ step: 'screen' });
+    await this.api.screen(a.wallet);
+    const sent = await this.send(a.keys, a.snapshot, { action: ACTION.WITHDRAW, side: 0, market: null, outAmount: a.amount, minOutput: 0n, fee: a.fee }, on);
+    const fees = sent.reduce((s, x) => s + x.fee, 0n);
+    return this.result(sent, [
+      { label: 'Transaction', value: `Veiled pool paid ${usdc(Number(a.amount - fees))} to your wallet` },
+      { label: 'Recipient', value: a.wallet, mono: true },
+      { label: 'Not visible', value: 'Which trades the money came from' },
+    ]);
+  }
+}
+
+const usdc = (micro: number) => `${(micro / 1_000_000).toFixed(2)} USDC`;
+const shares = (n: number, side: 'yes' | 'no') => `${(n / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${side.toUpperCase()}`;
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-6)}`;
+
+/** The engine for the current mode: the demo pool's MockEngine with ?source=mock, the SDK engine otherwise. */
+export async function getEngine(): Promise<SdkEngine | import('./mock-engine').MockEngine> {
+  const { currentPrivateMode } = await import('./mode');
+  if ((await currentPrivateMode()) === 'mock') {
+    const { MockEngine } = await import('./mock-engine');
+    return new MockEngine();
+  }
+  return SdkEngine.create();
+}
+
+export { USDC_MINT, VEILED_PROGRAM };

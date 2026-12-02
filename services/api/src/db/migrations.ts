@@ -178,6 +178,100 @@ ALTER TABLE roots_v4 RENAME TO roots;
 CREATE INDEX roots_root ON roots (root);
 `,
   },
+  {
+    id: 5,
+    name: 'venue',
+    // NEAR-PORT §2.2 / I-5: the venue's markets and history from its log events, the generic log of every venue
+    // event (later stages add Voted, Disputed, TurboBet, ...), and the posted market metadata.
+    sql: `
+-- One row per venue market, from MarketCreated. Its metadata, if posted, joins on metadata_hash.
+CREATE TABLE venue_markets (
+  market TEXT PRIMARY KEY,
+  market_id TEXT NOT NULL,
+  n SMALLINT NOT NULL,
+  metadata_hash TEXT NOT NULL,
+  close_ts BIGINT NOT NULL,
+  resolution_deadline BIGINT NOT NULL,
+  liquidity TEXT NOT NULL,
+  lp TEXT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  signature TEXT NOT NULL
+);
+CREATE INDEX venue_markets_hash ON venue_markets (metadata_hash);
+CREATE INDEX venue_markets_sig ON venue_markets (signature);
+-- MarketTraded: direction 1 buy, 2 sell, with the reserves after the trade (JSON array of 4 decimal strings).
+CREATE TABLE venue_trades (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  market TEXT NOT NULL,
+  outcome SMALLINT NOT NULL,
+  direction SMALLINT NOT NULL,
+  usdc TEXT NOT NULL,
+  shares TEXT NOT NULL,
+  reserves TEXT NOT NULL,
+  fee_protocol TEXT NOT NULL,
+  fee_creator TEXT NOT NULL,
+  fee_lp TEXT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_trades_market ON venue_trades (market, slot);
+-- LiquidityChanged: added = 1 for LP_ADD, 0 for LP_WITHDRAW.
+CREATE TABLE venue_liquidity (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  market TEXT NOT NULL,
+  added SMALLINT NOT NULL,
+  usdc TEXT NOT NULL,
+  lp TEXT NOT NULL,
+  total_lp TEXT NOT NULL,
+  reserves TEXT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_liquidity_market ON venue_liquidity (market, slot);
+-- Resolved (kind 'resolved', winner, resolved_by 1 admin / 2 vote / 3 committee) and Cancelled (kind 'cancelled').
+CREATE TABLE venue_outcomes (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  market TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  winner SMALLINT,
+  resolved_by SMALLINT,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_outcomes_market ON venue_outcomes (market, slot);
+-- Every venue log event in order, known or not (unknown ones keep their raw bytes): the audit trail.
+CREATE TABLE venue_events (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  known SMALLINT NOT NULL,
+  market TEXT,
+  data TEXT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_events_market ON venue_events (market, slot);
+CREATE INDEX venue_events_name ON venue_events (name, slot);
+-- POST /v1/venue/metadata: the canonical JSON (the exact bytes whose sha256 is the market's metadata_hash).
+CREATE TABLE venue_metadata (
+  hash TEXT PRIMARY KEY,
+  market_id TEXT NOT NULL,
+  market TEXT NOT NULL,
+  body TEXT NOT NULL,
+  category INTEGER NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX venue_metadata_market ON venue_metadata (market);
+`,
+  },
 ];
 
 export async function migrate(db: SqlDriver): Promise<number[]> {

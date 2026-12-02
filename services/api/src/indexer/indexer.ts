@@ -4,6 +4,10 @@
 // Reorg safety: rows are written at `confirmed` with finalized = 0; a sweep walks `finalized` signatures and promotes
 // them; a confirmed transaction whose slot is already below the finalized tip and that the cluster no longer knows is
 // rolled back (all its rows removed). The tree endpoint serves only contiguous leaves, so a gap is never skipped.
+//
+// The same class indexes the venue program (NEAR-PORT §2.2): a second instance polls the venue's address with its own
+// cursors. Every transaction goes through the one parser (veiled and venue events), and the repository stores a
+// signature once, so a `veiled` transact that CPIs into the venue is stored by whichever instance sees it first.
 import type { Connection, Finality, PublicKey } from '@solana/web3.js';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Repository } from '../db/repository.js';
@@ -23,16 +27,20 @@ export interface IndexerOptions {
   pollSec: number;
   finalizeSec: number;
   /** Called after new rows are stored (e.g. to refresh caches or extend ALTs on MarketRegistered). */
-  onApplied?: (info: { signature: string; registered: string[]; leaves: number; events: string[] }) => void;
+  onApplied?: (info: { signature: string; registered: string[]; leaves: number; events: string[]; venueEvents: string[] }) => void;
   subscribe?: boolean;
+  /** The address whose signatures are walked (default: the veiled program; the venue program for the venue indexer). */
+  address?: PublicKey;
+  /** Cursor names prefix (default 'indexer'; 'venue' for the venue indexer). */
+  cursorPrefix?: string;
+  /** The venue program, whose log events the parser decodes (absent = venue events are not decoded). */
+  venueProgramId?: string;
 }
 
-const CURSOR_CONFIRMED = 'indexer:confirmed';
 /** Passes a hint (log subscription, our own relay) is retried while the RPC cannot serve it, then dropped. */
 const HINT_TRIES = 12;
 /** logsSubscribe also reports simulated transactions, under the default signature: 64 zero bytes, "111…1". */
 const SIMULATION_SIGNATURE = /^1{64}$/;
-const CURSOR_FINALIZED = 'indexer:finalized';
 
 export class Indexer {
   private pollTimer?: NodeJS.Timeout;
@@ -50,8 +58,16 @@ export class Indexer {
 
   constructor(private readonly opts: IndexerOptions) {}
 
-  private get address(): PublicKey {
-    return this.opts.program.programId;
+  get address(): PublicKey {
+    return this.opts.address ?? this.opts.program.programId;
+  }
+
+  private get cursorConfirmed(): string {
+    return `${this.opts.cursorPrefix ?? 'indexer'}:confirmed`;
+  }
+
+  private get cursorFinalized(): string {
+    return `${this.opts.cursorPrefix ?? 'indexer'}:finalized`;
   }
 
   start(): void {
@@ -118,7 +134,7 @@ export class Indexer {
     const tip = await this.opts.rpc.getSlot('confirmed');
     this.tipSlot = tip;
     try {
-      const cursor = (await this.opts.repo.getCursor(CURSOR_CONFIRMED)) ?? undefined;
+      const cursor = (await this.opts.repo.getCursor(this.cursorConfirmed)) ?? undefined;
       const sigs = await this.signaturesSince(cursor, 'confirmed');
       const failed = new Set(sigs.filter((s) => s.err).map((s) => s.signature));
       const listed = new Set(sigs.map((s) => s.signature));
@@ -147,7 +163,7 @@ export class Indexer {
         this.pending.delete(sig);
       }
       // The cursor only moves past signatures that were all stored, so a crash mid-way re-reads them (idempotent).
-      if (sigs.length) await this.opts.repo.setCursor(CURSOR_CONFIRMED, sigs[sigs.length - 1].signature);
+      if (sigs.length) await this.opts.repo.setCursor(this.cursorConfirmed, sigs[sigs.length - 1].signature);
       this.scannedSlot = tip;
       this.lastError = null;
       return applied;
@@ -168,12 +184,19 @@ export class Indexer {
       maxSupportedTransactionVersion: 0,
     });
     if (!tx) throw new Error(`transaction ${signature} not available yet`);
-    const parsed = parseVeiledTx(this.opts.program, signature, tx, finalized);
+    const parsed = parseVeiledTx(this.opts.program, signature, tx, finalized, { venueProgramId: this.opts.venueProgramId });
     for (const w of parsed.warnings ?? []) this.opts.log.error({ signature }, `ALERT ${w}`);
+    const unknown = (parsed.venue?.events ?? []).filter((e) => !e.known).map((e) => e.name);
+    // A later stage's event (Voted, TurboBet, ...): kept raw in venue_events; decode it once the SDK knows it.
+    if (unknown.length) this.opts.log.warn({ signature, unknown }, 'indexer: venue event(s) this version cannot decode, kept raw');
     const isNew = await this.opts.repo.applyTx(parsed);
     if (isNew) {
+      const venueEvents = (parsed.venue?.events ?? []).map((e) => e.name);
       this.opts.log.info(
-        { signature, slot: parsed.slot, leaves: parsed.leaves.length, nullifiers: parsed.nullifiers.length, events: parsed.events.map((e) => e.name) },
+        {
+          signature, slot: parsed.slot, leaves: parsed.leaves.length, nullifiers: parsed.nullifiers.length, events: parsed.events.map((e) => e.name),
+          ...(venueEvents.length ? { venueEvents } : {}),
+        },
         'indexed',
       );
       this.opts.onApplied?.({
@@ -181,6 +204,7 @@ export class Indexer {
         registered: parsed.registered.map((r) => r.market),
         leaves: parsed.leaves.length,
         events: parsed.events.map((e) => e.name),
+        venueEvents,
       });
     }
     return isNew;
@@ -188,7 +212,7 @@ export class Indexer {
 
   /** Finalized sweep: promote finalized signatures, roll back confirmed ones the cluster dropped. */
   async finalize(): Promise<{ promoted: number; rolledBack: number }> {
-    const cursor = (await this.opts.repo.getCursor(CURSOR_FINALIZED)) ?? undefined;
+    const cursor = (await this.opts.repo.getCursor(this.cursorFinalized)) ?? undefined;
     const sigs = await this.signaturesSince(cursor, 'finalized');
     let promoted = 0;
     for (const s of sigs) {
@@ -198,7 +222,7 @@ export class Indexer {
       if (known) promoted += await this.opts.repo.markFinalized([s.signature]);
       else if (await this.index(s.signature, true)) promoted++;
     }
-    if (sigs.length) await this.opts.repo.setCursor(CURSOR_FINALIZED, sigs[sigs.length - 1].signature);
+    if (sigs.length) await this.opts.repo.setCursor(this.cursorFinalized, sigs[sigs.length - 1].signature);
     const finalizedTip = await this.opts.rpc.getSlot('finalized');
     this.finalizedSlot = finalizedTip;
 

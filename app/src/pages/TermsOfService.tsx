@@ -26,7 +26,7 @@ export function TermsOfService() {
             <p>
               By accessing or using Veiled Markets ("the Protocol"), you agree to be bound by these Terms of Service.
               If you do not agree to these terms, do not use the Protocol. Veiled Markets is a prediction market
-              protocol built on the NEAR blockchain. Your use of the Protocol is at your own risk.
+              protocol built on the Solana blockchain. Your use of the Protocol is at your own risk.
             </p>
           </section>
 
@@ -47,12 +47,12 @@ export function TermsOfService() {
               Veiled Markets is a prediction market protocol with private positions. The Protocol:
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li>Runs as a smart contract on NEAR and uses zero-knowledge proofs to keep positions private.</li>
+              <li>Runs as a program on Solana and uses zero-knowledge proofs to keep positions private.</li>
               <li>Holds deposits in that smart contract as private notes, which only the holder of the note key can spend. The Risk Disclosure describes the powers of the contract owner, including upgrades.</li>
               <li>Submits private transactions through a relayer, which cannot change them.</li>
               <li>Provides a front-end interface to interact with the smart contract.</li>
               <li>Uses an Automated Market Maker (AMM) based on the Fixed Product Market Maker (FPMM) model.</li>
-              <li>Is currently deployed on NEAR testnet and may not reflect final production behavior.</li>
+              <li>Is currently deployed on Solana devnet and may not reflect final production behavior.</li>
             </ul>
           </section>
 
@@ -105,14 +105,14 @@ export function TermsOfService() {
               Market outcomes and protocol parameters are decided as follows:
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li>Prediction markets are resolved by bonded voting from NEAR accounts, with a dispute window.</li>
+              <li>Prediction markets are resolved by bonded voting from Solana wallets, with a dispute window.</li>
               <li>Disputed markets are decided by a 5-member committee; a market the committee does not decide in time can be cancelled and refunded.</li>
               <li>Turbo rounds are resolved by the oracle operator from market price data, without voting or disputes.</li>
               <li>Parlays settle from the outcomes of their leg markets.</li>
               <li>The contract owner can pause trading, change fees and minimum amounts, manage the treasury and the parlay payout pool, and upgrade the contract.</li>
             </ul>
             <p className="mt-3 text-surface-400">
-              Community governance proposals and token voting are not available on NEAR. By using the Protocol, you acknowledge that resolution outcomes and administrative decisions may affect your positions and experience.
+              Community governance proposals and token voting are not available on Solana. By using the Protocol, you acknowledge that resolution outcomes and administrative decisions may affect your positions and experience.
             </p>
           </section>
 

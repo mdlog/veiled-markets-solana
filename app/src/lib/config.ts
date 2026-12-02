@@ -103,7 +103,7 @@ function loadConfig(): AppConfig {
     network,
     // NEAR testnet. rpcUrl stays for legacy readers; the NEAR layer (lib/near) keeps its own RPC list.
     rpcUrl: getEnv('VITE_NEAR_RPC_URL', 'https://test.rpc.fastnear.com'),
-    explorerUrl: getEnv('VITE_NEAR_EXPLORER_URL', 'https://testnet.nearblocks.io'),
+    explorerUrl: getEnv('VITE_EXPLORER_URL', 'https://explorer.solana.com'),
 
     // The Veiled contract's height is block_timestamp_ms / 4000: one tick every 4 s, like Aleo testnet.
     secondsPerBlock: 4,
@@ -185,14 +185,14 @@ export function getTransactionUrl(txId: string): string {
   // Clean the transaction ID (remove any whitespace)
   const cleanTxId = txId.trim();
 
-  return `${config.explorerUrl}/txns/${cleanTxId}`;
+  return `${config.explorerUrl}/tx/${cleanTxId}?cluster=devnet`;
 }
 
 /**
  * Get address URL on explorer
  */
 export function getAddressUrl(address: string): string {
-  return `${config.explorerUrl}/address/${address}`;
+  return `${config.explorerUrl}/address/${address}?cluster=devnet`;
 }
 
 /**
@@ -200,7 +200,7 @@ export function getAddressUrl(address: string): string {
  */
 export function getProgramUrl(_programId?: string): string {
   // Every Aleo program maps to the one Veiled contract on NEAR.
-  return `${config.explorerUrl}/address/${import.meta.env.VITE_NEAR_CONTRACT || 'v1.veiled-markets.testnet'}`;
+  return `${config.explorerUrl}/address/${import.meta.env.VITE_VEILED_PROGRAM || 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i'}?cluster=devnet`;
 }
 
 // Export default config

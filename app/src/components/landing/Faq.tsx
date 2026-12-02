@@ -2,13 +2,18 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, Plus } from 'lucide-react'
 import { Container, Eyebrow, Reveal, Rule, Stagger, StaggerItem } from './shared'
 import { formatPct, useProtocolFacts } from './data'
+import { FEATURES } from '@/lib/solana/config'
+import { formatUsdc } from '@/lib/solana/format'
 
 export function Faq() {
   const facts = useProtocolFacts()
+  // Solana: pm-AMM's swap fee on every buy and sell, and the relayer's fee for submitting a private action.
   const fee =
-    facts.feePct !== null && facts.lpFeePct !== null && facts.creatorFeePct !== null && facts.protocolFeePct !== null
-      ? `A buy pays ${formatPct(facts.feePct)}: ${formatPct(facts.creatorFeePct)} to the market’s creator and ${formatPct(facts.protocolFeePct)} to the protocol. A sell pays the same plus ${formatPct(facts.lpFeePct)} to liquidity providers.`
-      : 'Each trade pays a small fee, split between liquidity providers, the market’s creator and the protocol.'
+    `A buy or a sell pays pm-AMM’s ${formatPct(facts.feePct)} swap fee, split between the pm-AMM DAO and the market’s creator.`
+  const relayer =
+    facts.relayerMaxFee === null
+      ? 'The relayer submits each private action and pays its Solana fees and rent; it charges for them in USDC, within a cap the program enforces.'
+      : `The relayer submits each private action and pays its Solana fees and rent; it charges for them in USDC, never more than ${formatUsdc(facts.relayerMaxFee)} per action.`
 
   const items = [
     {
@@ -17,11 +22,11 @@ export function Faq() {
     },
     {
       q: 'Is this real money?',
-      a: 'No. Veiled Markets runs on NEAR testnet. You trade with testnet NEAR and Circle’s testnet USDC, and neither has any value. You can get test USDC from Circle’s faucet at faucet.circle.com (choose NEAR Testnet).',
+      a: 'No. Veiled Markets runs on Solana devnet. You trade with mUSDC, pm-AMM’s devnet test dollar, and need a little devnet SOL for the deposit transaction; neither has any value. Once your private balance is unlocked, “Get test mUSDC” on Portfolio asks the devnet faucet for some.',
     },
     {
       q: 'Which wallet can I use?',
-      a: 'Meteor Wallet, as a browser extension or in its web version. You need a NEAR testnet account.',
+      a: 'Phantom, Solflare, Backpack or MetaMask. You need a Solana devnet wallet.',
     },
     {
       q: 'Who decides how a market resolves?',
@@ -29,13 +34,20 @@ export function Faq() {
     },
     {
       q: 'Can I get my private balance back on another device?',
-      a: 'Yes. Your note keys come from one wallet signature, so the same wallet finds your notes again on any device. If your wallet declines to sign, the app keeps a random key in this browser instead, and those notes can only be spent from this browser.',
+      a: 'Yes. Your note keys come from one wallet signature, so the same wallet finds your notes again on any device. The keys stay in the tab’s memory only. If your wallet declines to sign, nothing is unlocked; a wallet that signs the same message differently each time is refused rather than given random keys.',
     },
     {
       q: 'What does it cost?',
-      a: `${fee} On testnet the relayer pays the gas for private trades and charges nothing.`,
+      a: `${fee} ${relayer}`,
     },
   ]
+  // Solana: voting, disputes and Turbo are venue features (FEATURES.resolution, FEATURES.turbo). Until they run, a
+  // pm-AMM market resolves by its authority.
+  const resolves = items.find((i) => i.q === 'Who decides how a market resolves?')
+  if (resolves && !FEATURES.resolution) {
+    resolves.a =
+      'Each pm-AMM market is resolved on chain by its authority: Veiled’s admin multisig for curated markets, the creator for an external market. That is why external markets are vetted before they open for private buys. Winning shares are redeemed privately, through the pool.'
+  }
 
   return (
     <section id="faq" aria-labelledby="faq-title" className="relative py-24 sm:py-32">

@@ -4,23 +4,18 @@ import {
   walletManager,
   fetchPublicBalance,
   fetchUsdcxPublicBalance,
-  lookupWalletTransactionStatus,
   type WalletType,
   type NetworkType,
-  type WalletAccount,
   type WalletBalance,
-} from './wallet'
-import {
-  buildBuySharesInputs,
-  CONTRACT_INFO,
-  diagnoseTransaction,
-  getMarket,
-  getMarketResolution,
-  getProgramIdForToken,
-} from './aleo-client'
+} from './solana/wallet'
+import { connectWallet, disconnectWallet, watchAccount } from './solana/wallet-store'
+import { RPC_URL, isChainTxId } from './solana/config'
+import { executeAleoCall } from './solana/executor'
+import { refreshNotes } from './solana/private'
+import { getMarketDetail } from './solana/chain'
+import { cachedView, rpc } from './solana/rpc'
 import { config } from './config'
 import { devLog, devWarn } from './logger'
-import { getTokenSymbol } from './utils'
 import {
   isSupabaseAvailable, fetchBets as sbFetchBets, upsertBets as sbUpsertBets,
   fetchPendingBets as sbFetchPendingBets, upsertPendingBets as sbUpsertPendingBets,
@@ -29,8 +24,15 @@ import {
   setSupabaseAleoAddress,
 } from './supabase'
 
-// Re-export for use in components
-export { CONTRACT_INFO } from './aleo-client'
+/** The programs the UI names: on Solana, the one Veiled program. */
+export const CONTRACT_INFO = {
+  programId: 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i',
+  usdcxProgramId: 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i',
+  usadProgramId: 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i',
+  network: 'devnet',
+  explorerUrl: 'https://explorer.solana.com',
+  useMockData: false,
+}
 
 // ============================================================================
 // Types
@@ -85,6 +87,29 @@ export interface Market {
   thumbnailUrl?: string
   /** The contract owner approved this market as a parlay leg (set_parlay_leg); only these can join a parlay. */
   parlayLeg?: boolean
+
+  // The pm-AMM market behind it (lib/solana/types.ts Market), when the market came from Solana.
+  /** The pm-AMM market account (base58): its page is /market/<address>. */
+  address?: string
+  marketId?: string
+  name?: string
+  authority?: string
+  yesMint?: string
+  noMint?: string
+  startTs?: number
+  endTs?: number
+  price?: number
+  liquidity?: number
+  resolved?: boolean
+  winningSide?: 0 | 1 | 2
+  curated?: boolean
+  registered?: boolean
+  listed?: boolean
+  demoListed?: boolean
+  vaultLiquidity?: number
+  maxBuy?: number
+  tradable?: boolean
+  pool?: import('./solana/types').PoolState
 }
 
 export interface SharePosition {
@@ -230,7 +255,9 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
     })
 
     try {
-      const account = await walletManager.connect(walletType)
+      // The Solana adapter connects the wallet the user picked (Wallet Standard); its address is base58.
+      const address = await connectWallet(walletType)
+      const account = { address, network: 'devnet' as const }
       const balance = await walletManager.getBalance()
 
       set({
@@ -241,7 +268,7 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
           network: account.network,
           balance,
           walletType,
-          isDemoMode: walletManager.isDemoMode(),
+          isDemoMode: false,
           encryptionKey: null,
         },
         error: null,
@@ -257,38 +284,25 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
         _listenerCleanups.length = 0
       }
 
-      if (!walletManager.isDemoMode()) {
-        const unsubAccount = walletManager.onAccountChange((newAccount: WalletAccount | null) => {
-          if (newAccount) {
-            devLog('[Store] Account changed to:', newAccount.address?.slice(0, 12))
-            import('./record-scanner').then(({ resetScanner }) => resetScanner()).catch(() => {})
-            setSupabaseAleoAddress(newAccount.address)
-            set({
-              wallet: {
-                ...get().wallet,
-                address: newAccount.address,
-                network: newAccount.network,
-              },
-            })
-            // Refresh balance for the new account
-            setTimeout(() => get().refreshBalance(), 300)
-          } else {
-            // Account disconnected
-            get().disconnect()
-          }
-        })
-        _listenerCleanups.push(unsubAccount)
-
-        const unsubNetwork = walletManager.onNetworkChange((network: NetworkType) => {
+      const unsubAccount = watchAccount((newAddress: string | null) => {
+        if (newAddress) {
+          devLog('[Store] Account changed to:', newAddress.slice(0, 12))
+          setSupabaseAleoAddress(newAddress)
           set({
             wallet: {
               ...get().wallet,
-              network,
+              address: newAddress,
+              network: 'devnet',
             },
           })
-        })
-        _listenerCleanups.push(unsubNetwork)
-      }
+          // Refresh balance for the new account
+          setTimeout(() => get().refreshBalance(), 300)
+        } else {
+          // Account disconnected
+          get().disconnect()
+        }
+      })
+      _listenerCleanups.push(unsubAccount)
     } catch (error: unknown) {
       console.error('Store connect error:', error)
 
@@ -320,12 +334,11 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
   disconnect: async () => {
     const disconnectAddress = get().wallet.address
     try {
-      await walletManager.disconnect()
+      await disconnectWallet()
     } catch (error) {
       console.error('Disconnect error:', error)
     }
     setSupabaseAleoAddress(null)
-    import('./record-scanner').then(({ resetScanner }) => resetScanner()).catch(() => {})
     if (disconnectAddress) {
       _activeBalanceRefreshIds.delete(disconnectAddress)
     }
@@ -377,7 +390,7 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
     try {
       // Public balances are fast and reliable, so publish them immediately.
       const [publicResult, usdcxPublicResult, usadPublicResult] = await Promise.allSettled([
-        withTimeout(fetchPublicBalance(refreshAddress), 6_000, 'NEAR public balance'),
+        withTimeout(fetchPublicBalance(refreshAddress), 6_000, 'SOL balance'),
         withTimeout(fetchUsdcxPublicBalance(refreshAddress), 6_000, 'USDC public balance'),
         withTimeout(fetchUsdcxPublicBalance(refreshAddress, 'test_usad_stablecoin.aleo'), 6_000, 'USAD public balance'),
       ])
@@ -387,7 +400,7 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
       const usadPublic = usadPublicResult.status === 'fulfilled' ? usadPublicResult.value : currentBalance.usadPublic
 
       const publicErrors: string[] = []
-      if (publicResult.status === 'rejected') publicErrors.push('NEAR public balance unavailable')
+      if (publicResult.status === 'rejected') publicErrors.push('SOL balance unavailable')
       if (usdcxPublicResult.status === 'rejected') publicErrors.push('USDC public balance unavailable')
       // USAD is not offered on NEAR, so a failed USAD lookup is not shown to the user.
       if (usadPublicResult.status === 'rejected') devWarn('[Balance] USAD public balance unavailable:', usadPublicResult.reason)
@@ -406,9 +419,9 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
 
       // NEAR: the private balance is this account's unspent notes in the shielded pool, found and decrypted in
       // this browser with keys derived from one wallet signature (made when the wallet connects).
-      const { refreshNotes, privateBalances } = await import('./near/private')
+      const { refreshNotes, privateBalances } = await import('./solana/private')
       try {
-        await withTimeout(refreshNotes(false), 20_000, 'NEAR private note sync')
+        await withTimeout(refreshNotes(false), 20_000, 'private note sync')
       } catch (err) {
         devWarn('[Balance] Private note sync failed; showing the last synced notes:', err)
       }
@@ -436,43 +449,14 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
     }
   },
 
-  shieldCredits: async (amount: bigint) => {
-    const txId = await walletManager.shieldCredits(amount)
-
-    // Refresh balance after a delay to allow transaction to process
-    setTimeout(() => {
-      useWalletStore.getState().refreshBalance()
-    }, 3000)
-
-    // Poll for confirmation
-    const pollInterval = setInterval(async () => {
-      try {
-        const response = await fetch(
-          `${config.rpcUrl}/transaction/${txId}`
-        )
-        if (response.ok) {
-          clearInterval(pollInterval)
-          useWalletStore.getState().refreshBalance()
-        }
-      } catch {
-        // Not confirmed yet
-      }
-    }, 5000)
-
-    setTimeout(() => clearInterval(pollInterval), 120000)
-
-    return txId
+  // A deposit is the one wallet-signed transaction on Solana; it is built by the private engine
+  // (lib/solana/engine.ts deposit) with the screening attestation, so the old shield/test helpers have nothing to do.
+  shieldCredits: async () => {
+    throw new Error('Deposit from the private balance panel: on Solana a deposit is one screened transaction.')
   },
 
   testTransaction: async () => {
-    const txId = await walletManager.testTransaction()
-    devLog('Test transaction submitted:', txId)
-
-    setTimeout(() => {
-      useWalletStore.getState().refreshBalance()
-    }, 5000)
-
-    return txId
+    throw new Error('No wallet test transaction on Solana.')
   },
 
   clearError: () => {
@@ -580,7 +564,7 @@ const mockMarkets: Market[] = [
     totalVolume: 2500000000n, // 2500 NEAR
     totalBets: 342,
     ...seedMockBinaryMarketFields(62.5, 2500000000n, ['Above $150k', 'Below $150k']),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '65d',
     resolutionSource: 'CoinGecko API',
     tags: ['Bitcoin', 'Price Prediction', 'Hot'],
@@ -596,7 +580,7 @@ const mockMarkets: Market[] = [
     totalVolume: 1800000000n,
     totalBets: 567,
     ...seedMockBinaryMarketFields(18.2, 1800000000n, ['Flippening', 'No Flippening']),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '365d',
     resolutionSource: 'CoinMarketCap',
     tags: ['Ethereum', 'Bitcoin', 'Flippening'],
@@ -616,7 +600,7 @@ const mockMarkets: Market[] = [
       { label: 'ETH hits $10k first', percentage: 41 },
       { label: 'Neither in 2026', percentage: 22 },
     ], 980000000n),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '340d',
     resolutionSource: 'CoinGecko API',
     tags: ['Solana', 'Ethereum', '3-Way'],
@@ -632,7 +616,7 @@ const mockMarkets: Market[] = [
     totalVolume: 3200000000n,
     totalBets: 892,
     ...seedMockBinaryMarketFields(71.8, 3200000000n, ['Above $1.00', 'At or Below $1.00']),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '155d',
     resolutionSource: 'CoinGecko API',
     tags: ['Aleo', 'Price', 'Featured'],
@@ -653,7 +637,7 @@ const mockMarkets: Market[] = [
       { label: 'Hold', percentage: 58 },
       { label: 'Hike', percentage: 14 },
     ], 1450000000n),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '14d',
     resolutionSource: 'Federal Reserve',
     tags: ['Fed', 'Macro', '3-Way'],
@@ -669,7 +653,7 @@ const mockMarkets: Market[] = [
     totalVolume: 890000000n,
     totalBets: 312,
     ...seedMockBinaryMarketFields(42.1, 890000000n, ['Below 2% CPI', '2% or Higher']),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '120d',
     resolutionSource: 'Bureau of Labor Statistics',
     tags: ['Inflation', 'Economy'],
@@ -686,7 +670,7 @@ const mockMarkets: Market[] = [
     totalVolume: 1230000000n,
     totalBets: 456,
     ...seedMockBinaryMarketFields(72.4, 1230000000n, ['Major AI launch', 'No major AI launch']),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '135d',
     resolutionSource: 'Apple Official Announcement',
     tags: ['Apple', 'AI', 'WWDC'],
@@ -706,7 +690,7 @@ const mockMarkets: Market[] = [
       { label: 'H2 2026', percentage: 34 },
       { label: 'Not in 2026', percentage: 20 },
     ], 2100000000n),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '160d',
     resolutionSource: 'OpenAI Official',
     tags: ['OpenAI', 'GPT-5', '3-Way'],
@@ -728,7 +712,7 @@ const mockMarkets: Market[] = [
       { label: 'PSG', percentage: 21 },
       { label: 'Other club', percentage: 36 },
     ], 1560000000n),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '120d',
     resolutionSource: 'UEFA Official',
     tags: ['Champions League', 'Football', '4-Way'],
@@ -744,7 +728,7 @@ const mockMarkets: Market[] = [
     totalVolume: 780000000n,
     totalBets: 289,
     ...seedMockBinaryMarketFields(67.2, 780000000n, ['Over 110M viewers', '110M or fewer']),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '20d',
     resolutionSource: 'Nielsen Ratings',
     tags: ['Super Bowl', 'NFL', 'Trending'],
@@ -761,7 +745,7 @@ const mockMarkets: Market[] = [
     totalVolume: 920000000n,
     totalBets: 367,
     ...seedMockBinaryMarketFields(45.8, 920000000n, ['Bill signed', 'No bill signed']),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '340d',
     resolutionSource: 'US Congress Records',
     tags: ['Regulation', 'Crypto', 'Politics'],
@@ -778,7 +762,7 @@ const mockMarkets: Market[] = [
     totalVolume: 650000000n,
     totalBets: 198,
     ...seedMockBinaryMarketFields(52.3, 650000000n, ['Above $4k close', 'Below $4k close']),
-    creator: 'aleo1rhgdu77hgyqd3xjj8ucu3jj9r2krwz6mnzyd80gncr5fxcwlh5rsvzp9px',
+    creator: 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd',
     timeRemaining: '3d',
     resolutionSource: 'CoinGecko API',
     tags: ['Ethereum', 'Weekly', 'Ending Soon'],
@@ -1009,21 +993,23 @@ function savePendingBetsToStorage(bets: Bet[]) {
 // still pending.
 async function withChainPositions(bets: Bet[], pending: Bet[], sync: boolean): Promise<Bet[]> {
   try {
-    const { currentAccountId } = await import('./near/near-wallet')
-    const { refreshNotes } = await import('./near/private')
-    const { notesOf } = await import('./near/notes/store')
-    const { getNearMarket } = await import('./near/chain')
-    const { chainPositions, tokenKey } = await import('./near/positions')
+    const { currentAccountId } = await import('./solana/wallet-store')
+    const { refreshNotes } = await import('./solana/private')
+    const { getNearMarket } = await import('./solana/chain')
+    const { chainPositions, tokenKey } = await import('./solana/positions')
+    // Share notes carry their market id (pm-AMM market_id), and the market list names the token. Nothing else is needed.
     const accountId = await currentAccountId()
     if (!accountId) return bets
-    const notes = sync ? await refreshNotes(false) : notesOf(accountId)
+    // The notes come from the indexer (or the demo pool); without unlocked keys this is empty, never a prompt.
+    const notes = sync ? await refreshNotes(false) : (await refreshNotes(false))
     const assets = [...new Set(notes.filter(n => n.status === 'unspent').map(n => n.asset))]
     const tokens = new Map<bigint, Bet['tokenType']>()
+    const ids = new Map<bigint, string>()
     await Promise.all(assets.map(async (asset) => {
       const market = await getNearMarket(asset).catch(() => null)
-      if (market) tokens.set(asset, tokenKey(market.token_type))
+      if (market) { tokens.set(asset, tokenKey(market.token_type)); ids.set(asset, market.id) }
     }))
-    const recovered = chainPositions(notes, [...bets, ...pending.filter(p => !bets.some(b => b.id === p.id))], (asset) => tokens.get(asset))
+    const recovered = chainPositions(notes, [...bets, ...pending.filter(p => !bets.some(b => b.id === p.id))], (asset) => tokens.get(asset), (asset) => ids.get(asset))
     return [...bets.filter(b => !b.recovered), ...recovered]
   } catch (err) {
     devWarn('[Bets] Could not read positions from the chain:', err)
@@ -1101,28 +1087,19 @@ async function refreshSharesFromWallet(
   set: (partial: Partial<{ userBets: Bet[] }>) => void,
 ) {
   try {
-    const { fetchOutcomeShareRecords } = await import('./credits-record')
-    const records = await fetchOutcomeShareRecords(CONTRACT_INFO.programId, bet.marketId)
-    if (records.length === 0) return
-
-    // Match by outcome (1-indexed)
+    // The private notes are the record of the position: what this wallet holds in that market, from the indexer.
+    const notes = await refreshNotes(false)
     const outcomeNum = outcomeToIndex(bet.outcome)
-    const matching = records.filter(r => r.outcome === outcomeNum)
+    const matching = notes.filter((n) => n.kind === 2 && n.asset.toString() === bet.marketId && n.sub === outcomeNum && n.status !== 'spent')
     if (matching.length === 0) return
-
-    // Use the record with the largest quantity (in case of multiple records for same outcome)
-    const bestMatch = matching.reduce((a, b) => a.quantity > b.quantity ? a : b)
-
-    if (bestMatch.quantity !== bet.sharesReceived) {
-      devWarn(`[Bets] Updating sharesReceived from wallet record: ${bet.sharesReceived?.toString()} → ${bestMatch.quantity.toString()}`)
-      const updatedBets = get().userBets.map(b =>
-        b.id === bet.id ? { ...b, sharesReceived: bestMatch.quantity } : b
-      )
+    const held = matching.reduce((s, n) => s + n.amount, 0n)
+    if (held !== bet.sharesReceived) {
+      devWarn(`[Bets] Updating sharesReceived from chain: ${bet.sharesReceived?.toString()} → ${held.toString()}`)
+      const updatedBets = get().userBets.map(b => (b.id === bet.id ? { ...b, sharesReceived: held } : b))
       set({ userBets: updatedBets })
       saveBetsToStorage(updatedBets)
     }
   } catch (err) {
-    // Wallet may not support record fetching — stored minShares value is already correct
     devLog('[Bets] refreshSharesFromWallet failed (non-critical):', err)
   }
 }
@@ -1202,12 +1179,26 @@ function mergeBets(local: Bet[], remote: Bet[]): Bet[] {
   return Array.from(byId.values())
 }
 
+/** What the cluster says about a signature this browser sent: confirmed, failed, or not visible yet. */
+async function diagnoseTransaction(txId: string): Promise<{ status: 'accepted' | 'rejected' | 'unknown' }> {
+  try {
+    const answer = await cachedView(`signature:${txId}`, 3000, () =>
+      rpc<{ value: ({ confirmationStatus?: string; err: unknown } | null)[] }>({ url: RPC_URL }, 'getSignatureStatuses', [[txId], { searchTransactionHistory: true }]),
+    )
+    const status = answer.value[0]
+    if (!status?.confirmationStatus) return { status: 'unknown' }
+    return { status: status.err ? 'rejected' : 'accepted' }
+  } catch {
+    return { status: 'unknown' }
+  }
+}
+
 async function resolvePendingBetStatus(bet: Bet): Promise<{
   status: 'confirmed' | 'rejected' | 'pending';
   transactionId?: string;
 }> {
-  // NEAR transaction hashes (base58) are checked on chain, as the at1… ids were on Aleo.
-  if (bet.id.startsWith('at1') || /^[1-9A-HJ-NP-Za-km-z]{43,44}$/.test(bet.id)) {
+  // Solana transaction signatures (base58) are checked on chain through the RPC.
+  if (isChainTxId(bet.id)) {
     const diagnosis = await diagnoseTransaction(bet.id)
     if (diagnosis.status === 'accepted') {
       return { status: 'confirmed', transactionId: bet.id }
@@ -1216,33 +1207,7 @@ async function resolvePendingBetStatus(bet: Bet): Promise<{
       return { status: 'rejected', transactionId: bet.id }
     }
   }
-
-  const walletStatus = await lookupWalletTransactionStatus(bet.id)
-  const resolvedTxId = walletStatus?.transactionId
-
-  if (resolvedTxId?.startsWith('at1')) {
-    try {
-      const diagnosis = await diagnoseTransaction(resolvedTxId)
-      if (diagnosis.status === 'accepted') {
-        return { status: 'confirmed', transactionId: resolvedTxId }
-      }
-      if (diagnosis.status === 'rejected') {
-        return { status: 'rejected', transactionId: resolvedTxId }
-      }
-    } catch {
-      // Fall back to the wallet-native status below.
-    }
-  }
-
-  if (walletStatus?.status === 'accepted') {
-    return { status: 'confirmed', transactionId: resolvedTxId }
-  }
-
-  if (walletStatus?.status === 'rejected') {
-    return { status: 'rejected', transactionId: resolvedTxId }
-  }
-
-  return { status: 'pending', transactionId: resolvedTxId }
+  return { status: 'pending', transactionId: bet.id }
 }
 
 function mergeCommitments(local: CommitmentRecord[], remote: CommitmentRecord[]): CommitmentRecord[] {
@@ -1284,56 +1249,10 @@ export const useBetsStore = create<BetsStore>((set, get) => ({
       const marketQuestion = market?.question || `Market ${marketId}`
 
       // Build inputs for the active market contract.
-      // NEAR uses buy_shares_private, stablecoins use Token.record + MerkleProof.
-      const tokenType = market?.tokenType || 'NEAR'
+      // The pool's notes are the input: the executor selects them (lib/solana/executor.ts).
       const outcomeNum = outcomeToIndex(outcome)
-
-      let creditsRecord: string | undefined
-
-      if (tokenType === 'NEAR') {
-        const { fetchCreditsRecord } = await import('./credits-record')
-        const gasBuffer = 500_000
-        const totalNeeded = Number(amount) + gasBuffer
-        const record = await fetchCreditsRecord(totalNeeded, walletState.address)
-        if (!record) {
-          throw new Error(
-            `Could not find a Credits record with at least ${(totalNeeded / 1_000_000).toFixed(2)} NEAR. ` +
-            `Private betting requires an unspent Credits record.`
-          )
-        }
-        creditsRecord = record
-      }
-
-      const { functionName: betFunctionName, inputs } = buildBuySharesInputs(
-        marketId,
-        outcomeNum,
-        amount,
-        0n, // expectedShares
-        0n, // minSharesOut
-        tokenType as 'NEAR' | 'USDCX' | 'USAD',
-        creditsRecord,
-      )
-
-      if (tokenType === 'USDCX' || tokenType === 'USAD') {
-        const [{ findTokenRecord }, { buildMerkleProofsForAddress }] = await Promise.all([
-          import('./private-stablecoin'),
-          import('./aleo-client'),
-        ])
-
-        const tokenRecord = await findTokenRecord(tokenType, amount)
-        if (!tokenRecord) {
-          throw new Error(
-            `No private ${getTokenSymbol(tokenType)} Token record found with at least ${(Number(amount) / 1_000_000).toFixed(2)} ${getTokenSymbol(tokenType)}.`
-          )
-        }
-
-        inputs.push(tokenRecord)
-        const walletAddress = useWalletStore.getState().wallet.address
-        if (!walletAddress) {
-          throw new Error('Wallet address is unavailable. Please reconnect your wallet and try again.')
-        }
-        inputs.push(await buildMerkleProofsForAddress(walletAddress))
-      }
+      const betFunctionName = 'buy_shares_private'
+      const inputs: string[] = [marketId, `${outcomeNum}u8`, `${amount}u128`, '0u128', '0u128']
 
       devLog('=== PLACE BET DEBUG ===')
       devLog('Market ID:', marketId)
@@ -1352,15 +1271,17 @@ export const useBetsStore = create<BetsStore>((set, get) => ({
         }
       }
 
-      // Request transaction through wallet
-      const programId = getProgramIdForToken(tokenType)
-      const transactionId = await walletManager.requestTransaction({
-        programId,
-        functionName: betFunctionName,
-        inputs,
-        fee: 1.5, // 1.5 NEAR fee for v31
-        recordIndices: tokenType === 'USDCX' || tokenType === 'USAD' ? [6] : undefined,
-      })
+      // Request transaction: the executor proves it in the browser and the relayer submits it (never the wallet).
+      const programId = CONTRACT_INFO.programId
+      const transactionId = (
+        await executeAleoCall({
+          program: programId,
+          function: betFunctionName,
+          inputs,
+          fee: 0,
+          privateFee: true,
+        })
+      ).transactionId
 
       devLog('Bet transaction submitted:', transactionId)
 
@@ -1403,10 +1324,8 @@ export const useBetsStore = create<BetsStore>((set, get) => ({
         }, delay)
       })
 
-      // Poll for transaction confirmation
-      // If we got a UUID (Leo Wallet event ID) instead of at1... tx ID,
-      // skip explorer polling - the bet was accepted by the wallet
-      const isRealTxId = transactionId.startsWith('at1')
+      // Poll for transaction confirmation: a Solana signature can be looked up on the cluster.
+      const isRealTxId = isChainTxId(transactionId)
 
       if (isRealTxId) {
         // Real at1... tx ID: poll the explorer for confirmation
@@ -1682,23 +1601,23 @@ export const useBetsStore = create<BetsStore>((set, get) => ({
         return market?.question || `Market ${marketId}`
       }
 
-      // Try to fetch from wallet records (may not work with all wallets)
+      // Positions come from the private notes (read from the indexer), not from the wallet.
       let walletBets: Bet[] = []
       try {
-        const records = await walletManager.getRecords(CONTRACT_INFO.programId)
-        walletBets = records
-          .filter((r: any) => r.type === 'Bet')
-          .map((r: any) => ({
-            id: r.id,
-            marketId: r.data.market_id,
-            amount: BigInt(r.data.amount),
-            outcome: outcomeToString(parseInt(r.data.outcome)),
-            placedAt: parseInt(r.data.placed_at),
+        const notes = await refreshNotes(false)
+        walletBets = notes
+          .filter((n) => n.kind === 2 && n.status !== 'spent')
+          .map((n) => ({
+            id: `note:${n.tree}:${n.index}`,
+            marketId: n.asset.toString(),
+            amount: n.amount,
+            outcome: n.sub === 2 ? 'no' : 'yes',
+            placedAt: Date.now(),
             status: 'active' as const,
-            marketQuestion: getMarketQuestion(r.data.market_id),
+            marketQuestion: getMarketQuestion(n.asset.toString()),
           }))
       } catch {
-        // Wallet records not available (expected with Leo Wallet)
+        // Not unlocked yet: the other sources still load.
       }
 
       // Merge: use wallet bets if available, otherwise use local cache
@@ -1851,30 +1770,21 @@ export const useBetsStore = create<BetsStore>((set, get) => ({
     const activeBets = bets.filter(b => b.status === 'active' && b.type !== 'sell')
     if (activeBets.length === 0) return
 
-    // Get unique market IDs (only real on-chain markets ending with 'field')
+    // Get unique market ids (a pm-AMM market id is a decimal string)
     const marketIds = [...new Set(activeBets.map(b => b.marketId))]
-      .filter(id => id.endsWith('field'))
 
     const updates: Array<{ betId: string; newStatus: Bet['status']; payoutAmount?: bigint; winningOutcome?: string }> = []
 
     for (const marketId of marketIds) {
       try {
-        const market = await getMarket(marketId)
+        const market = await getMarketDetail(marketId).catch(() => null)
         if (!market) continue
 
         const marketBets = activeBets.filter(b => b.marketId === marketId)
 
-        if (market.status === 4) {
-          // CANCELLED → eligible for refund
-          for (const bet of marketBets) {
-            updates.push({ betId: bet.id, newStatus: 'refunded' })
-          }
-        } else if (market.status === 3) {
-          // RESOLVED → check winning outcome
-          const resolution = await getMarketResolution(marketId)
-          if (!resolution) continue
-
-          const winningOutcome = outcomeToString(resolution.winning_outcome)
+        if (market.resolved) {
+          // RESOLVED → the winning side is on the market record (1 YES, 2 NO)
+          const winningOutcome = market.winningSide === 1 ? 'yes' : 'no'
 
           for (const bet of marketBets) {
             if (bet.outcome === winningOutcome) {
@@ -1886,7 +1796,7 @@ export const useBetsStore = create<BetsStore>((set, get) => ({
             }
           }
         }
-        // Status 1 (active) or 2 (closed) → keep as 'active'
+        // Unresolved → keep as 'active'
       } catch (err) {
         console.error(`Failed to sync status for market ${marketId}:`, err)
       }
@@ -1937,25 +1847,21 @@ export const useBetsStore = create<BetsStore>((set, get) => ({
     if (claimedBets.length === 0) return 0
 
     try {
-      const { fetchOutcomeShareRecords } = await import('./credits-record')
       const restoredBetIds = new Set<string>()
       const groups = new Map<string, Bet[]>()
 
       for (const bet of claimedBets) {
-        const tokenType = (bet.tokenType || 'NEAR') as 'NEAR' | 'USDCX' | 'USAD'
-        const groupKey = `${getProgramIdForToken(tokenType)}::${bet.marketId}`
-        const existing = groups.get(groupKey) || []
+        const existing = groups.get(bet.marketId) || []
         existing.push(bet)
-        groups.set(groupKey, existing)
+        groups.set(bet.marketId, existing)
       }
 
+      // A note still held for a market means the "claimed" record was wrong (the claim did not land).
+      const notes = await refreshNotes(false)
       for (const bets of groups.values()) {
-        const sampleBet = bets[0]
-        const tokenType = (sampleBet.tokenType || 'NEAR') as 'NEAR' | 'USDCX' | 'USAD'
-        const programId = getProgramIdForToken(tokenType)
-
-        let records = await fetchOutcomeShareRecords(programId, sampleBet.marketId)
-        records = records.filter(record => !record.owner || record.owner === address)
+        const records = notes
+          .filter((n) => n.kind === 2 && n.asset.toString() === bets[0]?.marketId && n.status !== 'spent')
+          .map((n) => ({ outcome: n.sub, quantity: n.amount }))
 
         if (records.length === 0) continue
 
@@ -1964,9 +1870,7 @@ export const useBetsStore = create<BetsStore>((set, get) => ({
           const expectedOutcome = outcomeToIndex(bet.outcome)
           const expectedQuantity = bet.sharesReceived || bet.amount
           const matchIndex = remainingRecords.findIndex(record =>
-            (!record.marketId || record.marketId === bet.marketId)
-            && record.outcome === expectedOutcome
-            && record.quantity === expectedQuantity
+            record.outcome === expectedOutcome && record.quantity === expectedQuantity
           )
 
           if (matchIndex >= 0) {

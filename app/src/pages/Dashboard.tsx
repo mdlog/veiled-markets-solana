@@ -7,10 +7,10 @@ import {
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { TokenIcon } from '@/components/TokenSelect'
-import { useMarketPath } from '@/lib/near/market-tx'
+import { useMarketPath } from '@/lib/solana/market-tx'
 import { useWalletStore, useBetsStore, type Market, outcomeToIndex } from '@/lib/store'
 import { useRealMarketsStore } from '@/lib/market-store'
-import { useWalletModal } from '@provablehq/aleo-wallet-adaptor-react-ui'
+import { useWalletModal } from '@/lib/solana/wallet-react-ui'
 import { useParlayStore } from '@/lib/parlay-store'
 import { MarketRow } from '@/components/MarketRow'
 import { MarketCard } from '@/components/MarketCard'
@@ -20,9 +20,9 @@ import { EmptyState } from '@/components/EmptyState'
 import { DashboardHero, type TurboHeroMarket } from '@/components/DashboardHero'
 import { cn, formatCredits, getCategoryEmoji, getTokenSymbol } from '@/lib/utils'
 import { getLeadingOutcome, getMarketOutcomeLabels } from '@/lib/market-outcomes'
-import { resolvePendingMarkets, hasPendingMarkets, getPendingMarketsInfo, clearPendingMarkets, type PendingMarketInfo } from '@/lib/aleo-client'
+import { resolvePendingMarkets, hasPendingMarkets, getPendingMarketsInfo, clearPendingMarkets, type PendingMarketInfo } from '@/lib/solana/pending-markets'
 import { devWarn } from '../lib/logger'
-import { ENABLED_TOKEN_KEYS, FEATURES, tokenLabel } from '@/lib/near/config'
+import { ENABLED_TOKEN_KEYS, FEATURES, TURBO_ORACLE_URL, tokenLabel } from '@/lib/solana/config'
 
 // ── localStorage helpers ──
 const BOOKMARKS_KEY = 'veiled_bookmarks'
@@ -95,10 +95,11 @@ export function Dashboard() {
     // Derived: current turbo market for hero display
     const turboMarket = turboMarkets[activeHeroSymbol] ?? null
 
-    // Fetch active turbo markets for all hero symbols
+    // Fetch active turbo markets for all hero symbols (turbo rounds are a venue feature: FEATURES.turbo).
     useEffect(() => {
+        if (!FEATURES.turbo) return
         let cancelled = false
-        const ORACLE_URL = (import.meta as any).env?.VITE_TURBO_ORACLE_URL || 'http://localhost:4090'
+        const ORACLE_URL = TURBO_ORACLE_URL
         const SECS_PER_BLOCK = Number((import.meta as any).env?.VITE_ALEO_SECONDS_PER_BLOCK || 4)
 
         async function fetchTurbo() {

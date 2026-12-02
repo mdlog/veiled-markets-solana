@@ -1,3 +1,8 @@
+// NEAR-origin: the NEAR app's theme (brand, surface, yes/no, display fonts), with web's design tokens merged in so
+// the components ported from web/ (NEAR-PORT §4.1 step 3) keep their classes. Colours are RGB triplets in
+// src/styles/globals.css so opacity modifiers work (bg-lamp/10).
+const v = (name) => `rgb(var(--${name}) / <alpha-value>)`
+
 /** @type {import('tailwindcss').Config} */
 export default {
   darkMode: 'class',
@@ -7,7 +12,22 @@ export default {
   ],
   theme: {
     extend: {
+      borderColor: {
+        line: 'rgba(255,255,255,0.08)',
+        'line-strong': 'rgba(255,255,255,0.14)',
+      },
       colors: {
+        // web/'s tokens (see src/styles/globals.css): ink surfaces, ivory text, day (public) and lamp (private).
+        ink: { 0: v('ink-0'), 1: v('ink-1'), 2: v('ink-2'), 3: v('ink-3') },
+        ivory: v('ivory'),
+        text: v('text'),
+        muted: v('muted'),
+        faint: v('faint'),
+        day: { DEFAULT: v('day'), dim: v('day-dim') },
+        lamp: { DEFAULT: v('lamp'), dim: v('lamp-dim') },
+        veil: v('veil-deep'),
+        warn: v('warn'),
+        danger: v('danger'),
         // Primary brand — refined gold/amber for premium feel
         // (replaces the old "Veiled Violet")
         brand: {
@@ -51,6 +71,7 @@ export default {
         },
         // Yes outcome — Luminous Emerald (keeping the green, refined)
         yes: {
+          DEFAULT: v('yes'),
           50: '#edfdf6',
           100: '#d1fae5',
           200: '#a7f3d0',
@@ -64,6 +85,7 @@ export default {
         },
         // No outcome — Refined Coral Red
         no: {
+          DEFAULT: v('no'),
           50: '#fff1f2',
           100: '#ffe4e6',
           200: '#fecdd3',
@@ -104,14 +126,18 @@ export default {
       fontFamily: {
         sans: ['Instrument Sans', 'SF Pro Display', 'system-ui', '-apple-system', 'sans-serif'],
         display: ['DM Serif Display', 'Georgia', 'serif'],
+        serif: ['"Instrument Serif"', 'Georgia', 'serif'],
         heading: ['Instrument Sans', 'SF Pro Display', 'system-ui', 'sans-serif'],
         body: ['Inter', 'SF Pro Text', 'system-ui', 'sans-serif'],
-        mono: ['JetBrains Mono', 'SF Mono', 'monospace'],
+        mono: ['JetBrains Mono', 'SF Mono', 'ui-monospace', 'monospace'],
       },
       fontSize: {
+        'display-xl': ['clamp(2.75rem, 6.2vw, 5.25rem)', { lineHeight: '1', letterSpacing: '-0.02em' }],
         'display-lg': ['4.5rem', { lineHeight: '1.05', letterSpacing: '-0.03em', fontWeight: '400' }],
         'display-md': ['3.5rem', { lineHeight: '1.05', letterSpacing: '-0.025em', fontWeight: '400' }],
         'display-sm': ['2.5rem', { lineHeight: '1.1', letterSpacing: '-0.02em', fontWeight: '400' }],
+        'title': ['1.375rem', { lineHeight: '1.3', fontWeight: '600' }],
+        'heading': ['1.0625rem', { lineHeight: '1.4', fontWeight: '600' }],
         'heading-lg': ['1.875rem', { lineHeight: '1.2', letterSpacing: '-0.015em', fontWeight: '600' }],
         'heading-md': ['1.5rem', { lineHeight: '1.3', letterSpacing: '-0.01em', fontWeight: '600' }],
         'heading-sm': ['1.25rem', { lineHeight: '1.4', letterSpacing: '-0.005em', fontWeight: '600' }],
@@ -119,6 +145,8 @@ export default {
         'body': ['1rem', { lineHeight: '1.6' }],
         'body-sm': ['0.875rem', { lineHeight: '1.5' }],
         'caption': ['0.75rem', { lineHeight: '1.5' }],
+        'tag': ['0.6875rem', { lineHeight: '1', letterSpacing: '0.12em', fontWeight: '600' }],
+        'ledger': ['0.8125rem', { lineHeight: '1.5' }],
         'overline': ['0.6875rem', { lineHeight: '1', letterSpacing: '0.08em', fontWeight: '600' }],
       },
       backgroundImage: {
@@ -202,9 +230,20 @@ export default {
         'card-hover': '0 0 0 1px rgba(201, 168, 76, 0.15), 0 8px 30px rgba(0, 0, 0, 0.4), 0 0 40px rgba(201, 168, 76, 0.04)',
         'panel': '0 1px 3px 0 rgba(0,0,0,0.3), 0 1px 2px -1px rgba(0,0,0,0.3)',
         'panel-lg': '0 4px 20px -4px rgba(0,0,0,0.4), 0 2px 4px -2px rgba(0,0,0,0.3)',
+        dialog: '0 24px 80px -24px rgba(0,0,0,0.8)',
       },
       borderRadius: {
         '4xl': '2rem',
+        ctl: '6px',
+        panel: '10px',
+        stamp: '2px',
+      },
+      maxWidth: {
+        page: '1240px',
+      },
+      transitionTimingFunction: {
+        enter: 'cubic-bezier(0.16, 1, 0.3, 1)',
+        veil: 'cubic-bezier(0.65, 0, 0.35, 1)',
       },
       spacing: {
         '18': '4.5rem',

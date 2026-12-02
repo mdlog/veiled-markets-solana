@@ -1,4 +1,4 @@
-import { VOTE_MOMENT_RULE } from '@/lib/near/market-time'
+import { VOTE_MOMENT_RULE } from '@/lib/solana/market-time'
 
 /**
  * The vote step's explainer, as one paragraph. JSX drops a line break between text and an expression, so the timing

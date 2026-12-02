@@ -24,7 +24,7 @@ export function PrivacyPolicy() {
           <section>
             <h2 className="text-lg font-semibold text-white mb-4">1. Introduction</h2>
             <p>
-              Veiled Markets ("the Protocol") is a privacy-preserving prediction market built on NEAR. Privacy is at
+              Veiled Markets ("the Protocol") is a privacy-preserving prediction market built on Solana. Privacy is at
               the core of its design. This Privacy Policy explains how information is handled when you use the
               Protocol&apos;s front-end interface and the services it talks to.
             </p>
@@ -37,9 +37,9 @@ export function PrivacyPolicy() {
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
               <li><strong className="text-surface-300">Private Notes:</strong> Your private balance and your positions are notes in the smart contract&apos;s Merkle tree. Only your note key links them to you.</li>
-              <li><strong className="text-surface-300">Zero-Knowledge Proofs:</strong> Trades, turbo bets, parlays, redemptions, claims and withdrawals carry a Groth16 proof made in your browser and are submitted by a relayer, so they are not signed by your NEAR account.</li>
+              <li><strong className="text-surface-300">Zero-Knowledge Proofs:</strong> Trades, turbo bets, parlays, redemptions, claims and withdrawals carry a Groth16 proof made in your browser and are submitted by a relayer, so they are not signed by your Solana wallet.</li>
               <li><strong className="text-surface-300">Encrypted Memos:</strong> Each of your notes carries a memo encrypted with AES-256-GCM under a key derived from your note key, so only your browser can find your notes on chain.</li>
-              <li><strong className="text-surface-300">What Stays Public:</strong> Deposits and withdrawals (account and amount), market creation, resolution votes, disputes and bonds, and each trade&apos;s market, outcome and amount (without the account) are public on NEAR.</li>
+              <li><strong className="text-surface-300">What Stays Public:</strong> Deposits and withdrawals (account and amount), market creation, resolution votes, disputes and bonds, and each trade&apos;s market, outcome and amount (without the account) are public on Solana.</li>
               <li><strong className="text-surface-300">Your Wallet Keys:</strong> We never have access to your wallet&apos;s private keys.</li>
             </ul>
           </section>
@@ -50,9 +50,9 @@ export function PrivacyPolicy() {
 
             <h3 className="text-base font-medium text-white mb-2">3.1 Information You Provide</h3>
             <ul className="list-disc list-inside space-y-2 text-surface-400 mb-4">
-              <li><strong className="text-surface-300">NEAR Account ID:</strong> Your account when you connect your wallet. It is needed to sign public calls such as deposits, and to show your wallet balances.</li>
+              <li><strong className="text-surface-300">Solana Wallet Address:</strong> Your account when you connect your wallet. It is needed to sign public calls such as deposits, and to show your wallet balances.</li>
               <li><strong className="text-surface-300">Message Signature:</strong> Unlocking your private balance asks your wallet to sign a fixed message (NEP-413). Your browser derives your note key from the signature. Neither the signature nor the key is sent to us.</li>
-              <li><strong className="text-surface-300">Transaction Data:</strong> Public calls go from your wallet to NEAR. Private actions (a proof and the action) go from your browser to the relayer, which submits them to NEAR; they contain no account ID.</li>
+              <li><strong className="text-surface-300">Transaction Data:</strong> Public calls go from your wallet to Solana. Private actions (a proof and the action) go from your browser to the relayer, which submits them to Solana; they contain no wallet address.</li>
             </ul>
 
             <h3 className="text-base font-medium text-white mb-2">3.2 Automatically Processed Information</h3>
@@ -91,9 +91,9 @@ export function PrivacyPolicy() {
           <section>
             <h2 className="text-lg font-semibold text-white mb-4">6. Data Storage</h2>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li><strong className="text-surface-300">On-Chain Data:</strong> The NEAR contract stores note commitments with their encrypted memos, and every public call. Anyone can read the chain; only your note key decrypts your memos.</li>
+              <li><strong className="text-surface-300">On-Chain Data:</strong> The Veiled program on Solana stores note commitments with their encrypted memos, and every public call. Anyone can read the chain; only your note key decrypts your memos.</li>
               <li><strong className="text-surface-300">Local Data:</strong> Your note key seed and note cache are stored in your browser&apos;s localStorage. Anyone with access to this browser profile could read them and spend your notes, so use a device you trust. You can remove them by clearing this site&apos;s data in your browser. If your note key was derived from a wallet signature, signing again restores it; if it was created in the browser because your wallet cannot sign messages, clearing the data makes those notes unspendable.</li>
-              <li><strong className="text-surface-300">Supabase (Optional):</strong> The NEAR deployment reads markets from the contract and needs no database. If an operator configures a Supabase database, the app may store market data, price snapshots and your bet history there. Sensitive bet fields (amounts, outcomes, shares, payouts) are encrypted in your browser with AES-256-GCM before they are sent; the market ID, your account ID and timestamps are stored unencrypted, which links your account to the markets you traded.</li>
+              <li><strong className="text-surface-300">Supabase (Optional):</strong> The Solana deployment reads markets from the chain through the services API and needs no database. If an operator configures a Supabase database, the app may store market data, price snapshots and your bet history there. Sensitive bet fields (amounts, outcomes, shares, payouts) are encrypted in your browser with AES-256-GCM before they are sent; the market ID, your account ID and timestamps are stored unencrypted, which links your account to the markets you traded.</li>
             </ul>
           </section>
 
@@ -101,12 +101,12 @@ export function PrivacyPolicy() {
             <h2 className="text-lg font-semibold text-white mb-4">7. Third-Party Services</h2>
             <p className="mb-3">The Protocol may interact with the following third-party services:</p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li><strong className="text-surface-300">NEAR Network and RPC Providers:</strong> Your browser reads the contract through public NEAR testnet RPC endpoints (FastNEAR and dRPC by default), and your wallet sends your public transactions through them.</li>
-              <li><strong className="text-surface-300">Wallet Providers:</strong> Meteor Wallet manages your keys. It operates independently and has its own data practices.</li>
+              <li><strong className="text-surface-300">Solana Network and RPC Providers:</strong> Your browser reads the chain through a public Solana devnet RPC endpoint (api.devnet.solana.com by default), and your wallet sends your public transactions through it.</li>
+              <li><strong className="text-surface-300">Wallet Providers:</strong> Your Solana wallet (Phantom, Solflare, Backpack or MetaMask) manages your keys. It operates independently and has its own data practices.</li>
               <li><strong className="text-surface-300">Pyth Network:</strong> The turbo price service reads prices from Pyth Hermes. If you verify a turbo round with your own Pyth API key, your browser sends it only to Pyth Hermes.</li>
               <li><strong className="text-surface-300">CoinGecko:</strong> Public API used for cryptocurrency price data and charts. No account data is sent to CoinGecko.</li>
-              <li><strong className="text-surface-300">Circle:</strong> USDC on NEAR testnet is Circle&apos;s token, and its faucet is Circle&apos;s website. We share no data with Circle.</li>
-              <li><strong className="text-surface-300">NearBlocks:</strong> Transaction and account links open the NearBlocks testnet explorer.</li>
+              <li><strong className="text-surface-300">pm-AMM:</strong> USDC on Solana devnet is pm-AMM&apos;s test token (mUSDC), and its faucet is pm-AMM&apos;s devnet service. We share no data with pm-AMM beyond the wallet address the faucet sends to.</li>
+              <li><strong className="text-surface-300">Solana Explorer:</strong> Transaction and account links open the Solana Explorer on devnet.</li>
               <li><strong className="text-surface-300">Supabase (Optional):</strong> Database for cached data, only if configured.</li>
             </ul>
             <p className="mt-3">

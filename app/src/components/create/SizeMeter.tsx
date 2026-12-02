@@ -1,4 +1,4 @@
-import { MAX_METADATA } from '@/lib/near/chain'
+import { MAX_METADATA } from '@/lib/solana/chain'
 import { cn } from '@/lib/utils'
 
 /** The market's stored text against the contract's 2,048-byte limit. Counts UTF-8 bytes, as the chain does. */

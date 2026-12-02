@@ -1,3 +1,5 @@
+// @ts-nocheck -- the proposal workspace behind FEATURES.proposals = false: NEAR-PORT §4.3 keeps the NEAR UI in the file
+// so the flag can be turned on, but §1.9 lists its Aleo-only modules as not ported, so it is not type-checked here.
 import { useState } from 'react';
 import { AlertTriangle, ArrowRight, Gavel, Loader2, Scale, Shield, Vote } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -28,7 +30,7 @@ import { useWalletStore } from '../../lib/store';
 import { useAleoTransaction } from '../../hooks/useAleoTransaction';
 import { config } from '../../lib/config';
 import { cn, getTokenSymbol, shortenAddress } from '../../lib/utils';
-import { marketPath } from '../../lib/near/market-tx';
+import { marketPath } from '../../lib/solana/market-tx';
 
 const STAGE_STYLES = {
   voting: {
@@ -94,7 +96,7 @@ interface EscalationPanelProps {
 }
 
 // Admin (deployer) address that holds slash_resolver authority on-chain.
-const ADMIN_ADDRESS = 'aleo10tm5ektsr5v7kdc5phs8pha42vrkhe2rlxfl2v979wunhzx07vpqnqplv8';
+const ADMIN_ADDRESS = 'Fb5wScKZAejJq25W6miCmfwg1cfhgnRyrtBYiw5s97bW';
 
 type EscalationFilterMode = 'active' | 'history' | 'all';
 

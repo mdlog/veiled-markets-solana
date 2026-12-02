@@ -126,6 +126,11 @@ MKT_SELL's bisection (`sell_max_tokens`) is not a CU risk.
 - **Pause.** `PAUSE_TRADING` also stops MKT_SELL. D-8 lists the exits that are never pausable (REDEEM, REFUND,
   LP withdraw, claims, WITHDRAW); SELL is not among them. A paused market's holders can still exit by REDEEM after
   resolution, or by REFUND after a cancel.
+- **Pre-funded addresses (fixed 3 Dec).** Market and round addresses are predictable. A market's address is public
+  once its metadata is posted, so anyone could send about 0.0009 SOL there first, and a plain `create_account`
+  would then fail for that market forever. `MKT_CREATE` and `open_round` share `pda::create_pda`, which tops up,
+  allocates and assigns an account that already holds lamports. Tests: `create_survives_a_prefunded_market_address`
+  and `open_survives_a_prefunded_round_address`.
 - **The resolution stage** adds:
   - vote, dispute and committee instructions;
   - `advance()` settling on use;
@@ -347,3 +352,186 @@ A legacy `transact` for 12 or 13 is 1,253 bytes, so, like actions 5–11, it nee
 winners, payouts, claims, four whole rounds); `test/venue-turbo-vectors.test.ts` checks them against `turbo.ts` and
 `turbo_round.rs` `sdk_vectors_*` replays them on the program. The SDK README line "Actions 12–15 … reject" is now
 stale (outside this brief's files).
+
+# Resolution (Stage 2, W3: NEAR-PORT N-18 to N-24)
+
+Markets now resolve by bonded vote, dispute and committee, as on NEAR, with the clock applied on use. The code is in
+`src/advance.rs` (the pure state machine), `src/instructions/{resolution,votes,committee}.rs`, and the new accounts
+in `src/state.rs`. `execute`'s ABI (I-1) and `solana/programs/veiled/` are unchanged.
+
+## Instructions
+
+Every resolution instruction first runs `advance` on the market (settle on use, N-22) and emits what it did. All of
+them take `config` (`["venue"]`) and the `market` (`["market", id]`, writable), except `set_committee`. Every bond
+moves in USDC through the SPL Token program: between the signer's own USDC account (owner and mint checked) and the
+vault (`["vault"]`, checked against the config). Each transfer is checked against the vault balance before and after.
+
+| Instruction | Signer | Other accounts | What it does |
+|---|---|---|---|
+| `close_market` | anyone at or after `close_ts`; before it, the admin, or the trading closer on a market not withdrawn from early close | | Writes CLOSED (before `close_ts`: moves `close_ts` to now, `FLAG_EARLY_CLOSE`, `TradingClosed`) |
+| `close_trading(evidence ≤ 300 B)` | the admin, or the trading closer on a market not withdrawn from early close | | NEAR `close_trading`: ends trading now on an ACTIVE market before `close_ts`; emits `TradingClosed` with the evidence. Works while paused |
+| `set_early_close(allowed)` | admin | | NEAR `set_early_close`: withdraws a market from (or reopens it to) early close by the trading closer |
+| `admin_resolve(winner)` and `resolve_admin(winner)` | admin | | **One handler, one accounts struct** (`ResolveAdmin`). (a) NEAR `governance_resolve`: writes the committee's decision, and refuses any other outcome. (b) A market nobody has bonded a vote on, once trading is over (Stage 1's curated path). Once a bonded vote exists, refused with `VoteInProgress`. Both cases go through `advance::resolve`, the only code that writes RESOLVED |
+| `cancel_market` | anyone, when the clock has cancelled the market; otherwise the admin, and only before any bonded vote | | Opens REFUND (T-1) |
+| `vote_outcome(outcome, evidence ≤ 300 B)` | any wallet (pays the Vote rent) | `vote` (init), `voter_usdc`, `vault`, token and system programs | NEAR `vote_outcome`. Open from `close_ts` (no `close_market` needed) to `resolution_deadline`. The bond is `max(vote_bond, ceil(market_credits × bond_floor_bps / 10,000))` (K-2). The first vote opens the window: `voting_deadline = now + vote_window`, `dispute_deadline = voting_deadline + dispute_window`. A window that closed short of `min_voters` reopens with the next vote (NEAR `:538`). One vote per voter per market (`AlreadyVoted`) |
+| `finalize_votes` | anyone | | NEAR `finalize_votes`: counts a vote whose window closed with its quorum. Optional |
+| `dispute_resolution(outcome)` | any wallet | `disputer_usdc`, `vault`, token program | NEAR `dispute_resolution`, one per market, from the count to `dispute_deadline`, for another outcome. Bond = `dispute_bond_multiplier × total_bonded` exactly |
+| `confirm_resolution` | anyone | | NEAR `confirm_resolution`: final once the dispute window passed undisputed. Optional |
+| `settle_market` | anyone | | Writes the stage the clock has reached. Return data: the status byte |
+| `set_committee(members, quorum)` | admin (pays the rent the first time) | `committee` (`["committee"]`, init_if_needed), system program | NEAR `set_committee` / `check_committee`: 1–15 distinct members, `n/2 < quorum ≤ n`. The quorum is mirrored into `cfg.committee_quorum` |
+| `initiate_escalation` | anyone | | NEAR `initiate_escalation`: sends a dispute to the committee now. The committee has `disputed_timeout` from then |
+| `committee_vote_resolve(outcome)` | a committee member (pays the CommitteeVote rent) | `committee`, `cvote` (init) | One vote per member per market, on an escalated market not yet decided |
+| `finalize_committee_vote` | anyone | `committee`; remaining accounts: the CommitteeVote PDAs to count | NEAR `finalize_committee_vote`. Each account must be owned by the program, deserialize as CommitteeVote, sit at its PDA, belong to this market, and appear once. Votes of members no longer on the committee are skipped. One outcome needs `quorum` votes and no tie (`NoQuorum`, `NoMajority`). Writes `committee_outcome`, `committee_at` and `FLAG_COMMITTEE_FINALIZED`; the next touch resolves |
+| `claim_voter_bond` | the voter (gets the rent) | `vote` (closed to the voter), `voter_usdc`, `vault`, token program | Final market only (`NotFinal`). Cancelled: the bond. Winning vote: bond + K-2 share + the resolver reward if it is the resolver's vote. Losing vote: 0. The Vote account is always closed, so a second claim fails |
+| `claim_dispute_bond` | the disputer | `disputer_usdc`, `vault`, token program | Cancelled: the bond. Won: bond + K-2 share (+ the reward if nobody voted that outcome). Lost: `LosingDispute`. Once (`AlreadyClaimed`) |
+| `close_committee_vote` | the member (gets the rent) | `cvote` (closed) | Final market only |
+| `execute` actions 5–10 | unchanged | unchanged | Run `advance` after loading the market, so a REDEEM, REFUND or LP_WITHDRAW needs no crank first. BUY, SELL and LP_ADD are refused from `close_ts` on (`MarketEnded`), even if nobody wrote CLOSED. MKT_REDEEM still pays only on RESOLVED, MKT_REFUND only on CANCELLED |
+
+Config changes (timelocked): `bond_floor_bps` (new, ≤ 10,000; `initialize` writes 100). `propose_config` now refuses
+`committee_quorum`: the quorum belongs to the committee it counts, and `set_committee` checks both together.
+
+## The state machine (`advance`, pure: market, config, clock in; market out)
+
+| # | From | To | When | Event |
+|---|---|---|---|---|
+| — | ACTIVE or CLOSED | PENDING_RESOLUTION | first `vote_outcome` (from `close_ts`) | `Voted` |
+| 1a | PENDING_RESOLUTION | PENDING_FINALIZATION | `now > voting_deadline`, `total_voters ≥ min_voters`, one outcome holds the most bond | `VotesCounted` |
+| 1b | PENDING_RESOLUTION | DISPUTED, with the committee (tier 2, `FLAG_VOTE_TIE`) | as 1a, but the top bond is tied | `VotesCounted(0)`, `Escalated(tie)` |
+| — | PENDING_FINALIZATION | DISPUTED | `dispute_resolution`, until `dispute_deadline` | `Disputed` |
+| 2 | PENDING_FINALIZATION | RESOLVED (by votes), `resolved_at = dispute_deadline + 1` | `now > dispute_deadline`, no dispute | `Resolved(votes)` |
+| — | DISPUTED, tier 0 | DISPUTED, tier 2 | `initiate_escalation` | `Escalated(manual)` |
+| 3a | DISPUTED with a committee decision | RESOLVED (by dispute if the disputer proposed it, else by committee), `resolved_at = committee_at` | the next touch after `finalize_committee_vote` | `Resolved` |
+| 3b | DISPUTED, tier 0 | DISPUTED, tier 2, `escalated_at = disputed_at + disputed_timeout` | `now > disputed_at + disputed_timeout` (T-2: to the committee first) | `Escalated(timeout)` |
+| 3c | DISPUTED, tier 2, undecided | CANCELLED | `now > escalated_at + disputed_timeout` | `Cancelled(committee timeout)` |
+| 4 | ACTIVE, CLOSED or PENDING_RESOLUTION | CANCELLED | `now > resolution_deadline`, unless a vote window is still open (it closes first, and a counted vote is never cancelled) | `Cancelled(deadline)` |
+| — | ACTIVE or CLOSED, no bonded vote | RESOLVED (by admin) or CANCELLED | `admin_resolve` / `cancel_market` by the admin | `Resolved(admin)` / `Cancelled(admin)` |
+
+One pass applies every step the clock has reached (for example 1a then 2, or 3b then 3c), and a second pass at the
+same time changes nothing. RESOLVED and CANCELLED never move. A client can show the live stage by running
+`veiled_venue::advance::advance` on a copy of the account.
+
+**K-2 split, fixed at resolution.** W is the winning stake: the bonds on the winner, plus the dispute bond if the
+disputer proposed it. L is everything else bonded (losing votes, and a losing dispute).
+- **W > 0.** Each winning bond claims `bond + floor(bond × L / W)`. When the whole of W has claimed, the rounding
+  dust left in `bond_pool` goes to the protocol fee pot.
+- **Resolver reward (W > 0).** `floor(protocol_fees × resolver_reward_bps / 10,000)` moves from `protocol_fees` to
+  `market.resolver_reward`, out of reach of `withdraw_fees`. The resolver is the first bond on the winner (the Vote's
+  `first` flag); if no vote was on the winner, it is the disputer who proposed it.
+- **W = 0** (nobody bonded the winner). L goes to the protocol fee pot (NEAR sent it to the treasury), and there is
+  no reward.
+
+Vault solvency is now Σ over markets of (`market_credits + protocol_fees + bond_pool + resolver_reward`) = the vault
+balance. `Env::check_venue_books` checks it after every step of every resolution test.
+
+## New accounts, carved fields and rent (devnet: (128 + bytes) × 2,575 lamports)
+
+| Account | Seeds | Bytes | Rent | Payer, recovered by |
+|---|---|---|---|---|
+| Vote | `["vote", market, voter]` | 404 (outcome, first, bond, reward, voted_at, evidence ≤ 300 B) | 0.00137 SOL | the voter; returned when `claim_voter_bond` closes it (a losing vote too) |
+| CommitteeVote | `["cvote", market, member]` | 83 | 0.00054 SOL | the member; returned by `close_committee_vote` once final |
+| Committee | `["committee"]` | 535 (quorum, ≤ 15 members, updated_at, 32 reserved) | 0.00171 SOL | the admin, once (reused by later `set_committee`) |
+
+The sizes stay **526 / 472**, pinned by a `const` assert in `state.rs` and by tests. The fields are carved from
+`reserved`:
+- `VenueConfig` (5 of its 128 bytes): `bond_floor_bps: u16`, and an `Option<u16>` appended to `TimelockedUpdate`.
+  On a Stage 1 account the new option tag reads from the first old reserved byte (0 = None). `reserved` is now
+  `[u8; 123]`.
+- `Market` (93 bytes): `disputer`, `dispute_bond`, `disputed_at`, `dispute_outcome`, `dispute_claimed`,
+  `escalation_tier`, `escalated_at`, `committee_outcome`, `committee_at`, `resolved_by`, `bond_pool`,
+  `resolver_reward` and `win_claimed`. `reserved` is now `[u8; 35]`.
+- **Deploy note.** A config written by Stage 1 reads `bond_floor_bps = 0`, so the floor is off until the admin
+  proposes and applies `bond_floor_bps: Some(100)`. Do that in the upgrade window.
+
+## R-4: fee pots on cancel. Choice: keep NEAR's behaviour (no fee refund)
+A cancel refunds traders by collateral (T-1) and returns every bond in full. The fee pots are not refunded:
+- Fees were charged for trades that were executed.
+- Private notes cannot be attributed to traders, so a pro-rata fee refund has no fair key.
+- The protocol fees may already have been withdrawn (`withdraw_fees` works on an open market; F7 test).
+- The creator and LP fees belong to the LPs, who withdraw them with LP_WITHDRAW.
+
+## Choices where the brief left room (the safer one for user funds)
+- **Collateral for the bond floor** is `market_credits`, which does not change after trading ends. All bonds on a
+  market are therefore equal.
+- **Rounding:**
+  - the bond floor rounds up;
+  - shares of the losing bonds and the reward round down;
+  - dust goes to the protocol pot, never to a claimant.
+- **A tie goes to the committee** (R-5). It never goes to the lower outcome.
+- **The admin's hand.**
+  - `admin_resolve` and `cancel_market` are refused once a bonded vote exists. The only exception is writing a
+    committee decision.
+  - So the admin cannot override bonded voters, and cannot cancel to dodge a slash.
+- **A dispute bond is taken exactly** at the minimum, so no excess is ever stuck.
+- **Early close is allowed by default** (per-market opt-out). This keeps Stage 1's rule for markets already
+  deployed.
+- **`committee_vote_resolve` and `finalize_committee_vote`** report `CommitteeDecided` before settling.
+
+## Test counts
+- `bash scripts/build.sh --no-idl && bash scripts/test.sh`: **151 passed, 0 failed**.
+  - This is the 126 earlier tests plus 25 new ones in `venue_resolution.rs`.
+  - `venue_market.rs` `reserved_space_is_zero_and_sizes_are_fixed` now checks that the remaining reserved bytes are
+    zero. The 526 / 472 pins are unchanged.
+- `cargo test -p veiled-venue --lib`: **13 passed**. These are unit tests of `advance`: one or more per transition
+  (1a, 1b, 2, 3a, 3b/3c, 4), plus ties, the K-2 split and dust, and the bond floor.
+
+What `venue_resolution.rs` covers:
+- **NEAR paths:**
+  - the lifecycle;
+  - the reopened window and a raised quorum;
+  - the legacy dispute deadline (unit test);
+  - views;
+  - a REDEEM that settles, and a REDEEM refused in the dispute window;
+  - a dispute without `finalize_votes`, and a late dispute;
+  - the resolver reward, including a change to its bps;
+  - the deadline cancel and refund;
+  - an open vote at the deadline;
+  - a short quorum refund;
+  - T-2 timeout → committee → cancel, and the committee past its time limit;
+  - a committee decision for and against the disputer;
+  - a paid disputer's double claim;
+  - committee rotation and `set_committee` bounds;
+  - the evidence bound;
+  - the `close_trading` suite.
+- **Also:**
+  - a tied vote, and a committee split (`NoMajority`);
+  - forged, repeated or foreign CommitteeVotes;
+  - slashing sums and the dust sweep;
+  - W = 0;
+  - the K-2 floor and its rounding;
+  - rent returned on a losing claim;
+  - unauthorized callers;
+  - a double vote and a double claim, and claims before final;
+  - sizes;
+  - Stage 1 `VenueConfig` (with and without a pending update) and `Market` values, serialized from the base
+    commit's layout, read with the new one. `settle_market` runs on such a market.
+- `cargo clippy -p veiled-venue --all-targets`: no new warnings. The 4 it reports are all in Stage 1 lines.
+
+## Deviations from NEAR
+- **Time** is unix seconds, not ticks.
+- **The resolver reward is pulled, not pushed.**
+  - It is set aside on the Market at resolution, then credited to the resolver's Vote and paid by
+    `claim_voter_bond` (or `claim_dispute_bond`).
+  - It cannot be written to the Vote at resolution: settle on use runs in instructions that do not carry that
+    account.
+- **Losing bonds go to the winning side pro rata** (K-2), not to the treasury. They go to the protocol fee pot only
+  when nobody bonded the winner.
+- **A losing vote's claim** pays 0 and closes the Vote for its rent. NEAR returned an error.
+- **A tied vote** goes to the committee (R-5). NEAR's `vote_winner` picked the lowest tied outcome.
+- **T-2.** A dispute timeout escalates to the committee, which gets another `disputed_timeout`. NEAR cancelled at the
+  timeout.
+- **`governance_resolve`** is `admin_resolve` (admin only). `settle_market`, or any touch, applies the same decision
+  permissionlessly.
+- **Committee votes** are PDAs counted from remaining accounts. NEAR used an in-state list. As on NEAR, only current
+  members count.
+- **Early close** is allowed unless the admin withdraws the market. NEAR opted in per market. The admin may always
+  close early.
+- **Trading** ends at `close_ts` by itself (`MarketEnded`). Stage 1 waited for `close_market`.
+
+## Residual risks
+- `total_voters` is a `u8`, so a market takes at most 255 votes (`TooManyVoters`).
+  - Someone could fill a market with wrong votes. Each costs a bond that is slashed if it loses, and the vote can
+    still be disputed and sent to the committee.
+- `withdraw_fees` before resolution lowers the resolver's reward. It is a share of the fees present at resolution.
+- On devnet the committee is operator keys (NEAR-PORT N-21). That must be disclosed.
+- The IDL was not regenerated (`--no-idl`). The SDK and indexer need the new instructions, events and accounts from
+  it.

@@ -17,6 +17,15 @@ vi.hoisted(() => {
     length: 0,
   } as Storage;
 });
+// Turbo is a venue feature behind FEATURES.turbo (off on this deployment); each test sets the flag it describes.
+const flags = vi.hoisted(() => ({ turbo: false }));
+vi.mock('@/lib/solana/config', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/solana/config')>();
+  return {
+    ...real,
+    FEATURES: new Proxy(real.FEATURES, { get: (t, k) => (k === 'turbo' ? flags.turbo : t[k as keyof typeof t]) }),
+  };
+});
 // The countdown is not under test (and its global ticker has no server snapshot).
 vi.mock('@/hooks/useGlobalTicker', () => ({
   useLiveCountdown: (_deadline?: number, fallback?: string) => fallback ?? '1d 0h 0m',
@@ -25,7 +34,9 @@ vi.mock('@/hooks/useGlobalTicker', () => ({
 import { HeroOrrery, ODDS_GAP_DEG, ORRERY, oddsArcs, spiral } from './HeroOrrery';
 
 const market = (o: Partial<Market> = {}): Market => ({
-  id: '933field',
+  // A pm-AMM market: the UI id is its base58 address.
+  id: 'EhJ6UBkL2Tqco8f5qFyjfB6zqmDyFg9AKiTEtgKVhE6L',
+  address: 'EhJ6UBkL2Tqco8f5qFyjfB6zqmDyFg9AKiTEtgKVhE6L',
   question: 'Will it rain in Jakarta tomorrow?',
   category: 7,
   numOutcomes: 2,
@@ -48,7 +59,7 @@ const market = (o: Partial<Market> = {}): Market => ({
   totalNoIssued: 0n,
   timeRemaining: '2d 3h 0m',
   deadlineTimestamp: Date.now() + 86_400_000,
-  tokenType: 'NEAR',
+  tokenType: 'USDCX',
   parlayLeg: true,
   ...o,
 });
@@ -111,7 +122,7 @@ describe('HeroOrrery', () => {
     expect(html).toContain('Will it rain in Jakarta tomorrow?');
     expect(html).toMatch(/62(\.0)?%/);
     expect(html).toMatch(/38(\.0)?%/);
-    expect(html).toMatch(/href="\/market\//);
+    expect(html).toContain('href="/market/EhJ6UBkL2Tqco8f5qFyjfB6zqmDyFg9AKiTEtgKVhE6L"');
     expect(html).toContain('Live market');
   });
 
@@ -123,7 +134,20 @@ describe('HeroOrrery', () => {
   });
 
   it('offers the live Turbo round when there is no market to show', () => {
-    expect(render(null)).toContain('href="/turbo/BTC"');
+    flags.turbo = true;
+    try {
+      expect(render(null)).toContain('href="/turbo/BTC"');
+      expect(render(null, true)).toContain('aria-busy="true"');
+    } finally {
+      flags.turbo = false;
+    }
+  });
+
+  it('with Turbo off, says no market is open and links to Radar instead of a Turbo round', () => {
+    const html = render(null);
+    expect(html).toContain('No market is open right now.');
+    expect(html).toContain('href="/radar"');
+    expect(html).not.toContain('/turbo');
     expect(render(null, true)).toContain('aria-busy="true"');
   });
 });

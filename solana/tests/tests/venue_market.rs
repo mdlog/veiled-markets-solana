@@ -766,10 +766,11 @@ fn payout_to_a_bad_caller_usdc_is_an_error_and_books_nothing() {
 fn reserved_space_is_zero_and_sizes_are_fixed() {
     let mut w = world();
     let cfg = w.env.venue_config();
-    assert_eq!(cfg.reserved, [0u8; 128]);
+    // The bytes still reserved (after the resolution stage carved its fields) are zero.
+    assert!(!cfg.reserved.is_empty() && cfg.reserved.iter().all(|&b| b == 0), "VenueConfig.reserved is zero");
     let id = create(&mut w, 2, 100 * USDC);
     let m = w.env.venue_market(id);
-    assert_eq!(m.reserved, [0u8; 128]);
+    assert!(!m.reserved.is_empty() && m.reserved.iter().all(|&b| b == 0), "Market.reserved is zero");
     // Account sizes (8-byte discriminator + INIT_SPACE) never change as fields are carved from `reserved`.
     let a = w.env.svm.get_account(&VENUE_CONFIG).unwrap();
     assert_eq!(a.data.len(), 8 + VenueConfig::INIT_SPACE);
@@ -778,4 +779,35 @@ fn reserved_space_is_zero_and_sizes_are_fixed() {
     // Pinned: a later layout that grows either account (instead of carving from `reserved`) fails here.
     assert_eq!(a.data.len(), 526, "VenueConfig size");
     assert_eq!(b.data.len(), 472, "Market size");
+}
+
+/// Market addresses are public once the metadata is posted (and the id is derived from it): anyone can send lamports
+/// there (any rent-exempt amount, about 0.0009 SOL) before the creator's MKT_CREATE lands. A plain `create_account` would then fail for that market forever;
+/// the venue tops the account up, allocates and assigns it instead.
+#[test]
+fn create_survives_a_prefunded_market_address() {
+    let mut w = world();
+    let hash = meta("prefunded-market");
+    let id = venue_id(&hash);
+    let key = venue_market_pda(id);
+    let griefer = Keypair::new();
+    w.env.svm.airdrop(&griefer.pubkey(), 1_000_000_000).unwrap();
+    let ix = Instruction {
+        program_id: SYSTEM,
+        accounts: vec![AccountMeta::new(griefer.pubkey(), true), AccountMeta::new(key, false)],
+        data: {
+            let mut d = 2u32.to_le_bytes().to_vec(); // SystemInstruction::Transfer
+            d.extend_from_slice(&1_000_000u64.to_le_bytes()); // a new system account must be rent-exempt
+            d
+        },
+    };
+    ok(w.env.send(&[ix], &[&griefer]));
+    assert_eq!(w.env.lamports(&key), 1_000_000);
+    fund(&mut w, 100 * USDC);
+    ok(w.env.venue_create(&w.auth.insecure_clone(), w.auth_usdc, 2, 100 * USDC, hash, 3_600));
+    let a = w.env.svm.get_account(&key).unwrap();
+    assert_eq!(a.owner, VENUE);
+    assert_eq!(a.data.len(), 8 + venue::Market::INIT_SPACE);
+    assert_eq!(a.lamports, w.env.svm.minimum_balance_for_rent_exemption(a.data.len()));
+    assert_eq!(w.env.venue_market(id).n, 2);
 }

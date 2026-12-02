@@ -4,7 +4,7 @@ import {
   getMarketGovernanceConfig,
   getProgramIdForToken,
   type MarketGovernanceConfig,
-} from '@/lib/aleo-client'
+} from '@/lib/solana/governance-client'
 
 export function useMarketGovernanceConfig(
   tokenType: 'NEAR' | 'USDCX' | 'USAD' = 'NEAR'

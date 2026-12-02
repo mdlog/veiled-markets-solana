@@ -246,7 +246,7 @@ export function parseTurboShare(text: string): ParsedTurboShare | null {
   const sideMatch = text.match(/side:\s*(\d+)u8/)
   const claimUnitsMatch = text.match(/claim_units:\s*(\d+)u128/) || text.match(/quantity:\s*(\d+)u128/)
   const refundAmountMatch = text.match(/refund_amount:\s*(\d+)u128/) || text.match(/quantity:\s*(\d+)u128/)
-  const ownerMatch = text.match(/owner:\s*(aleo1[a-z0-9]+)/)
+  const ownerMatch = text.match(/owner:\s*([1-9A-HJ-NP-Za-km-z]{32,44})/)
   if (!marketMatch || !sideMatch || !claimUnitsMatch || !refundAmountMatch) return null
   const sideNum = Number(sideMatch[1])
   const side: TurboSide | null =

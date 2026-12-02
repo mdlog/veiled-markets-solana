@@ -1,16 +1,16 @@
-// Live data for the landing page: markets from the contract, Turbo rounds and prices from the oracle, and a few
-// protocol facts read from chain. Every number shown on the landing page comes from here or is a fixed protocol fact.
+// Live data for the landing page: the pm-AMM markets from the services API, Turbo rounds and prices from the oracle
+// (FEATURES.turbo), and a few protocol facts read from chain. Every number shown on the landing page comes from here or is a fixed protocol fact.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useWallet } from '@provablehq/aleo-wallet-adaptor-react'
-import { useWalletModal } from '@provablehq/aleo-wallet-adaptor-react-ui'
+import { useWallet } from '@/lib/solana/wallet-react'
+import { useWalletModal } from '@/lib/solana/wallet-react-ui'
 import { useWalletStore, type Market } from '@/lib/store'
 import { useRealMarketsStore } from '@/lib/market-store'
-import { cachedView } from '@/lib/near/rpc'
-import { getNearConfig } from '@/lib/near/chain'
-import { accountUrl, RELAYER_ACCOUNT, TURBO_ORACLE_URL, VEILED_CONTRACT } from '@/lib/near/config'
+import { dataSource } from '@/lib/solana'
+import { treeRoot } from '@/lib/solana/tree-root'
+import { accountUrl, RELAYER_ACCOUNT, SWAP_FEE_BPS, TURBO_ORACLE_URL, VEILED_CONTRACT } from '@/lib/solana/config'
 
-export const ORACLE_ACCOUNT = 'veiled-oracle.testnet'
+export const ORACLE_ACCOUNT = RELAYER_ACCOUNT
 export const GITHUB_URL = 'https://github.com/hevDev7/veiled-markets-near'
 export const LINKS = {
   contract: accountUrl(VEILED_CONTRACT),
@@ -20,7 +20,7 @@ export const LINKS = {
   github: GITHUB_URL,
 }
 
-/** "Launch app": opens the NEAR wallet selector; once a wallet is connected the app takes over at /dashboard. */
+/** "Launch app": opens the Solana wallet selector; once a wallet is connected the app takes over at /dashboard. */
 export function useLaunchApp() {
   const navigate = useNavigate()
   const { wallet } = useWalletStore()
@@ -172,45 +172,29 @@ export function useTurboBoard(): { rows: TurboRow[]; offline: boolean } {
 }
 
 export interface ProtocolFacts {
-  /** Notes ever added to the private pool's Merkle tree. */
+  /** Notes in the private pool's active Merkle tree. */
   notes: number | null
-  /** Total trading fee in percent, and its parts. */
-  feePct: number | null
-  lpFeePct: number | null
-  creatorFeePct: number | null
-  protocolFeePct: number | null
-}
-
-const bpsToPct = (bps: string | undefined) => {
-  const n = Number(bps)
-  return Number.isFinite(n) ? n / 100 : null
+  /** pm-AMM's swap fee in percent, charged on the USDC leg of every buy and sell (split between its DAO and the
+   *  market's creator). A fixed protocol fact: SWAP_FEE_BPS. */
+  feePct: number
+  /** The most the relayer may charge for one private action, in micro-USDC (the program's max_fee, /v1/config). */
+  relayerMaxFee: number | null
 }
 
 export function useProtocolFacts(): ProtocolFacts {
-  const [facts, setFacts] = useState<ProtocolFacts>({
-    notes: null,
-    feePct: null,
-    lpFeePct: null,
-    creatorFeePct: null,
-    protocolFeePct: null,
-  })
+  const [facts, setFacts] = useState<ProtocolFacts>({ notes: null, feePct: SWAP_FEE_BPS / 100, relayerMaxFee: null })
 
   useEffect(() => {
     let alive = true
-    Promise.allSettled([cachedView<{ next_index: string }>('get_tree_info', {}, 30_000), getNearConfig()]).then(
+    // Notes in the pool's tree (the indexer's root), and the program's relayer fee bound.
+    Promise.allSettled([treeRoot(), dataSource().config()]).then(
       ([tree, config]) => {
         if (!alive) return
-        const notes = tree.status === 'fulfilled' ? Number(tree.value.next_index) : NaN
-        const lp = config.status === 'fulfilled' ? bpsToPct(config.value.lp_fee_bps) : null
-        const creator = config.status === 'fulfilled' ? bpsToPct(config.value.creator_fee_bps) : null
-        const protocol = config.status === 'fulfilled' ? bpsToPct(config.value.protocol_fee_bps) : null
+        const notes = tree.status === 'fulfilled' ? tree.value.nextIndex : NaN
         setFacts({
           notes: Number.isFinite(notes) ? notes : null,
-          lpFeePct: lp,
-          creatorFeePct: creator,
-          protocolFeePct: protocol,
-          // A buy pays protocol + creator fees; the LP fee is charged on sells only (markets.rs).
-          feePct: creator !== null && protocol !== null ? creator + protocol : null,
+          feePct: SWAP_FEE_BPS / 100,
+          relayerMaxFee: config.status === 'fulfilled' ? config.value.maxFee : null,
         })
       },
     )

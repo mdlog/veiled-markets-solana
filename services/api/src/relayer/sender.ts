@@ -13,6 +13,29 @@ import {
 
 export const PACKET_DATA_SIZE = 1232;
 
+/**
+ * Compute-unit limits per private action. The venue actions (5–11) run `veiled` plus one CPI into `veiled_venue`
+ * with deterministic cost (no pm-AMM accrual): measured on LiteSVM (solana/tests perf.rs, `veiled` plus CPIs)
+ * MKT_CREATE 223,887, MKT_BUY 224,582, MKT_SELL 237,761 and LP_ADD 222,844 CU; REDEEM, REFUND and LP_WITHDRAW do less
+ * work (no bisection, no account creation). 300k leaves ≥ 26% headroom over the dearest (SELL); the sender still lowers
+ * the limit to the simulation's +15%, so the limit mostly sizes the priority fee in the quote. Actions 1–4 keep the
+ * operator's RELAYER_CU_LIMIT (a pm-AMM swap's accrual cost depends on the second it lands in).
+ */
+export const VENUE_CU_LIMITS: Readonly<Record<number, number>> = {
+  5: 300_000, // MKT_BUY (measured 224,582)
+  6: 300_000, // MKT_SELL (measured 237,761)
+  7: 300_000, // MKT_REDEEM
+  8: 300_000, // MKT_REFUND
+  9: 300_000, // LP_ADD (measured 222,844)
+  10: 300_000, // LP_WITHDRAW
+  11: 300_000, // MKT_CREATE (measured 223,887)
+};
+
+/** The CU limit to request for `action`: the venue table, else the operator's default. */
+export function cuLimitFor(action: number, fallback: number): number {
+  return VENUE_CU_LIMITS[action] ?? fallback;
+}
+
 type Rpc = Pick<
   Connection,
   'getLatestBlockhash' | 'simulateTransaction' | 'sendRawTransaction' | 'getSignatureStatuses' | 'getBlockHeight'

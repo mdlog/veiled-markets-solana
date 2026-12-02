@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { Container, Reveal, Rule, Stagger, StaggerItem } from './shared'
 import { Wordmark } from './LandingNav'
 import { LINKS } from './data'
+import { FEATURES } from '@/lib/solana/config'
 
 type FooterLink = { label: string; to?: string; href?: string }
 
@@ -10,8 +11,11 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
     title: 'Product',
     links: [
       { label: 'Live markets', href: '#markets' },
-      { label: 'Turbo', to: '/turbo' },
-      { label: 'Governance', to: '/governance' },
+      { label: 'Radar', to: '/radar' },
+      { label: 'Trust & Safety', to: '/trust' },
+      // Venue features: listed only while their FEATURES flag is on (NEAR-PORT §4.3).
+      ...(FEATURES.turbo ? [{ label: 'Turbo', to: '/turbo' }] : []),
+      ...(FEATURES.committee ? [{ label: 'Governance', to: '/governance' }] : []),
     ],
   },
   {
@@ -26,8 +30,9 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
   {
     title: 'Verify',
     links: [
-      { label: 'Contract', href: LINKS.contract },
-      { label: 'Oracle audit log', href: LINKS.auditLog },
+      { label: 'Program', href: LINKS.contract },
+      { label: 'Verify a disclosure', to: '/verify' },
+      ...(FEATURES.turbo ? [{ label: 'Oracle audit log', href: LINKS.auditLog }] : []),
       { label: 'Source code', href: LINKS.github },
       { label: 'Brand kit', to: '/brand-kit' },
     ],
@@ -54,7 +59,7 @@ export function LandingFooter() {
           <Reveal from="fade">
             <Wordmark />
             <p className="mt-5 max-w-xs text-[14px] leading-relaxed text-[#8b919e]">
-              Private prediction markets on NEAR. Predict freely, bet privately.
+              Private prediction markets on Solana. Predict freely, bet privately.
             </p>
           </Reveal>
           <nav aria-label="Footer">
@@ -88,8 +93,8 @@ export function LandingFooter() {
         </div>
 
         <div className="mt-14 flex flex-col gap-3 border-t border-white/[0.06] pt-6 text-[13px] text-[#8b919e] sm:flex-row sm:items-center sm:justify-between">
-          <p>© 2026 Veiled Markets. Built on NEAR.</p>
-          <p className="font-mono text-[11px] uppercase tracking-[0.16em]">NEAR testnet · test tokens only</p>
+          <p>© 2026 Veiled Markets. Built on Solana.</p>
+          <p className="font-mono text-[11px] uppercase tracking-[0.16em]">Solana devnet · test tokens only</p>
         </div>
       </Container>
     </footer>

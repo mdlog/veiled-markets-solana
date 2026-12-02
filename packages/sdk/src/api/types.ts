@@ -55,8 +55,18 @@ export interface ConfigResponse {
     /** Floor the relayer charges on top of the on-chain min_fee (micro-USDC). */
     min_fee: string;
   };
-  /** Address lookup tables the relayer uses (global + per-market extensions). */
+  /** Address lookup tables the relayer uses (global + per-market extensions; the venue table included). */
   alts: string[];
+  // Venue fields (NEAR-PORT §2.1): always sent by this server version; optional so a client also reads an older one.
+  /** The venue program (private actions 5–11). Null when the venue is disabled on this server. */
+  venue_program?: string | null;
+  /** Its VenueConfig PDA (`["venue"]`) and USDC vault (`["vault"]`). */
+  venue_config?: string | null;
+  venue_vault?: string | null;
+  /** The lookup table holding the venue entries (venue program, VenueConfig, vault); null until it is prepared. */
+  venue_alt?: string | null;
+  /** True once VenueConfig exists on chain. */
+  venue_deployed?: boolean;
 }
 
 // ---- GET /v1/screen?address= ----
@@ -85,10 +95,14 @@ export interface RelayArgs {
   tree_id?: number;
   change_commitment: string;
   out_amount: string;
-  /** 1 BUY, 2 SELL, 3 REDEEM, 4 WITHDRAW. */
+  /**
+   * 1 BUY, 2 SELL, 3 REDEEM, 4 WITHDRAW (pm-AMM); venue: 5 MKT_BUY, 6 MKT_SELL, 7 MKT_REDEEM, 8 MKT_REFUND, 9 LP_ADD,
+   * 10 LP_WITHDRAW, 11 MKT_CREATE.
+   */
   action: number;
-  /** 1 YES, 2 NO; 0 for WITHDRAW. */
+  /** 1 YES, 2 NO; 0 for WITHDRAW. Venue: the outcome 1..n (5–8), 0 (9, 10), the outcome count n = 2..4 (11). */
   side: number;
+  /** MKT_CREATE: packCreateTimes(close_ts, resolution_deadline); MKT_REDEEM and MKT_REFUND: 0. */
   min_output: string;
   fee: string;
   mint_owner_blind: string;
@@ -96,7 +110,7 @@ export interface RelayArgs {
   origin_out: string;
   /** Unix seconds (number or decimal string). */
   valid_until: number | string;
-  /** base58; the system program id (all ones) unless WITHDRAW. */
+  /** base58; the system program id (all ones) unless WITHDRAW, or MKT_CREATE (the 32-byte metadata hash). */
   recipient: string;
   new_memo: string;
   change_memo: string;
@@ -106,7 +120,7 @@ export interface RelayRequest {
   nf1: string;
   nf2: string;
   args: RelayArgs;
-  /** pm-AMM market (required for BUY/SELL/REDEEM). */
+  /** pm-AMM market (required for BUY/SELL/REDEEM), or the venue Market PDA (5–10; for 11 the new market's PDA). */
   market?: string;
 }
 
@@ -157,8 +171,13 @@ export interface QuoteResponse {
   slippage_bps: number;
   /** Fee the relayer requires (micro-USDC), to bind as `fee`. It covers the network costs below plus the margin. */
   relayer_fee: string;
-  /** pm-AMM's 2% swap fee on the USDC leg (micro-USDC). Separate from relayer_fee. */
+  /** pm-AMM's 2% swap fee on the USDC leg (micro-USDC). Separate from relayer_fee. '0' for venue actions. */
   pmamm_fee: string;
+  /**
+   * Venue actions (mkt_*, lp_*): the venue's own fees in this quote (protocol + creator on a buy; + LP on a sell),
+   * micro-USDC, already out of expected_output. Absent for actions 1–4.
+   */
+  venue_fee?: string;
   /**
    * Fee split for the UI (ARCHITECTURE §12). Rent the action locks for good (lamports, paid by the relayer):
    * 2 nullifier PDAs, plus a token account when the relayer has to create one.
@@ -174,6 +193,10 @@ export interface QuoteResponse {
   sol_usd: number;
   /** True when relaying creates a token account (creator or recipient USDC account); its rent is included above. */
   creates_token_account: boolean;
+  /** mkt_create: the relayer pays the new Market account's rent (included in network_rent_lamports and the fee). */
+  creates_market_account?: boolean;
+  /** Venue actions: the compute-unit limit the relayer requests (it sizes the priority fee in relayer_fee). */
+  cu_limit?: number;
   price_before: number | null;
   price_after: number | null;
   avg_price: number | null;
@@ -186,6 +209,166 @@ export interface QuoteResponse {
   listed: boolean | null;
   /** BUY: the largest swap (out_amount − fee, micro-USDC) the program accepts now; null when uncapped or not a BUY. */
   buy_cap: string | null;
+}
+
+// ---- venue (NEAR-PORT §2.2, I-4): /v1/venue/* ----
+
+export type VenueStatus = 'active' | 'closed' | 'resolved' | 'cancelled' | 'pending_resolution' | 'pending_finalization' | 'disputed';
+
+/**
+ * A venue market's metadata (POST /v1/venue/metadata). The market id is the low 63 bits of sha256 of its canonical
+ * JSON (SDK `metadataBytes`: keys sorted, no whitespace, UTF-8), so a client computes the same hash with
+ * `metadataHash(doc)` before posting. Strings are trimmed and carry no control characters (`\n` allowed in
+ * `description`); unknown keys are refused.
+ */
+export interface VenueMetadata {
+  /** 1..300 characters. */
+  question: string;
+  /** 2..4 distinct labels (1..64 characters each), one per outcome, in outcome order (outcome 1 first). */
+  outcomeLabels: string[];
+  /** 0..2000 characters. */
+  description: string;
+  /** 1 Politics, 2 Sports, 3 Crypto, 4 Culture, 5 AI & Tech, 6 Macro, 7 Science, 8 Climate. */
+  category: number;
+  /** How the market resolves (1..500 characters): a URL or a written source. */
+  resolutionSource: string;
+  /** https:// or ipfs:// (≤ 512). Clients should not fetch it on a viewer's behalf (R-13: keyword thumbnails only). */
+  imageUrl?: string;
+}
+
+export interface VenueMetadataPostResponse {
+  /** sha256 of the canonical bytes, 64 hex: MKT_CREATE's `recipient`. */
+  hash: string;
+  /** assetIdFromHash(hash), decimal. */
+  market_id: string;
+  /** The Market PDA MKT_CREATE creates (its `market`). */
+  market_pda: string;
+  /** False when this metadata was already stored (an idempotent re-POST). */
+  created: boolean;
+  /** Size of the canonical bytes. */
+  bytes: number;
+}
+
+export interface VenueMetadataResponse {
+  hash: string;
+  market_id: string;
+  market_pda: string;
+  metadata: VenueMetadata;
+  /** Unix ms when it was first posted. */
+  created_at: number;
+}
+
+export interface VenueMarketSummary {
+  /** The Market PDA. */
+  market: string;
+  market_id: string;
+  /** Outcomes, 2..4. */
+  n: number;
+  status: VenueStatus;
+  /** 1..n once resolved, else null. */
+  winner: number | null;
+  /** False when no metadata was posted for its hash: only on-chain data is shown ("unlisted"). */
+  listed: boolean;
+  metadata_hash: string;
+  metadata: VenueMetadata | null;
+  /** Price of each outcome (0..1), from the program's `prices_bps` (SDK math twin). */
+  prices: number[];
+  /** FPMM reserves per outcome (n entries), raw units. */
+  reserves: string[];
+  /** LP units outstanding. */
+  total_lp: string;
+  /** USDC the market holds for traders, LPs and refunds (`market_credits`), micro-USDC. */
+  collateral: string;
+  close_ts: number;
+  resolution_deadline: number;
+  created_at: number;
+  /** Null until resolved. */
+  resolved_at: number | null;
+  /** On-chain trade counter. */
+  trades: string;
+  /** USDC volume of the indexed trades (buys in, sells released), micro-USDC. */
+  volume: string;
+}
+
+export interface VenueMarketsResponse {
+  updated_at: number;
+  /** Markets matching the filters (before paging). */
+  count: number;
+  offset: number;
+  limit: number;
+  markets: VenueMarketSummary[];
+}
+
+export interface VenueTrade {
+  signature: string;
+  outcome: number;
+  direction: 'buy' | 'sell';
+  /** Buy: USDC in; sell: USDC released before fees. */
+  usdc: string;
+  shares: string;
+  fees: { protocol: string; creator: string; lp: string };
+  reserves_after: string[];
+  slot: number;
+  block_time: number | null;
+}
+
+export interface VenueMarketDetailResponse extends VenueMarketSummary {
+  outcome_collateral: string[];
+  outcome_shares: string[];
+  trader_collateral: string;
+  /** Fee pots accrued on the market, micro-USDC. */
+  fees: { protocol: string; creator: string; lp: string };
+  refunds_owed: string;
+  voting_deadline: number | null;
+  dispute_deadline: number | null;
+  /** Status ACTIVE and before close_ts: buy, sell and LP add are open (the relayer's rule). */
+  trading_open: boolean;
+  /** Largest buy (USDC into the venue) the market takes now (`max_buy_bps` of its reserves); null when not trading. */
+  max_buy: string | null;
+  /** The venue parameters that price and bound this market (null before the venue is initialized). */
+  venue: {
+    protocol_fee_bps: number;
+    creator_fee_bps: number;
+    lp_fee_bps: number;
+    min_trade: string;
+    min_liquidity: string;
+    max_buy_bps: number;
+    paused: { trading: boolean; create: boolean; lp_add: boolean };
+    winner_claim_priority: number;
+  } | null;
+  recent_trades: VenueTrade[];
+}
+
+export type VenueQuoteAction = 'buy' | 'sell' | 'redeem' | 'refund' | 'lp_add' | 'lp_withdraw';
+
+/**
+ * GET /v1/venue/quote: what the venue does with `amount_in` on the live Market account (no relayer fee: ask
+ * /v1/quote with action mkt_* or lp_* for the relayed figures).
+ */
+export interface VenueQuoteResponse {
+  market: string;
+  action: VenueQuoteAction;
+  outcome: number | null;
+  /** What enters the venue: USDC (buy, lp_add), shares (sell, redeem, refund) or LP units (lp_withdraw). */
+  amount_in: string;
+  /** What comes out: shares (buy), LP units (lp_add), or USDC after the venue's fees (the others). */
+  out: string;
+  /** sell: USDC released before the venue's fees (min_output binds this); null otherwise. */
+  gross: string | null;
+  /** Suggested min_output at slippage_bps ('0' for redeem and refund, which do not move with the price). */
+  min_output: string;
+  slippage_bps: number;
+  fees: { protocol: string; creator: string; lp: string };
+  prices_before: number[];
+  prices_after: number[];
+  avg_price: number | null;
+}
+
+// ---- POST /v1/admin/alts/venue (Bearer ADMIN_TOKEN) ----
+export interface AdminVenueAltResponse {
+  address: string;
+  entries: number;
+  tables: string[];
 }
 
 // ---- GET /v1/tree, /v1/tree/root ----
