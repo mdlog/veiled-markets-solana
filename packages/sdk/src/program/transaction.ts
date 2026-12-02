@@ -1,6 +1,6 @@
 // Assembling a relayer's `transact` transaction: compute budget, the recipient's attestation (WITHDRAW), the
-// instruction, and the address lookup tables that make it fit one packet (v0 + ALT, measured 1077 B for
-// BUY/SELL/REDEEM and 1191 B for WITHDRAW with 79-byte memos; 25 accounts incl. the event-cpi pair).
+// instruction, and the address lookup tables that make it fit one packet (v0 + ALT with 79-byte memos and the
+// 128-byte compressed proof; sizes in solana/README.md; 26 accounts incl. both trees and the event-cpi pair).
 import {
   type AddressLookupTableAccount, ComputeBudgetProgram, PublicKey, type TransactionInstruction, TransactionMessage,
   VersionedTransaction,
@@ -17,18 +17,18 @@ import { authorityPda, configPda, eventAuthorityPda, marketAccounts, pk, poolUsd
 export const PACKET_BYTES = 1232;
 
 /**
- * Protocol-wide lookup table: accounts every `transact` shares. One per deployment (and relayer fee account).
- * Signers, the nullifier PDAs, and invoked program IDs (veiled, Compute Budget, Ed25519) stay static keys.
+ * Protocol-wide lookup table: accounts every `transact` shares, one per deployment. Signers, the nullifier PDAs,
+ * the recipient's USDC account and invoked program IDs (veiled, Compute Budget, Ed25519) stay static keys.
+ * Trees: pass every tree id that may be an input or the active tree (0..=Config.active_tree); the relayer extends
+ * the table with the new tree at each rollover, so notes of closed trees stay spendable in one packet.
  */
-export function globalLookupTableAddresses(p: { usdcMint: PublicKeyLike; daoUsdc: PublicKeyLike; relayerUsdc: PublicKeyLike; programId?: PublicKeyLike }): PublicKey[] {
+export function globalLookupTableAddresses(p: { usdcMint: PublicKeyLike; daoUsdc: PublicKeyLike; treeIds: readonly number[]; programId?: PublicKeyLike }): PublicKey[] {
   const program = p.programId ?? PROGRAM_ID;
   return [
     configPda(program),
-    treePda(program),
     authorityPda(program),
     poolUsdcPda(program),
     treasuryPda(program),
-    pk(p.relayerUsdc),
     pk(PMAMM_PROGRAM_ID),
     pk(p.usdcMint),
     pk(p.daoUsdc),
@@ -37,6 +37,7 @@ export function globalLookupTableAddresses(p: { usdcMint: PublicKeyLike; daoUsdc
     pk(INSTRUCTIONS_SYSVAR_ID),
     pk(program),
     eventAuthorityPda(program),
+    ...p.treeIds.map((id) => treePda(id, program)),
   ];
 }
 

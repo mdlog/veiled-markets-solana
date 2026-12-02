@@ -86,7 +86,9 @@ pub fn register(r: Registration, record: &mut MarketRecord, record_bump: u8) -> 
     record.pool_yes = r.pool_yes.key();
     record.pool_no = r.pool_no.key();
     record.curated = m.authority == AUTHORITY_ADDRESS;
-    record.listed = true;
+    // F-05: an external market's creator controls its liquidity and resolution, so it is unlisted (no BUYs) until
+    // the admin reviews and lists it. Curated markets (Authority-owned) are listed at creation.
+    record.listed = record.curated;
     record.settled = false;
     record.winning_side = 0;
     record.bump = record_bump;

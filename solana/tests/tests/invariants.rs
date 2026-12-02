@@ -2,7 +2,8 @@
 //! accounting invariants of ARCHITECTURE §5.3 checked after every step:
 //!   Pool USDC >= Σ unspent USDC notes (+ Σ unspent winning shares of settled markets),
 //!   Pool YES/NO >= Σ unspent shares notes of that market/side (until settlement),
-//!   on-chain tree == host mirror, Config.tvl == Σ deposits − Σ withdrawn.
+//!   every on-chain tree == its host mirror.
+//! Halfway through, the pool rolls over to tree 1 (§12 F-02), so later steps spend notes of both trees.
 //! Seed: VEILED_SEED (default 7); steps: VEILED_STEPS (default 40).
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -31,7 +32,11 @@ fn randomized_sequence_keeps_the_pool_solvent() {
     }
     env.check_invariants();
 
-    for _ in 0..steps {
+    for step in 0..steps {
+        if step == steps / 2 {
+            env.roll_over();
+            env.check_invariants();
+        }
         let w = wallets[rng.gen_range(0..wallets.len())];
         let m = markets[rng.gen_range(0..markets.len())];
         let usdc = env.unspent(w, (KIND_BALANCE, USDC_ASSET, 0));
@@ -44,8 +49,11 @@ fn randomized_sequence_keeps_the_pool_solvent() {
             let n1 = pick(&mut rng, &usdc).unwrap();
             let mut notes = vec![n1];
             if usdc.len() > 1 && rng.gen_bool(0.3) {
-                let n2 = usdc.iter().copied().find(|&n| n != n1).unwrap();
-                notes.push(n2);
+                // One proof spends notes of one tree.
+                let tree = env.notes[n1].tree;
+                if let Some(n2) = usdc.iter().copied().find(|&n| n != n1 && env.notes[n].tree == tree) {
+                    notes.push(n2);
+                }
             }
             let total: u64 = notes.iter().map(|&n| env.notes[n].amount).sum();
             if total <= 2 * MIN_FEE {

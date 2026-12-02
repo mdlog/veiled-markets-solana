@@ -15,9 +15,10 @@ pub struct Deposit<'info> {
     /// Signs the transfer, pays the Depositor PDA rent, and is the origin the note is bound to.
     #[account(mut)]
     pub depositor: Signer<'info>,
-    #[account(mut, address = CONFIG_ADDRESS)]
+    #[account(address = CONFIG_ADDRESS)]
     pub config: Box<Account<'info, Config>>,
-    #[account(mut, address = TREE_ADDRESS)]
+    /// The active tree (`id == config.active_tree`).
+    #[account(mut)]
     pub tree: AccountLoader<'info, Tree>,
     #[account(
         init_if_needed, payer = depositor, space = 8 + Depositor::INIT_SPACE,
@@ -47,22 +48,17 @@ pub fn handle_deposit(ctx: Context<Deposit>, amount: u64, inner: [u8; 32], memo:
     {
         let cfg = &ctx.accounts.config;
         require!(!cfg.deposits_paused, VeiledError::DepositsPaused);
-        require!(amount > 0 && amount <= cfg.max_deposit, VeiledError::BadDepositAmount);
+        require!(amount >= cfg.min_deposit, VeiledError::AmountTooSmall);
+        require!(amount <= cfg.max_deposit, VeiledError::BadDepositAmount);
         require!(memo.len() <= MAX_MEMO, VeiledError::MemoTooLong);
         require!(is_field(&inner), VeiledError::NotAFieldElement);
-        require_screened(
-            &ctx.accounts.instructions.to_account_info(),
-            &cfg.screening_signer,
-            &depositor,
-            cfg.cluster,
-            now,
-            cfg.attestation_max_ttl,
-        )?;
+        require_screened(&ctx.accounts.instructions.to_account_info(), cfg, &depositor, now)?;
         let src = read_token_account(&ctx.accounts.depositor_usdc.to_account_info())?;
         require!(src.owner == depositor && src.mint == cfg.usdc_mint, VeiledError::BadTokenAccount);
     }
 
-    // A2: per-wallet window and TVL caps.
+    // A2: per-wallet window, and the TVL cap on the live Pool USDC balance (F-06: trading P&L and withdrawals are
+    // reflected, so the cap means what it says).
     let st = &mut ctx.accounts.depositor_state;
     st.bump = ctx.bumps.depositor_state;
     if now.saturating_sub(st.window_start) >= WINDOW_SECS {
@@ -70,12 +66,12 @@ pub fn handle_deposit(ctx: Context<Deposit>, amount: u64, inner: [u8; 32], memo:
         st.amount_in_window = 0;
     }
     let in_window = st.amount_in_window.checked_add(amount).ok_or(error!(VeiledError::Overflow))?;
-    let cfg = &mut ctx.accounts.config;
+    let cfg = &ctx.accounts.config;
     require!(in_window <= cfg.wallet_cap_24h, VeiledError::WalletCapExceeded);
-    let tvl = cfg.tvl.checked_add(amount).ok_or(error!(VeiledError::Overflow))?;
+    let pool = read_token_account(&ctx.accounts.pool_usdc.to_account_info())?.amount;
+    let tvl = pool.checked_add(amount).ok_or(error!(VeiledError::Overflow))?;
     require!(tvl <= cfg.tvl_cap, VeiledError::TvlCapExceeded);
     st.amount_in_window = in_window;
-    cfg.tvl = tvl;
 
     transfer(
         &ctx.accounts.token_program.to_account_info(),
@@ -88,7 +84,11 @@ pub fn handle_deposit(ctx: Context<Deposit>, amount: u64, inner: [u8; 32], memo:
 
     let owner_blind = h2(&inner, &origin(&depositor)?)?;
     let c = commitment(KIND_BALANCE, USDC_ASSET, 0, amount, &owner_blind)?;
-    let (index, root) = ctx.accounts.tree.load_mut()?.insert_pair(&c, &[0u8; 32])?;
-    emit_cpi!(Deposited { index, commitment: c, amount, depositor, memo, root });
+    let mut tree = ctx.accounts.tree.load_mut()?;
+    require!(tree.id == ctx.accounts.config.active_tree, VeiledError::TreeMismatch);
+    let tree_id = tree.id;
+    let (index, root) = tree.insert_pair(&c, &[0u8; 32])?;
+    drop(tree);
+    emit_cpi!(Deposited { tree: tree_id, index, commitment: c, amount, depositor, memo, root });
     Ok(())
 }

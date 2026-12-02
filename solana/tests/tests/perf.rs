@@ -1,6 +1,7 @@
-//! Compute units and transaction sizes (ARCHITECTURE §5.3 / §11): every private action is sent as a v0
-//! transaction through two address lookup tables (protocol-wide + per-market) and must fit one packet (1232 B);
-//! worst-case BUY must stay under 1.2M CU.
+//! Compute units and transaction sizes (ARCHITECTURE §5.3 / §11, §12): every private action is sent as a v0
+//! transaction through two address lookup tables (protocol-wide incl. every tree + per-market) and must fit one
+//! packet (1232 B), also when the input tree is an older one than the active tree; worst-case BUY must stay under
+//! 1.2M CU.
 use veiled_tests::*;
 
 const BUY_CU_BUDGET: u64 = 1_200_000;
@@ -76,6 +77,22 @@ fn every_action_fits_one_packet_with_alts() {
     let s = send_v0(&mut env, &p, &tables);
     rows.push(("WITHDRAW (+ Ed25519 attestation)", s.cu[0], s.size));
 
+    // Input tree ≠ active tree (§12 F-02): notes of tree 0 spent after the rollover to tree 1. The relayer extends
+    // the protocol table with tree 1 (here: a new table with trees 0 and 1).
+    let a0 = env.deposit(alice, 200 * USDC).unwrap();
+    let a1 = env.deposit(alice, 200 * USDC).unwrap();
+    let b0 = env.deposit(alice, 200 * USDC).unwrap();
+    let m2 = env.market(8);
+    env.roll_over();
+    let tables = alts(&mut env, m2);
+    let p = env.prepare(&Spend::new(alice, vec![a0, a1], ACTION_WITHDRAW, 0, None, 400 * USDC));
+    assert_eq!((p.args.tree_id, env.active_tree()), (0, 1));
+    let s = send_v0(&mut env, &p, &tables);
+    rows.push(("WITHDRAW, input tree 0, active tree 1", s.cu[0], s.size));
+    let p = env.prepare(&Spend::new(alice, vec![b0], ACTION_BUY, YES, Some(m2), 100 * USDC));
+    let s = send_v0(&mut env, &p, &tables);
+    rows.push(("BUY, input tree 0, active tree 1", s.cu[0], s.size));
+
     println!("| action | CU (veiled, incl. CPIs) | v0 + 2 ALT size (B) |");
     for (a, cu, size) in &rows {
         println!("| {a} | {cu} | {size} |");
@@ -91,19 +108,26 @@ fn buy_compute_units_worst_case_sweep() {
     let mut env = Env::new();
     let w = env.new_wallet(1_000_000 * USDC);
     let admin = env.admin.insecure_clone();
-    ok(env.update_config(&admin, veiled::ConfigUpdate { max_deposit: Some(100_000 * USDC), wallet_cap_24h: Some(1_000_000 * USDC), ..Default::default() }, None));
+    // The default BUY cap (10 % of the market vault, F-05) would refuse the large swaps; lift it to 100 % so the
+    // sweep still reaches pm-AMM's most expensive cases.
+    ok(env.update_config(
+        &admin,
+        veiled::ConfigUpdate { max_deposit: Some(100_000 * USDC), wallet_cap_24h: Some(1_000_000 * USDC), max_buy_bps: Some(10_000), ..Default::default() },
+        None,
+    ));
     let mut cus = vec![];
     let mut id = 500;
     for (price, duration, liquidity) in [(5_000u16, 30 * 86_400i64, 10_000 * USDC), (300, 3_600, 1_000 * USDC), (9_700, 3_600, 1_000 * USDC), (5_000, 400, 200 * USDC)] {
         id += 1;
         let m = env.create_external_market(id, duration, price, liquidity);
         ok(env.register(m));
-        for (side, amount) in [(YES, MIN_FEE + 1), (NO, 20 * USDC), (YES, liquidity / 2), (NO, liquidity * 2)] {
+        ok(env.set_listed(&admin, m, true));
+        for (side, amount) in [(YES, MIN_FEE + 1), (NO, 20 * USDC), (YES, liquidity / 2), (NO, liquidity)] {
             let n = env.deposit(w, amount.max(USDC) + MIN_FEE).unwrap();
             let p = env.prepare(&Spend::new(w, vec![n], ACTION_BUY, side, Some(m), amount + MIN_FEE));
             match env.submit(&p) {
                 Ok(s) => cus.push((price, duration, side, amount, s.cu[0])),
-                Err(f) => println!("price {price} dur {duration} side {side} amount {amount}: pm-AMM refused ({:?})", f.err),
+                Err(f) => println!("price {price} dur {duration} side {side} amount {amount}: refused ({:?})", f.err),
             }
         }
         // Near expiry (pm-AMM's math is most expensive as time to expiry shrinks).
@@ -117,7 +141,7 @@ fn buy_compute_units_worst_case_sweep() {
                 let p = env.prepare(&Spend::new(w, vec![n], ACTION_BUY, side, Some(m), amount + MIN_FEE));
                 match env.submit(&p) {
                     Ok(s) => cus.push((price, -left, side, amount, s.cu[0])),
-                    Err(f) => println!("{left} s before expiry: pm-AMM refused ({:?})", f.err),
+                    Err(f) => println!("{left} s before expiry: refused ({:?})", f.err),
                 }
             }
         }
@@ -140,7 +164,16 @@ fn other_instruction_costs() {
     let mut env = Env::boot();
     let p = env.default_params();
     let s = ok(env.initialize(p));
-    println!("CU initialize: {:?}", s.cu);
+    println!("CU initialize: {:?}, tx {} B", s.cu, s.size);
+    let s = ok(env.advance_tree(0));
+    println!("CU advance_tree(0) x{} (bootstrap): {:?}, tx {} B", s.cu.len(), s.cu, s.size);
+    assert_eq!(s.cu.len(), 7);
+    assert!(s.size <= PACKET);
+    let admin = env.admin.insecure_clone();
+    let s = ok(env.propose_config(&admin, veiled::TimelockedUpdate { max_fee: Some(MAX_FEE + 1), ..Default::default() }));
+    println!("CU propose_config: {:?}", s.cu);
+    let s = ok(env.apply_config(&admin));
+    println!("CU apply_config: {:?}", s.cu);
     let w = env.new_wallet(1_000 * USDC);
     let (_, s) = env.deposit_with(w, 10 * USDC, random_field()).unwrap();
     println!("CU deposit (+ attestation check): {:?}, Deposited self-CPI {:?}", s.cu, event_cpi_cu(&s));
@@ -149,4 +182,7 @@ fn other_instruction_costs() {
     println!("CU register_market: {:?}", s.cu);
     let s = env.curated_market(10, 86_400, 1_000 * USDC).map(|_| ()).is_ok();
     assert!(s);
+    let s = env.roll_over();
+    println!("CU advance_tree(1) x{} (rollover): {:?}, tx {} B", s.cu.len(), s.cu, s.size);
+    assert!(s.size <= PACKET);
 }

@@ -45,9 +45,14 @@ pub const COMPUTE_BUDGET: Pubkey = Pubkey::from_str_const("ComputeBudget11111111
 pub const ALT_PROGRAM: Pubkey = Pubkey::from_str_const("AddressLookupTab1e1111111111111111111111111");
 
 pub const USDC: u64 = 1_000_000;
-/// Clock at boot. Below the fixtures' `valid_until` (2_000_000_000).
+/// Clock at boot. Below the fixtures' `valid_until` (2_000_000_000); fixture tests move the clock into
+/// `[valid_until − MAX_VALID_FOR, valid_until)`.
 pub const T0: i64 = 1_900_000_000;
 pub const MIN_FEE: u64 = 10_000;
+/// Default `Config.max_fee` (A's fixtures use fees up to 200,000).
+pub const MAX_FEE: u64 = 500_000;
+pub const MIN_DEPOSIT: u64 = USDC;
+pub const MAX_BUY_BPS: u16 = 1_000;
 pub const MAX_DEPOSIT: u64 = 10_000 * USDC;
 pub const WALLET_CAP: u64 = 25_000 * USDC;
 pub const TVL_CAP: u64 = 1_000_000 * USDC;
@@ -185,6 +190,8 @@ pub struct Note {
     pub sub: u64,
     pub amount: u64,
     pub blinding: [u8; 32],
+    /// Tree id and leaf index.
+    pub tree: u32,
     pub index: u64,
     pub commitment: [u8; 32],
     pub spent: bool,
@@ -228,6 +235,9 @@ pub fn position_pda(market: &Pubkey, side: u8) -> Pubkey {
 }
 pub fn nullifier_pda(nf: &[u8; 32]) -> Pubkey {
     pda(&[NULLIFIER_SEED, nf], &VEILED)
+}
+pub fn tree_pda(id: u32) -> Pubkey {
+    pda(&[TREE_SEED, &id.to_le_bytes()], &VEILED)
 }
 pub fn depositor_pda(wallet: &Pubkey) -> Pubkey {
     pda(&[DEPOSITOR_SEED, wallet.as_ref()], &VEILED)
@@ -417,9 +427,10 @@ pub fn compute_limit_ix(units: u32) -> Instruction {
     Instruction { program_id: COMPUTE_BUDGET, accounts: vec![], data }
 }
 
-/// Screening attestation message (ARCHITECTURE §7 A1).
+/// Screening attestation message (ARCHITECTURE §7 A1, §12 I-01): domain || program id || subject || expiry || cluster.
 pub fn screen_message(subject: &Pubkey, expires_at: i64, cluster: u8) -> Vec<u8> {
     let mut m = SCREEN_DOMAIN.to_vec();
+    m.extend_from_slice(VEILED.as_ref());
     m.extend_from_slice(subject.as_ref());
     m.extend_from_slice(&expires_at.to_le_bytes());
     m.push(cluster);
@@ -444,6 +455,7 @@ pub fn ed25519_ix(pubkey: &Pubkey, signature: &[u8; 64], message: &[u8]) -> Inst
 /// Extension data the prover hashes (ARCHITECTURE §6).
 #[derive(Clone, Debug)]
 pub struct ExtReq {
+    pub cluster: u8,
     pub action: u8,
     pub side: u8,
     pub market: Option<Pubkey>,
@@ -458,7 +470,10 @@ pub struct ExtReq {
 
 #[derive(Clone, Debug)]
 pub struct Proved {
-    pub proof: [u8; 256],
+    /// Compressed (128 B) proof.
+    pub proof: [u8; 128],
+    /// The same proof uncompressed (snarkjs → 256 B), for encoding tests.
+    pub proof256: [u8; 256],
     pub public_inputs: [[u8; 32]; 12],
     pub root: [u8; 32],
     pub nf1: [u8; 32],
@@ -510,7 +525,7 @@ pub fn prove(
         "mint_blinding": dec(mint_blinding),
         "reveal_origin": u8::from(reveal_origin),
         "ext": {
-            "program_id": VEILED.to_string(), "cluster": CLUSTER_LOCALNET, "action": ext.action, "side": ext.side,
+            "program_id": VEILED.to_string(), "cluster": ext.cluster, "action": ext.action, "side": ext.side,
             "market": b58(&ext.market), "min_output": ext.min_output.to_string(), "fee": ext.fee.to_string(),
             "fee_recipient": ext.fee_recipient.to_string(), "recipient": b58(&ext.recipient),
             "valid_until": ext.valid_until.to_string(),
@@ -529,10 +544,12 @@ pub fn prove(
     assert!(out.status.success(), "prover failed: {}", String::from_utf8_lossy(&out.stderr));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("prover JSON");
     let hx = |k: &str| h32(v[k].as_str().unwrap_or_else(|| panic!("prover result lacks {k}")));
-    let proof: [u8; 256] = hex::decode(v["proof"].as_str().unwrap()).unwrap().try_into().unwrap();
+    let proof: [u8; 128] = hex::decode(v["proof"].as_str().unwrap()).unwrap().try_into().unwrap();
+    let proof256: [u8; 256] = hex::decode(v["proof256"].as_str().unwrap()).unwrap().try_into().unwrap();
     let pi: Vec<[u8; 32]> = v["public_inputs"].as_array().unwrap().iter().map(|x| h32(x.as_str().unwrap())).collect();
     Proved {
         proof,
+        proof256,
         public_inputs: pi.try_into().unwrap(),
         root: hx("root"),
         nf1: hx("nullifier1"),
@@ -559,12 +576,12 @@ pub struct Env {
     pub relayer_usdc: Pubkey,
     pub wallets: Vec<Wallet>,
     pub creators: Vec<Keypair>,
-    /// Host mirror of every tree leaf.
-    pub leaves: Vec<[u8; 32]>,
+    /// Host mirror of every leaf, per tree id.
+    pub trees: Vec<Vec<[u8; 32]>>,
     pub notes: Vec<Note>,
-    /// Σ deposits − Σ withdrawn out_amount (mirror of Config.tvl).
-    pub tvl: u64,
     pub markets: Vec<Market>,
+    /// Cluster tag used for attestations (Config.cluster).
+    pub cluster: u8,
 }
 
 pub struct Spend {
@@ -639,10 +656,10 @@ impl Env {
             relayer_usdc: Pubkey::new_unique(),
             wallets: vec![],
             creators: vec![],
-            leaves: vec![],
+            trees: vec![],
             notes: vec![],
-            tvl: 0,
             markets: vec![],
+            cluster: CLUSTER_LOCALNET,
         };
         env.set_time(T0);
         for k in [env.admin.pubkey(), env.guardian.pubkey(), env.relayer.pubkey(), env.usdc_authority.pubkey()] {
@@ -655,11 +672,12 @@ impl Env {
         env
     }
 
-    /// `boot` + `initialize` (localnet, default caps).
+    /// `boot` + `initialize` (localnet, default caps) + tree 0.
     pub fn new() -> Env {
         let mut env = Env::boot();
         let p = env.default_params();
         ok(env.initialize(p));
+        ok(env.advance_tree(0));
         env
     }
 
@@ -669,11 +687,24 @@ impl Env {
             guardian: self.guardian.pubkey(),
             screening_signer: self.screener.pubkey(),
             min_fee: MIN_FEE,
+            max_fee: MAX_FEE,
+            min_deposit: MIN_DEPOSIT,
             max_deposit: MAX_DEPOSIT,
             wallet_cap_24h: WALLET_CAP,
             tvl_cap: TVL_CAP,
+            max_buy_bps: MAX_BUY_BPS,
             attestation_max_ttl: ATTEST_TTL,
         }
+    }
+
+    /// Test-only: rewrites `Config.cluster` (the verifying key only allows localnet `initialize`), e.g. to exercise
+    /// the devnet / mainnet timelocks. Attestations follow.
+    pub fn force_cluster(&mut self, cluster: u8) {
+        let mut a = self.svm.get_account(&CONFIG_ADDRESS).expect("config");
+        a.data[9] = cluster; // discriminator (8) + version (1)
+        self.svm.set_account(CONFIG_ADDRESS, a).unwrap();
+        assert_eq!(self.config().cluster, cluster);
+        self.cluster = cluster;
     }
 
     // ---------------------------------------------------------------- raw state
@@ -754,21 +785,96 @@ impl Env {
         MarketRecord::try_deserialize(&mut a.data.as_slice()).unwrap()
     }
 
-    pub fn tree(&self) -> Tree {
-        let a = self.svm.get_account(&TREE_ADDRESS).expect("tree");
-        *bytemuck::from_bytes::<Tree>(&a.data[8..8 + std::mem::size_of::<Tree>()])
+    pub fn active_tree(&self) -> u32 {
+        self.config().active_tree
     }
 
-    pub fn onchain_root(&self) -> [u8; 32] {
-        let t = self.tree();
+    /// Tree `id` (boxed: 66 KB).
+    pub fn tree_of(&self, id: u32) -> Box<Tree> {
+        let a = self.svm.get_account(&tree_pda(id)).expect("tree");
+        assert_eq!(a.data.len(), TREE_ACCOUNT_SIZE);
+        assert_eq!(&a.data[..8], Tree::DISCRIMINATOR);
+        Box::new(*bytemuck::from_bytes::<Tree>(&a.data[8..TREE_ACCOUNT_SIZE]))
+    }
+
+    /// The active tree.
+    pub fn tree(&self) -> Box<Tree> {
+        self.tree_of(self.active_tree())
+    }
+
+    pub fn root_of(&self, id: u32) -> [u8; 32] {
+        let t = self.tree_of(id);
         t.roots[t.root_index as usize]
     }
 
-    /// Overwrites the tree account (fixture tests start from a given leaf sequence).
+    /// Newest root of the active tree.
+    pub fn onchain_root(&self) -> [u8; 32] {
+        self.root_of(self.active_tree())
+    }
+
+    /// Overwrites tree `t.id` (fixture and rollover tests start from a given state).
     pub fn write_tree(&mut self, t: &Tree) {
-        let mut a = self.svm.get_account(&TREE_ADDRESS).expect("tree");
-        a.data[8..8 + std::mem::size_of::<Tree>()].copy_from_slice(bytemuck::bytes_of(t));
-        self.svm.set_account(TREE_ADDRESS, a).unwrap();
+        let key = tree_pda(t.id);
+        let mut a = self.svm.get_account(&key).expect("tree");
+        a.data[8..TREE_ACCOUNT_SIZE].copy_from_slice(bytemuck::bytes_of(t));
+        self.svm.set_account(key, a).unwrap();
+    }
+
+    /// Host leaves of the active tree.
+    pub fn leaves(&self) -> &Vec<[u8; 32]> {
+        &self.trees[self.active_tree() as usize]
+    }
+
+    // ---------------------------------------------------------------- trees
+
+    /// One `advance_tree(id)` instruction.
+    pub fn advance_tree_ix(&self, payer: &Pubkey, id: u32) -> Instruction {
+        Instruction {
+            program_id: VEILED,
+            accounts: veiled::accounts::AdvanceTree {
+                payer: *payer,
+                config: CONFIG_ADDRESS,
+                tree: tree_pda(id.saturating_sub(1)),
+                next_tree: tree_pda(id),
+                system_program: SYSTEM,
+            }
+            .to_account_metas(None),
+            data: veiled::instruction::AdvanceTree { id }.data(),
+        }
+    }
+
+    /// Steps left to finish tree `id` (7 for a fresh one).
+    pub fn advance_steps(&self, id: u32) -> usize {
+        let len = self.svm.get_account(&tree_pda(id)).filter(|a| a.owner == VEILED).map(|a| a.data.len()).unwrap_or(0);
+        (TREE_ACCOUNT_SIZE - len).div_ceil(TREE_GROWTH_STEP)
+    }
+
+    /// Creates tree `id` in one transaction (relayer pays) and, on success, starts its host mirror.
+    pub fn advance_tree(&mut self, id: u32) -> Res {
+        let r = self.relayer.insecure_clone();
+        let ixs: Vec<Instruction> = (0..self.advance_steps(id)).map(|_| self.advance_tree_ix(&r.pubkey(), id)).collect();
+        let sent = self.send(&ixs, &[&r])?;
+        while self.trees.len() <= id as usize {
+            self.trees.push(vec![]);
+        }
+        assert_eq!(self.active_tree(), id);
+        Ok(sent)
+    }
+
+    /// Test-only rollover to tree `active + 1`: pretends the active tree has exactly ROLLOVER_MARGIN free leaves (roots
+    /// and frontier unchanged), advances, then restores the real `next_index`. A closed tree never receives another
+    /// leaf, so its host mirror stays exact and its notes stay provable.
+    pub fn roll_over(&mut self) -> Sent {
+        let id = self.active_tree();
+        let mut t = self.tree_of(id);
+        let real = t.next_index;
+        t.next_index = TREE_CAPACITY - ROLLOVER_MARGIN;
+        self.write_tree(&t);
+        let sent = self.advance_tree(id + 1);
+        let mut t = self.tree_of(id);
+        t.next_index = real;
+        self.write_tree(&t);
+        ok(sent)
     }
 
     // ---------------------------------------------------------------- sending
@@ -859,7 +965,7 @@ impl Env {
     }
 
     pub fn attestation_ix(&self, subject: &Pubkey, expires_at: i64) -> Instruction {
-        self.attestation_ix_by(&self.screener, subject, expires_at, CLUSTER_LOCALNET)
+        self.attestation_ix_by(&self.screener, subject, expires_at, self.cluster)
     }
 
     pub fn attestation_ix_by(&self, signer: &Keypair, subject: &Pubkey, expires_at: i64, cluster: u8) -> Instruction {
@@ -876,7 +982,6 @@ impl Env {
             accounts: veiled::accounts::Initialize {
                 admin: *admin,
                 config: CONFIG_ADDRESS,
-                tree: TREE_ADDRESS,
                 authority: AUTHORITY_ADDRESS,
                 pool_usdc: POOL_USDC_ADDRESS,
                 treasury_usdc: TREASURY_ADDRESS,
@@ -907,6 +1012,36 @@ impl Env {
             data: veiled::instruction::UpdateConfig { update: u }.data(),
         };
         self.send(&[ix], &[signer])
+    }
+
+    fn admin_only_ix(&self, signer: &Keypair, data: Vec<u8>) -> Instruction {
+        Instruction {
+            program_id: VEILED,
+            accounts: veiled::accounts::AdminOnly { admin: signer.pubkey(), config: CONFIG_ADDRESS }.to_account_metas(None),
+            data,
+        }
+    }
+
+    pub fn propose_config(&mut self, signer: &Keypair, update: veiled::TimelockedUpdate) -> Res {
+        let ix = self.admin_only_ix(signer, veiled::instruction::ProposeConfig { update }.data());
+        self.send(&[ix], &[signer])
+    }
+
+    pub fn apply_config(&mut self, signer: &Keypair) -> Res {
+        let ix = self.admin_only_ix(signer, veiled::instruction::ApplyConfig {}.data());
+        self.send(&[ix], &[signer])
+    }
+
+    pub fn cancel_config(&mut self, signer: &Keypair) -> Res {
+        let ix = self.admin_only_ix(signer, veiled::instruction::CancelConfig {}.data());
+        self.send(&[ix], &[signer])
+    }
+
+    /// propose + apply (localnet: no delay).
+    pub fn change_config(&mut self, update: veiled::TimelockedUpdate) -> Res {
+        let a = self.admin.insecure_clone();
+        self.propose_config(&a, update)?;
+        self.apply_config(&a)
     }
 
     pub fn propose_admin(&mut self, signer: &Keypair, new_admin: Pubkey) -> Res {
@@ -987,7 +1122,7 @@ impl Env {
             accounts: veiled::accounts::Deposit {
                 depositor: *depositor,
                 config: CONFIG_ADDRESS,
-                tree: TREE_ADDRESS,
+                tree: tree_pda(self.active_tree()),
                 depositor_state: depositor_pda(depositor),
                 depositor_usdc: source,
                 pool_usdc: POOL_USDC_ADDRESS,
@@ -1020,11 +1155,12 @@ impl Env {
         let ob = self.wallets[w].owner_blind(&blinding);
         let c = commitment(KIND_BALANCE, USDC_ASSET, 0, amount, &ob);
         assert_eq!(ev[0].commitment, c, "program commitment != host commitment (origin binding)");
-        assert_eq!(ev[0].index, self.leaves.len() as u64);
-        self.leaves.push(c);
-        self.leaves.push([0u8; 32]);
+        let tree = self.active_tree();
+        assert_eq!(ev[0].tree, tree);
+        assert_eq!(ev[0].index, self.trees[tree as usize].len() as u64);
+        self.trees[tree as usize].push(c);
+        self.trees[tree as usize].push([0u8; 32]);
         assert_eq!(ev[0].root, self.onchain_root());
-        self.tvl += amount;
         self.notes.push(Note {
             wallet: w,
             kind: KIND_BALANCE,
@@ -1032,6 +1168,7 @@ impl Env {
             sub: 0,
             amount,
             blinding,
+            tree,
             index: ev[0].index,
             commitment: c,
             spent: false,
@@ -1123,10 +1260,12 @@ impl Env {
         self.send(&[ix], &[&r])
     }
 
-    /// External market, registered.
+    /// External market, registered and listed by the admin (external markets register unlisted; F-05).
     pub fn market(&mut self, id: u64) -> usize {
         let m = self.create_external_market(id, 7 * 86_400, 5_000, 10_000 * USDC);
         ok(self.register(m));
+        let a = self.admin.insecure_clone();
+        ok(self.set_listed(&a, m, true));
         m
     }
 
@@ -1252,10 +1391,9 @@ impl Env {
         }
     }
 
-    /// Proves a spend against the current tree (fee recipient = the relayer's USDC account).
+    /// Proves a spend against its notes' tree (fee recipient = Treasury USDC).
     pub fn prepare(&self, s: &Spend) -> Prepared {
-        let fee_recipient = self.relayer_usdc;
-        self.prepare_to(s, fee_recipient)
+        self.prepare_to(s, TREASURY_ADDRESS)
     }
 
     pub fn prepare_to(&self, s: &Spend, fee_recipient: Pubkey) -> Prepared {
@@ -1263,8 +1401,11 @@ impl Env {
         let class = self.spend_class(s.action, s.side, s.market);
         let withdraw = s.action == ACTION_WITHDRAW;
         let mut inputs = [Input::dummy(), Input::dummy()];
+        // Both notes must be in one tree (one root); with no real note the proof is against the active tree.
+        let tree_id = s.notes.first().map(|&n| self.notes[n].tree).unwrap_or_else(|| self.active_tree());
         for (i, &n) in s.notes.iter().enumerate() {
             let note = &self.notes[n];
+            assert_eq!(note.tree, tree_id, "spent notes must share a tree");
             inputs[i] = Input { amount: note.amount, blinding: note.blinding, index: Some(note.index) };
         }
         let recipient = if withdraw { Some(s.recipient.unwrap_or(w.key())) } else { None };
@@ -1272,6 +1413,7 @@ impl Env {
         let (change_blinding, mint_blinding) = (random_field(), random_field());
         let new_memo = if withdraw { vec![] } else { random_bytes(MEMO_BYTES) };
         let ext = ExtReq {
+            cluster: self.cluster,
             action: s.action,
             side: s.side,
             market: s.market.map(|m| self.markets[m].key),
@@ -1283,10 +1425,11 @@ impl Env {
             new_memo: new_memo.clone(),
             change_memo: random_bytes(MEMO_BYTES),
         };
-        let p = prove(w, &self.leaves, class, &inputs, s.out_amount, &change_blinding, &mint_blinding, withdraw, &ext);
+        let p = prove(w, &self.trees[tree_id as usize], class, &inputs, s.out_amount, &change_blinding, &mint_blinding, withdraw, &ext);
         let args = TransactArgs {
             proof: p.proof,
             root: p.root,
+            tree_id,
             change_commitment: p.change,
             out_amount: s.out_amount,
             action: s.action,
@@ -1323,12 +1466,13 @@ impl Env {
         veiled::accounts::Transact {
             relayer: self.relayer.pubkey(),
             config: CONFIG_ADDRESS,
-            tree: TREE_ADDRESS,
+            tree: tree_pda(self.active_tree()),
+            input_tree: tree_pda(p.args.tree_id),
             nullifier1: nullifier_pda(&p.nf1),
             nullifier2: nullifier_pda(&p.nf2),
             authority: AUTHORITY_ADDRESS,
             pool_usdc: POOL_USDC_ADDRESS,
-            relayer_usdc: p.fee_recipient,
+            treasury_usdc: p.fee_recipient,
             token_program: TOKEN_PROGRAM_ID,
             system_program: SYSTEM,
             record: m.map(|m| m.record),
@@ -1395,7 +1539,9 @@ impl Env {
         let ev = cpi_events::<events::Leaves>(&sent);
         assert_eq!(ev.len(), 1, "one Leaves event");
         let ev = &ev[0];
-        assert_eq!(ev.index, self.leaves.len() as u64);
+        let tree = self.active_tree();
+        assert_eq!(ev.tree, tree, "leaves go into the active tree");
+        assert_eq!(ev.index, self.trees[tree as usize].len() as u64);
         assert_eq!(ev.left, p.args.change_commitment);
         assert_eq!((ev.nf1, ev.nf2), (p.nf1, p.nf2), "Leaves carries the spent nullifiers");
         assert!(decode_events::<events::Leaves>(&sent.meta.logs).is_empty(), "Leaves is a CPI event, not a log line");
@@ -1411,6 +1557,7 @@ impl Env {
             sub: p.class.2,
             amount: p.proved.change_amount,
             blinding: p.change_blinding,
+            tree,
             index: ev.index,
             commitment: ev.left,
             spent: false,
@@ -1418,7 +1565,6 @@ impl Env {
         let action = p.args.action;
         if action == ACTION_WITHDRAW {
             assert_eq!(ev.right, [0u8; 32]);
-            self.tvl = self.tvl.saturating_sub(p.args.out_amount);
         } else {
             let (kind, asset, sub) = if action == ACTION_BUY {
                 (KIND_SHARES, self.markets[p.market.unwrap()].id, p.args.side as u64)
@@ -1436,13 +1582,14 @@ impl Env {
                 sub,
                 amount: ev.minted_amount,
                 blinding: p.mint_blinding,
+                tree,
                 index: ev.index + 1,
                 commitment: c,
                 spent: false,
             });
         }
-        self.leaves.push(ev.left);
-        self.leaves.push(ev.right);
+        self.trees[tree as usize].push(ev.left);
+        self.trees[tree as usize].push(ev.right);
         assert_eq!(ev.root, self.onchain_root());
         assert!(self.exists(&nullifier_pda(&p.nf1)) && self.exists(&nullifier_pda(&p.nf2)));
     }
@@ -1457,7 +1604,7 @@ impl Env {
             .collect()
     }
 
-    /// Accounting invariants of ARCHITECTURE §5.3 plus tree and TVL consistency.
+    /// Accounting invariants of ARCHITECTURE §5.3 plus tree consistency (every tree vs its host mirror).
     pub fn check_invariants(&self) {
         let usdc_notes: u64 = self.notes.iter().filter(|n| !n.spent && n.kind == KIND_BALANCE).map(|n| n.amount).sum();
         let mut owed_after_settlement = 0u64;
@@ -1485,12 +1632,14 @@ impl Env {
         }
         let pool = self.balance(&POOL_USDC_ADDRESS);
         assert!(pool >= usdc_notes + owed_after_settlement, "Pool USDC {pool} < notes {usdc_notes} + redeemable {owed_after_settlement}");
-        let t = self.tree();
-        assert_eq!(t.next_index, self.leaves.len() as u64);
-        assert_eq!(self.onchain_root(), tree_root(&self.leaves));
-        assert_eq!(self.config().tvl, self.tvl);
+        for (id, leaves) in self.trees.iter().enumerate() {
+            let t = self.tree_of(id as u32);
+            assert_eq!(t.id, id as u32);
+            assert_eq!(t.next_index, leaves.len() as u64);
+            assert_eq!(t.roots[t.root_index as usize], tree_root(leaves));
+        }
         for n in self.notes.iter() {
-            assert_eq!(self.leaves[n.index as usize], n.commitment);
+            assert_eq!(self.trees[n.tree as usize][n.index as usize], n.commitment);
         }
     }
 }
@@ -1502,15 +1651,14 @@ pub fn v0_size(tx: &VersionedTransaction) -> usize {
     compact + 64 * n + tx.message.serialize().len()
 }
 
-/// The protocol-wide ALT of ARCHITECTURE §5.3 (static accounts every transact shares).
+/// The protocol-wide ALT of ARCHITECTURE §5.3 (static accounts every transact shares). Every tree is in it: the
+/// relayer extends the table at each rollover, so closed input trees stay loadable.
 pub fn global_alt_addresses(env: &Env) -> Vec<Pubkey> {
-    vec![
+    let mut v = vec![
         CONFIG_ADDRESS,
-        TREE_ADDRESS,
         AUTHORITY_ADDRESS,
         POOL_USDC_ADDRESS,
         TREASURY_ADDRESS,
-        env.relayer_usdc,
         PM_AMM,
         env.usdc,
         env.dao_usdc,
@@ -1519,7 +1667,9 @@ pub fn global_alt_addresses(env: &Env) -> Vec<Pubkey> {
         INSTRUCTIONS_SYSVAR_ID,
         VEILED,
         EVENT_AUTHORITY,
-    ]
+    ];
+    v.extend((0..=env.active_tree()).map(tree_pda));
+    v
 }
 
 /// The per-market ALT (accounts of one market).
@@ -1556,8 +1706,9 @@ pub fn fixture_args(t: &serde_json::Value) -> ([u8; 32], [u8; 32], TransactArgs)
     };
     let recipient = if s("recipient").is_empty() { Pubkey::default() } else { s("recipient").parse().unwrap() };
     let args = TransactArgs {
-        proof: hex::decode(s("proof")).unwrap().try_into().unwrap(),
+        proof: hex::decode(s("proof")).unwrap().try_into().expect("128-byte compressed proof"),
         root: h32(s("root")),
+        tree_id: n("tree_id") as u32,
         change_commitment: h32(s("change_commitment")),
         out_amount: n("out_amount"),
         action: n("action") as u8,
@@ -1575,10 +1726,10 @@ pub fn fixture_args(t: &serde_json::Value) -> ([u8; 32], [u8; 32], TransactArgs)
     (h32(t["nf1Hex"].as_str().unwrap()), h32(t["nf2Hex"].as_str().unwrap()), args)
 }
 
-/// A host Tree holding `leaves` (pairs), with every intermediate root in the ring.
-pub fn host_tree(leaves: &[[u8; 32]]) -> Tree {
-    let mut t: Tree = bytemuck::Zeroable::zeroed();
-    t.init().unwrap();
+/// A host tree `id` holding `leaves` (pairs), with every intermediate root in the ring (boxed: 66 KB).
+pub fn host_tree(id: u32, leaves: &[[u8; 32]]) -> Box<Tree> {
+    let mut t: Box<Tree> = Box::new(bytemuck::Zeroable::zeroed());
+    t.init(id).unwrap();
     for pair in leaves.chunks(2) {
         t.insert_pair(&pair[0], &pair[1]).unwrap();
     }

@@ -47,7 +47,15 @@ export const VeiledErrorCode = {
   BadDestination: 6044,
   Overflow: 6045,
   AccountInUse: 6046,
-  NullifierSpent: 6047
+  NullifierSpent: 6047,
+  FeeTooHigh: 6048,
+  TreeMismatch: 6049,
+  TreeNotFull: 6050,
+  ValidityTooLong: 6051,
+  BuyTooLarge: 6052,
+  NoPendingConfig: 6053,
+  TimelockNotExpired: 6054,
+  BadProofEncoding: 6055
 };
 
 export type VeiledErrorName = keyof typeof VeiledErrorCode;

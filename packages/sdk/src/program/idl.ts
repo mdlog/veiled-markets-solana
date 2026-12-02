@@ -38,6 +38,154 @@ export const IDL = {
       "args": []
     },
     {
+      "name": "advance_tree",
+      "docs": [
+        "Anyone: one step of creating tree `id` (bootstrap `id = 0`, or `active + 1` once the active tree has at most",
+        "`ROLLOVER_MARGIN` free leaves). Send 7 calls in one transaction; the last one makes tree `id` active."
+      ],
+      "discriminator": [
+        138,
+        223,
+        135,
+        148,
+        214,
+        73,
+        170,
+        206
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the new tree's rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        },
+        {
+          "name": "tree",
+          "docs": [
+            "`[\"tree\", 0]` itself and is not read."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  114,
+                  101,
+                  101
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "id.saturating_sub(1)"
+              }
+            ]
+          }
+        },
+        {
+          "name": "next_tree",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  114,
+                  101,
+                  101
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "id",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "apply_config",
+      "docs": [
+        "Admin: apply the pending change once its timelock has passed."
+      ],
+      "discriminator": [
+        121,
+        42,
+        53,
+        8,
+        51,
+        150,
+        105,
+        249
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "cancel_config",
+      "docs": [
+        "Admin: drop the pending change."
+      ],
+      "discriminator": [
+        91,
+        124,
+        207,
+        75,
+        179,
+        108,
+        227,
+        13
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "create_curated_market",
       "docs": [
         "Admin: create a pm-AMM market owned by the Authority PDA, fund it from Treasury, register it as curated."
@@ -192,13 +340,14 @@ export const IDL = {
         },
         {
           "name": "config",
-          "writable": true,
           "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
         },
         {
           "name": "tree",
-          "writable": true,
-          "address": "DDPfa7EykxEfEAHWF4hthM2iby9cwsfM3XTbBMu2vJ7R"
+          "docs": [
+            "The active tree (`id == config.active_tree`)."
+          ],
+          "writable": true
         },
         {
           "name": "depositor_state",
@@ -271,8 +420,8 @@ export const IDL = {
     {
       "name": "initialize",
       "docs": [
-        "Create Config, Tree, Pool USDC and Treasury USDC. Signer must be the program's upgrade authority; the",
-        "verifying key's setup level must allow `params.cluster`."
+        "Create Config, Pool USDC and Treasury USDC. Signer must be the program's upgrade authority; the verifying",
+        "key's setup level must allow `params.cluster`. Tree 0 is then created by `advance_tree(0)` (7 calls)."
       ],
       "discriminator": [
         175,
@@ -307,23 +456,6 @@ export const IDL = {
                   102,
                   105,
                   103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "tree",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  116,
-                  114,
-                  101,
-                  101
                 ]
               }
             ]
@@ -417,9 +549,50 @@ export const IDL = {
       ]
     },
     {
+      "name": "propose_config",
+      "docs": [
+        "Admin: schedule a change of the screening signer, attestation TTL or fee bounds after `CONFIG_TIMELOCK`."
+      ],
+      "discriminator": [
+        163,
+        247,
+        238,
+        160,
+        236,
+        129,
+        153,
+        160
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        }
+      ],
+      "args": [
+        {
+          "name": "update",
+          "type": {
+            "defined": {
+              "name": "TimelockedUpdate"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "register_market",
       "docs": [
-        "Anyone: register a live pm-AMM binary market of the configured collateral."
+        "Anyone: register a live pm-AMM binary market of the configured collateral. External markets start unlisted",
+        "(the admin lists them); curated markets are listed at creation."
       ],
       "discriminator": [
         24,
@@ -763,13 +936,20 @@ export const IDL = {
         },
         {
           "name": "config",
-          "writable": true,
           "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
         },
         {
           "name": "tree",
-          "writable": true,
-          "address": "DDPfa7EykxEfEAHWF4hthM2iby9cwsfM3XTbBMu2vJ7R"
+          "docs": [
+            "The active tree (`id == config.active_tree`): receives the new leaves."
+          ],
+          "writable": true
+        },
+        {
+          "name": "input_tree",
+          "docs": [
+            "The tree `args.root` belongs to (`id == args.tree_id`); the same account as `tree` when that is the active one."
+          ]
         },
         {
           "name": "nullifier1",
@@ -823,8 +1003,9 @@ export const IDL = {
           "address": "6SxNVxKNixcw3Lnz5RyT7jLkgwaTXs7Vx8p2WxKzcutU"
         },
         {
-          "name": "relayer_usdc",
-          "writable": true
+          "name": "treasury_usdc",
+          "writable": true,
+          "address": "CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85"
         },
         {
           "name": "token_program",
@@ -937,7 +1118,7 @@ export const IDL = {
     {
       "name": "update_config",
       "docs": [
-        "Admin: caps, fee floor, screening signer, guardian, DAO fee account."
+        "Admin, immediate: guardian, deposit caps, TVL cap, max BUY share, DAO fee account."
       ],
       "discriminator": [
         29,
@@ -1100,6 +1281,19 @@ export const IDL = {
       ]
     },
     {
+      "name": "ConfigProposed",
+      "discriminator": [
+        148,
+        34,
+        23,
+        129,
+        45,
+        161,
+        66,
+        192
+      ]
+    },
+    {
       "name": "Deposited",
       "discriminator": [
         111,
@@ -1152,6 +1346,19 @@ export const IDL = {
       ]
     },
     {
+      "name": "TreeAdvanced",
+      "discriminator": [
+        255,
+        216,
+        189,
+        140,
+        123,
+        75,
+        112,
+        126
+      ]
+    },
+    {
       "name": "Withdrawn",
       "discriminator": [
         20,
@@ -1179,7 +1386,7 @@ export const IDL = {
     {
       "code": 6002,
       "name": "UnknownRoot",
-      "msg": "Root is not one of the last 128 tree roots"
+      "msg": "Root is not one of the last 2048 roots of the input tree"
     },
     {
       "code": 6003,
@@ -1234,7 +1441,7 @@ export const IDL = {
     {
       "code": 6013,
       "name": "AmountTooSmall",
-      "msg": "Amount must be larger than the fee"
+      "msg": "Amount is below the minimum for this action (out_amount > fee; deposit ≥ min_deposit)"
     },
     {
       "code": 6014,
@@ -1244,7 +1451,7 @@ export const IDL = {
     {
       "code": 6015,
       "name": "BadFeeRecipient",
-      "msg": "Fee recipient cannot be a pool account"
+      "msg": "The fee account must be Treasury USDC"
     },
     {
       "code": 6016,
@@ -1324,7 +1531,7 @@ export const IDL = {
     {
       "code": 6031,
       "name": "TvlCapExceeded",
-      "msg": "Deposit would exceed the TVL cap"
+      "msg": "Deposit would take Pool USDC above tvl_cap"
     },
     {
       "code": 6032,
@@ -1405,6 +1612,46 @@ export const IDL = {
       "code": 6047,
       "name": "NullifierSpent",
       "msg": "Note already spent (nullifier exists)"
+    },
+    {
+      "code": 6048,
+      "name": "FeeTooHigh",
+      "msg": "Relayer fee is above Config.max_fee"
+    },
+    {
+      "code": 6049,
+      "name": "TreeMismatch",
+      "msg": "Tree account is not the expected tree (active tree, or the input tree named by tree_id)"
+    },
+    {
+      "code": 6050,
+      "name": "TreeNotFull",
+      "msg": "The active tree is not close enough to full to advance"
+    },
+    {
+      "code": 6051,
+      "name": "ValidityTooLong",
+      "msg": "valid_until is more than MAX_VALID_FOR seconds ahead"
+    },
+    {
+      "code": 6052,
+      "name": "BuyTooLarge",
+      "msg": "BUY exceeds max_buy_bps of the market's liquidity"
+    },
+    {
+      "code": 6053,
+      "name": "NoPendingConfig",
+      "msg": "No configuration change is pending"
+    },
+    {
+      "code": 6054,
+      "name": "TimelockNotExpired",
+      "msg": "The configuration timelock has not expired"
+    },
+    {
+      "code": 6055,
+      "name": "BadProofEncoding",
+      "msg": "Proof is not three canonical compressed BN254 points"
     }
   ],
   "types": [
@@ -1423,7 +1670,7 @@ export const IDL = {
           {
             "name": "cluster",
             "docs": [
-              "1 devnet, 2 mainnet, 3 localnet. Immutable after `initialize`."
+              "1 devnet, 2 mainnet, 3 localnet. Immutable after `initialize`; selects `CONFIG_TIMELOCK`."
             ],
             "type": "u8"
           },
@@ -1453,7 +1700,7 @@ export const IDL = {
           {
             "name": "screening_signer",
             "docs": [
-              "Ed25519 public key whose signature makes a screening attestation (§7 A1/A3)."
+              "Ed25519 public key whose signature makes a screening attestation (§7 A1/A3). Timelocked (F-04)."
             ],
             "type": "pubkey"
           },
@@ -1473,10 +1720,6 @@ export const IDL = {
             "type": "pubkey"
           },
           {
-            "name": "tree",
-            "type": "pubkey"
-          },
-          {
             "name": "authority",
             "type": "pubkey"
           },
@@ -1486,12 +1729,36 @@ export const IDL = {
           },
           {
             "name": "treasury_usdc",
+            "docs": [
+              "Receives every relayer fee (F-01) and curated markets' creator fees."
+            ],
             "type": "pubkey"
+          },
+          {
+            "name": "active_tree",
+            "docs": [
+              "Id of the tree new leaves are inserted into (`[\"tree\", active_tree LE]`; F-02)."
+            ],
+            "type": "u32"
           },
           {
             "name": "min_fee",
             "docs": [
-              "Smallest relayer fee a private action may carry (micro-USDC). Also the anti-spam floor."
+              "Smallest fee a private action may carry (micro-USDC). Timelocked."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "max_fee",
+            "docs": [
+              "Largest fee a private action may carry: `min_fee ≤ max_fee ≤ MAX_FEE_CEILING`. Timelocked."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "min_deposit",
+            "docs": [
+              "Smallest single deposit (micro-USDC; anti-dust, F-02/F-03)."
             ],
             "type": "u64"
           },
@@ -1512,27 +1779,42 @@ export const IDL = {
           {
             "name": "tvl_cap",
             "docs": [
-              "Largest `tvl` (micro-USDC)."
+              "Largest Pool USDC balance a deposit may produce (micro-USDC; F-06: checked against the live balance)."
             ],
             "type": "u64"
           },
           {
-            "name": "tvl",
+            "name": "max_buy_bps",
             "docs": [
-              "Net deposits: + deposit amount, − withdrawn `out_amount`, saturating at 0 (trading profits can exit)."
+              "A BUY may spend at most `max_buy_bps / 10_000` of the market vault's USDC (F-05)."
             ],
-            "type": "u64"
+            "type": "u16"
           },
           {
             "name": "attestation_max_ttl",
             "docs": [
-              "Longest validity a screening attestation may claim (`expires_at − now`), seconds."
+              "Longest validity a screening attestation may claim (`expires_at − now`), seconds. Timelocked."
             ],
             "type": "i64"
           },
           {
             "name": "deposits_paused",
             "type": "bool"
+          },
+          {
+            "name": "pending_eta",
+            "docs": [
+              "`propose_config`'s change, applied by `apply_config` once `now ≥ pending_eta`. `pending_eta == 0` = none."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "pending",
+            "type": {
+              "defined": {
+                "name": "TimelockedUpdate"
+              }
+            }
           }
         ]
       }
@@ -1550,9 +1832,33 @@ export const IDL = {
       }
     },
     {
+      "name": "ConfigProposed",
+      "docs": [
+        "`propose_config`: `update` takes effect at `eta` unless cancelled (§12 F-04)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "update",
+            "type": {
+              "defined": {
+                "name": "TimelockedUpdate"
+              }
+            }
+          },
+          {
+            "name": "eta",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
       "name": "ConfigUpdate",
       "docs": [
-        "`None` leaves a field unchanged."
+        "Settings that change immediately (`None` leaves a field unchanged). Fees, the screening signer and the attestation",
+        "TTL can block or tax exits, so they go through `propose_config` / `apply_config` instead (§12 F-04)."
       ],
       "type": {
         "kind": "struct",
@@ -1564,13 +1870,7 @@ export const IDL = {
             }
           },
           {
-            "name": "screening_signer",
-            "type": {
-              "option": "pubkey"
-            }
-          },
-          {
-            "name": "min_fee",
+            "name": "min_deposit",
             "type": {
               "option": "u64"
             }
@@ -1594,9 +1894,9 @@ export const IDL = {
             }
           },
           {
-            "name": "attestation_max_ttl",
+            "name": "max_buy_bps",
             "type": {
-              "option": "i64"
+              "option": "u16"
             }
           },
           {
@@ -1658,11 +1958,15 @@ export const IDL = {
     {
       "name": "Deposited",
       "docs": [
-        "A public deposit inserted `(commitment, 0)` at `index`."
+        "A public deposit inserted `(commitment, 0)` at `index` of tree `tree`."
       ],
       "type": {
         "kind": "struct",
         "fields": [
+          {
+            "name": "tree",
+            "type": "u32"
+          },
           {
             "name": "index",
             "type": "u64"
@@ -1745,6 +2049,14 @@ export const IDL = {
             "type": "u64"
           },
           {
+            "name": "max_fee",
+            "type": "u64"
+          },
+          {
+            "name": "min_deposit",
+            "type": "u64"
+          },
+          {
             "name": "max_deposit",
             "type": "u64"
           },
@@ -1757,6 +2069,10 @@ export const IDL = {
             "type": "u64"
           },
           {
+            "name": "max_buy_bps",
+            "type": "u16"
+          },
+          {
             "name": "attestation_max_ttl",
             "type": "i64"
           }
@@ -1766,12 +2082,16 @@ export const IDL = {
     {
       "name": "Leaves",
       "docs": [
-        "A private action inserted `(left, right)` at `index` (left = change, right = minted note; 0 for WITHDRAW).",
-        "`memo_a` belongs to `left`, `memo_b` to `right`."
+        "A private action inserted `(left, right)` at `index` of tree `tree` (left = change, right = minted note; 0 for",
+        "WITHDRAW). `memo_a` belongs to `left`, `memo_b` to `right`. The spent notes may be in another (older) tree."
       ],
       "type": {
         "kind": "struct",
         "fields": [
+          {
+            "name": "tree",
+            "type": "u32"
+          },
           {
             "name": "index",
             "type": "u64"
@@ -1962,6 +2282,41 @@ export const IDL = {
       }
     },
     {
+      "name": "TimelockedUpdate",
+      "docs": [
+        "Settings that can block or tax exits, so they change only after `CONFIG_TIMELOCK` (§12 F-04). `None` = unchanged."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "screening_signer",
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "attestation_max_ttl",
+            "type": {
+              "option": "i64"
+            }
+          },
+          {
+            "name": "min_fee",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "max_fee",
+            "type": {
+              "option": "u64"
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "TransactArgs",
       "type": {
         "kind": "struct",
@@ -1969,12 +2324,13 @@ export const IDL = {
           {
             "name": "proof",
             "docs": [
-              "Groth16 proof: A (negated, 64) || B (128, c1||c0 per coordinate) || C (64), big-endian."
+              "Compressed Groth16 proof: A (negated, G1 32) || B (G2 64: x.c1 || x.c0) || C (G1 32), big-endian, flags in the",
+              "top two bits of each point's first byte (0x80 = larger y, 0x40 = infinity, never accepted)."
             ],
             "type": {
               "array": [
                 "u8",
-                256
+                128
               ]
             }
           },
@@ -1986,6 +2342,13 @@ export const IDL = {
                 32
               ]
             }
+          },
+          {
+            "name": "tree_id",
+            "docs": [
+              "Tree the proof's `root` belongs to (the input tree; the new leaves go into the active tree)."
+            ],
+            "type": "u32"
           },
           {
             "name": "change_commitment",
@@ -2024,7 +2387,7 @@ export const IDL = {
           {
             "name": "fee",
             "docs": [
-              "Relayer fee in micro-USDC, paid to `relayer_usdc`."
+              "Relayer fee in micro-USDC, paid to Treasury USDC (`min_fee ≤ fee ≤ max_fee`; F-01)."
             ],
             "type": "u64"
           },
@@ -2056,7 +2419,7 @@ export const IDL = {
           {
             "name": "valid_until",
             "docs": [
-              "Unix time after which the proof can no longer be submitted."
+              "Unix time after which the proof can no longer be submitted (at most `MAX_VALID_FOR` ahead; I-07)."
             ],
             "type": "i64"
           },
@@ -2081,7 +2444,9 @@ export const IDL = {
     {
       "name": "Tree",
       "docs": [
-        "Incremental Poseidon Merkle tree, PDA `[\"tree\"]` (zero-copy). Leaves are only emitted in events."
+        "Incremental Poseidon Merkle tree, PDA `[\"tree\", id u32 LE]` (zero-copy, 66,880 bytes; F-02/F-03). Created and",
+        "grown in `TREE_GROWTH_STEP` steps by `advance_tree`. Leaves are only emitted in events. A tree stops receiving",
+        "leaves when the next one becomes active; its roots stay valid forever, so its notes remain spendable."
       ],
       "serialization": "bytemuck",
       "repr": {
@@ -2103,6 +2468,22 @@ export const IDL = {
               "Slot of the newest root in `roots`."
             ],
             "type": "u64"
+          },
+          {
+            "name": "id",
+            "docs": [
+              "This tree's id (= its PDA seed). Only `advance_tree` creates Tree accounts, always at `[\"tree\", id]`."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "_pad",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            }
           },
           {
             "name": "filled",
@@ -2151,9 +2532,24 @@ export const IDL = {
                     32
                   ]
                 },
-                128
+                2048
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "TreeAdvanced",
+      "docs": [
+        "Tree `tree` is now the active tree (the previous one is closed: read-only, its roots stay valid)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "tree",
+            "type": "u32"
           }
         ]
       }
@@ -2195,6 +2591,83 @@ export const IDL = {
           }
         ]
       }
+    }
+  ],
+  "constants": [
+    {
+      "name": "CONFIG_TIMELOCK_DEVNET",
+      "type": "i64",
+      "value": "600"
+    },
+    {
+      "name": "CONFIG_TIMELOCK_LOCALNET",
+      "docs": [
+        "Delay between `propose_config` and `apply_config` for exit-affecting settings (§12 F-04), by cluster."
+      ],
+      "type": "i64",
+      "value": "0"
+    },
+    {
+      "name": "CONFIG_TIMELOCK_MAINNET",
+      "type": "i64",
+      "value": "259200"
+    },
+    {
+      "name": "MAX_ATTESTATION_TTL",
+      "type": "i64",
+      "value": "86400"
+    },
+    {
+      "name": "MAX_FEE_CEILING",
+      "docs": [
+        "Hard ceiling for `Config.max_fee` (1 USDC; §12 F-01). The fee is always paid to Treasury USDC."
+      ],
+      "type": "u64",
+      "value": "1000000"
+    },
+    {
+      "name": "MAX_VALID_FOR",
+      "docs": [
+        "A proof can be submitted until at most this many seconds after now (`valid_until ≤ now + MAX_VALID_FOR`; I-07)."
+      ],
+      "type": "i64",
+      "value": "3600"
+    },
+    {
+      "name": "MIN_ATTESTATION_TTL",
+      "docs": [
+        "Bounds for `Config.attestation_max_ttl` (seconds; §12 F-04)."
+      ],
+      "type": "i64",
+      "value": "300"
+    },
+    {
+      "name": "ROLLOVER_MARGIN",
+      "docs": [
+        "`advance_tree` is allowed once the active tree has at most this many free leaves (§12 F-02). Leaves are inserted",
+        "in pairs and the capacity is even, so a pair insert never fails part-way; the margin is sized so that a keeper",
+        "rolls over long before the tree fills: the tree's write lock limits it to ~545 leaves per block (12M CU per writable",
+        "account per block / ~44k CU per insert, two leaves each), so 2^17 leaves take at least ~240 slots to consume. If",
+        "the tree does fill, every insert fails with `TreeFull` until anyone calls `advance_tree`; proofs stay valid",
+        "(they reference their input tree), so exits are delayed by one transaction, never blocked."
+      ],
+      "type": "u64",
+      "value": "131072"
+    },
+    {
+      "name": "ROOT_HISTORY",
+      "type": "u32",
+      "value": "2048"
+    },
+    {
+      "name": "TREE_ACCOUNT_BYTES",
+      "type": "u32",
+      "value": "66880"
+    },
+    {
+      "name": "TREE_GROWTH_BYTES",
+      "type": "u32",
+      "value": "10240"
     }
   ]
 } as const;

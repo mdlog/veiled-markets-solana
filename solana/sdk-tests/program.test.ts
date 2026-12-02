@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import type { TransactArgs } from '../../packages/sdk/src/wallet.js';
 import {
   ERRORS, EVENT_IX_TAG, IDL, INSTRUCTIONS_SYSVAR_ID, PACKET_BYTES, PMAMM_PROGRAM_ID, PROGRAM_ID, SYSTEM_PROGRAM_ID,
-  TOKEN_PROGRAM_ID, associatedTokenAddress, authorityPda, configPda, decodeConfig, decodeDepositor, decodeEvent,
+  TOKEN_PROGRAM_ID, acceptedScreeningSigners, associatedTokenAddress, authorityPda, configPda, decodeConfig, decodeDepositor, decodeEvent,
   decodeEventInstruction, decodeMarketRecord, decodeTree, depositorPda, errorName, eventAuthorityPda,
   eventsFromTransaction, globalLookupTableAddresses, ix, marketAccounts, marketLookupTableAddresses, marketRecordPda,
   nullifierPda, parseCpiEvents, parseEvents, pmammMarketPda, poolUsdcPda, positionPda, screenMessage,
@@ -42,6 +42,7 @@ function fixtureArgs(name: string, memoBytes?: number): { nf1: Uint8Array; nf2: 
     args: {
       proof: hex(a.proof),
       root: hex(a.root),
+      treeId: a.tree_id,
       changeCommitment: hex(a.change_commitment),
       outAmount: BigInt(a.out_amount),
       action: a.action,
@@ -63,6 +64,7 @@ function fixtureArgs(name: string, memoBytes?: number): { nf1: Uint8Array; nf2: 
 const anchorArgs = (a: TransactArgs) => ({
   proof: arr(a.proof),
   root: arr(a.root),
+  treeId: a.treeId,
   changeCommitment: arr(a.changeCommitment),
   outAmount: bn(a.outAmount),
   action: a.action,
@@ -89,7 +91,6 @@ function sameIx(ours: TransactionInstruction, theirs: TransactionInstruction) {
 const usdc = key(1);
 const daoUsdc = key(2);
 const relayer = key(3);
-const relayerUsdc = key(4);
 const market = pmammMarketPda(7n);
 const m = marketAccounts(market);
 const creatorUsdc = key(5);
@@ -100,10 +101,17 @@ describe('addresses', () => {
     for (const i of IDL.instructions) for (const a of i.accounts as readonly { name: string; address?: string }[]) if (a.address) fixed.set(a.name, a.address);
     expect(PROGRAM_ID).toBe('DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i');
     expect(fixed.get('config')).toBe(configPda().toBase58());
-    expect(fixed.get('tree')).toBe(treePda().toBase58());
+    expect(fixed.has('tree')).toBe(false); // one PDA per tree id
+    const le = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+    for (const id of [0, 1, 258, 0xffff_ffff]) {
+      expect(treePda(id).toBase58()).toBe(PublicKey.findProgramAddressSync([Buffer.from('tree'), le(id)], PROG)[0].toBase58());
+    }
+    expect(() => treePda(-1)).toThrow();
+    expect(() => treePda(2 ** 32)).toThrow();
     expect(fixed.get('authority')).toBe(authorityPda().toBase58());
     expect(fixed.get('pool_usdc')).toBe(poolUsdcPda().toBase58());
     expect(fixed.get('treasury_usdc')).toBe(treasuryPda().toBase58());
+    expect(treasuryPda().toBase58()).toBe('CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85');
     expect(fixed.get('pm_amm_program')).toBe(PMAMM_PROGRAM_ID);
     expect(fixed.get('instructions')).toBe(INSTRUCTIONS_SYSVAR_ID);
     expect(eventAuthorityPda().toBase58()).toBe(PublicKey.findProgramAddressSync([Buffer.from('__event_authority')], PROG)[0].toBase58());
@@ -141,17 +149,19 @@ describe('instruction builders match Anchor (IDL) encoding and account resolutio
     }
   });
 
-  it('transact: BUY / SELL / REDEEM / WITHDRAW fixtures', async () => {
-    for (const name of ['BUY', 'SELL', 'REDEEM', 'WITHDRAW', 'WITHDRAW_BOB']) {
+  it('transact: BUY / SELL / REDEEM / WITHDRAW fixtures, input tree = active tree or an older one', async () => {
+    for (const [name, activeTree] of [['BUY', 0], ['SELL', 0], ['REDEEM', 0], ['WITHDRAW', 0], ['WITHDRAW_BOB', 0], ['WITHDRAW', 3], ['BUY', 1]] as const) {
       const { nf1, nf2, args } = fixtureArgs(name);
+      expect(args.proof.length).toBe(128);
       const withdraw = args.action === 4;
       const ours = ix.transact({
-        relayer, relayerUsdc, usdcMint: usdc, nf1, nf2, args,
+        relayer, usdcMint: usdc, activeTree, nf1, nf2, args,
         ...(withdraw ? {} : { market: { market, daoUsdc, creatorUsdc } }),
       });
       const accounts = {
-        relayer, config: configPda(), tree: treePda(), nullifier1: nullifierPda(nf1), nullifier2: nullifierPda(nf2),
-        authority: authorityPda(), poolUsdc: poolUsdcPda(), relayerUsdc, tokenProgram: TOKEN_PROGRAM_ID, systemProgram: SYSTEM_PROGRAM_ID,
+        relayer, config: configPda(), tree: treePda(activeTree), inputTree: treePda(args.treeId), nullifier1: nullifierPda(nf1),
+        nullifier2: nullifierPda(nf2), authority: authorityPda(), poolUsdc: poolUsdcPda(), treasuryUsdc: treasuryPda(),
+        tokenProgram: TOKEN_PROGRAM_ID, systemProgram: SYSTEM_PROGRAM_ID,
         record: withdraw ? null : m.record, poolYes: withdraw ? null : m.poolYes, poolNo: withdraw ? null : m.poolNo,
         pmAmmProgram: withdraw ? null : PMAMM_PROGRAM_ID, market: withdraw ? null : market, collateralMint: withdraw ? null : usdc,
         yesMint: withdraw ? null : m.yesMint, noMint: withdraw ? null : m.noMint, marketVault: withdraw ? null : m.vault,
@@ -167,19 +177,22 @@ describe('instruction builders match Anchor (IDL) encoding and account resolutio
         .accountsPartial({ ...accounts, nullifier1: undefined, nullifier2: undefined } as never)
         .instruction();
       sameIx(ours, resolved);
-      expect(ours.keys.length).toBe(25);
+      expect(ours.keys.length).toBe(26);
+      // tree_id (u32 LE) follows root: data = disc 8 | nf1 32 | nf2 32 | proof 128 | root 32 | tree_id 4.
+      expect(Buffer.from(ours.data).readUInt32LE(8 + 64 + 128 + 32)).toBe(args.treeId);
     }
   });
 
   it('transact rejects malformed requests', () => {
     const { nf1, nf2, args } = fixtureArgs('BUY');
-    const base = { relayer, relayerUsdc, usdcMint: usdc, nf1, nf2 };
+    const base = { relayer, usdcMint: usdc, activeTree: 0, nf1, nf2 };
     expect(() => ix.transact({ ...base, args })).toThrow(/needs a market/);
     const w = fixtureArgs('WITHDRAW');
     expect(() => ix.transact({ ...base, args: w.args, market: { market, daoUsdc, creatorUsdc } })).toThrow(/no market/);
     expect(() => ix.transact({ ...base, args: { ...args, newMemo: new Uint8Array(97) }, market: { market, daoUsdc, creatorUsdc } })).toThrow(/memo/);
-    expect(() => ix.transact({ ...base, args: { ...args, proof: new Uint8Array(255) }, market: { market, daoUsdc, creatorUsdc } })).toThrow(/proof/);
+    expect(() => ix.transact({ ...base, args: { ...args, proof: new Uint8Array(256) }, market: { market, daoUsdc, creatorUsdc } })).toThrow(/proof/);
     expect(() => ix.transact({ ...base, args: { ...args, outAmount: -1n }, market: { market, daoUsdc, creatorUsdc } })).toThrow(/u64/);
+    expect(() => ix.transact({ ...base, args: { ...args, treeId: -1 }, market: { market, daoUsdc, creatorUsdc } })).toThrow(/u32/);
   });
 
   it('deposit', async () => {
@@ -187,10 +200,10 @@ describe('instruction builders match Anchor (IDL) encoding and account resolutio
     const d = fixtures.deposits[0];
     const inner = hex(d.innerHex);
     const memo = hex(d.memoHex);
-    const ours = ix.deposit({ depositor, usdcMint: usdc, amount: BigInt(d.amount), inner, memo });
+    const ours = ix.deposit({ depositor, usdcMint: usdc, activeTree: 2, amount: BigInt(d.amount), inner, memo });
     const theirs = await anchor.methods.deposit!(bn(BigInt(d.amount)), arr(inner), Buffer.from(memo))
       .accountsStrict({
-        depositor, config: configPda(), tree: treePda(), depositorState: depositorPda(depositor),
+        depositor, config: configPda(), tree: treePda(2), depositorState: depositorPda(depositor),
         depositorUsdc: associatedTokenAddress(depositor, usdc), poolUsdc: poolUsdcPda(), instructions: INSTRUCTIONS_SYSVAR_ID,
         tokenProgram: TOKEN_PROGRAM_ID, systemProgram: SYSTEM_PROGRAM_ID, eventAuthority: eventAuthorityPda(), program: PROG,
       })
@@ -198,43 +211,72 @@ describe('instruction builders match Anchor (IDL) encoding and account resolutio
     sameIx(ours, theirs);
     // The memo starts at byte 52 of the data (the program's attestation check refers to this layout).
     expect(Buffer.from(ours.data.subarray(52, 52 + memo.length)).equals(Buffer.from(memo))).toBe(true);
-    expect(() => ix.deposit({ depositor, usdcMint: usdc, amount: 1n, inner, memo: new Uint8Array(97) })).toThrow();
+    expect(() => ix.deposit({ depositor, usdcMint: usdc, activeTree: 0, amount: 1n, inner, memo: new Uint8Array(97) })).toThrow();
   });
 
   it('admin, market and curated instructions', async () => {
     const admin = key(10);
     const programData = PublicKey.findProgramAddressSync([PROG.toBytes()], new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111'))[0];
     const params = {
-      cluster: 3, guardian: key(11), screeningSigner: key(12), minFee: 10_000n, maxDeposit: 10n ** 10n,
-      walletCap24h: 25n * 10n ** 9n, tvlCap: 10n ** 12n, attestationMaxTtl: 3600n,
+      cluster: 3, guardian: key(11), screeningSigner: key(12), minFee: 10_000n, maxFee: 500_000n, minDeposit: 1_000_000n,
+      maxDeposit: 10n ** 10n, walletCap24h: 25n * 10n ** 9n, tvlCap: 10n ** 12n, maxBuyBps: 1_000, attestationMaxTtl: 3600n,
     };
     sameIx(
       ix.initialize({ admin, usdcMint: usdc, daoUsdc, params }),
       await anchor.methods.initialize!({
         cluster: 3, guardian: params.guardian, screeningSigner: params.screeningSigner, minFee: bn(params.minFee),
-        maxDeposit: bn(params.maxDeposit), walletCap24h: bn(params.walletCap24h), tvlCap: bn(params.tvlCap),
+        maxFee: bn(params.maxFee), minDeposit: bn(params.minDeposit), maxDeposit: bn(params.maxDeposit),
+        walletCap24h: bn(params.walletCap24h), tvlCap: bn(params.tvlCap), maxBuyBps: params.maxBuyBps,
         attestationMaxTtl: bn(params.attestationMaxTtl),
       }).accountsStrict({
-        admin, config: configPda(), tree: treePda(), authority: authorityPda(), poolUsdc: poolUsdcPda(), treasuryUsdc: treasuryPda(),
+        admin, config: configPda(), authority: authorityPda(), poolUsdc: poolUsdcPda(), treasuryUsdc: treasuryPda(),
         usdcMint: usdc, daoUsdc, program: PROG, programData, pmAmmProgram: PMAMM_PROGRAM_ID, tokenProgram: TOKEN_PROGRAM_ID,
         systemProgram: SYSTEM_PROGRAM_ID,
       }).instruction(),
     );
-    const update = { minFee: 20_000n, daoUsdc: key(13), attestationMaxTtl: 600n };
+    const update = { minDeposit: 2_000_000n, daoUsdc: key(13), maxBuyBps: 500 };
     sameIx(
       ix.updateConfig({ admin, update }),
       await anchor.methods.updateConfig!({
-        guardian: null, screeningSigner: null, minFee: bn(20_000n), maxDeposit: null, walletCap24h: null, tvlCap: null,
-        attestationMaxTtl: bn(600n), daoUsdc: key(13),
+        guardian: null, minDeposit: bn(2_000_000n), maxDeposit: null, walletCap24h: null, tvlCap: null, maxBuyBps: 500,
+        daoUsdc: key(13),
       }).accountsStrict({ admin, config: configPda(), newDaoUsdc: key(13) }).instruction(),
     );
     sameIx(
       ix.updateConfig({ admin, update: { guardian: key(14) } }),
       await anchor.methods.updateConfig!({
-        guardian: key(14), screeningSigner: null, minFee: null, maxDeposit: null, walletCap24h: null, tvlCap: null,
-        attestationMaxTtl: null, daoUsdc: null,
+        guardian: key(14), minDeposit: null, maxDeposit: null, walletCap24h: null, tvlCap: null, maxBuyBps: null, daoUsdc: null,
       }).accountsStrict({ admin, config: configPda(), newDaoUsdc: null } as never).instruction(),
     );
+    // Timelocked settings (§12 F-04).
+    sameIx(
+      ix.proposeConfig({ admin, update: { screeningSigner: key(17), maxFee: 700_000n } }),
+      await anchor.methods.proposeConfig!({ screeningSigner: key(17), attestationMaxTtl: null, minFee: null, maxFee: bn(700_000n) })
+        .accountsStrict({ admin, config: configPda() }).instruction(),
+    );
+    sameIx(
+      ix.proposeConfig({ admin, update: { attestationMaxTtl: 900n, minFee: 5n } }),
+      await anchor.methods.proposeConfig!({ screeningSigner: null, attestationMaxTtl: bn(900n), minFee: bn(5n), maxFee: null })
+        .accountsStrict({ admin, config: configPda() }).instruction(),
+    );
+    sameIx(ix.applyConfig({ admin }), await anchor.methods.applyConfig!().accountsStrict({ admin, config: configPda() }).instruction());
+    sameIx(ix.cancelConfig({ admin }), await anchor.methods.cancelConfig!().accountsStrict({ admin, config: configPda() }).instruction());
+    // Trees (§12 F-02): advance_tree(id) closes ["tree", id − 1] (["tree", 0] for the bootstrap) and grows ["tree", id].
+    for (const id of [0, 1, 7]) {
+      sameIx(
+        ix.advanceTree({ payer: relayer, id }),
+        await anchor.methods.advanceTree!(id).accountsStrict({
+          payer: relayer, config: configPda(), tree: treePda(Math.max(id - 1, 0)), nextTree: treePda(id), systemProgram: SYSTEM_PROGRAM_ID,
+        }).instruction(),
+      );
+    }
+    expect(ix.advanceTreeSteps()).toBe(7);
+    expect(ix.advanceTreeSteps(3 * 10_240)).toBe(4);
+    expect(ix.advanceTreeSteps(66_880)).toBe(0);
+    const steps = ix.advanceTreeInstructions({ payer: relayer, id: 1 });
+    expect(steps.length).toBe(7);
+    expect(new Set(steps.map((i) => Buffer.from(i.data).toString('hex'))).size).toBe(1);
+    expect(ix.advanceTreeInstructions({ payer: relayer, id: 1, currentDataLength: 61_440 }).length).toBe(1);
     sameIx(ix.proposeAdmin({ admin, newAdmin: key(15) }), await anchor.methods.proposeAdmin!(key(15)).accountsStrict({ admin, config: configPda() }).instruction());
     sameIx(ix.acceptAdmin({ newAdmin: key(15) }), await anchor.methods.acceptAdmin!().accountsStrict({ newAdmin: key(15), config: configPda() }).instruction());
     sameIx(ix.setDepositsPaused({ signer: key(11), paused: true }), await anchor.methods.setDepositsPaused!(true).accountsStrict({ signer: key(11), config: configPda() }).instruction());
@@ -299,11 +341,15 @@ describe('screening attestation', () => {
     const signer = new PublicKey(ed25519.getPublicKey(sk));
     const subject = Keypair.generate().publicKey;
     const msg = screenMessage(subject, 1_900_000_600n, 3);
-    expect(msg.length).toBe(57);
+    expect(msg.length).toBe(89);
     expect(Buffer.from(msg.subarray(0, 16)).toString()).toBe('veiled-screen-v1');
-    expect(Buffer.from(msg.subarray(16, 48)).equals(subject.toBuffer())).toBe(true);
-    expect(Buffer.from(msg).readBigInt64LE(48)).toBe(1_900_000_600n);
-    expect(msg[56]).toBe(3);
+    expect(Buffer.from(msg.subarray(16, 48)).equals(PROG.toBuffer())).toBe(true);
+    expect(Buffer.from(msg.subarray(48, 80)).equals(subject.toBuffer())).toBe(true);
+    expect(Buffer.from(msg).readBigInt64LE(80)).toBe(1_900_000_600n);
+    expect(msg[88]).toBe(3);
+    // Another deployment's attestation differs (§12 I-01).
+    const other = Keypair.generate().publicKey;
+    expect(Buffer.from(screenMessage(subject, 1_900_000_600n, 3, other).subarray(16, 48)).equals(other.toBuffer())).toBe(true);
     const signature = ed25519.sign(msg, sk);
     const ours = screeningInstruction({ signer, signature, subject, expiresAt: 1_900_000_600n, cluster: 3 });
     const theirs = Ed25519Program.createInstructionWithPublicKey({ publicKey: signer.toBytes(), message: msg, signature });
@@ -321,18 +367,22 @@ describe('relayer transaction: v0 + lookup tables', () => {
       state: { deactivationSlot: 2n ** 64n - 1n, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, addresses },
     });
   const tables = [
-    lut(globalLookupTableAddresses({ usdcMint: usdc, daoUsdc, relayerUsdc }), 0),
+    lut(globalLookupTableAddresses({ usdcMint: usdc, daoUsdc, treeIds: [0, 1] }), 0),
     lut(marketLookupTableAddresses({ market, daoUsdc, creatorUsdc }), 1),
   ];
   const blockhash = key(200).toBase58();
 
   it('every action fits one packet (sizes equal the LiteSVM measurement with 79-byte memos)', () => {
     const sizes: Record<string, number> = {};
-    for (const name of ['BUY', 'SELL', 'REDEEM', 'WITHDRAW']) {
+    // "<action>/1": the notes are in tree 0 while tree 1 is active (input_tree ≠ tree: one more lookup index).
+    for (const [label, name, activeTree] of [
+      ['BUY', 'BUY', 0], ['SELL', 'SELL', 0], ['REDEEM', 'REDEEM', 0], ['WITHDRAW', 'WITHDRAW', 0], ['BUY/1', 'BUY', 1],
+      ['WITHDRAW/1', 'WITHDRAW', 1],
+    ] as const) {
       const { nf1, nf2, args } = fixtureArgs(name, 79);
       const withdraw = args.action === 4;
       const tx = transactTransaction({
-        relayer, relayerUsdc, usdcMint: usdc, nf1, nf2, args, recentBlockhash: blockhash, lookupTables: tables,
+        relayer, usdcMint: usdc, activeTree, nf1, nf2, args, recentBlockhash: blockhash, lookupTables: tables,
         ...(withdraw
           ? { attestation: { signer: key(12), signature: new Uint8Array(64), expiresAt: 1n, cluster: 3 } }
           : { market: { market, daoUsdc, creatorUsdc } }),
@@ -340,7 +390,7 @@ describe('relayer transaction: v0 + lookup tables', () => {
       const size = transactionSize(tx);
       expect(size).toBe(tx.serialize().length);
       expect(size).toBeLessThanOrEqual(PACKET_BYTES);
-      sizes[name] = size;
+      sizes[label] = size;
       // Static keys: relayer, the nullifier PDAs, the invoked programs, and for WITHDRAW the recipient's ATA.
       const statics = tx.message.staticAccountKeys.map((k) => k.toBase58()).sort();
       const expected = [relayer, nullifierPda(nf1), nullifierPda(nf2), 'ComputeBudget111111111111111111111111111111', PROGRAM_ID]
@@ -349,27 +399,28 @@ describe('relayer transaction: v0 + lookup tables', () => {
         .sort();
       expect(statics).toEqual(expected);
     }
-    expect(sizes).toEqual({ BUY: 1077, SELL: 1077, REDEEM: 1077, WITHDRAW: 1191 });
+    // 128-byte compressed proof (§12): 131 B of headroom for the largest (WITHDRAW, input tree ≠ active tree).
+    expect(sizes).toEqual({ BUY: 954, SELL: 954, REDEEM: 954, WITHDRAW: 1100, 'BUY/1': 955, 'WITHDRAW/1': 1101 });
   });
 
   it('instruction list: compute budget, attestation only for WITHDRAW', () => {
     const b = fixtureArgs('BUY');
-    const ixs = transactInstructions({ relayer, relayerUsdc, usdcMint: usdc, ...b, market: { market, daoUsdc, creatorUsdc }, microLamportsPerCu: 5 });
+    const ixs = transactInstructions({ relayer, usdcMint: usdc, activeTree: 0, ...b, market: { market, daoUsdc, creatorUsdc }, microLamportsPerCu: 5 });
     expect(ixs.map((i) => i.programId.toBase58())).toEqual(['ComputeBudget111111111111111111111111111111', 'ComputeBudget111111111111111111111111111111', PROGRAM_ID]);
     const w = fixtureArgs('WITHDRAW');
-    expect(() => transactInstructions({ relayer, relayerUsdc, usdcMint: usdc, ...w })).toThrow(/attestation/);
+    expect(() => transactInstructions({ relayer, usdcMint: usdc, activeTree: 0, ...w })).toThrow(/attestation/);
     const att = { signer: key(12), signature: new Uint8Array(64), expiresAt: 1n, cluster: 3 };
-    expect(() => transactInstructions({ relayer, relayerUsdc, usdcMint: usdc, ...b, market: { market, daoUsdc, creatorUsdc }, attestation: att })).toThrow();
-    const wi = transactInstructions({ relayer, relayerUsdc, usdcMint: usdc, ...w, attestation: att });
+    expect(() => transactInstructions({ relayer, usdcMint: usdc, activeTree: 0, ...b, market: { market, daoUsdc, creatorUsdc }, attestation: att })).toThrow();
+    const wi = transactInstructions({ relayer, usdcMint: usdc, activeTree: 0, ...w, attestation: att });
     expect(wi[1]!.programId.toBase58()).toBe('Ed25519SigVerify111111111111111111111111111');
     // The attestation subject is the WITHDRAW recipient.
-    expect(Buffer.from(wi[1]!.data.subarray(112 + 16, 112 + 48)).equals(Buffer.from(w.args.recipient))).toBe(true);
+    expect(Buffer.from(wi[1]!.data.subarray(112 + 48, 112 + 80)).equals(Buffer.from(w.args.recipient))).toBe(true);
   });
 });
 
 describe('accounts and events', () => {
   const leaves = {
-    index: bn(42n), nf1: arr(hex('11'.repeat(32))), nf2: arr(hex('22'.repeat(32))), left: arr(hex('33'.repeat(32))),
+    tree: 3, index: bn(42n), nf1: arr(hex('11'.repeat(32))), nf2: arr(hex('22'.repeat(32))), left: arr(hex('33'.repeat(32))),
     right: arr(hex('44'.repeat(32))), action: 1, market, side: 2, minted_amount: bn(123n), root: arr(hex('55'.repeat(32))),
     memo_a: Buffer.from([1, 2, 3]), memo_b: Buffer.from([4]),
   };
@@ -380,7 +431,7 @@ describe('accounts and events', () => {
 
   it('decodes every event as Anchor encodes it', () => {
     const l = decodeEvent(eventBytes('Leaves', leaves));
-    expect(l).toMatchObject({ name: 'Leaves', index: 42n, action: 1, side: 2, mintedAmount: 123n });
+    expect(l).toMatchObject({ name: 'Leaves', tree: 3, index: 42n, action: 1, side: 2, mintedAmount: 123n });
     if (l?.name !== 'Leaves') throw new Error('Leaves');
     expect(Buffer.from(l.nf1).toString('hex')).toBe('11'.repeat(32));
     expect(Buffer.from(l.nf2).toString('hex')).toBe('22'.repeat(32));
@@ -388,8 +439,17 @@ describe('accounts and events', () => {
     expect(arr(l.memoA)).toEqual([1, 2, 3]);
     const w = decodeEvent(eventBytes('Withdrawn', { nf1: leaves.nf1, nf2: leaves.nf2, recipient: key(7), amount: bn(9n), fee: bn(1n) }));
     expect(w).toMatchObject({ name: 'Withdrawn', amount: 9n, fee: 1n });
-    const d = decodeEvent(eventBytes('Deposited', { index: bn(1n), commitment: leaves.left, amount: bn(5n), depositor: key(8), memo: Buffer.from([9]), root: leaves.root }));
-    expect(d).toMatchObject({ name: 'Deposited', index: 1n, amount: 5n });
+    const d = decodeEvent(eventBytes('Deposited', { tree: 0xfffffffe, index: bn(1n), commitment: leaves.left, amount: bn(5n), depositor: key(8), memo: Buffer.from([9]), root: leaves.root }));
+    expect(d).toMatchObject({ name: 'Deposited', tree: 0xfffffffe, index: 1n, amount: 5n });
+    if (d?.name !== 'Deposited') throw new Error('Deposited');
+    expect(d.depositor.equals(key(8))).toBe(true);
+    expect(arr(d.memo)).toEqual([9]);
+    expect(decodeEvent(eventBytes('TreeAdvanced', { tree: 4 }))).toEqual({ name: 'TreeAdvanced', tree: 4 });
+    const cp = decodeEvent(eventBytes('ConfigProposed', { update: { screening_signer: key(9), attestation_max_ttl: null, min_fee: null, max_fee: bn(7n) }, eta: bn(1234n) }));
+    expect(cp).toMatchObject({ name: 'ConfigProposed', eta: 1234n, update: { maxFee: 7n } });
+    if (cp?.name !== 'ConfigProposed') throw new Error('ConfigProposed');
+    expect(cp.update.screeningSigner?.equals(key(9))).toBe(true);
+    expect('minFee' in cp.update).toBe(false);
     expect(decodeEvent(eventBytes('Settled', { market, winning_side: 1, amount: bn(77n) }))).toMatchObject({ name: 'Settled', winningSide: 1, amount: 77n });
     expect(decodeEvent(eventBytes('MarketRegistered', { market, market_id: bn(7n), curated: true }))).toMatchObject({ name: 'MarketRegistered', marketId: 7n, curated: true });
     expect(decodeEvent(eventBytes('ConfigChanged', { field: 'admin' }))).toMatchObject({ name: 'ConfigChanged', field: 'admin' });
@@ -440,15 +500,29 @@ describe('accounts and events', () => {
   });
 
   it('decodes Config / MarketRecord / Depositor as Anchor encodes them, and the zero-copy Tree', async () => {
+    const none = { screening_signer: null, attestation_max_ttl: null, min_fee: null, max_fee: null };
     const cfg = {
       version: 1, cluster: 3, bump: 254, authority_bump: 253, admin: key(20), pending_admin: PublicKey.default, guardian: key(21),
-      screening_signer: key(22), usdc_mint: usdc, pmamm_program: new PublicKey(PMAMM_PROGRAM_ID), dao_usdc: daoUsdc, tree: treePda(),
-      authority: authorityPda(), pool_usdc: poolUsdcPda(), treasury_usdc: treasuryPda(), min_fee: bn(10_000n), max_deposit: bn(1n),
-      wallet_cap_24h: bn(2n), tvl_cap: bn(3n), tvl: bn(4n), attestation_max_ttl: bn(3600n), deposits_paused: true,
+      screening_signer: key(22), usdc_mint: usdc, pmamm_program: new PublicKey(PMAMM_PROGRAM_ID), dao_usdc: daoUsdc,
+      authority: authorityPda(), pool_usdc: poolUsdcPda(), treasury_usdc: treasuryPda(), active_tree: 5, min_fee: bn(10_000n),
+      max_fee: bn(500_000n), min_deposit: bn(1_000_000n), max_deposit: bn(1n), wallet_cap_24h: bn(2n), tvl_cap: bn(3n),
+      max_buy_bps: 1_000, attestation_max_ttl: bn(3600n), deposits_paused: true, pending_eta: bn(0n), pending: none,
     };
     const c = decodeConfig(await coder.accounts.encode('Config', cfg));
-    expect(c).toMatchObject({ version: 1, cluster: 3, minFee: 10_000n, tvl: 4n, attestationMaxTtl: 3600n, depositsPaused: true });
+    expect(c).toMatchObject({
+      version: 1, cluster: 3, activeTree: 5, minFee: 10_000n, maxFee: 500_000n, minDeposit: 1_000_000n, tvlCap: 3n, maxBuyBps: 1_000,
+      attestationMaxTtl: 3600n, depositsPaused: true, pendingEta: 0n, pending: {},
+    });
     expect(c.screeningSigner.equals(key(22))).toBe(true);
+    expect(c.treasuryUsdc.equals(treasuryPda())).toBe(true);
+    expect(acceptedScreeningSigners(c).map((k) => k.toBase58())).toEqual([key(22).toBase58()]);
+    // A pending rotation: both signers are accepted until it is applied or cancelled.
+    const c2 = decodeConfig(await coder.accounts.encode('Config', {
+      ...cfg, pending_eta: bn(1_999_999_999n), pending: { ...none, screening_signer: key(23), min_fee: bn(1n) },
+    }));
+    expect(c2.pendingEta).toBe(1_999_999_999n);
+    expect(c2.pending.minFee).toBe(1n);
+    expect(acceptedScreeningSigners(c2).map((k) => k.toBase58())).toEqual([key(22).toBase58(), key(23).toBase58()]);
     const r = decodeMarketRecord(await coder.accounts.encode('MarketRecord', {
       market, market_id: bn(7n), yes_mint: m.yesMint, no_mint: m.noMint, pool_yes: m.poolYes, pool_no: m.poolNo, curated: false,
       listed: true, settled: true, winning_side: 2, bump: 250,
@@ -458,15 +532,20 @@ describe('accounts and events', () => {
     expect(() => decodeConfig(new Uint8Array(400))).toThrow(/Config/);
 
     const disc = Uint8Array.from(IDL.accounts.find((a) => a.name === 'Tree')!.discriminator);
-    const body = new Uint8Array(16 + 32 * 20 + 32 * 21 + 32 * 128);
+    const body = new Uint8Array(24 + 32 * 20 + 32 * 21 + 32 * 2048);
+    expect(8 + body.length).toBe(66_880);
     const v = new DataView(body.buffer);
     v.setBigUint64(0, 6n, true);
     v.setBigUint64(8, 2n, true);
-    const rootsAt = 16 + 32 * 41;
-    for (const [slot, b] of [[0, 0xa0], [1, 0xa1], [2, 0xa2]] as const) body.fill(b, rootsAt + 32 * slot, rootsAt + 32 * (slot + 1));
+    v.setUint32(16, 9, true);
+    const rootsAt = 24 + 32 * 41;
+    for (const [slot, b] of [[0, 0xa0], [1, 0xa1], [2, 0xa2], [2047, 0xaf]] as const) body.fill(b, rootsAt + 32 * slot, rootsAt + 32 * (slot + 1));
     const t = decodeTree(Buffer.concat([disc, body]));
+    expect(t.id).toBe(9);
     expect(t.nextIndex).toBe(6n);
     expect(t.root[0]).toBe(0xa2);
-    expect(t.recentRoots.map((x) => x[0])).toEqual([0xa2, 0xa1, 0xa0]);
+    expect(t.recentRoots.map((x) => x[0])).toEqual([0xa2, 0xa1, 0xa0, 0xaf]);
+    // A tree still being created (advance_tree steps pending) has no discriminator yet.
+    expect(() => decodeTree(new Uint8Array(30_720))).toThrow(/Tree/);
   });
 });

@@ -38,16 +38,16 @@ fn nullifiers_absent(env: &Env, p: &Prepared) -> bool {
 fn full_lifecycle_buy_sell_redeem_withdraw() {
     let World { mut env, alice, m } = world();
     let mk = env.markets[m].clone();
-    let relayer0 = env.balance(&env.relayer_usdc);
+    let treasury0 = env.balance(&TREASURY_ADDRESS);
 
-    // BUY 40 USDC of YES (fee 0.01 to the relayer).
+    // BUY 40 USDC of YES (fee 0.01 USDC to Treasury).
     let sent = buy(&mut env, alice, m, YES, 40 * USDC);
     let yes = env.notes.last().unwrap().clone();
     assert_eq!((yes.kind, yes.asset, yes.sub), (KIND_SHARES, 7, YES as u64));
     assert!(yes.amount > 0);
     assert_eq!(env.balance(&mk.pool_yes), yes.amount);
     assert_eq!(env.balance(&POOL_USDC_ADDRESS), 60 * USDC);
-    assert_eq!(env.balance(&env.relayer_usdc) - relayer0, MIN_FEE);
+    assert_eq!(env.balance(&TREASURY_ADDRESS) - treasury0, MIN_FEE);
     // External market: pm-AMM paid the creator half of its fee to the creator's account.
     assert!(env.balance(&mk.creator_usdc) > 0);
     assert!(env.balance(&env.dao_usdc) > 0);
@@ -264,6 +264,25 @@ fn expired_valid_until() {
 }
 
 #[test]
+fn valid_until_at_most_an_hour_ahead() {
+    // I-07: a proof cannot stay submittable for longer than MAX_VALID_FOR (an hour) from now.
+    let World { mut env, alice, m } = world();
+    let n = usdc_note(&env, alice);
+    let mut s = Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC);
+    s.valid_until = Some(env.now() + MAX_VALID_FOR + 1);
+    let p = env.prepare(&s);
+    assert_veiled_err(env.submit(&p), VeiledError::ValidityTooLong);
+    assert!(nullifiers_absent(&env, &p));
+    // The same proof becomes submittable once now + MAX_VALID_FOR reaches valid_until.
+    env.set_time(env.now() + 1);
+    ok(env.submit(&p));
+    let n = usdc_note(&env, alice);
+    let mut s = Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC);
+    s.valid_until = Some(env.now() + MAX_VALID_FOR);
+    ok(env.spend(&s));
+}
+
+#[test]
 fn fee_below_minimum() {
     let World { mut env, alice, m } = world();
     let n = usdc_note(&env, alice);
@@ -319,28 +338,45 @@ fn amount_rule_per_action() {
 }
 
 #[test]
-fn fee_recipient_is_bound_by_ext_hash() {
+fn fees_go_to_treasury_within_bounds() {
+    // F-01: the fee account is pinned to Treasury USDC and min_fee ≤ fee ≤ max_fee.
     let World { mut env, alice, m } = world();
     let n = usdc_note(&env, alice);
     let p = env.prepare(&Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC));
-    // Another relayer swaps in its own fee account: the program's extDataHash differs, the proof fails.
+    let r = env.relayer.insecure_clone();
+    // Any other fee account is refused before the proof is checked.
     let thief = Pubkey::new_unique();
     let o = Keypair::new().pubkey();
     env.token_account_at(thief, &o, 0);
-    let mut acc = env.transact_accounts(&p);
-    acc.relayer_usdc = thief;
-    let ix = env.transact_ix_with(p.nf1, p.nf2, p.args.clone(), acc);
-    let r = env.relayer.insecure_clone();
-    assert_veiled_err(env.send(&[ix], &[&r]), VeiledError::InvalidProof);
-    // The pool itself is never a fee recipient.
-    let p2 = env.prepare_to(&Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC), POOL_USDC_ADDRESS);
+    for bad in [thief, POOL_USDC_ADDRESS, env.relayer_usdc] {
+        let mut acc = env.transact_accounts(&p);
+        acc.treasury_usdc = bad;
+        let ix = env.transact_ix_with(p.nf1, p.nf2, p.args.clone(), acc);
+        assert_veiled_err(env.send(&[ix], &[&r]), VeiledError::BadFeeRecipient);
+    }
+    // A proof whose ext hash names another fee account: refused with that account, and fails verification with
+    // Treasury's (the program hashes Treasury as the fee recipient).
+    let p2 = env.prepare_to(&Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC), thief);
     assert_veiled_err(env.submit(&p2), VeiledError::BadFeeRecipient);
-    // A proof made for a different fee account is valid when submitted with that account.
-    let other = Pubkey::new_unique();
-    env.token_account_at(other, &o, 0);
-    let p3 = env.prepare_to(&Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC), other);
-    ok(env.submit(&p3));
-    assert_eq!(env.balance(&other), MIN_FEE);
+    let ix = env.transact_ix_with(p2.nf1, p2.nf2, p2.args.clone(), {
+        let mut acc = env.transact_accounts(&p2);
+        acc.treasury_usdc = TREASURY_ADDRESS;
+        acc
+    });
+    assert_veiled_err(env.send(&[ix], &[&r]), VeiledError::InvalidProof);
+    // Fee above max_fee.
+    let mut s = Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC);
+    s.fee = MAX_FEE + 1;
+    let p3 = env.prepare(&s);
+    assert_veiled_err(env.submit(&p3), VeiledError::FeeTooHigh);
+    // The largest allowed fee lands in Treasury.
+    s.fee = MAX_FEE;
+    let t0 = env.balance(&TREASURY_ADDRESS);
+    let p4 = env.prepare(&s);
+    ok(env.submit(&p4));
+    assert_eq!(env.balance(&TREASURY_ADDRESS) - t0, MAX_FEE);
+    assert_eq!(env.balance(&thief), 0);
+    env.check_invariants();
 }
 
 #[test]
@@ -354,7 +390,10 @@ fn tampered_arguments_fail_verification() {
     let n = env.unspent(alice, (KIND_BALANCE, USDC_ASSET, 0))[0];
     let p = env.prepare(&Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC));
     let cases: Vec<(&str, Box<dyn Fn(&mut Prepared)>)> = vec![
-        ("one bit of C", Box::new(|p| p.args.proof[255] ^= 1)),
+        // The sign flag of C: still a canonical point (−C), so it decompresses and fails the pairing.
+        ("C negated", Box::new(|p| p.args.proof[96] ^= 0x80)),
+        ("A negated", Box::new(|p| p.args.proof[0] ^= 0x80)),
+        ("B negated", Box::new(|p| p.args.proof[32] ^= 0x80)),
         ("fee raised", Box::new(|p| p.args.fee += 1)),
         ("min_output changed", Box::new(|p| p.args.min_output += 1)),
         ("valid_until extended", Box::new(|p| p.args.valid_until += 1)),
@@ -494,11 +533,12 @@ fn market_accounts_must_match_the_record() {
     acc.record = None;
     let ix = env.transact_ix_with(p.nf1, p.nf2, p.args.clone(), acc);
     assert_veiled_err(env.send(&[ix], &[&r]), VeiledError::MissingMarketAccounts);
-    // Vault and DAO account are pm-AMM's to check: a wrong one makes pm-AMM revert.
+    // The vault is read for the BUY cap (F-05), so it is checked against the market here; the DAO account is
+    // pm-AMM's to check: a wrong one makes pm-AMM revert.
     let mut acc = env.transact_accounts(&p);
     acc.market_vault = Some(env.markets[m2].vault);
     let ix = env.transact_ix_with(p.nf1, p.nf2, p.args.clone(), acc);
-    assert!(env.send(&[ix], &[&r]).is_err());
+    assert_veiled_err(env.send(&[ix], &[&r]), VeiledError::MarketMismatch);
     let mut acc = env.transact_accounts(&p);
     let fake_dao = Pubkey::new_unique();
     let o = Keypair::new().pubkey();

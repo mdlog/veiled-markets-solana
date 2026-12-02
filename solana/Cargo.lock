@@ -2012,6 +2012,7 @@ dependencies = [
  "anchor-lang",
  "bytemuck",
  "groth16-solana",
+ "solana-bn254",
  "solana-poseidon",
  "solana-sha256-hasher",
 ]

@@ -2,12 +2,10 @@
 import { PublicKey } from '@solana/web3.js';
 import { type PublicKeyLike, base58Decode, equalBytes } from '../bytes.js';
 import { Reader } from './borsh.js';
-import { EVENT_IX_TAG, PROGRAM_ID } from './constants.js';
+import { EVENT_IX_TAG, PROGRAM_ID, ROOT_HISTORY, TREE_DEPTH } from './constants.js';
 import { IDL } from './idl.js';
 import { eventAuthorityPda, pk } from './pda.js';
 
-const TREE_DEPTH = 20;
-const ROOT_HISTORY = 128;
 
 interface Named {
   name: string;
@@ -40,17 +38,52 @@ export interface Config {
   usdcMint: PublicKey;
   pmammProgram: PublicKey;
   daoUsdc: PublicKey;
-  tree: PublicKey;
   authority: PublicKey;
   poolUsdc: PublicKey;
+  /** Receives every relayer fee and curated creator fees. */
   treasuryUsdc: PublicKey;
+  /** Tree new leaves go into (treePda(activeTree)). */
+  activeTree: number;
   minFee: bigint;
+  maxFee: bigint;
+  minDeposit: bigint;
   maxDeposit: bigint;
   walletCap24h: bigint;
+  /** Cap on Pool USDC's live balance after a deposit. */
   tvlCap: bigint;
-  tvl: bigint;
+  /** BUY amount_in ≤ maxBuyBps / 10_000 × market vault USDC. */
+  maxBuyBps: number;
   attestationMaxTtl: bigint;
   depositsPaused: boolean;
+  /** Unix time from which `pending` can be applied; 0 = nothing pending. */
+  pendingEta: bigint;
+  /** The proposed timelocked change (screening signer, TTL, fee bounds); undefined fields are unchanged. */
+  pending: PendingConfig;
+}
+
+export interface PendingConfig {
+  screeningSigner?: PublicKey;
+  attestationMaxTtl?: bigint;
+  minFee?: bigint;
+  maxFee?: bigint;
+}
+
+const readPending = (r: Reader): PendingConfig => {
+  const out: PendingConfig = {};
+  const s = r.option(key);
+  const t = r.option((x) => x.i64());
+  const lo = r.option((x) => x.u64());
+  const hi = r.option((x) => x.u64());
+  if (s !== undefined) out.screeningSigner = s;
+  if (t !== undefined) out.attestationMaxTtl = t;
+  if (lo !== undefined) out.minFee = lo;
+  if (hi !== undefined) out.maxFee = hi;
+  return out;
+};
+
+/** Screening signers whose attestations the program accepts now (the pending one too during a rotation). */
+export function acceptedScreeningSigners(c: Config): PublicKey[] {
+  return c.pendingEta !== 0n && c.pending.screeningSigner ? [c.screeningSigner, c.pending.screeningSigner] : [c.screeningSigner];
 }
 
 export function decodeConfig(data: Uint8Array): Config {
@@ -67,17 +100,21 @@ export function decodeConfig(data: Uint8Array): Config {
     usdcMint: key(r),
     pmammProgram: key(r),
     daoUsdc: key(r),
-    tree: key(r),
     authority: key(r),
     poolUsdc: key(r),
     treasuryUsdc: key(r),
+    activeTree: r.u32(),
     minFee: r.u64(),
+    maxFee: r.u64(),
+    minDeposit: r.u64(),
     maxDeposit: r.u64(),
     walletCap24h: r.u64(),
     tvlCap: r.u64(),
-    tvl: r.u64(),
+    maxBuyBps: r.u16(),
     attestationMaxTtl: r.i64(),
     depositsPaused: r.bool(),
+    pendingEta: r.i64(),
+    pending: readPending(r),
   };
 }
 
@@ -125,6 +162,8 @@ export function decodeDepositor(data: Uint8Array): Depositor {
 }
 
 export interface TreeState {
+  /** Tree id (its PDA seed). */
+  id: number;
   nextIndex: bigint;
   rootIndex: number;
   /** The newest root (32-byte big-endian). */
@@ -133,11 +172,16 @@ export interface TreeState {
   recentRoots: Uint8Array[];
 }
 
-/** Zero-copy Tree: next_index u64, root_index u64, filled[20], zeros[21], roots[128] (32 bytes each). */
+/**
+ * Zero-copy Tree (66,880 bytes): next_index u64, root_index u64, id u32, pad 4, filled[20], zeros[21], roots[2048]
+ * (32 bytes each). Throws on a partly created tree (advance_tree still running).
+ */
 export function decodeTree(data: Uint8Array): TreeState {
   const r = check(data, 'Tree');
   const nextIndex = r.u64();
   const rootIndex = Number(r.u64());
+  const id = r.u32();
+  r.fixed(4);
   r.fixed(32 * TREE_DEPTH);
   r.fixed(32 * (TREE_DEPTH + 1));
   const roots: Uint8Array[] = [];
@@ -148,13 +192,15 @@ export function decodeTree(data: Uint8Array): TreeState {
     const x = roots[(rootIndex - k + ROOT_HISTORY) % ROOT_HISTORY] as Uint8Array;
     if (!equalBytes(x, zero)) recentRoots.push(x);
   }
-  return { nextIndex, rootIndex, root: roots[rootIndex] as Uint8Array, recentRoots };
+  return { id, nextIndex, rootIndex, root: roots[rootIndex] as Uint8Array, recentRoots };
 }
 
 // ---------------------------------------------------------------- events
 
 export interface DepositedEvent {
   name: 'Deposited';
+  /** Tree the leaves went into. */
+  tree: number;
   index: bigint;
   commitment: Uint8Array;
   amount: bigint;
@@ -164,6 +210,8 @@ export interface DepositedEvent {
 }
 export interface LeavesEvent {
   name: 'Leaves';
+  /** Tree the leaves went into (the active tree; the spent notes may be in an older one). */
+  tree: number;
   index: bigint;
   /** The two nullifiers this action spent (32-byte big-endian). */
   nf1: Uint8Array;
@@ -205,7 +253,20 @@ export interface ConfigChangedEvent {
   name: 'ConfigChanged';
   field: string;
 }
-export type VeiledEvent = DepositedEvent | LeavesEvent | WithdrawnEvent | SettledEvent | MarketRegisteredEvent | ConfigChangedEvent;
+/** propose_config: `update` applies from `eta` unless cancelled. */
+export interface ConfigProposedEvent {
+  name: 'ConfigProposed';
+  update: PendingConfig;
+  eta: bigint;
+}
+/** Tree `tree` became the active tree (log event). */
+export interface TreeAdvancedEvent {
+  name: 'TreeAdvanced';
+  tree: number;
+}
+export type VeiledEvent =
+  | DepositedEvent | LeavesEvent | WithdrawnEvent | SettledEvent | MarketRegisteredEvent | ConfigChangedEvent
+  | ConfigProposedEvent | TreeAdvancedEvent;
 
 /** Events the program emits as self-CPIs (inner instructions); the others are log events. */
 export const CPI_EVENTS = ['Deposited', 'Leaves', 'Withdrawn', 'Settled'] as const;
@@ -217,10 +278,10 @@ export function decodeEvent(data: Uint8Array): VeiledEvent | null {
     const r = new Reader(data, 8);
     switch (e.name) {
       case 'Deposited':
-        return { name: 'Deposited', index: r.u64(), commitment: r.fixed(32), amount: r.u64(), depositor: key(r), memo: r.bytes(), root: r.fixed(32) };
+        return { name: 'Deposited', tree: r.u32(), index: r.u64(), commitment: r.fixed(32), amount: r.u64(), depositor: key(r), memo: r.bytes(), root: r.fixed(32) };
       case 'Leaves':
         return {
-          name: 'Leaves', index: r.u64(), nf1: r.fixed(32), nf2: r.fixed(32), left: r.fixed(32), right: r.fixed(32), action: r.u8(),
+          name: 'Leaves', tree: r.u32(), index: r.u64(), nf1: r.fixed(32), nf2: r.fixed(32), left: r.fixed(32), right: r.fixed(32), action: r.u8(),
           market: key(r), side: r.u8(), mintedAmount: r.u64(), root: r.fixed(32), memoA: r.bytes(), memoB: r.bytes(),
         };
       case 'Withdrawn':
@@ -231,6 +292,10 @@ export function decodeEvent(data: Uint8Array): VeiledEvent | null {
         return { name: 'MarketRegistered', market: key(r), marketId: r.u64(), curated: r.bool() };
       case 'ConfigChanged':
         return { name: 'ConfigChanged', field: r.string() };
+      case 'ConfigProposed':
+        return { name: 'ConfigProposed', update: readPending(r), eta: r.i64() };
+      case 'TreeAdvanced':
+        return { name: 'TreeAdvanced', tree: r.u32() };
       default:
         return null;
     }
@@ -300,7 +365,7 @@ interface MessageAccountKeysLike {
   accountKeysFromLookups?: LoadedAddresses | null;
 }
 
-/** All veiled events of a confirmed transaction: self-CPI events, then log events (MarketRegistered, ConfigChanged). */
+/** All veiled events of a confirmed transaction: self-CPI events, then log events (MarketRegistered, ConfigChanged, ...). */
 export function eventsFromTransaction(tx: TransactionResponseLike, programId: PublicKeyLike = PROGRAM_ID): VeiledEvent[] {
   if (!tx.meta) return [];
   const k = tx.transaction.message.getAccountKeys({ accountKeysFromLookups: tx.meta.loadedAddresses ?? null });
@@ -314,7 +379,7 @@ export function eventsFromTransaction(tx: TransactionResponseLike, programId: Pu
 const b64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /**
- * Log events ("Program data:" lines: MarketRegistered, ConfigChanged) printed while the veiled program is the
+ * Log events ("Program data:" lines: MarketRegistered, ConfigChanged, ConfigProposed, TreeAdvanced) printed while the veiled program is the
  * innermost running program, so another program in the same transaction cannot forge one. Deposited / Leaves /
  * Withdrawn / Settled are not in the logs: use parseCpiEvents / eventsFromTransaction.
  */

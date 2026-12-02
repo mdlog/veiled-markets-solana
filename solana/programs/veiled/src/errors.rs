@@ -7,7 +7,7 @@ pub enum VeiledError {
     InvalidProof,
     #[msg("Poseidon hash failed")]
     Hash,
-    #[msg("Root is not one of the last 128 tree roots")]
+    #[msg("Root is not one of the last 2048 roots of the input tree")]
     UnknownRoot,
     #[msg("nf1 and nf2 are equal")]
     DuplicateNullifier,
@@ -29,11 +29,11 @@ pub enum VeiledError {
     WrongOrigin,
     #[msg("recipient must be zero unless the action is WITHDRAW")]
     BadRecipient,
-    #[msg("Amount must be larger than the fee")]
+    #[msg("Amount is below the minimum for this action (out_amount > fee; deposit ≥ min_deposit)")]
     AmountTooSmall,
     #[msg("Memo is longer than 96 bytes")]
     MemoTooLong,
-    #[msg("Fee recipient cannot be a pool account")]
+    #[msg("The fee account must be Treasury USDC")]
     BadFeeRecipient,
     // --- markets ---
     #[msg("Account is not a pm-AMM market of the configured collateral")]
@@ -67,7 +67,7 @@ pub enum VeiledError {
     BadDepositAmount,
     #[msg("Deposit would exceed the per-wallet 24 h cap")]
     WalletCapExceeded,
-    #[msg("Deposit would exceed the TVL cap")]
+    #[msg("Deposit would take Pool USDC above tvl_cap")]
     TvlCapExceeded,
     #[msg("A screening attestation (Ed25519 instruction) must immediately precede this instruction")]
     MissingAttestation,
@@ -102,4 +102,21 @@ pub enum VeiledError {
     AccountInUse,
     #[msg("Note already spent (nullifier exists)")]
     NullifierSpent,
+    // --- security review fixes (§12) ---
+    #[msg("Relayer fee is above Config.max_fee")]
+    FeeTooHigh,
+    #[msg("Tree account is not the expected tree (active tree, or the input tree named by tree_id)")]
+    TreeMismatch,
+    #[msg("The active tree is not close enough to full to advance")]
+    TreeNotFull,
+    #[msg("valid_until is more than MAX_VALID_FOR seconds ahead")]
+    ValidityTooLong,
+    #[msg("BUY exceeds max_buy_bps of the market's liquidity")]
+    BuyTooLarge,
+    #[msg("No configuration change is pending")]
+    NoPendingConfig,
+    #[msg("The configuration timelock has not expired")]
+    TimelockNotExpired,
+    #[msg("Proof is not three canonical compressed BN254 points")]
+    BadProofEncoding,
 }

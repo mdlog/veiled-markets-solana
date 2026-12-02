@@ -1,16 +1,18 @@
 //! Screening attestations (ARCHITECTURE §7 A1/A3): an Ed25519 program instruction placed immediately before the
-//! Veiled instruction, carrying one signature by `Config.screening_signer` over
-//! `"veiled-screen-v1" || address(32) || expires_at i64 LE || cluster u8`.
+//! Veiled instruction, carrying one signature by `Config.screening_signer` (or, while a signer rotation is pending,
+//! by the proposed signer) over
+//! `"veiled-screen-v1" || program_id(32) || subject(32) || expires_at i64 LE || cluster u8` (89 bytes; §12 I-01).
 //!
 //! The Ed25519 precompile verifies the signature before any program runs (an invalid signature fails the whole
 //! transaction). This module checks *what* was verified: the program ID, exactly one signature, that every offset
-//! points into the Ed25519 instruction itself (index `u16::MAX`), the signer key, the subject address, the cluster,
-//! and the expiry window.
+//! points into the Ed25519 instruction itself (index `u16::MAX`), the signer key, this program's ID, the subject
+//! address, the cluster, and the expiry window.
 use anchor_lang::compat::solana_instructions_sysvar::{load_current_index_checked, load_instruction_at_checked};
 use anchor_lang::prelude::*;
 
 use crate::constants::{ED25519_PROGRAM_ID, SCREEN_DOMAIN, SCREEN_MSG_LEN};
 use crate::errors::VeiledError;
+use crate::state::Config;
 
 /// Layout of the Ed25519 instruction header (solana-ed25519-program): count u8, padding u8, then per signature
 /// signature_offset, signature_ix, pubkey_offset, pubkey_ix, message_offset, message_size, message_ix (u16 LE each).
@@ -30,15 +32,9 @@ fn slice_at(d: &[u8], off: u16, len: usize) -> Result<&[u8]> {
         .ok_or(error!(VeiledError::BadAttestation))
 }
 
-/// Requires a valid, unexpired attestation for `subject` signed by `signer` immediately before this instruction.
-pub fn require_screened(
-    instructions_sysvar: &AccountInfo,
-    signer: &Pubkey,
-    subject: &Pubkey,
-    cluster: u8,
-    now: i64,
-    max_ttl: i64,
-) -> Result<()> {
+/// Requires a valid, unexpired attestation for `subject`, signed by a key `cfg` accepts, immediately before this
+/// instruction.
+pub fn require_screened(instructions_sysvar: &AccountInfo, cfg: &Config, subject: &Pubkey, now: i64) -> Result<()> {
     let current = load_current_index_checked(instructions_sysvar)? as usize;
     require!(current > 0, VeiledError::MissingAttestation);
     let ix = load_instruction_at_checked(current - 1, instructions_sysvar)
@@ -55,13 +51,14 @@ pub fn require_screened(
     require!(sig_ix == CURRENT_IX && pk_ix == CURRENT_IX && msg_ix == CURRENT_IX, VeiledError::BadAttestation);
     slice_at(d, sig_off, 64)?;
     let pk = slice_at(d, pk_off, 32)?;
-    require!(pk == signer.as_ref(), VeiledError::BadAttestation);
+    require!(cfg.accepts_signer(&Pubkey::new_from_array(pk.try_into().unwrap())), VeiledError::BadAttestation);
     require!(msg_len as usize == SCREEN_MSG_LEN, VeiledError::BadAttestation);
     let msg = slice_at(d, msg_off, SCREEN_MSG_LEN)?;
     require!(&msg[..16] == SCREEN_DOMAIN.as_slice(), VeiledError::BadAttestation);
-    require!(&msg[16..48] == subject.as_ref() && msg[56] == cluster, VeiledError::AttestationSubjectMismatch);
-    let expires_at = i64::from_le_bytes(msg[48..56].try_into().unwrap());
+    require!(&msg[16..48] == crate::ID.as_ref(), VeiledError::AttestationSubjectMismatch);
+    require!(&msg[48..80] == subject.as_ref() && msg[88] == cfg.cluster, VeiledError::AttestationSubjectMismatch);
+    let expires_at = i64::from_le_bytes(msg[80..88].try_into().unwrap());
     require!(now <= expires_at, VeiledError::AttestationExpired);
-    require!(expires_at - now <= max_ttl, VeiledError::AttestationTooLong);
+    require!(expires_at - now <= cfg.attestation_max_ttl, VeiledError::AttestationTooLong);
     Ok(())
 }

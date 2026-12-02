@@ -6,8 +6,8 @@ import { type PublicKeyLike, bigIntToBytes, pubkeyBytes } from '../bytes.js';
 import type { TransactArgs } from '../wallet.js';
 import { Writer } from './borsh.js';
 import {
-  INSTRUCTIONS_SYSVAR_ID, MAX_MEMO, METADATA_PROGRAM_ID, PMAMM_PROGRAM_ID, PROGRAM_ID, RENT_SYSVAR_ID,
-  SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID,
+  INSTRUCTIONS_SYSVAR_ID, MAX_MEMO, METADATA_PROGRAM_ID, PMAMM_PROGRAM_ID, PROGRAM_ID, PROOF_BYTES, RENT_SYSVAR_ID,
+  SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, TREE_ACCOUNT_BYTES, TREE_GROWTH_BYTES,
 } from './constants.js';
 import { IDL } from './idl.js';
 import {
@@ -31,9 +31,9 @@ interface IdlIx {
 const IXS = IDL.instructions as unknown as readonly IdlIx[];
 
 export type InstructionName =
-  | 'initialize' | 'update_config' | 'propose_admin' | 'accept_admin' | 'set_deposits_paused' | 'register_market'
-  | 'set_market_listed' | 'deposit' | 'transact' | 'settle' | 'create_curated_market' | 'resolve_curated_market'
-  | 'withdraw_treasury';
+  | 'initialize' | 'update_config' | 'propose_config' | 'apply_config' | 'cancel_config' | 'propose_admin'
+  | 'accept_admin' | 'set_deposits_paused' | 'register_market' | 'set_market_listed' | 'advance_tree' | 'deposit'
+  | 'transact' | 'settle' | 'create_curated_market' | 'resolve_curated_market' | 'withdraw_treasury';
 
 export function idlInstruction(name: InstructionName): IdlIx {
   const ix = IXS.find((i) => i.name === name);
@@ -46,11 +46,10 @@ export const discriminator = (name: InstructionName) => Uint8Array.from(idlInstr
 
 type Accounts = Record<string, PublicKeyLike | null | undefined>;
 
-/** Fixed accounts every builder may fill in by name. */
+/** Fixed accounts every builder may fill in by name (trees are per id: builders pass them explicitly). */
 function defaults(program: PublicKey): Accounts {
   return {
     config: configPda(program),
-    tree: treePda(program),
     authority: authorityPda(program),
     pool_usdc: poolUsdcPda(program),
     treasury_usdc: treasuryPda(program),
@@ -104,14 +103,22 @@ export interface InitializeParams {
   cluster: number;
   guardian: PublicKeyLike;
   screeningSigner: PublicKeyLike;
+  /** 0 < minFee ≤ maxFee ≤ MAX_FEE_CEILING (1 USDC). */
   minFee: bigint;
+  maxFee: bigint;
+  /** Smallest deposit (anti-dust; ARCHITECTURE suggests 1 USDC = 1_000_000n). 0 < minDeposit ≤ maxDeposit. */
+  minDeposit: bigint;
   maxDeposit: bigint;
   walletCap24h: bigint;
+  /** Largest Pool USDC balance a deposit may produce. */
   tvlCap: bigint;
+  /** A BUY may spend at most maxBuyBps / 10_000 of the market vault's USDC (1..=10_000; default 1_000). */
+  maxBuyBps: number;
+  /** MIN_ATTESTATION_TTL (300) ..= MAX_ATTESTATION_TTL (86,400). */
   attestationMaxTtl: bigint;
 }
 
-/** Signed by the program's upgrade authority. */
+/** Signed by the program's upgrade authority. Then create tree 0 with `advanceTreeInstructions({ id: 0, ... })`. */
 export function initialize(p: WithProgram & { admin: PublicKeyLike; usdcMint: PublicKeyLike; daoUsdc: PublicKeyLike; params: InitializeParams }) {
   const program = p.programId ?? PROGRAM_ID;
   const programData = PublicKey.findProgramAddressSync([pubkeyBytes(program)], new PublicKey(LOADER_V3))[0];
@@ -121,9 +128,12 @@ export function initialize(p: WithProgram & { admin: PublicKeyLike; usdcMint: Pu
     .pubkey(q.guardian)
     .pubkey(q.screeningSigner)
     .u64(q.minFee)
+    .u64(q.maxFee)
+    .u64(q.minDeposit)
     .u64(q.maxDeposit)
     .u64(q.walletCap24h)
     .u64(q.tvlCap)
+    .u16(q.maxBuyBps)
     .i64(q.attestationMaxTtl)
     .done();
   return build(
@@ -134,15 +144,14 @@ export function initialize(p: WithProgram & { admin: PublicKeyLike; usdcMint: Pu
   );
 }
 
-/** Fields left undefined are unchanged. */
+/** Settings that change immediately. Fields left undefined are unchanged. */
 export interface ConfigUpdate {
   guardian?: PublicKeyLike;
-  screeningSigner?: PublicKeyLike;
-  minFee?: bigint;
+  minDeposit?: bigint;
   maxDeposit?: bigint;
   walletCap24h?: bigint;
   tvlCap?: bigint;
-  attestationMaxTtl?: bigint;
+  maxBuyBps?: number;
   /** New pm-AMM DAO fee account (must be the DAO's account for the configured USDC mint). */
   daoUsdc?: PublicKeyLike;
 }
@@ -151,16 +160,47 @@ export function updateConfig(p: WithProgram & { admin: PublicKeyLike; update: Co
   const u = p.update;
   const args = new Writer()
     .option(u.guardian, (w, v) => w.pubkey(v))
-    .option(u.screeningSigner, (w, v) => w.pubkey(v))
-    .option(u.minFee, (w, v) => w.u64(v))
+    .option(u.minDeposit, (w, v) => w.u64(v))
     .option(u.maxDeposit, (w, v) => w.u64(v))
     .option(u.walletCap24h, (w, v) => w.u64(v))
     .option(u.tvlCap, (w, v) => w.u64(v))
-    .option(u.attestationMaxTtl, (w, v) => w.i64(v))
+    .option(u.maxBuyBps, (w, v) => w.u16(v))
     .option(u.daoUsdc, (w, v) => w.pubkey(v))
     .done();
   return build('update_config', { admin: p.admin, new_dao_usdc: u.daoUsdc ?? null }, args, p.programId);
 }
+
+/**
+ * Settings that can block or tax exits: they change only through proposeConfig → (CONFIG_TIMELOCK) → applyConfig
+ * (§12 F-04). Fields left undefined are unchanged. While a signer rotation is pending, both signers are accepted.
+ */
+export interface TimelockedUpdate {
+  screeningSigner?: PublicKeyLike;
+  attestationMaxTtl?: bigint;
+  minFee?: bigint;
+  maxFee?: bigint;
+}
+
+export function encodeTimelockedUpdate(u: TimelockedUpdate): Uint8Array {
+  return new Writer()
+    .option(u.screeningSigner, (w, v) => w.pubkey(v))
+    .option(u.attestationMaxTtl, (w, v) => w.i64(v))
+    .option(u.minFee, (w, v) => w.u64(v))
+    .option(u.maxFee, (w, v) => w.u64(v))
+    .done();
+}
+
+/** Admin: schedules `update` for now + CONFIG_TIMELOCK[cluster] (replaces any pending proposal). */
+export const proposeConfig = (p: WithProgram & { admin: PublicKeyLike; update: TimelockedUpdate }) =>
+  build('propose_config', { admin: p.admin }, encodeTimelockedUpdate(p.update), p.programId);
+
+/** Admin: applies the pending proposal once Config.pending_eta has passed. */
+export const applyConfig = (p: WithProgram & { admin: PublicKeyLike }) =>
+  build('apply_config', { admin: p.admin }, new Uint8Array(0), p.programId);
+
+/** Admin: drops the pending proposal. */
+export const cancelConfig = (p: WithProgram & { admin: PublicKeyLike }) =>
+  build('cancel_config', { admin: p.admin }, new Uint8Array(0), p.programId);
 
 /** Admin transfer step 1; `newAdmin` = 32 zero bytes cancels. */
 export const proposeAdmin = (p: WithProgram & { admin: PublicKeyLike; newAdmin: PublicKeyLike }) =>
@@ -271,11 +311,43 @@ export function settle(p: WithProgram & { market: PublicKeyLike; usdcMint: Publi
   );
 }
 
+// ---------------------------------------------------------------- trees
+
+/** One `advance_tree(id)` step: grows tree `id` by up to TREE_GROWTH_BYTES (the last step initializes it). */
+export function advanceTree(p: WithProgram & { payer: PublicKeyLike; id: number }) {
+  if (!Number.isInteger(p.id) || p.id < 0 || p.id > 0xffff_ffff) throw new RangeError('tree id must be a u32');
+  const program = p.programId ?? PROGRAM_ID;
+  return build(
+    'advance_tree',
+    { payer: p.payer, tree: treePda(Math.max(p.id - 1, 0), program), next_tree: treePda(p.id, program) },
+    new Writer().u32(p.id).done(),
+    program,
+  );
+}
+
+/** Steps still needed to finish a tree whose account currently has `dataLength` bytes (0 = not created): 7 when new. */
+export function advanceTreeSteps(dataLength = 0): number {
+  if (dataLength < 0 || dataLength > TREE_ACCOUNT_BYTES) throw new RangeError('bad tree account length');
+  return Math.ceil((TREE_ACCOUNT_BYTES - dataLength) / TREE_GROWTH_BYTES);
+}
+
+/**
+ * The instructions that create tree `id` (send them in one transaction; payer pays ~0.466 SOL rent):
+ * `id = 0` after `initialize` (bootstrap), or `id = Config.active_tree + 1` once the active tree has at most
+ * ROLLOVER_MARGIN free leaves. Pass the tree account's current data length if a rollover was started but not
+ * finished (surplus steps are harmless no-ops once the tree is active, so the default of 7 is always safe).
+ */
+export function advanceTreeInstructions(p: WithProgram & { payer: PublicKeyLike; id: number; currentDataLength?: number }) {
+  return Array.from({ length: advanceTreeSteps(p.currentDataLength ?? 0) }, () => advanceTree(p));
+}
+
 // ---------------------------------------------------------------- deposit
 
 export interface DepositParams extends WithProgram {
   depositor: PublicKeyLike;
   usdcMint: PublicKeyLike;
+  /** Config.active_tree: the deposit's leaves go into this tree. */
+  activeTree: number;
   /** Source token account; defaults to the depositor's USDC ATA. */
   depositorUsdc?: PublicKeyLike;
   amount: bigint;
@@ -293,6 +365,7 @@ export function deposit(p: DepositParams) {
     'deposit',
     {
       depositor: p.depositor,
+      tree: treePda(p.activeTree, program),
       depositor_state: depositorPda(p.depositor, program),
       depositor_usdc: p.depositorUsdc ?? associatedTokenAddress(p.depositor, p.usdcMint),
       instructions: INSTRUCTIONS_SYSVAR_ID,
@@ -314,14 +387,15 @@ export interface TransactMarket {
 }
 
 export interface TransactParams extends WithProgram {
+  /** Fee payer and only signer (pays the nullifier rent). The fee itself always goes to Treasury USDC. */
   relayer: PublicKeyLike;
-  /** Fee recipient token account; must be the one bound in extDataHash (`feeRecipient`). */
-  relayerUsdc: PublicKeyLike;
   usdcMint: PublicKeyLike;
+  /** Config.active_tree: the new leaves go into this tree. `args.treeId` names the input tree (may be the same). */
+  activeTree: number;
   /** 32-byte big-endian nullifiers (TransactPlan.nf1 / nf2). */
   nf1: Uint8Array;
   nf2: Uint8Array;
-  /** wallet.withProof(plan, proof256). */
+  /** wallet.withProof(plan, proof128). */
   args: TransactArgs;
   /** Required for BUY / SELL / REDEEM; omitted for WITHDRAW. */
   market?: TransactMarket;
@@ -329,11 +403,13 @@ export interface TransactParams extends WithProgram {
 
 export function encodeTransactArgs(nf1: Uint8Array, nf2: Uint8Array, a: TransactArgs): Uint8Array {
   if (a.newMemo.length > MAX_MEMO || a.changeMemo.length > MAX_MEMO) throw new RangeError(`memo longer than ${MAX_MEMO} bytes`);
+  if (!Number.isInteger(a.treeId) || a.treeId < 0 || a.treeId > 0xffff_ffff) throw new RangeError('treeId must be a u32');
   return new Writer()
     .fixed(nf1, 32, 'nf1')
     .fixed(nf2, 32, 'nf2')
-    .fixed(a.proof, 256, 'proof')
+    .fixed(a.proof, PROOF_BYTES, 'proof (128-byte compressed)')
     .fixed(a.root, 32, 'root')
+    .u32(a.treeId)
     .fixed(a.changeCommitment, 32, 'changeCommitment')
     .u64(a.outAmount)
     .u8(a.action)
@@ -356,9 +432,10 @@ export function transactAccounts(p: TransactParams): Accounts {
   const withdraw = p.args.action === 4;
   const base: Accounts = {
     relayer: p.relayer,
+    tree: treePda(p.activeTree, program),
+    input_tree: treePda(p.args.treeId, program),
     nullifier1: nullifierPda(p.nf1, program),
     nullifier2: nullifierPda(p.nf2, program),
-    relayer_usdc: p.relayerUsdc,
   };
   const none = {
     record: null, pool_yes: null, pool_no: null, pm_amm_program: null, market: null, collateral_mint: null,

@@ -17,7 +17,13 @@ function find(seeds: Uint8Array[], program: PublicKeyLike): PublicKey {
 }
 
 export const configPda = (program: PublicKeyLike = PROGRAM_ID) => find([enc(SEEDS.config)], program);
-export const treePda = (program: PublicKeyLike = PROGRAM_ID) => find([enc(SEEDS.tree)], program);
+/** Tree `id`: PDA ["tree", id u32 LE] (§12 F-02). Config.active_tree receives new leaves; older trees stay readable. */
+export const treePda = (id: number, program: PublicKeyLike = PROGRAM_ID) => {
+  if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff) throw new RangeError('tree id must be a u32');
+  const le = new Uint8Array(4);
+  new DataView(le.buffer).setUint32(0, id, true);
+  return find([enc(SEEDS.tree), le], program);
+};
 /** System-owned, data-less PDA that owns the pool token accounts and signs every pm-AMM CPI. */
 export const authorityPda = (program: PublicKeyLike = PROGRAM_ID) => find([enc(SEEDS.authority)], program);
 export const poolUsdcPda = (program: PublicKeyLike = PROGRAM_ID) => find([enc(SEEDS.poolUsdc)], program);

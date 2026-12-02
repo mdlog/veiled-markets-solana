@@ -3,9 +3,10 @@
 //! a leaf; the admin events (`MarketRegistered`, `ConfigChanged`) stay log events.
 use anchor_lang::prelude::*;
 
-/// A public deposit inserted `(commitment, 0)` at `index`.
+/// A public deposit inserted `(commitment, 0)` at `index` of tree `tree`.
 #[event]
 pub struct Deposited {
+    pub tree: u32,
     pub index: u64,
     pub commitment: [u8; 32],
     pub amount: u64,
@@ -14,10 +15,11 @@ pub struct Deposited {
     pub root: [u8; 32],
 }
 
-/// A private action inserted `(left, right)` at `index` (left = change, right = minted note; 0 for WITHDRAW).
-/// `memo_a` belongs to `left`, `memo_b` to `right`.
+/// A private action inserted `(left, right)` at `index` of tree `tree` (left = change, right = minted note; 0 for
+/// WITHDRAW). `memo_a` belongs to `left`, `memo_b` to `right`. The spent notes may be in another (older) tree.
 #[event]
 pub struct Leaves {
+    pub tree: u32,
     pub index: u64,
     pub nf1: [u8; 32],
     pub nf2: [u8; 32],
@@ -59,4 +61,17 @@ pub struct MarketRegistered {
 #[event]
 pub struct ConfigChanged {
     pub field: String,
+}
+
+/// `propose_config`: `update` takes effect at `eta` unless cancelled (§12 F-04).
+#[event]
+pub struct ConfigProposed {
+    pub update: crate::state::TimelockedUpdate,
+    pub eta: i64,
+}
+
+/// Tree `tree` is now the active tree (the previous one is closed: read-only, its roots stay valid).
+#[event]
+pub struct TreeAdvanced {
+    pub tree: u32,
 }

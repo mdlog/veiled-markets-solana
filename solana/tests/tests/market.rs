@@ -10,7 +10,8 @@ fn register_external_market() {
     let r = env.record(&mk);
     assert_eq!((r.market, r.market_id, r.yes_mint, r.no_mint), (mk.key, 21, mk.yes_mint, mk.no_mint));
     assert_eq!((r.pool_yes, r.pool_no), (mk.pool_yes, mk.pool_no));
-    assert!(!r.curated && r.listed && !r.settled && r.winning_side == 0);
+    // External markets register unlisted (§12 F-05): only the admin lists them.
+    assert!(!r.curated && !r.listed && !r.settled && r.winning_side == 0);
     for (acc, mint) in [(mk.pool_yes, mk.yes_mint), (mk.pool_no, mk.no_mint)] {
         let a = env.svm.get_account(&acc).unwrap();
         assert_eq!((&a.data[..32], &a.data[32..64]), (mint.as_ref(), AUTHORITY_ADDRESS.as_ref()));

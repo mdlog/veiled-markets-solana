@@ -5,7 +5,7 @@ use anchor_lang::prelude::*;
 
 use crate::attestation::require_screened;
 use crate::constants::*;
-use crate::crypto::{commitment, ext_data_hash, fe, is_field, origin, verify_proof, Ext, N_PUBLIC};
+use crate::crypto::{commitment, ext_data_hash, fe, is_field, origin, verify_proof, Ext, N_PUBLIC, PROOF_BYTES};
 use crate::errors::VeiledError;
 use crate::events::{Leaves, Settled, Withdrawn};
 use crate::instructions::market::settle_pool;
@@ -18,9 +18,12 @@ use anchor_lang::Discriminator;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct TransactArgs {
-    /// Groth16 proof: A (negated, 64) || B (128, c1||c0 per coordinate) || C (64), big-endian.
-    pub proof: [u8; 256],
+    /// Compressed Groth16 proof: A (negated, G1 32) || B (G2 64: x.c1 || x.c0) || C (G1 32), big-endian, flags in the
+    /// top two bits of each point's first byte (0x80 = larger y, 0x40 = infinity, never accepted).
+    pub proof: [u8; PROOF_BYTES],
     pub root: [u8; 32],
+    /// Tree the proof's `root` belongs to (the input tree; the new leaves go into the active tree).
+    pub tree_id: u32,
     pub change_commitment: [u8; 32],
     /// Amount released from the spent notes (USDC for BUY/WITHDRAW, shares for SELL/REDEEM).
     pub out_amount: u64,
@@ -29,13 +32,13 @@ pub struct TransactArgs {
     pub side: u8,
     /// Slippage bound passed to pm-AMM (BUY: shares out; SELL: USDC out before the relayer fee).
     pub min_output: u64,
-    /// Relayer fee in micro-USDC, paid to `relayer_usdc`.
+    /// Relayer fee in micro-USDC, paid to Treasury USDC (`min_fee ≤ fee ≤ max_fee`; F-01).
     pub fee: u64,
     /// Owner field of the note the program mints: `P(P(pk, mintBlinding), origin)`.
     pub mint_owner_blind: [u8; 32],
     pub reveal_origin: u8,
     pub origin_out: [u8; 32],
-    /// Unix time after which the proof can no longer be submitted.
+    /// Unix time after which the proof can no longer be submitted (at most `MAX_VALID_FOR` ahead; I-07).
     pub valid_until: i64,
     /// WITHDRAW: wallet that receives the USDC; must be the notes' origin. Zero otherwise.
     pub recipient: Pubkey,
@@ -50,10 +53,13 @@ pub struct Transact<'info> {
     /// Relayer: the only signer and fee payer; pays the two nullifier PDAs' rent.
     #[account(mut)]
     pub relayer: Signer<'info>,
-    #[account(mut, address = CONFIG_ADDRESS)]
+    #[account(address = CONFIG_ADDRESS)]
     pub config: Box<Account<'info, Config>>,
-    #[account(mut, address = TREE_ADDRESS)]
+    /// The active tree (`id == config.active_tree`): receives the new leaves.
+    #[account(mut)]
     pub tree: AccountLoader<'info, Tree>,
+    /// The tree `args.root` belongs to (`id == args.tree_id`); the same account as `tree` when that is the active one.
+    pub input_tree: AccountLoader<'info, Tree>,
     /// CHECK: `["nf", nf1]` at the canonical bump (Anchor's `bump` search). Created by the handler; its existence
     /// means spent, so creation fails with `NullifierSpent` if it already exists.
     #[account(mut, seeds = [NULLIFIER_SEED, nf1.as_ref()], bump)]
@@ -67,9 +73,9 @@ pub struct Transact<'info> {
     /// CHECK: fixed PDA.
     #[account(mut, address = POOL_USDC_ADDRESS)]
     pub pool_usdc: UncheckedAccount<'info>,
-    /// CHECK: the fee recipient token account, bound by extDataHash; the token program checks the mint.
-    #[account(mut)]
-    pub relayer_usdc: UncheckedAccount<'info>,
+    /// CHECK: fixed PDA: every relayer fee goes to Treasury USDC (F-01); bound by extDataHash as the fee recipient.
+    #[account(mut, address = TREASURY_ADDRESS @ VeiledError::BadFeeRecipient)]
+    pub treasury_usdc: UncheckedAccount<'info>,
     /// CHECK: SPL Token.
     #[account(address = TOKEN_PROGRAM_ID)]
     pub token_program: UncheckedAccount<'info>,
@@ -96,7 +102,7 @@ pub struct Transact<'info> {
     /// CHECK: pinned by the record.
     #[account(mut)]
     pub no_mint: Option<UncheckedAccount<'info>>,
-    /// CHECK: pm-AMM validates it (`has_one = vault`).
+    /// CHECK: must be the market's vault (checked here: its balance bounds BUY size; pm-AMM also checks it).
     #[account(mut)]
     pub market_vault: Option<UncheckedAccount<'info>>,
     /// CHECK: pm-AMM checks owner == its protocol DAO and the mint.
@@ -184,7 +190,9 @@ fn precheck(a: &Transact, nf1: &[u8; 32], nf2: &[u8; 32], x: &TransactArgs, now:
         require!(n.data_is_empty() && *n.owner != crate::ID, VeiledError::NullifierSpent);
     }
     require!(now <= x.valid_until, VeiledError::Expired);
+    require!(x.valid_until <= now.saturating_add(MAX_VALID_FOR), VeiledError::ValidityTooLong);
     require!(x.fee >= cfg.min_fee, VeiledError::FeeTooLow);
+    require!(x.fee <= cfg.max_fee, VeiledError::FeeTooHigh);
     // Amount rule (§12): BUY / REDEEM / WITHDRAW pay the fee out of out_amount (USDC or 1:1 winning shares), so
     // out_amount > fee. SELL's out_amount is shares, not USDC: it must be > 0 here and the USDC proceeds must exceed
     // the fee after the swap. Either way a real input note is spent (two dummy inputs have amount 0).
@@ -197,8 +205,6 @@ fn precheck(a: &Transact, nf1: &[u8; 32], nf2: &[u8; 32], x: &TransactArgs, now:
     for v in [nf1, nf2, &x.root, &x.change_commitment, &x.mint_owner_blind, &x.origin_out] {
         require!(is_field(v), VeiledError::NotAFieldElement);
     }
-    let fee_to = a.relayer_usdc.key();
-    require!(fee_to != POOL_USDC_ADDRESS, VeiledError::BadFeeRecipient);
     match x.action {
         ACTION_BUY | ACTION_SELL | ACTION_REDEEM => {
             require!(x.side == YES || x.side == NO, VeiledError::BadSide);
@@ -213,7 +219,11 @@ fn precheck(a: &Transact, nf1: &[u8; 32], nf2: &[u8; 32], x: &TransactArgs, now:
         }
         _ => return err!(VeiledError::BadAction),
     }
-    require!(a.tree.load()?.knows_root(&x.root), VeiledError::UnknownRoot);
+    // Read-only borrows, released before the insert (input_tree and tree may be the same account).
+    require!(a.tree.load()?.id == cfg.active_tree, VeiledError::TreeMismatch);
+    let input = a.input_tree.load()?;
+    require!(input.id == x.tree_id, VeiledError::TreeMismatch);
+    require!(input.knows_root(&x.root), VeiledError::UnknownRoot);
     Ok(())
 }
 
@@ -234,7 +244,7 @@ pub fn handle_transact<'info>(
         // B1 + A3: exits only to the notes' origin wallet, and only to a screened one.
         require!(x.origin_out == origin(&x.recipient)?, VeiledError::WrongOrigin);
         let ixs = a.instructions.as_ref().ok_or(error!(VeiledError::MissingAttestation))?;
-        require_screened(&ixs.to_account_info(), &cfg.screening_signer, &x.recipient, cfg.cluster, now, cfg.attestation_max_ttl)?;
+        require_screened(&ixs.to_account_info(), cfg, &x.recipient, now)?;
         // Paid only to the recipient's canonical USDC ATA (it must exist; the relayer creates it if needed).
         let to = a.recipient_usdc.as_ref().ok_or(error!(VeiledError::BadTokenAccount))?;
         let (ata, _) = Pubkey::find_program_address(
@@ -260,6 +270,12 @@ pub fn handle_transact<'info>(
         }
         if x.action == ACTION_BUY {
             require!(record.listed, VeiledError::NotListed);
+            // F-05: one BUY may move at most max_buy_bps of the market's liquidity (its vault's USDC), so a thin
+            // market cannot absorb a large private order that its creator then extracts.
+            require_keys_eq!(m.vault.key(), read_market(&m.market)?.vault, VeiledError::MarketMismatch);
+            let liquidity = read_token_account(&m.vault)?.amount as u128;
+            let amount_in = (x.out_amount - x.fee) as u128;
+            require!(amount_in * BPS as u128 <= cfg.max_buy_bps as u128 * liquidity, VeiledError::BuyTooLarge);
         }
         market_key = record.market;
         if x.action == ACTION_BUY {
@@ -276,7 +292,7 @@ pub fn handle_transact<'info>(
         market: &market_key,
         min_output: x.min_output,
         fee: x.fee,
-        fee_recipient: &a.relayer_usdc.key(),
+        fee_recipient: &TREASURY_ADDRESS,
         recipient: &x.recipient,
         valid_until: x.valid_until,
         new_memo: &x.new_memo,
@@ -303,6 +319,7 @@ pub fn handle_transact<'info>(
     let right = out.right;
 
     let (index, root) = ctx.accounts.tree.load_mut()?.insert_pair(&x.change_commitment, &right)?;
+    let tree = ctx.accounts.config.active_tree;
     if let Some(ev) = out.settled {
         emit_cpi!(ev);
     }
@@ -311,6 +328,7 @@ pub fn handle_transact<'info>(
     }
     let args = *args;
     emit_cpi!(Leaves {
+        tree,
         index,
         nf1,
         nf2,
@@ -354,14 +372,13 @@ fn execute<'info>(a: &mut Transact<'info>, x: &TransactArgs) -> Result<Outcome> 
     let authority = a.authority.to_account_info();
     let pool_usdc = a.pool_usdc.to_account_info();
     let tp = a.token_program.to_account_info();
-    let fee_to = a.relayer_usdc.to_account_info();
+    let fee_to = a.treasury_usdc.to_account_info();
 
     if x.action == ACTION_WITHDRAW {
         let to = a.recipient_usdc.as_ref().ok_or(error!(VeiledError::BadTokenAccount))?.to_account_info();
         let amount = x.out_amount - x.fee;
         transfer(&tp, &pool_usdc, &to, &authority, amount, &[AUTHORITY_SIGNER])?;
         transfer(&tp, &pool_usdc, &fee_to, &authority, x.fee, &[AUTHORITY_SIGNER])?;
-        a.config.tvl = a.config.tvl.saturating_sub(x.out_amount);
         return Ok(Outcome { right: [0u8; 32], minted: 0, settled: None, withdrawn: Some((x.recipient, amount)) });
     }
 
@@ -371,7 +388,7 @@ fn execute<'info>(a: &mut Transact<'info>, x: &TransactArgs) -> Result<Outcome> 
     let mut settled = None;
     let (out_kind, out_asset, out_sub, minted) = match x.action {
         ACTION_BUY => {
-            // Swap out_amount − fee USDC into the side; the fee goes to the relayer.
+            // Swap out_amount − fee USDC into the side; the fee goes to Treasury.
             let amount_in = x.out_amount - x.fee;
             let (side_acc, other_acc) = if x.side == YES { (&m.pool_yes, &m.pool_no) } else { (&m.pool_no, &m.pool_yes) };
             let usdc0 = read_token_account(&pool_usdc)?.amount;

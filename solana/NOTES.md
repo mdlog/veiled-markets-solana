@@ -7,9 +7,9 @@ Each item below differs from, or adds to, §5–§7 of `docs/solana/ARCHITECTURE
 1. **Events are self-CPIs (§12, 2 Dec).**
    - `Deposited`, `Leaves`, `Withdrawn` and `Settled` use `emit_cpi!`. `deposit`, `transact` and `settle` gain two
      trailing accounts, `event_authority` (PDA `["__event_authority"]` = `2bZ5ESJM…`) and `program`.
-   - `transact` now has 25 accounts.
+   - `transact` now has 26 accounts (25 before §12's `input_tree`; `relayer_usdc` became `treasury_usdc`).
    - `Leaves` and `Withdrawn` carry `nf1` and `nf2`.
-   - `MarketRegistered` and `ConfigChanged` stay log events.
+   - `MarketRegistered`, `ConfigChanged`, `ConfigProposed` and `TreeAdvanced` stay log events.
    - Cost: ~1.6k CU per event; +3 B per v0 transaction (the event authority is in the protocol ALT).
 2. **Amount rule (§12).**
    - BUY, REDEEM and WITHDRAW need `out_amount > fee`.
@@ -24,8 +24,9 @@ Each item below differs from, or adds to, §5–§7 of `docs/solana/ARCHITECTURE
      before the proof was checked.
    - New errors, appended after `Overflow` so the existing codes are unchanged: `AccountInUse`, `NullifierSpent`.
 4. **Config has extra fields**: `version`, `authority_bump`, `pending_admin` (two-step admin transfer:
-   `propose_admin` / `accept_admin`) and `attestation_max_ttl` (the longest an attestation may claim,
-   ≤ `MAX_ATTESTATION_TTL` = 24 h).
+   `propose_admin` / `accept_admin`), `attestation_max_ttl` (the longest an attestation may claim,
+   `MIN_ATTESTATION_TTL` 300 s ≤ it ≤ `MAX_ATTESTATION_TTL` 24 h), and the §12 fields `active_tree`, `max_fee`,
+   `min_deposit`, `max_buy_bps`, `pending_eta`, `pending` (see "Security review fixes").
 5. **`initialize` is gated by the program's upgrade authority** (`program_data.upgrade_authority == admin`, else
    `NotUpgradeAuthority`). This stops anyone from front-running initialization after deploy. Cluster ∈ {1, 2, 3} must
    be allowed by `vk::SETUP_LEVEL` (§12): `single-contributor` covers devnet and localnet only, and mainnet needs
@@ -34,16 +35,21 @@ Each item below differs from, or adds to, §5–§7 of `docs/solana/ARCHITECTURE
    - The Ed25519 instruction must be the one immediately before `deposit` or WITHDRAW `transact`.
    - All three offset-instruction indices must be `u16::MAX`, so key, signature and message all sit inside that
      instruction.
-   - Message: `"veiled-screen-v1" || subject(32) || expires_at i64 LE || cluster u8` (57 B).
+   - Message (§12 I-01): `"veiled-screen-v1" || program_id(32) || subject(32) || expires_at i64 LE || cluster u8`
+     (89 B). Ed25519 data offsets are unchanged (pk 16, signature 48, message 112).
    - `expires_at − now ≤ attestation_max_ttl`.
+   - The key must be `Config.screening_signer`, or the pending one while a signer rotation is pending (F-04).
 7. **WITHDRAW pays only the recipient's canonical USDC ATA**, which must exist and be owned by `recipient`. The
    relayer creates it if needed. It is passed as the optional account `recipient_usdc`.
-8. **`tvl`** = Σ deposits − Σ withdrawn `out_amount`, saturating at 0, so trading profits can exit. The 24 h wallet
-   window starts at the first deposit of the window and resets after `WINDOW_SECS`.
+8. **TVL cap = Pool USDC's live balance** (§12 F-06): a deposit fails with `TvlCapExceeded` if
+   `pool_usdc.amount + amount > tvl_cap`. The old `Config.tvl` counter is gone (it drifted from the balance and
+   blocked deposits after trading profits). The 24 h wallet window starts at the first deposit of the window and
+   resets after `WINDOW_SECS`.
 9. **`register_market` checks more**: the market account must be the canonical pm-AMM PDA `["market", id LE]` of the
    current 443-byte layout (older devnet layouts have other offsets), with our collateral mint, unresolved and before
    `end_ts`. Pool YES/NO accounts that were pre-funded with lamports are still created. `curated` = the market's
-   authority is our Authority PDA. The payer is any signer. In practice the relayer pays (§12).
+   authority is our Authority PDA. The payer is any signer. In practice the relayer pays (§12). External markets
+   register with `listed = false` (§12 F-05); curated ones are listed. Only the admin lists (`set_market_listed`).
 10. **`create_curated_market` takes `authority_funding`** (lamports from the admin to the Authority PDA, which pays
     pm-AMM's rent for the market accounts). Liquidity comes from the Treasury. Recovering curated liquidity after
     resolution (`withdraw_liquidity`) is not implemented.
@@ -53,7 +59,79 @@ Each item below differs from, or adds to, §5–§7 of `docs/solana/ARCHITECTURE
     is kept for clients and the ALT, and is updatable with `update_config(dao_usdc)`.
 13. **REDEEM passes the full market account set**, because the first REDEEM of a market settles the pool's position
     inline (`claim_winnings`). After that the accounts are only checked against the record.
-14. **No tree rollover.** `insert_pair` fails with `TreeFull` at 2^20 leaves.
+14. **Tree rollover** replaced the single tree (§12 F-02); see "Security review fixes". A full tree still fails with
+    `TreeFull` at 2^20 leaves, but rollover is allowed from `ROLLOVER_MARGIN` free leaves on.
+
+## Security review fixes (§12, review of 2 Dec)
+
+Interface as in ARCHITECTURE §12 unless noted. Error codes appended (existing codes unchanged): `FeeTooHigh` 6048,
+`TreeMismatch` 6049, `TreeNotFull` 6050, `ValidityTooLong` 6051, `BuyTooLarge` 6052, `NoPendingConfig` 6053,
+`TimelockNotExpired` 6054, `BadProofEncoding` 6055. `review_poc.rs` now holds one regression test per finding (11).
+
+- **F-01 fee recipient.** `transact`'s fee account is `treasury_usdc`, pinned to the Treasury PDA
+  (`CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85`, `BadFeeRecipient`), and the ext hash binds that address. A
+  relayer is paid off-chain from the Treasury. `min_fee ≤ fee ≤ max_fee ≤ MAX_FEE_CEILING` (1 USDC; `FeeTooHigh`).
+- **F-02 rollover.** Trees are PDAs `["tree", id u32 LE]`; `Config.active_tree` receives every new leaf.
+  - **Deviation: `advance_tree(id: u32)` grows the account in steps.** A Tree is 66,880 B (2,048 roots), more than
+    one instruction may allocate (10,240 B, `MAX_PERMITTED_DATA_INCREASE`), and a PDA cannot be created by a client
+    as a zero-init account. So each call creates (first step) or grows ["tree", id] by 10,240 B, topping up rent
+    from the payer; the call that reaches full size writes the header and makes it active. One rollover =
+    7 calls in one transaction (442–474 B, ≤ 37.5k CU each). Accounts: payer (signer, mut), config (mut),
+    `tree` = ["tree", id − 1] (["tree", 0] for id 0; IDL seed path `id.saturating_sub(1)`, which Anchor TS cannot
+    resolve: use the SDK's `ix.advanceTree`), `next_tree` = ["tree", id] (mut), system_program.
+  - `id` is an argument (not derived from Config) so that a transaction prepared for one rollover can never grow
+    the wrong tree, and so surplus or raced calls are harmless: a call for the already active, complete tree is a
+    no-op. `id = 0` bootstraps after `initialize` (which no longer creates a tree). `id = active + 1` needs the
+    active tree to have ≤ `ROLLOVER_MARGIN` free leaves (`TreeNotFull`); any other id fails (`TreeMismatch`).
+    Permissionless: whoever calls pays the rent (~0.466 SOL). Lamports pre-sent to the next PDA count toward it.
+  - `ROLLOVER_MARGIN` = 2^17 leaves. Rationale: an insert pair costs ~44k CU of write-locked work on the active
+    tree, so at the 12M CU per-account block limit at most ~545 leaves land per slot; 2^17 free leaves are
+    ≥ ~240 slots (~1.5 min) of a sustained worst-case burst for a keeper to finish the 7 steps, and far more at
+    realistic load.
+  - `transact` takes `args.tree_id` (u32, right after `root`), a read-only `input_tree` and the mutable active
+    `tree`. Checks: `tree.id == active_tree`, `input_tree.id == tree_id`, root in `input_tree`'s ring
+    (`TreeMismatch` / `UnknownRoot`). When both are the same tree the same account is passed twice. `tree_id` is
+    not in the ext hash (circuits/NOTES.md #7): a root determines its tree, and the account checks bind it.
+  - Nullifiers stay global across trees (PDA ["nf", nf]), so a note cannot be spent twice via two trees.
+  - `deposit` inserts into the active tree only. `Deposited` and `Leaves` start with `tree: u32`.
+  - IDL constants: a `usize` cannot be an Anchor `#[constant]`, so the exported names are `ROOT_HISTORY` (u32 2048),
+    `TREE_ACCOUNT_BYTES` (u32 66,880), `TREE_GROWTH_BYTES` (u32 10,240), `ROLLOVER_MARGIN` (u64 131,072).
+- **F-03 root history** = 2,048 roots per tree, checked newest first. Pushing a pending proof's root out of the ring
+  takes 2,048 inserts: by deposits that is ≥ 2,048 USDC locked (`min_deposit` 1 USDC, within wallet caps); by
+  `transact` spam it is ≥ 2,048 × `min_fee` (20.48 USDC) plus ~3.7 SOL of unrecoverable nullifier rent. A proof
+  whose root did expire is re-proved against a newer root (A's `rebasePlan`). Rollover freezes a closed tree's
+  ring, so proofs against a closed tree never expire. Test: `f03_pending_exit_survives_a_deposit_burst`.
+- **F-04 bounded and timelocked settings.** `update_config` changes only guardian, `min_deposit`, `max_deposit`,
+  `wallet_cap_24h`, `tvl_cap`, `max_buy_bps` and `dao_usdc` (immediate); pause and listing stay immediate.
+  The screening signer, `attestation_max_ttl`, `min_fee` and `max_fee` change through `propose_config(update)` →
+  `apply_config` after `config_timelock(cluster)` (localnet 0, devnet 600 s, mainnet 72 h), or `cancel_config`.
+  The proposal is validated when proposed and again when applied. While a signer rotation is pending, attestations
+  by the current and the proposed signer are both accepted, so exits in flight are never cut off.
+- **F-05 BUY cap.** External markets register unlisted. A BUY needs `amount_in = out_amount − fee ≤ max_buy_bps ×
+  liquidity / 10,000` (`BuyTooLarge`; `max_buy_bps` default 1,000 = 10 %). **Liquidity = the market vault's USDC
+  amount** (pm-AMM `market_vault`, checked to be the market's own vault, `MarketMismatch`). Why the vault and not
+  pm-AMM's internal liquidity parameter: it is the USDC actually backing the market, it is a plain token balance
+  the program can read without depending on pm-AMM's account layout beyond the vault address, it cannot be
+  inflated without depositing real USDC, and it grows with trading volume, so the cap scales with genuine depth.
+- **F-06** TVL cap against Pool USDC's live balance (item 8).
+- **I-01** program id in the attestation message (item 6). **I-07** `valid_until ≤ now + MAX_VALID_FOR` (3,600 s;
+  `ValidityTooLong`).
+- **Deviation (coordinator decision): 128-byte compressed proof.** `TransactArgs.proof: [u8; 128]` = A (negated,
+  compressed G1, 32) ‖ B (compressed G2, x.c1 ‖ x.c0, 64) ‖ C (compressed G1, 32), big-endian, flags in byte 0
+  (0x80 = larger y, 0x40 = infinity). Decompressed with groth16-solana 0.3.1 `decompress_g1` / `decompress_g2`.
+  Canonical encoding is enforced by re-compressing (`solana_bn254` `alt_bn128_g{1,2}_compress_be`) and
+  comparing bytes, and the identity is rejected: a malformed, off-curve or aliased (x + p) point fails with
+  `BadProofEncoding`, never a panic and never a different point. A point on the twist outside the G2 subgroup
+  decompresses, and the pairing syscall rejects it (`InvalidProof`). Tests: `fixtures.rs`
+  `malformed_or_non_canonical_points_fail_with_a_program_error` (21 variants) and A's `proof_not_on_curve` /
+  `bad_proof` fixtures.
+  - Why: WITHDRAW with input tree ≠ active tree measured 1,229 B with the 256 B proof (3 B under the packet limit);
+    with 128 B it is 1,101 B. Extra cost: ~16.3k CU per `transact` (A + B decompression with checks 15,229 CU
+    measured, C ~1.1k).
+  - Feature gates, checked 2 Dec 2026 on devnet and mainnet-beta: `alt_bn128` compression syscalls
+    `EJJewYSddEEtSZHiqugnvhQHiWyZKjkFDQASd7oKSagn` active on devnet since epoch 716 (slot 309,312,000) and on
+    mainnet since epoch 641 (slot 276,912,000); `alt_bn128` syscalls `A16q37opZdQMCbe5qJ6xpBB9usykfv8jZaMkxvZQi4GJ`
+    active on devnet since epoch 546 and on mainnet since epoch 638.
 
 ## Test environment
 
@@ -64,7 +142,10 @@ Each item below differs from, or adds to, §5–§7 of `docs/solana/ARCHITECTURE
 - Address lookup tables are written directly in the table format, then the slot is advanced by one.
 - Third-party binaries are dumped from devnet: pm-AMM, SPL Token (p-token, as on devnet and mainnet) and Metaplex.
 - Proofs come from `circuits/scripts/prove-cli.mjs` (A's prover) with the current `circuits/build` artifacts.
-- `fixtures.rs` checks A's `circuits/fixtures/v2.json` on chain.
+- `fixtures.rs` checks A's `circuits/fixtures/v2.json` on chain, with the clock inside its `submitClockWindow`
+  (`valid_until` is fixed at 2,000,000,000; I-07).
+- Rollover tests write the active tree's `next_index` to `TREE_CAPACITY − ROLLOVER_MARGIN`, advance, then restore it
+  (`Env::roll_over`); roots and frontier are untouched, so the closed tree's notes stay provable.
 
 ## Integration findings
 
@@ -75,6 +156,10 @@ Each item below differs from, or adds to, §5–§7 of `docs/solana/ARCHITECTURE
   smallest pre-fund grief is therefore that minimum. The tests cover it and a larger one.
 - `wallet.planTransact` (A) still requires `outAmount > fee` for SELL. That is stricter than the program, so it is
   harmless, but it could be relaxed to `> 0` under the §12 rule.
-- On localnet (scripts/e2e harness, separate ports), the SDK's `initialize`, `update_config`, `register_market` and
-  deposit-through-ALT work against the real validator. `eventsFromTransaction` reads `Deposited` back from
-  `getTransaction`, including the ALT-loaded event authority. See `sdk-tests/localnet.test.ts`.
+- On localnet (a solana-test-validator with the scripts/e2e programs), the SDK's `initialize`, the 7-step tree-0
+  bootstrap (real runtime: account growth and rent top-up), `propose_config` + `apply_config` (localnet timelock 0),
+  `register_market` and deposit-through-ALT work. `eventsFromTransaction` reads `Deposited` (with `tree`),
+  `TreeAdvanced` and `ConfigProposed` back from `getTransaction`. See `sdk-tests/localnet.test.ts`.
+  `scripts/e2e/start-localnet.sh` binds gossip to the default port 8000, so a second harness next to C's fails
+  ("Address already in use"); B's run started the validator by hand with `--gossip-port 28000
+  --dynamic-port-range 28001-28040`.

@@ -1,4 +1,4 @@
-//! deposit: origin binding, screening attestation (A1), caps (A2), pause (A4).
+//! deposit: origin binding, screening attestation (A1, I-01), caps (A2, F-06 live TVL, min_deposit), pause (A4).
 use veiled_tests::*;
 
 fn setup() -> (Env, usize) {
@@ -21,14 +21,13 @@ fn deposit_with_pre(env: &mut Env, w: usize, amount: u64, pre: Vec<Instruction>)
 fn deposit_binds_origin_and_inserts_pair() {
     let (mut env, w) = setup();
     let (i, sent) = env.deposit_with(w, 250 * USDC, random_field()).unwrap();
-    assert_eq!(env.notes[i].index, 0);
+    assert_eq!((env.notes[i].tree, env.notes[i].index), (0, 0));
     assert_eq!(env.balance(&POOL_USDC_ADDRESS), 250 * USDC);
     assert_eq!(env.balance(&env.wallet_usdc(w)), (100_000 - 250) * USDC);
-    let c = env.config();
-    assert_eq!(c.tvl, 250 * USDC);
     let d = Depositor::try_deserialize(&mut env.svm.get_account(&depositor_pda(&env.wallets[w].key())).unwrap().data.as_slice()).unwrap();
     assert_eq!((d.window_start, d.amount_in_window), (T0, 250 * USDC));
     let ev = &cpi_events::<events::Deposited>(&sent)[0];
+    assert_eq!(ev.tree, 0);
     assert_eq!(ev.depositor, env.wallets[w].key());
     assert_eq!(ev.memo.len(), MEMO_BYTES);
     // Second deposit lands at index 2 (pairs).
@@ -66,7 +65,10 @@ fn deposit_amount_and_memo_limits() {
     let (mut env, w) = setup();
     let key = env.wallets[w].key();
     let a = env.attestation_ix(&key, env.now() + 60);
-    assert_veiled_err(deposit_with_pre(&mut env, w, 0, vec![a.clone()]), VeiledError::BadDepositAmount);
+    // min_deposit (1 USDC by default) stops dust inserts (F-02 / F-03).
+    assert_veiled_err(deposit_with_pre(&mut env, w, 0, vec![a.clone()]), VeiledError::AmountTooSmall);
+    assert_veiled_err(deposit_with_pre(&mut env, w, MIN_DEPOSIT - 1, vec![a.clone()]), VeiledError::AmountTooSmall);
+    ok(deposit_with_pre(&mut env, w, MIN_DEPOSIT, vec![a.clone()]));
     assert_veiled_err(deposit_with_pre(&mut env, w, MAX_DEPOSIT + 1, vec![a.clone()]), VeiledError::BadDepositAmount);
     ok(deposit_with_pre(&mut env, w, MAX_DEPOSIT, vec![a.clone()]));
     // memo > 96 bytes
@@ -114,7 +116,7 @@ fn wallet_cap_per_24h_window() {
     // Still inside the window a minute before it ends.
     env.set_time(T0 + WINDOW_SECS - 1);
     let a = env.attestation_ix(&key, env.now() + 60);
-    assert_veiled_err(deposit_with_pre(&mut env, w, 1, vec![a]), VeiledError::WalletCapExceeded);
+    assert_veiled_err(deposit_with_pre(&mut env, w, MIN_DEPOSIT, vec![a]), VeiledError::WalletCapExceeded);
     // The window resets after 24 h.
     env.set_time(T0 + WINDOW_SECS);
     env.deposit(w, MAX_DEPOSIT).unwrap();
@@ -127,7 +129,8 @@ fn wallet_cap_per_24h_window() {
 }
 
 #[test]
-fn tvl_cap() {
+fn tvl_cap_is_checked_against_the_live_pool_balance() {
+    // F-06: the cap compares Pool USDC's actual balance + amount with tvl_cap (no drifting counter).
     let (mut env, w) = setup();
     let admin = env.admin.insecure_clone();
     ok(env.update_config(&admin, veiled::ConfigUpdate { tvl_cap: Some(15 * USDC), ..Default::default() }, None));
@@ -137,7 +140,18 @@ fn tvl_cap() {
     let a = env.attestation_ix(&key, env.now() + 60);
     assert_veiled_err(deposit_with_pre(&mut env, w2, 5 * USDC + 1, vec![a]), VeiledError::TvlCapExceeded);
     env.deposit(w2, 5 * USDC).unwrap();
-    assert_eq!(env.config().tvl, 15 * USDC);
+    assert_eq!(env.balance(&POOL_USDC_ADDRESS), 15 * USDC);
+    // Value leaving the pool frees room at once: withdrawing a 5 USDC note (amount + fee leave the pool) lets 5 USDC in.
+    let n = env.unspent(w2, (KIND_BALANCE, USDC_ASSET, 0))[0];
+    ok(env.spend(&Spend::new(w2, vec![n], ACTION_WITHDRAW, 0, None, 5 * USDC)));
+    assert_eq!(env.balance(&POOL_USDC_ADDRESS), 10 * USDC);
+    let a = env.attestation_ix(&key, env.now() + 60);
+    assert_veiled_err(deposit_with_pre(&mut env, w2, 5 * USDC + 1, vec![a]), VeiledError::TvlCapExceeded);
+    env.deposit(w2, 5 * USDC).unwrap();
+    // USDC sent to the pool outside a deposit counts too: the cap bounds what the pool actually holds.
+    env.mint_usdc(&POOL_USDC_ADDRESS, USDC);
+    let a = env.attestation_ix(&key, env.now() + 60);
+    assert_veiled_err(deposit_with_pre(&mut env, w2, MIN_DEPOSIT, vec![a]), VeiledError::TvlCapExceeded);
 }
 
 #[test]
@@ -249,18 +263,50 @@ fn attestation_offsets_must_point_into_the_ed25519_instruction() {
     let a = ed25519_ix(&env.screener.pubkey(), &sig, &bad);
     assert_veiled_err(deposit_with_pre(&mut env, w, USDC, vec![a]), VeiledError::BadAttestation);
 
+    // I-01: an attestation for another program (same signer, subject, expiry and cluster) is not valid here.
+    let mut other_program = msg.clone();
+    other_program[16..48].copy_from_slice(Pubkey::new_unique().as_ref());
+    let sig: [u8; 64] = env.screener.sign_message(&other_program).into();
+    let a = ed25519_ix(&env.screener.pubkey(), &sig, &other_program);
+    assert_veiled_err(deposit_with_pre(&mut env, w, USDC, vec![a]), VeiledError::AttestationSubjectMismatch);
+    // The pre-review 57-byte message (no program id) is rejected.
+    let mut legacy = SCREEN_DOMAIN.to_vec();
+    legacy.extend_from_slice(key.as_ref());
+    legacy.extend_from_slice(&(now + 60).to_le_bytes());
+    legacy.push(CLUSTER_LOCALNET);
+    assert_eq!((legacy.len(), msg.len()), (57, 89));
+    let sig: [u8; 64] = env.screener.sign_message(&legacy).into();
+    let a = ed25519_ix(&env.screener.pubkey(), &sig, &legacy);
+    assert_veiled_err(deposit_with_pre(&mut env, w, USDC, vec![a]), VeiledError::BadAttestation);
+
     ok(deposit_with_pre(&mut env, w, USDC, vec![good]));
 }
 
 #[test]
-fn rotating_the_screening_signer_invalidates_old_attestations() {
+fn signer_rotation_accepts_both_signers_until_applied() {
+    // F-04 (localnet: CONFIG_TIMELOCK 0, so apply may follow at once; the delay itself is tested in admin.rs).
     let (mut env, w) = setup();
     let key = env.wallets[w].key();
-    let old = env.attestation_ix(&key, env.now() + 60);
     let admin = env.admin.insecure_clone();
     let new_screener = Keypair::new();
-    ok(env.update_config(&admin, veiled::ConfigUpdate { screening_signer: Some(new_screener.pubkey()), ..Default::default() }, None));
-    assert_veiled_err(deposit_with_pre(&mut env, w, USDC, vec![old]), VeiledError::BadAttestation);
+    ok(env.propose_config(&admin, veiled::TimelockedUpdate { screening_signer: Some(new_screener.pubkey()), ..Default::default() }));
+    assert_eq!(env.config().screening_signer, env.screener.pubkey(), "proposal alone changes nothing");
+    let old = env.attestation_ix(&key, env.now() + 60);
+    ok(deposit_with_pre(&mut env, w, USDC, vec![old.clone()]));
     let fresh = env.attestation_ix_by(&new_screener, &key, env.now() + 60, CLUSTER_LOCALNET);
+    ok(deposit_with_pre(&mut env, w, USDC, vec![fresh.clone()]));
+    // A third key is still rejected while the rotation is pending.
+    let rogue = Keypair::new();
+    let a = env.attestation_ix_by(&rogue, &key, env.now() + 60, CLUSTER_LOCALNET);
+    assert_veiled_err(deposit_with_pre(&mut env, w, USDC, vec![a]), VeiledError::BadAttestation);
+    ok(env.apply_config(&admin));
+    assert_eq!(env.config().screening_signer, new_screener.pubkey());
+    assert_veiled_err(deposit_with_pre(&mut env, w, USDC, vec![old]), VeiledError::BadAttestation);
     ok(deposit_with_pre(&mut env, w, USDC, vec![fresh]));
+    // A cancelled rotation stops accepting the proposed key.
+    let next = Keypair::new();
+    ok(env.propose_config(&admin, veiled::TimelockedUpdate { screening_signer: Some(next.pubkey()), ..Default::default() }));
+    ok(env.cancel_config(&admin));
+    let a = env.attestation_ix_by(&next, &key, env.now() + 60, CLUSTER_LOCALNET);
+    assert_veiled_err(deposit_with_pre(&mut env, w, USDC, vec![a]), VeiledError::BadAttestation);
 }

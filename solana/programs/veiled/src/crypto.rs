@@ -1,6 +1,8 @@
 //! Poseidon note scheme (ARCHITECTURE §3), extDataHash v2 (§6) and Groth16 verification (§4, §5).
 use anchor_lang::prelude::*;
+use groth16_solana::decompression::{decompress_g1, decompress_g2};
 use groth16_solana::groth16::Groth16Verifier;
+use solana_bn254::compression::prelude::{alt_bn128_g1_compress_be, alt_bn128_g2_compress_be};
 use solana_poseidon::{hashv as poseidon, Endianness, Parameters};
 
 use crate::constants::{EXT_DOMAIN, EXT_VERSION, FIELD_MODULUS_BE};
@@ -94,11 +96,36 @@ pub fn ext_data_hash(e: &Ext) -> [u8; 32] {
 }
 
 /// Groth16 verification of spend_v2 with the linked verifying key. Inputs must already be canonical (< r).
-pub fn verify_proof(proof: &[u8; 256], inputs: &[[u8; 32]; N_PUBLIC]) -> Result<()> {
-    let pa: &[u8; 64] = proof[..64].try_into().unwrap();
-    let pb: &[u8; 128] = proof[64..192].try_into().unwrap();
-    let pc: &[u8; 64] = proof[192..].try_into().unwrap();
-    let mut v = Groth16Verifier::<N_PUBLIC>::new(pa, pb, pc, inputs, &vk::VERIFYINGKEY)
+/// Size of a compressed proof: A (negated) 32 || B 64 || C 32 (ARCHITECTURE §5).
+pub const PROOF_BYTES: usize = 128;
+
+/// Decompresses a compressed G1 point (big-endian x, flags in the top two bits of byte 0) and requires the encoding to
+/// be the canonical one of a non-identity point: recompressing must give back the same bytes. This rejects x ≥ p,
+/// x not on the curve, both flags set, the infinity flag with any x, and the all-zero identity encoding.
+pub fn decompress_g1_canonical(c: &[u8; 32]) -> Result<[u8; 64]> {
+    let p = decompress_g1(c).map_err(|_| error!(VeiledError::BadProofEncoding))?;
+    require!(p != [0u8; 64], VeiledError::BadProofEncoding);
+    let again = alt_bn128_g1_compress_be(&p).map_err(|_| error!(VeiledError::BadProofEncoding))?;
+    require!(again == *c, VeiledError::BadProofEncoding);
+    Ok(p)
+}
+
+/// As `decompress_g1_canonical`, for G2 (big-endian x.c1 || x.c0, flags in the top two bits of byte 0). Subgroup
+/// membership is checked by the pairing syscall, which rejects G2 points outside the prime-order subgroup.
+pub fn decompress_g2_canonical(c: &[u8; 64]) -> Result<[u8; 128]> {
+    let p = decompress_g2(c).map_err(|_| error!(VeiledError::BadProofEncoding))?;
+    require!(p != [0u8; 128], VeiledError::BadProofEncoding);
+    let again = alt_bn128_g2_compress_be(&p).map_err(|_| error!(VeiledError::BadProofEncoding))?;
+    require!(again == *c, VeiledError::BadProofEncoding);
+    Ok(p)
+}
+
+/// Verifies a compressed Groth16 proof against `inputs` (big-endian field elements).
+pub fn verify_proof(proof: &[u8; PROOF_BYTES], inputs: &[[u8; 32]; N_PUBLIC]) -> Result<()> {
+    let pa = decompress_g1_canonical(proof[..32].try_into().unwrap())?;
+    let pb = decompress_g2_canonical(proof[32..96].try_into().unwrap())?;
+    let pc = decompress_g1_canonical(proof[96..].try_into().unwrap())?;
+    let mut v = Groth16Verifier::<N_PUBLIC>::new(&pa, &pb, &pc, inputs, &vk::VERIFYINGKEY)
         .map_err(|_| error!(VeiledError::InvalidProof))?;
     v.verify().map_err(|_| error!(VeiledError::InvalidProof))
 }

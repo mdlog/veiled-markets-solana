@@ -39,11 +39,34 @@ export const EVENT_IX_TAG = Uint8Array.from([0xe4, 0x45, 0xa5, 0x2e, 0x51, 0xcb,
 
 /** Largest memo the program accepts. */
 export const MAX_MEMO = 96;
-/** Screening attestation (§7 A1): "veiled-screen-v1" || address(32) || expires_at i64 LE || cluster u8. */
+/**
+ * Screening attestation (§7 A1, §12 I-01):
+ * "veiled-screen-v1" || program_id(32) || subject(32) || expires_at i64 LE || cluster u8 (89 bytes).
+ */
 export const SCREEN_DOMAIN = 'veiled-screen-v1';
-export const SCREEN_MESSAGE_BYTES = 57;
-/** Longest attestation validity the program can be configured to accept. */
+export const SCREEN_MESSAGE_BYTES = 89;
+/** Bounds of `Config.attestation_max_ttl` (seconds). */
+export const MIN_ATTESTATION_TTL = 300;
 export const MAX_ATTESTATION_TTL = 86_400;
+
+/** Compressed Groth16 proof: A (negated, G1 32) || B (G2 64) || C (G1 32), big-endian (§5). */
+export const PROOF_BYTES = 128;
+/** Merkle tree depth and leaves per tree. */
+export const TREE_DEPTH = 20;
+export const TREE_CAPACITY = 2 ** 20;
+/** Recent roots kept per tree (§12 F-03). */
+export const ROOT_HISTORY = 2048;
+/** Size of a Tree account and the per-instruction growth step of `advance_tree` (§12 F-02). */
+export const TREE_ACCOUNT_BYTES = 66_880;
+export const TREE_GROWTH_BYTES = 10_240;
+/** `advance_tree(active + 1)` is allowed once the active tree has at most this many free leaves. */
+export const ROLLOVER_MARGIN = 131_072;
+/** Fee bounds (§12 F-01): every fee goes to Treasury USDC and `min_fee ≤ fee ≤ max_fee ≤ MAX_FEE_CEILING`. */
+export const MAX_FEE_CEILING = 1_000_000;
+/** `valid_until ≤ now + MAX_VALID_FOR` (§12 I-07). */
+export const MAX_VALID_FOR = 3_600;
+/** Delay between `propose_config` and `apply_config`, by cluster tag (§12 F-04). */
+export const CONFIG_TIMELOCK: Readonly<Record<number, number>> = Object.freeze({ 1: 600, 2: 259_200, 3: 0 });
 /** Compute-unit limit a relayer should request for `transact` (worst-case BUY measured < 0.9M). */
 export const TRANSACT_COMPUTE_UNITS = 1_200_000;
 

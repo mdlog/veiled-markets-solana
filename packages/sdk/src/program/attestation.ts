@@ -2,23 +2,34 @@
 // `deposit` (subject = depositor) or a WITHDRAW `transact` (subject = recipient).
 import { TransactionInstruction } from '@solana/web3.js';
 import { type PublicKeyLike, concatBytes, i64ToLeBytes, pubkeyBytes } from '../bytes.js';
-import { ED25519_PROGRAM_ID, SCREEN_DOMAIN } from './constants.js';
+import { ED25519_PROGRAM_ID, PROGRAM_ID, SCREEN_DOMAIN } from './constants.js';
 import { pk } from './pda.js';
 
-/** The signed message: "veiled-screen-v1" || address(32) || expires_at i64 LE || cluster u8 (57 bytes). */
-export function screenMessage(subject: PublicKeyLike, expiresAt: bigint, cluster: number): Uint8Array {
+/**
+ * The signed message (§12 I-01, 89 bytes):
+ * "veiled-screen-v1" || program_id(32) || subject(32) || expires_at i64 LE || cluster u8.
+ */
+export function screenMessage(subject: PublicKeyLike, expiresAt: bigint, cluster: number, programId: PublicKeyLike = PROGRAM_ID): Uint8Array {
   if (!Number.isInteger(cluster) || cluster < 0 || cluster > 255) throw new RangeError('cluster must be a u8');
-  return concatBytes(new TextEncoder().encode(SCREEN_DOMAIN), pubkeyBytes(subject), i64ToLeBytes(expiresAt), Uint8Array.of(cluster));
+  return concatBytes(
+    new TextEncoder().encode(SCREEN_DOMAIN),
+    pubkeyBytes(programId),
+    pubkeyBytes(subject),
+    i64ToLeBytes(expiresAt),
+    Uint8Array.of(cluster),
+  );
 }
 
 export interface Attestation {
   /** The screening signer (Config.screening_signer). */
   signer: PublicKeyLike;
-  /** 64-byte Ed25519 signature over screenMessage(subject, expiresAt, cluster) (from GET /v1/screen). */
+  /** 64-byte Ed25519 signature over screenMessage(subject, expiresAt, cluster, programId) (from GET /v1/screen). */
   signature: Uint8Array;
   subject: PublicKeyLike;
   expiresAt: bigint;
   cluster: number;
+  /** The veiled program the attestation is for (part of the message). Defaults to the deployed program ID. */
+  programId?: PublicKeyLike;
 }
 
 /**
@@ -27,7 +38,7 @@ export interface Attestation {
  */
 export function screeningInstruction(a: Attestation): TransactionInstruction {
   if (a.signature.length !== 64) throw new RangeError('signature must be 64 bytes');
-  const msg = screenMessage(a.subject, a.expiresAt, a.cluster);
+  const msg = screenMessage(a.subject, a.expiresAt, a.cluster, a.programId ?? PROGRAM_ID);
   const pkOff = 16;
   const sigOff = 48;
   const msgOff = 112;

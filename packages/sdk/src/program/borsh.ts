@@ -135,4 +135,10 @@ export class Reader {
   string(): string {
     return new TextDecoder().decode(this.bytes());
   }
+  /** Borsh Option<T>: 0 = None (undefined), 1 = Some. */
+  option<T>(f: (r: Reader) => T): T | undefined {
+    const tag = this.u8();
+    if (tag > 1) throw new RangeError('bad option tag');
+    return tag === 1 ? f(this) : undefined;
+  }
 }

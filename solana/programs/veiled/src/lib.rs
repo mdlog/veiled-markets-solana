@@ -25,6 +25,7 @@ pub mod vk {
 }
 
 pub use instructions::*;
+pub use state::TimelockedUpdate;
 
 declare_id!("DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i");
 declare_program!(pm_amm);
@@ -33,15 +34,36 @@ declare_program!(pm_amm);
 pub mod veiled {
     use super::*;
 
-    /// Create Config, Tree, Pool USDC and Treasury USDC. Signer must be the program's upgrade authority; the
-    /// verifying key's setup level must allow `params.cluster`.
+    /// Create Config, Pool USDC and Treasury USDC. Signer must be the program's upgrade authority; the verifying
+    /// key's setup level must allow `params.cluster`. Tree 0 is then created by `advance_tree(0)` (7 calls).
     pub fn initialize(ctx: Context<Initialize>, params: InitializeParams) -> Result<()> {
         instructions::admin::handle_initialize(ctx, params)
     }
 
-    /// Admin: caps, fee floor, screening signer, guardian, DAO fee account.
+    /// Admin, immediate: guardian, deposit caps, TVL cap, max BUY share, DAO fee account.
     pub fn update_config(ctx: Context<UpdateConfig>, update: ConfigUpdate) -> Result<()> {
         instructions::admin::handle_update_config(ctx, update)
+    }
+
+    /// Admin: schedule a change of the screening signer, attestation TTL or fee bounds after `CONFIG_TIMELOCK`.
+    pub fn propose_config(ctx: Context<AdminOnly>, update: TimelockedUpdate) -> Result<()> {
+        instructions::admin::handle_propose_config(ctx, update)
+    }
+
+    /// Admin: apply the pending change once its timelock has passed.
+    pub fn apply_config(ctx: Context<AdminOnly>) -> Result<()> {
+        instructions::admin::handle_apply_config(ctx)
+    }
+
+    /// Admin: drop the pending change.
+    pub fn cancel_config(ctx: Context<AdminOnly>) -> Result<()> {
+        instructions::admin::handle_cancel_config(ctx)
+    }
+
+    /// Anyone: one step of creating tree `id` (bootstrap `id = 0`, or `active + 1` once the active tree has at most
+    /// `ROLLOVER_MARGIN` free leaves). Send 7 calls in one transaction; the last one makes tree `id` active.
+    pub fn advance_tree(ctx: Context<AdvanceTree>, id: u32) -> Result<()> {
+        instructions::tree::handle_advance_tree(ctx, id)
     }
 
     /// Admin transfer, step 1 (default pubkey cancels).
@@ -59,7 +81,8 @@ pub mod veiled {
         instructions::admin::handle_set_deposits_paused(ctx, paused)
     }
 
-    /// Anyone: register a live pm-AMM binary market of the configured collateral.
+    /// Anyone: register a live pm-AMM binary market of the configured collateral. External markets start unlisted
+    /// (the admin lists them); curated markets are listed at creation.
     pub fn register_market(ctx: Context<RegisterMarket>) -> Result<()> {
         instructions::market::handle_register_market(ctx)
     }

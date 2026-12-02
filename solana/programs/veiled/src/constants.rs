@@ -4,8 +4,29 @@ use anchor_lang::prelude::*;
 
 /// Merkle tree depth (ARCHITECTURE §2).
 pub const DEPTH: usize = 20;
-/// Number of recent roots a proof may reference (ARCHITECTURE §2).
-pub const ROOTS: usize = 128;
+/// Number of recent roots of each tree a proof may reference (ARCHITECTURE §2, §12 F-03).
+pub const ROOTS: usize = 2048;
+#[constant]
+pub const ROOT_HISTORY: u32 = ROOTS as u32;
+/// Leaves per tree.
+pub const TREE_CAPACITY: u64 = 1 << DEPTH;
+/// `advance_tree` is allowed once the active tree has at most this many free leaves (§12 F-02). Leaves are inserted
+/// in pairs and the capacity is even, so a pair insert never fails part-way; the margin is sized so that a keeper
+/// rolls over long before the tree fills: the tree's write lock limits it to ~545 leaves per block (12M CU per writable
+/// account per block / ~44k CU per insert, two leaves each), so 2^17 leaves take at least ~240 slots to consume. If
+/// the tree does fill, every insert fails with `TreeFull` until anyone calls `advance_tree`; proofs stay valid
+/// (they reference their input tree), so exits are delayed by one transaction, never blocked.
+#[constant]
+pub const ROLLOVER_MARGIN: u64 = 1 << 17;
+/// Size of a Tree account: 8-byte discriminator + `Tree` (zero-copy).
+pub const TREE_ACCOUNT_SIZE: usize = 8 + 8 + 8 + 4 + 4 + 32 * DEPTH + 32 * (DEPTH + 1) + 32 * ROOTS;
+#[constant]
+pub const TREE_ACCOUNT_BYTES: u32 = TREE_ACCOUNT_SIZE as u32;
+/// A Tree account grows by at most this many bytes per `advance_tree` instruction (the runtime's per-instruction
+/// account growth limit, MAX_PERMITTED_DATA_INCREASE), so a tree takes ceil(TREE_ACCOUNT_SIZE / TREE_GROWTH_STEP) = 7 instructions.
+pub const TREE_GROWTH_STEP: usize = 10_240;
+#[constant]
+pub const TREE_GROWTH_BYTES: u32 = TREE_GROWTH_STEP as u32;
 /// Largest encrypted memo per leaf (ARCHITECTURE §3).
 pub const MAX_MEMO: usize = 96;
 
@@ -35,10 +56,38 @@ pub const CONFIG_VERSION: u8 = 2;
 
 /// Screening attestation message prefix (ARCHITECTURE §7 A1).
 pub const SCREEN_DOMAIN: &[u8; 16] = b"veiled-screen-v1";
-/// `"veiled-screen-v1" || address(32) || expires_at i64 LE || cluster u8`.
-pub const SCREEN_MSG_LEN: usize = 16 + 32 + 8 + 1;
-/// Upper bound for `Config.attestation_max_ttl` (seconds).
+/// `"veiled-screen-v1" || program_id(32) || subject(32) || expires_at i64 LE || cluster u8` (§12 I-01).
+pub const SCREEN_MSG_LEN: usize = 16 + 32 + 32 + 8 + 1;
+/// Bounds for `Config.attestation_max_ttl` (seconds; §12 F-04).
+#[constant]
+pub const MIN_ATTESTATION_TTL: i64 = 300;
+#[constant]
 pub const MAX_ATTESTATION_TTL: i64 = 86_400;
+
+/// Hard ceiling for `Config.max_fee` (1 USDC; §12 F-01). The fee is always paid to Treasury USDC.
+#[constant]
+pub const MAX_FEE_CEILING: u64 = 1_000_000;
+/// A proof can be submitted until at most this many seconds after now (`valid_until ≤ now + MAX_VALID_FOR`; I-07).
+#[constant]
+pub const MAX_VALID_FOR: i64 = 3_600;
+/// Basis-point denominator for `Config.max_buy_bps`.
+pub const BPS: u64 = 10_000;
+
+/// Delay between `propose_config` and `apply_config` for exit-affecting settings (§12 F-04), by cluster.
+#[constant]
+pub const CONFIG_TIMELOCK_LOCALNET: i64 = 0;
+#[constant]
+pub const CONFIG_TIMELOCK_DEVNET: i64 = 600;
+#[constant]
+pub const CONFIG_TIMELOCK_MAINNET: i64 = 72 * 3_600;
+
+pub fn config_timelock(cluster: u8) -> i64 {
+    match cluster {
+        CLUSTER_LOCALNET => CONFIG_TIMELOCK_LOCALNET,
+        CLUSTER_DEVNET => CONFIG_TIMELOCK_DEVNET,
+        _ => CONFIG_TIMELOCK_MAINNET,
+    }
+}
 
 /// Length of the per-wallet deposit window (ARCHITECTURE §7 A2).
 pub const WINDOW_SECS: i64 = 86_400;
@@ -54,6 +103,7 @@ pub const PMAMM_DAO: Pubkey = pubkey!("4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8Q
 
 /// Seeds (ARCHITECTURE §5.1).
 pub const CONFIG_SEED: &[u8] = b"config";
+/// Trees: `["tree", id u32 LE]`.
 pub const TREE_SEED: &[u8] = b"tree";
 pub const AUTHORITY_SEED: &[u8] = b"authority";
 pub const POOL_USDC_SEED: &[u8] = b"usdc";
@@ -65,13 +115,11 @@ pub const DEPOSITOR_SEED: &[u8] = b"dep";
 
 const PROGRAM_BYTES: [u8; 32] = crate::ID.to_bytes();
 const CONFIG_PDA: ([u8; 32], u8) = derive_program_address(&[CONFIG_SEED], &PROGRAM_BYTES);
-const TREE_PDA: ([u8; 32], u8) = derive_program_address(&[TREE_SEED], &PROGRAM_BYTES);
 const AUTHORITY_PDA: ([u8; 32], u8) = derive_program_address(&[AUTHORITY_SEED], &PROGRAM_BYTES);
 const POOL_USDC_PDA: ([u8; 32], u8) = derive_program_address(&[POOL_USDC_SEED], &PROGRAM_BYTES);
 const TREASURY_PDA: ([u8; 32], u8) = derive_program_address(&[TREASURY_SEED], &PROGRAM_BYTES);
 
 pub const CONFIG_ADDRESS: Pubkey = Pubkey::new_from_array(CONFIG_PDA.0);
-pub const TREE_ADDRESS: Pubkey = Pubkey::new_from_array(TREE_PDA.0);
 pub const AUTHORITY_ADDRESS: Pubkey = Pubkey::new_from_array(AUTHORITY_PDA.0);
 pub const POOL_USDC_ADDRESS: Pubkey = Pubkey::new_from_array(POOL_USDC_PDA.0);
 pub const TREASURY_ADDRESS: Pubkey = Pubkey::new_from_array(TREASURY_PDA.0);
