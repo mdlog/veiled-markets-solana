@@ -1,0 +1,197 @@
+# Veiled on devnet
+
+Bootstrapped on 2 December 2026, 09:49–09:58 UTC. A smoke test ran at 09:59 UTC, and its private round trip
+passed. The service runs locally on `127.0.0.1:18790` against the public devnet RPC (it is not publicly hosted yet).
+
+Every figure below comes from the run's state files, which live outside the repo:
+- `/media/mdlog/mdlog/build-cache/veiled-solana/c/devnet/bootstrap.json`
+- `/media/mdlog/mdlog/build-cache/veiled-solana/c/devnet/smoke.json`
+
+Explorer links use `https://explorer.solana.com/tx/<signature>?cluster=devnet`.
+
+## How to run it again
+
+The scripts are in `scripts/devnet/`. Everything they write goes to `$DEVNET_DIR`, outside the repo: the service DB,
+logs, state and the admin token. Keys are read by path from `$DEVNET_KEYS` and never printed.
+
+```sh
+source scripts/devnet/env.sh
+node scripts/devnet/run.mjs bootstrap   # idempotent: every step checks chain / service state first
+node scripts/devnet/run.mjs smoke       # demo user: deposit → BUY → SELL → WITHDRAW, with the privacy check
+bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash scripts/devnet/stop.sh stops it
+```
+
+`bootstrap.mts` carries out these steps in order. A rerun prints `·` for each step that is already done.
+1. **Preflight.** Each key file must match its expected public key. The program's upgrade authority must be the
+   admin. The pm-AMM DAO's mUSDC account must be its ATA, with owner and mint checked on chain.
+2. **initialize.** The admin signs it. If Config already exists, it is compared with the parameters below, and any
+   difference stops the run.
+3. **Tree 0.** 7 × `advance_tree(0)` in one transaction, paid by the relayer.
+4. **Treasury seed.** 300 mUSDC moves from the admin to Treasury, once.
+5. **Two curated markets.** They are planned (saved to state) before they are sent, so a rerun reuses their ids.
+6. **Service start.** `run-service.sh` runs if `/v1/health` does not answer.
+7. **Global lookup table.** `POST /v1/admin/alts/global` makes the relayer create the table and pay for it.
+8. **External markets.** They are vetted, registered through `POST /v1/markets/:market/register` (paid by the
+   relayer) and listed through `POST /v1/admin/markets/:market/list`. That endpoint returns the transaction
+   unsigned, and the script signs it locally with the admin key.
+
+## Addresses
+
+| What | Address |
+|---|---|
+| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (ProgramData `EHWBKXqWwEboTuXSFovjS8W5DmeQbD6P3h1FaAWHUqTR`, 675,672 B) |
+| Admin + upgrade authority | `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R` |
+| Guardian | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
+| Screening signer (`/v1/screen`) | `FjtjukKPmJeRwwtmiH7qJx7eoz8G4PD6RGT8gst83Ke6` |
+| Relayer fee payer | `WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd` |
+| Demo user | `7dyU4skZiCFd7UgogT2431wKpVoVpvHwaPwurdTqZ5M4` |
+| Config `["config"]` | `2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm` |
+| Authority PDA | `Fb5wScKZAejJq25W6miCmfwg1cfhgnRyrtBYiw5s97bW` |
+| Pool USDC | `6SxNVxKNixcw3Lnz5RyT7jLkgwaTXs7Vx8p2WxKzcutU` |
+| Treasury USDC `["treasury"]` (every relay fee) | `CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85` |
+| Tree 0 `["tree", 0]` (66,880 B, active) | `FfgSh7EobtPYyAGY4tCvdry4cjwWMQut6E9hvdgoRb1c` |
+| Global lookup table (relayer is its authority) | `3YgJQeVc3muzmV2uSAo7ZBdKxASuEkQxNkGo2Z1qxkVW` |
+| mUSDC mint (pm-AMM devnet collateral) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
+| pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
+| pm-AMM DAO mUSDC (`dao_usdc`, ATA of `4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph`) | `8b3zL2mXyVC33xuobCRcDhSGxzFHm61HJvZWDEyYm7Dp` |
+
+## Config
+
+| Field | Value |
+|---|---|
+| cluster | 1 (devnet). The vk is "single-contributor", which allows devnet and localnet. |
+| min_fee / max_fee | 0.01 / 0.2 mUSDC |
+| min_deposit / max_deposit | 1 / 1,000 mUSDC |
+| wallet_cap_24h | 5,000 mUSDC |
+| tvl_cap | 100,000 mUSDC |
+| max_buy_bps | 1,000: a BUY may spend up to 10 % of the market vault |
+| attestation_max_ttl | 3,600 s |
+| active_tree | 0 |
+
+## Curated markets (Treasury liquidity, listed at creation)
+
+Both questions set their threshold at the SOL spot price when the market was created ($72.25), so each opened near
+50/50.
+
+**Short market: "Will SOL be >= $72.30 on Coinbase at 10:35 UTC, 2 Dec 2026?"**
+- Market: `8mpnm6czUXK5onmAoV2tuzTqETc8QFcUqZyUoHBuq3dJ` (id 3972697516781).
+- Ends: 2026-12-02 10:35 UTC.
+- Liquidity: 100 mUSDC.
+- Created by `2rgDQ9fFgoiACnWpzppQKuyjdEdy5DxowPvkgbnq5tpaECDSyXvBvG5b7bNsSTq4ZxWVhqeaCzJSTHFZU5drTA3i`
+  (602,419 CU).
+
+**Long market: "Will SOL be >= $72 on Coinbase at 10:00 UTC, 8 Dec 2026?"**
+- Market: `Fzkx1tzThrZHjUN6AHm98Nmks3QHCy6qzAjz2z7We6em` (id 224259087631970).
+- Ends: 2026-12-08 10:00 UTC.
+- Liquidity: 100 mUSDC.
+- Created by `2MtUe2vjQSfCXQmx9qZ4T1tzpVMm6nJeenWKbreBTCvHZnNXZ6bkcMk3X2Tsn9KaN6Zcfm8Dhz6JPWXNQKRQSMDZ`
+  (632,721 CU).
+
+**Resolution source (both markets).**
+- **Rule.** YES if the close of the Coinbase Exchange SOL-USD 1-minute candle that ends at the market's end time is
+  at or above the threshold; otherwise NO.
+- **Where to read it.** `GET https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=60&start=<end−60>&end=<end>`:
+  - short market: `start=1796207640&end=1796207700`
+  - long market: `start=1796723940&end=1796724000`
+- **Cross-check.** Pyth SOL/USD (Hermes) at the same second. Coinbase decides if the two differ.
+- **Who resolves.** The admin, with `resolve_curated_market(side)` after the end time (side 1 = YES, 2 = NO).
+- **After resolution.** Anyone can call `settle`. The demo user can then REDEEM the YES shares it still holds
+  privately in the short market (4,627,804 shares after the smoke test's SELL). Those shares only pay out if the
+  market resolves YES.
+
+## External markets (registered unlisted, then listed by the admin)
+
+**How markets are vetted** (`bootstrap.mts`, `VET`). Of the 315 live mUSDC pm-AMM markets, 50 met every condition
+below:
+- vault liquidity of at least 100 mUSDC;
+- at least 24 h before the end;
+- unresolved;
+- tradable;
+- YES price between 0.03 and 0.97, so the outcome is still open;
+- a question a person can read: machine-coded names such as `RAIN:USW…:GE250:T…` are excluded.
+
+From those 50, the deepest vault was taken first, with at most one market per creator. The creator controls
+resolution, so this spreads that trust across creators.
+
+| Market | Question | Why it was listed | Register (relayer) | List (admin) |
+|---|---|---|---|---|
+| `8e1grmPxeLrpZ9SYQzfR2VqxJ7K5Ercb3ZoEUCECdExR` | SOL>=87.50 by 2026-12-04 08:00Z | vault 849.0 mUSDC; 1.9 d left; YES 0.489; creator `HD85YC…` | `2azjJraBMiJgcBQkQ2tHEkpgBBAfxC2LRaUXeyAQrJGoAEB4h1kpAYTjwkVJu44xrwUkXodBui75ytbPqFGuxAcT` | `2ZqB1L2T4Xp4uKxFNj1Gehe3SFb9Jmge41ygPh4tDgwbk8fc1vEsDtTur7gnL5E16gL7RRa6ML4nfnjqFAbFuZTj` |
+| `DKnQ1azWxD8s5DvE628VmgYuf3vfDVfp1htKC8NQMcnq` | SOL > $73 on Dec 3 20:00 UTC | vault 584.1 mUSDC; 1.4 d left; YES 0.455; creator `DenDv9…` | `wBuQR1aUGGhURrswXnEBoVXpvKpqNt6B2QAW8sWwQUXkeHKKdxGpbhFTw8YV8AsH5NXGpipL31WCsEBZbUmR9ER` | `3sGwhVYMrVGXCR9hynyuky8DPa355MdkeS2JmH7Htf88DsLsoEAkjDVhxoRxPtAuxgiQWRQDLNGtirThuGSpdHXF` |
+| `aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C` | Sutli demo: SOL above $74 at 12-20 21:00 UTC? | vault 480.2 mUSDC; 18.5 d left; YES 0.660; creator `DY3USf…` | `5xCChGtDdgCtbBzU1hGu6BTzpa33RFs7dEebTNoMtoh6ZRnBxmBTKsMQN2cyEzUvvTYWqzFxJ76K1Lv5pK2ztuM4` | `4U6NrLidEnuiyKPeSw9kMehzS6M6khygX8XPtMWKcMGVXApLTFwnsPJijzVxQn5xhwwRFQUctPAXB2A63zuosuZ2` |
+| `Dk626NyxAHitMMHDojBeLqyguhkAErf4oXbR5QgeGPAs` | Will Bitcoin dip to $55,000 by December 31, 2026? | vault 455.6 mUSDC; 29.8 d left; YES 0.585; creator `CFu4d2…` | `5VNW13pfGvzmfGeMRTX8NEYkW9rqWWQfKyx7bmcEwMKF3DektosCcm25qGvCTeHCHw3CnrnEAxm7Vs6FiV91dxAT` | `37dn4Crg4BKHkcKnXN8UcQtXHrYa1B3yjvVNBXM8QsR26x9Hw6xk9VGbxJAPKXYQH9hWfhZrDPK67pw68p8v1HN` |
+| `2zeVJPBKvHWKM588KzzNvAoWwPxSdmjDii99UKCuGa4W` | Crowd Vault: SOL Holds Above $69.00 (48h Perp Liq Shield) | vault 279.4 mUSDC; 1.2 d left; YES 0.761; creator `4VQCi9…` | `4i77GfKxfgAdP4rBrchsDte42hFJwjP1zpo4RrRLceGGGgkPMBTeP2pJRfnvaBNE5r9HUx4RsnMMtaP3iAh4BWa1` | `3aDjsrUvtkgYEzxvK7GdVEeWAGLiqrzVnzm6R5cnFCWQcHKC5wb3yasTBbPjskttmaFuGLUJFpPGiabqEengKo7T` |
+
+**Not listed.** The Radar hero market `EYuVxtd7rrMbx1yhWhMtnn8NaAdT5zbK7MfDash4EuZN` ("HRG NBA NYK@CHI 1201 W") is
+already resolved: it ended on 2026-12-02 at 04:00 UTC. The web app's `DEVNET_EXAMPLES.heroMarket` needs a live
+market; the deepest listed one is `8e1grmPx…`.
+
+Three of the five listed markets end within two days. To keep five live listings, rerun `bootstrap` as they expire:
+listings already made stay listed, and new ones are vetted as before.
+
+## Bootstrap transactions
+
+All of these landed on devnet.
+
+| Step | Signed and paid by | CU | Signature |
+|---|---|---|---|
+| initialize | admin | 25,480 | `4tW8n9sue7cL32LvkWYNeAEADkyYi8M7MsDV1w7tyQaW8MXUovAQDURVX1ijCtUSi8HmVfNA3gjkaehprKoCeDEu` |
+| advance_tree(0) × 7: tree 0 | relayer | 154,468 | `3VXwmRXEhH5zN9tbr5TS7u86CcnL73MyQhYgniFUoYq77s2DBRFejJrfn81GZUdVSmx4pVPmYZvUS6Xbs7HixitJ` |
+| Treasury seed: 300 mUSDC | admin | 255 | `53iQbRnidf1RqsFwM4BHHaJzpt2VbUaEXesK8DUFNbiZx7wDHw4p5em9bJxBm99jz1Vff3NCJweizpCZq1eJMwmp` |
+| create_curated_market: short | admin | 602,419 | `2rgDQ9fFgoiACnWpzppQKuyjdEdy5DxowPvkgbnq5tpaECDSyXvBvG5b7bNsSTq4ZxWVhqeaCzJSTHFZU5drTA3i` |
+| create_curated_market: long | admin | 632,721 | `2MtUe2vjQSfCXQmx9qZ4T1tzpVMm6nJeenWKbreBTCvHZnNXZ6bkcMk3X2Tsn9KaN6Zcfm8Dhz6JPWXNQKRQSMDZ` |
+| 5 × register_market + 5 × set_market_listed | relayer / admin | 27k–33k / 5,870 | see the external markets table |
+
+## Smoke test (demo user, short curated market)
+
+The demo user got 1,000 mUSDC from the pm-AMM faucet, then ran the round trip below. Each of the three private
+actions was proven with the real circuit as a 128-byte proof and relayed through the local service.
+
+| Step | Signer | User's key / mUSDC account in the tx | CU | Bytes | Signature |
+|---|---|---|---|---|---|
+| Deposit 50 mUSDC (screened, 89-byte attestation) | user | yes / yes (public by design) | 47,399 | 877 | `25D91SLiNAJbooKzfCv6nKe2oJa3DBmyffD8ZVwruwG8Y9TmqAVhcw1GfabLps5VnDtfjCZDi9cofPSHF1KrVXvZ` |
+| BUY 5 mUSDC → YES: 9,255,607 shares | relayer | **no / no** | 679,988 | 931 | `5Bf3SWTZkQz9jqWtqAMaUAFAHyB4zPip1vV6SRLG2TAsjT17Q2bJHZ1v8zZz4GGxvbeVVjdPkoh22ZYC5VMVFnB3` |
+| SELL half the YES | relayer | **no / no** | 633,091 | 931 | `67fT8jWvtvpbFPFkHH9TzFMqbNddTat2P8str8iHUgREffNV7FGGysy3QQxYwqhNR1SrNHQSmqHk8v5EZmwxsbhh` |
+| WITHDRAW 40 mUSDC to origin: 39.8 received | relayer | yes / yes (recipient, public by design) | 200,864 | 1,112 | `4Fp7UA2y9xkLiFD1G2tKAmU83SZuLTxqqzP7kjm66zER2iSzu6vvbu3ys1HB6pk2NQD3t8jvups26EcbiSZgLR39` |
+
+**How the privacy check works.** For each transaction it searches the account keys, including the addresses loaded
+from lookup tables, and every byte of the serialized message, for two values: the user's public key and its mUSDC
+account. Both appear only in the deposit and the withdrawal. The BUY and SELL are signed and paid by the relayer and
+carry neither.
+
+**Fees.**
+- Each relay paid the 0.2 mUSDC fee, the `max_fee` cap, into Treasury.
+- The curated markets' creator fee is half of pm-AMM's 2 %, and it also goes to Treasury: 0.07 mUSDC.
+- Treasury now holds 100.67 mUSDC: 300 seeded, − 200 curated liquidity, + 0.6 relay fees, + 0.07 creator fees.
+- Pool USDC holds 7.12 mUSDC: the demo user's remaining private balance.
+
+## SOL spent
+
+| Account | Before | After | Spent | Where it went |
+|---|---|---|---|---|
+| Admin | 2.0057 | 1.8902 | 0.1155 | initialize (Config, Pool, Treasury accounts); 0.08 SOL to the Authority PDA for pm-AMM rent (0.0522 SOL left there); market records and pool positions; fees |
+| Relayer | 1.2000 | 1.0077 | 0.1923 | tree 0 (0.1725); the lookup table; 5 registrations (record + 2 pool token accounts each); 3 relays (nullifier rent, fees, priority fee) |
+| Demo user | 0.0500 | 0.0496 | 0.0004 | depositor state and the deposit fee |
+
+**Rent on devnet is lower than the usual estimate.** The rent-exempt minimum for the 66,880-byte tree is
+0.1725 SOL (`solana rent 66880`), not the ~0.466 SOL estimated earlier. The relayer still keeps
+`ROLLOVER_RESERVE_SOL = 0.6`, which is conservative here.
+
+## Service
+
+The service listens on `http://127.0.0.1:18790`, detached:
+- **Process.** `setsid nohup`, with the pid in `$DEVNET_DIR/api.pid` and logs in `$DEVNET_DIR/api.log`.
+- **Mode.** `CLUSTER=devnet`. The indexer and the relayer are both on.
+- **Keys and token.** The relayer and screening keys are passed by path. `ADMIN_TOKEN` is read from
+  `$DEVNET_DIR/admin-token` (mode 600).
+- **Health.** `ok`. The indexer had indexed 8 leaves with no lag, and the relayer balance was 1.0077 SOL.
+
+**RPC.** The public endpoint is used, because `HELIUS_RPC_URL` was unset. It rate-limits hard: "429 Connection rate
+limits exceeded" appeared while the market index scanned the 315 live markets.
+
+**Rate-limit fixes made during the bootstrap.**
+- `TxSender` now retries `getLatestBlockhash` and `simulateTransaction` (4 attempts, 0.5/1/2 s apart).
+- Its confirm loop keeps polling through RPC errors.
+- A request that is still rate-limited before anything is sent returns 503 `rpc_unavailable`.
+- On devnet the market index refreshes every 60 s.
+
+Setting `HELIUS_RPC_URL` before `run-service.sh` switches the service to Helius. The scripts never echo that URL.

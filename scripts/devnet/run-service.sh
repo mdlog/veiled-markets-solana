@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Builds services/api and runs it against devnet on 127.0.0.1:$DEVNET_API_PORT, detached (it outlives this shell),
+# with the indexer and the relayer on. Keys come from $DEVNET_KEYS by path; the operator token for the admin endpoints
+# is generated once into $DEVNET_DIR/admin-token (mode 600) and never printed. The SQLite DB in $DEVNET_DIR is kept
+# across restarts (indexer position, lookup tables). Logs: $DEVNET_DIR/api.log. Stop with stop.sh.
+set -euo pipefail
+source "$(dirname "$0")/env.sh"
+API="$REPO/services/api"
+for k in devnet-relayer devnet-screening; do
+  [ -s "$DEVNET_KEYS/$k.json" ] || { echo "missing $DEVNET_KEYS/$k.json"; exit 1; }
+done
+(cd "$API" && node build.mjs >/dev/null 2>&1)
+[ -s "$DEVNET_DIR/admin-token" ] || (umask 077 && head -c 32 /dev/urandom | base64 | tr -d '/+=\n' >"$DEVNET_DIR/admin-token")
+
+if [ -f "$DEVNET_DIR/api.pid" ] && kill -0 "$(cat "$DEVNET_DIR/api.pid")" 2>/dev/null; then
+  kill "$(cat "$DEVNET_DIR/api.pid")"; sleep 2
+fi
+(
+  export NODE_ENV=production LOG_LEVEL=info HOST=127.0.0.1 PORT="$DEVNET_API_PORT"
+  export CLUSTER=devnet RPC_URL="$DEVNET_RPC" USDC_MINT=3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ
+  export DATABASE_URL="sqlite:$DEVNET_DIR/api.db" VEILED_PROGRAM_ID="$VEILED_PROGRAM_ID"
+  # Gentle on the public endpoint (100 requests / 10 s per IP).
+  export INDEXER_ENABLED=true INDEXER_POLL_SEC="${DEVNET_INDEXER_POLL_SEC:-5}" INDEXER_FINALIZE_SEC=30
+  export MARKETS_REFRESH_SEC="${DEVNET_MARKETS_REFRESH_SEC:-60}"
+  export RELAYER_ENABLED=true RELAYER_KEYPAIR_PATH="$DEVNET_KEYS/devnet-relayer.json" RELAYER_ALERT_SOL=0.3
+  export SCREENING_KEYPAIR_PATH="$DEVNET_KEYS/devnet-screening.json"
+  ADMIN_TOKEN="$(cat "$DEVNET_DIR/admin-token")"
+  export ADMIN_TOKEN
+  cd "$API"
+  setsid nohup node --enable-source-maps --disable-warning=ExperimentalWarning dist/server.js >>"$DEVNET_DIR/api.log" 2>&1 </dev/null &
+  echo $! >"$DEVNET_DIR/api.pid"
+)
+for _ in $(seq 1 60); do curl -sf "$DEVNET_API/v1/health" >/dev/null && break; sleep 1; done
+curl -sf "$DEVNET_API/v1/health" >/dev/null || { echo "service did not start, see $DEVNET_DIR/api.log"; tail -20 "$DEVNET_DIR/api.log"; exit 1; }
+echo "service up at $DEVNET_API (devnet, $DEVNET_RPC_NAME RPC, pid $(cat "$DEVNET_DIR/api.pid"))"

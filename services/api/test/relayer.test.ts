@@ -306,6 +306,13 @@ describe('relay: chain failures', () => {
     await rejects(env.relay(body(T.BUY)), 'send_failed', 502);
     await expect(env.relay(body(T.BUY))).resolves.toMatchObject({ status: 'confirmed' });
   });
+
+  it('RPC rate limited before sending → 503 rpc_unavailable, retry allowed', async () => {
+    const env = await makeEnv();
+    env.run.mockRejectedValueOnce(new Error('failed to get recent blockhash: Error: 429 Too Many Requests: Connection rate limits exceeded'));
+    await rejects(env.relay(body(T.BUY)), 'rpc_unavailable', 503);
+    await expect(env.relay(body(T.BUY))).resolves.toMatchObject({ status: 'confirmed' });
+  });
 });
 
 describe('quote', () => {

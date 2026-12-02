@@ -2,7 +2,7 @@
 // Node >= 18). Every method maps to one endpoint; errors surface as ApiClientError with the server's code.
 import type {
   ActionName,
-  AdminListMarketResponse,
+  AdminGlobalAltResponse, AdminListMarketResponse,
   ClusterName,
   ConfigResponse,
   HealthResponse,
@@ -223,5 +223,10 @@ export class VeiledApi {
    */
   adminListMarket(market: string, listed = true): Promise<AdminListMarketResponse> {
     return this.request('POST', `/v1/admin/markets/${encodeURIComponent(market)}/list`, undefined, { listed });
+  }
+
+  /** Operator: the relayer's global lookup table, created (relayer-paid) if missing. Needs the admin Bearer token. */
+  adminGlobalAlt(): Promise<AdminGlobalAltResponse> {
+    return this.request('POST', '/v1/admin/alts/global', undefined, {});
   }
 }

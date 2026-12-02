@@ -55,15 +55,40 @@ export interface BuiltTx {
   lastValidBlockHeight: number;
 }
 
+/**
+ * Transient RPC trouble (rate limits such as devnet's "429 Connection rate limits exceeded", dropped connections,
+ * gateway errors). Read-only calls are retried; nothing has been sent when one of them fails.
+ */
+export function isTransientRpcError(e: unknown): boolean {
+  const m = String((e as { message?: unknown } | null)?.message ?? e);
+  return /\b(429|502|503|504)\b|too many requests|rate limit|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|network error/i.test(m);
+}
+
+/** Retries an idempotent RPC read on transient errors: 0.5, 1, 2 s apart (4 attempts). */
+export async function retryRpc<T>(fn: () => Promise<T>, attempts = 4, baseMs = 500): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i + 1 >= attempts || !isTransientRpcError(e)) throw e;
+      await new Promise((r) => setTimeout(r, baseMs * 2 ** i));
+    }
+  }
+}
+
 export class TxSender {
   constructor(
     private readonly rpc: Rpc,
     private readonly payer: Keypair,
-    private readonly opts: { priorityMicroLamports: number; confirmTimeoutSec: number },
+    private readonly opts: { priorityMicroLamports: number; confirmTimeoutSec: number; retryMs?: number },
   ) {}
 
+  private get retryMs(): number {
+    return this.opts.retryMs ?? 500;
+  }
+
   async build(ixs: TransactionInstruction[], alts: AddressLookupTableAccount[], cuLimit: number): Promise<BuiltTx> {
-    const { blockhash, lastValidBlockHeight } = await this.rpc.getLatestBlockhash('confirmed');
+    const { blockhash, lastValidBlockHeight } = await retryRpc(() => this.rpc.getLatestBlockhash('confirmed'), 4, this.retryMs);
     const budget = [
       ComputeBudgetProgram.setComputeUnitLimit({ units: cuLimit }),
       ...(this.opts.priorityMicroLamports > 0 ? [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: this.opts.priorityMicroLamports })] : []),
@@ -87,7 +112,7 @@ export class TxSender {
   }
 
   async simulate(b: BuiltTx): Promise<{ unitsConsumed: number; logs: string[] }> {
-    const res = await this.rpc.simulateTransaction(b.tx, { sigVerify: false, commitment: 'confirmed' });
+    const res = await retryRpc(() => this.rpc.simulateTransaction(b.tx, { sigVerify: false, commitment: 'confirmed' }), 4, this.retryMs);
     const logs = res.value.logs ?? [];
     if (res.value.err) throw new SimulationFailed(res.value.err, logs, res.value.unitsConsumed);
     return { unitsConsumed: res.value.unitsConsumed ?? 0, logs };
@@ -103,7 +128,9 @@ export class TxSender {
         lastSend = Date.now();
         await this.rpc.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 }).catch(() => undefined);
       }
-      const st = (await this.rpc.getSignatureStatuses([b.signature])).value[0];
+      // Once sent, an RPC hiccup must not turn into a reported failure of a transaction that may still land: keep
+      // polling until the deadline or the blockhash expiry.
+      const st = (await this.rpc.getSignatureStatuses([b.signature]).catch(() => ({ value: [null] }))).value[0];
       if (st?.err) throw new SendFailed(`transaction failed on chain: ${JSON.stringify(st.err)}`, b.signature, st.err);
       if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) return { signature: b.signature, slot: st.slot };
       if (Date.now() > deadline) throw new SendFailed('not confirmed before the timeout', b.signature);

@@ -27,7 +27,7 @@ curl localhost:8787/v1/health
 With only `RPC_URL` set, the service runs the market index, Radar, screening (only if a key is set) and the indexer
 for the Veiled program. The relayer is off by default.
 
-`npm test` runs vitest (213 tests; the 10 Postgres repository tests run when `PG_TEST_URL` is set). `npm run typecheck` runs tsc.
+`npm test` runs vitest (216 tests; the 10 Postgres repository tests run when `PG_TEST_URL` is set). `npm run typecheck` runs tsc.
 
 Local Postgres for the tests (throwaway, data in tmpfs):
 
@@ -136,6 +136,7 @@ Encoding:
 | `GET /v1/health` | RPC, DB, indexer lag and leaves, relayer balance and last relay, market index age, screening, and `tree: {active, next_index, capacity, fill, alarm}` |
 | `POST /v1/admin/relayer/pause` | `{paused: bool}` with `Authorization: Bearer $ADMIN_TOKEN` |
 | `POST /v1/admin/markets/:market/list` | `{listed?: bool}` (default true) with `Authorization: Bearer $ADMIN_TOKEN`. Returns `{market, record, listed, admin, transaction, recent_blockhash, last_valid_block_height}`: an unsigned legacy `set_market_listed` transaction (base64), fee payer = `Config.admin`. The server never holds the admin key |
+| `POST /v1/admin/alts/global` | `Authorization: Bearer $ADMIN_TOKEN`. The relayer creates the global address lookup table (Config's accounts, Treasury, the active tree), pays for it and is its authority; it returns the existing one when there is one. Returns `{address, entries, tables}`. Deployment bootstrap calls it (`scripts/devnet/bootstrap.mts`) |
 
 `?cluster=mainnet` serves the read-only mainnet index when `MAINNET_RPC_URL` is set.
 
@@ -197,6 +198,11 @@ A relay is checked in this order. Nothing is spent before every check passes.
   `RELAYER_ALERT_SOL`. An `ALERT` log line and the webhook fire once per crossing.
   - Below `RELAYER_REFUSE_SOL`, relays get 503 `relayer_underfunded`.
   - To refill: `solana transfer <fee_payer from /v1/config> <SOL>`. No restart is needed.
+- **RPC rate limits** (seen on the public devnet endpoint: "429 Connection rate limits exceeded"). The sender
+  retries `getLatestBlockhash` and `simulateTransaction` (4 attempts, 0.5/1/2 s apart). Once a transaction is sent,
+  it keeps polling its status through RPC errors until the timeout or blockhash expiry. A relay or registration
+  still rate-limited before sending gets 503 `rpc_unavailable`; nothing was sent, so the client retries. The fix is
+  a dedicated RPC (`RPC_URL`), or a longer `MARKETS_REFRESH_SEC`: the market index scans every pm-AMM market.
 - **Pause relaying** (incident, or a bad program upgrade):
   `curl -XPOST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' -d '{"paused":true}' $API/v1/admin/relayer/pause`.
   - To make it persist across restarts, set `RELAYER_PAUSED=true`.

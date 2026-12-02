@@ -1,5 +1,21 @@
 # services/api: notes for the other workstreams
 
+## Devnet bootstrap (round 5)
+
+The deployment is documented in `docs/solana/DEVNET.md`; the scripts are in `scripts/devnet/`.
+
+Service changes it needed:
+1. **`POST /v1/admin/alts/global`** (Bearer). The relayer creates the global lookup table (it pays and is the
+   authority), or returns the existing one (`RelayService.prepareGlobal`). The table lives in the service DB, so a
+   table created outside the service would go unused.
+2. **RPC rate limits.** The public devnet RPC answered "429 Connection rate limits exceeded" to `getLatestBlockhash`
+   during a registration.
+   - `TxSender` retries `getLatestBlockhash` and `simulateTransaction` on transient errors (`isTransientRpcError`,
+     `retryRpc`: 4 attempts, 0.5/1/2 s).
+   - The confirm loop no longer throws on a `getSignatureStatuses` error. Before, a 429 after sending reported a
+     failure for a transaction that could still land.
+   - A transient error before sending maps to 503 `rpc_unavailable`, not 500 `relay_failed`.
+
 ## Security-review fixes (ARCHITECTURE §12, review 2026-12-02): the service side, round 4
 
 Coded against B's generated IDL (`solana/idl/veiled.json`, 13:03) and the corrections B sent (advance_tree(id),

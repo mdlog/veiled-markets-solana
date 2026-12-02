@@ -16,7 +16,7 @@ import { parseRelayBody } from './relayer/request.js';
 import type { RpcStatus } from './chain/rpc.js';
 import { ProviderUnavailable, ScreeningRefused, type ScreeningService } from './screening/screening.js';
 import type {
-  AdminListMarketResponse,
+  AdminGlobalAltResponse, AdminListMarketResponse,
   ClusterName,
   ConfigResponse,
   HealthResponse,
@@ -508,6 +508,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     deps.relayer.paused = body.paused;
     req.log.warn({ paused: body.paused }, 'relayer pause toggled by operator');
     return { paused: deps.relayer.paused };
+  });
+
+  // Deployment bootstrap: the relayer creates (pays for, owns) the global lookup table, or returns the existing one.
+  app.post('/v1/admin/alts/global', async (req): Promise<AdminGlobalAltResponse> => {
+    requireAdmin(req);
+    const relayer = deps.relayer;
+    if (!relayer) throw unavailable('relayer_disabled', 'the relayer is not enabled on this server');
+    const t = await relayer.prepareGlobal();
+    if (!t) throw unavailable('not_initialized', 'the Veiled program is not initialized');
+    req.log.info({ alt: t.address, entries: t.entries }, 'global lookup table ready');
+    return { address: t.address, entries: t.entries, tables: await relayer.opts.alts.addresses() };
   });
 
   // §12 F-05: external markets register unlisted. This prepares `set_market_listed` for Config.admin (a multisig on

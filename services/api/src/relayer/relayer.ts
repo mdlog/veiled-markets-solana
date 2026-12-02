@@ -42,7 +42,7 @@ import type { VeiledState } from '../veiled/state.js';
 import type { AltManager } from './alt.js';
 import { quoteRelayFee, type FeePolicy } from './fees.js';
 import type { RelayInput } from './request.js';
-import { SendFailed, SimulationFailed, TxTooLarge, type TxSender } from './sender.js';
+import { isTransientRpcError, SendFailed, SimulationFailed, TxTooLarge, type TxSender } from './sender.js';
 
 type Rpc = Pick<Connection, 'getBalance' | 'getAccountInfo' | 'getTokenAccountsByOwner'>;
 
@@ -692,6 +692,11 @@ export class RelayService {
     }
     if (e instanceof SendFailed) return new ApiError(502, 'send_failed', e.message, { signature: e.signature });
     if (e instanceof TxTooLarge) return new ApiError(500, 'tx_too_large', e.message);
+    if (isTransientRpcError(e)) {
+      // Rate limited or unreachable before anything was sent (build and simulate retry first).
+      this.opts.log.warn({ err: (e as Error).message }, 'relay: RPC unavailable (nothing sent)');
+      return unavailable('rpc_unavailable', 'the Solana RPC is rate limiting or unreachable; nothing was sent: try again shortly');
+    }
     this.opts.log.error({ err: (e as Error).message }, 'relay failed');
     return new ApiError(500, 'relay_failed', 'the relay failed, the notes are not spent');
   }
@@ -800,6 +805,18 @@ export class RelayService {
       new PublicKey(market.vault),
       ...(creatorUsdc ? [creatorUsdc] : []),
     ];
+  }
+
+  /**
+   * The global lookup table (Config's accounts, Treasury, the active tree): created by the relayer (it pays and is
+   * its authority) when none exists yet, extended with whatever it lacks. Used by WITHDRAW, which names no market;
+   * a market's table starts from the same entries. Deployment bootstrap calls it (POST /v1/admin/alts/global).
+   */
+  async prepareGlobal(): Promise<{ address: string; entries: number } | null> {
+    const cfg = await this.opts.state.getConfig(true);
+    if (!cfg) return null;
+    const [table] = await this.lookupTables(cfg, this.feeAccount(cfg), null, null, null);
+    return table ? { address: table.key.toBase58(), entries: table.state.addresses.length } : null;
   }
 
   /** Extends the lookup table with a registered market (indexer callback, registration); returns the table. */

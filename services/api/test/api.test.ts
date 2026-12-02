@@ -341,6 +341,30 @@ describe('operator and hygiene', () => {
     await app.inject({ method: 'POST', url: '/v1/admin/relayer/pause', payload: { paused: false }, headers: { authorization: `Bearer ${ADMIN}` } });
   });
 
+  it('global lookup table: admin token required; the relayer creates it with the global keys and the active tree', async () => {
+    const url = '/v1/admin/alts/global';
+    expect((await app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(401);
+    const calls: { market: string; global: string[]; keys: string[] }[] = [];
+    const alts = env.svc.opts.alts as unknown as Record<string, unknown>;
+    const saved = alts.ensureMarket;
+    alts.ensureMarket = async (market: string, global: PublicKey[], keys: PublicKey[]) => {
+      calls.push({ market, global: global.map(String), keys: keys.map(String) });
+      return (saved as (...a: unknown[]) => Promise<unknown>)(market, global, keys);
+    };
+    try {
+      const r = await app.inject({ method: 'POST', url, payload: {}, headers: { authorization: `Bearer ${ADMIN}` } });
+      expect(r.statusCode).toBe(200);
+      expect(r.json()).toMatchObject({ entries: 0, tables: [] });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.market).toBe('__global__');
+      expect(calls[0]!.global).toContain(program.configPda.toBase58());
+      expect(calls[0]!.global).toContain(program.treasuryUsdcPda.toBase58());
+      expect(calls[0]!.keys).toEqual([program.activeTreeAddress(env.state.config!).toBase58()]);
+    } finally {
+      alts.ensureMarket = saved;
+    }
+  });
+
   it('list a market: admin token required; returns set_market_listed unsigned, for Config.admin to sign', async () => {
     const url = `/v1/admin/markets/${fx.placeholders.market.base58}/list`;
     expect((await app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(401);

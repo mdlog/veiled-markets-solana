@@ -273,6 +273,16 @@ export interface MarketSummary {
   buy_cap: string | null;
 }
 
+// ---- POST /v1/admin/alts/global (Bearer ADMIN_TOKEN) ----
+/** The relayer's global address lookup table (created and paid by the relayer on first call). */
+export interface AdminGlobalAltResponse {
+  address: string;
+  /** Addresses the table holds. */
+  entries: number;
+  /** Every table the relayer manages (global first). */
+  tables: string[];
+}
+
 // ---- POST /v1/admin/markets/:market/list (Bearer ADMIN_TOKEN) ----
 /**
  * An unsigned `set_market_listed` transaction for the admin (multisig) to sign and send. The server never holds the

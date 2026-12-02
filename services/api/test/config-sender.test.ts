@@ -3,7 +3,7 @@ import bs58 from 'bs58';
 import { Keypair, SystemProgram, TransactionInstruction, PublicKey, VersionedTransaction } from '@solana/web3.js';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfigError, DEFAULT_VEILED_PROGRAM_ID, describeConfig, loadConfig } from '../src/config.js';
-import { SendFailed, SimulationFailed, TxSender, TxTooLarge } from '../src/relayer/sender.js';
+import { isTransientRpcError, SendFailed, SimulationFailed, TxSender, TxTooLarge } from '../src/relayer/sender.js';
 
 describe('config', () => {
   const base = { RPC_URL: 'https://rpc.example/?api-key=SECRET123' };
@@ -90,6 +90,40 @@ describe('TxSender', () => {
     const big = new TransactionInstruction({ programId: PublicKey.unique(), keys: [], data: Buffer.alloc(1200) });
     const s = new TxSender(rpc() as never, payer, { priorityMicroLamports: 0, confirmTimeoutSec: 5 });
     await expect(s.build([big], [], 200_000)).rejects.toBeInstanceOf(TxTooLarge);
+  });
+
+  it('retries RPC reads on transient errors (rate limits) and keeps polling a sent transaction through RPC hiccups', async () => {
+    const limited = (n: number, v: unknown) => {
+      let left = n;
+      return vi.fn(async () => {
+        if (left-- > 0) throw new Error('failed to get recent blockhash: Error: 429 Too Many Requests: Connection rate limits exceeded');
+        return v;
+      });
+    };
+    const blockhash = { blockhash: bs58.encode(Buffer.alloc(32, 1)), lastValidBlockHeight: 100 };
+    let polls = 0;
+    const r = rpc({
+      getLatestBlockhash: limited(2, blockhash),
+      simulateTransaction: limited(1, { value: { err: null, logs: [], unitsConsumed: 100_000 } }),
+      getSignatureStatuses: async () => {
+        if (polls++ < 2) throw new Error('fetch failed');
+        return { value: [{ slot: 9, confirmations: 1, err: null, confirmationStatus: 'confirmed' }] };
+      },
+    });
+    const s = new TxSender(r as never, payer, { priorityMicroLamports: 0, confirmTimeoutSec: 10, retryMs: 1 });
+    await expect(s.run([ix], [], 200_000, { tune: false })).resolves.toMatchObject({ slot: 9 });
+    expect(r.getLatestBlockhash).toHaveBeenCalledTimes(3);
+    expect(r.simulateTransaction).toHaveBeenCalledTimes(2);
+    // A persistent rate limit gives up after 4 attempts; a non-transient error is not retried.
+    const down = rpc({ getLatestBlockhash: limited(10, blockhash) });
+    await expect(new TxSender(down as never, payer, { priorityMicroLamports: 0, confirmTimeoutSec: 5, retryMs: 1 }).run([ix], [], 200_000)).rejects.toThrow(/429/);
+    expect(down.getLatestBlockhash).toHaveBeenCalledTimes(4);
+    expect(down.sendRawTransaction).not.toHaveBeenCalled();
+    const bad = rpc({ getLatestBlockhash: vi.fn(async () => { throw new Error('invalid params'); }) });
+    await expect(new TxSender(bad as never, payer, { priorityMicroLamports: 0, confirmTimeoutSec: 5, retryMs: 1 }).run([ix], [], 200_000)).rejects.toThrow(/invalid/);
+    expect(bad.getLatestBlockhash).toHaveBeenCalledTimes(1);
+    expect(isTransientRpcError(new Error('503 Service Unavailable'))).toBe(true);
+    expect(isTransientRpcError(new Error('custom program error: 0x1772'))).toBe(false);
   });
 
   it('reports an on-chain failure and an expired blockhash', async () => {
