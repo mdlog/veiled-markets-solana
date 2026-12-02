@@ -126,6 +126,11 @@ MKT_SELL's bisection (`sell_max_tokens`) is not a CU risk.
 - **Pause.** `PAUSE_TRADING` also stops MKT_SELL. D-8 lists the exits that are never pausable (REDEEM, REFUND,
   LP withdraw, claims, WITHDRAW); SELL is not among them. A paused market's holders can still exit by REDEEM after
   resolution, or by REFUND after a cancel.
+- **Pre-funded addresses (fixed 3 Dec).** Market and round addresses are predictable. A market's address is public
+  once its metadata is posted, so anyone could send about 0.0009 SOL there first, and a plain `create_account`
+  would then fail for that market forever. `MKT_CREATE` and `open_round` share `pda::create_pda`, which tops up,
+  allocates and assigns an account that already holds lamports. Tests: `create_survives_a_prefunded_market_address`
+  and `open_survives_a_prefunded_round_address`.
 - **The resolution stage** adds:
   - vote, dispute and committee instructions;
   - `advance()` settling on use;

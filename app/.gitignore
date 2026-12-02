@@ -34,3 +34,12 @@ pnpm-debug.log*
 # TypeScript cache
 *.tsbuildinfo
 
+
+# Prover artifacts copied from circuits/build by scripts/copy-zk.mjs
+public/zk/spend_v2.wasm
+public/zk/spend_v2_final.zkey
+public/zk/MANIFEST.json
+
+# Playwright
+test-results
+playwright-report

@@ -1,5 +1,6 @@
 import { AlertTriangle, ArrowUpRight } from 'lucide-react'
-import { RELAYER_ACCOUNT, VEILED_CONTRACT } from '@/lib/near/config'
+import { RELAYER_ACCOUNT, VEILED_CONTRACT } from '@/lib/solana/config'
+import { accountUrl, FEATURES, PMAMM_PROGRAM } from '@/lib/solana/config'
 import { Container, Reveal, Rule, SectionHeading, Stagger, StaggerItem } from './shared'
 import { LINKS, ORACLE_ACCOUNT } from './data'
 
@@ -7,21 +8,21 @@ const ITEMS: { label: string; id: string; text: string; links: { href: string; t
   {
     label: 'Contract',
     id: VEILED_CONTRACT,
-    text: 'The note pool, the markets, the market maker, resolution and Turbo, all in one contract.',
-    links: [{ href: LINKS.contract, text: 'NearBlocks' }],
+    text: 'The Veiled program: the note pool, the proofs it checks, and the private trades it routes to pm-AMM.',
+    links: [{ href: LINKS.contract, text: 'Solana Explorer' }],
   },
   {
     label: 'Relayer',
     id: RELAYER_ACCOUNT,
     text: 'Signs private trades and pays their gas. The proof stops it from changing them.',
-    links: [{ href: LINKS.relayer, text: 'NearBlocks' }],
+    links: [{ href: LINKS.relayer, text: 'Solana Explorer' }],
   },
   {
     label: 'Turbo oracle',
     id: ORACLE_ACCOUNT,
     text: 'Opens and settles every Turbo round, and logs each price it used.',
     links: [
-      { href: LINKS.oracle, text: 'NearBlocks' },
+      { href: LINKS.oracle, text: 'Solana Explorer' },
       { href: LINKS.auditLog, text: 'Audit log' },
     ],
   },
@@ -33,6 +34,17 @@ const ITEMS: { label: string; id: string; text: string; links: { href: string; t
   },
 ]
 
+// Solana: the Turbo oracle is a venue feature (FEATURES.turbo, NEAR-PORT §4.3). Until it runs, its place shows the
+// market maker every market here trades on.
+if (!FEATURES.turbo) {
+  ITEMS.splice(2, 1, {
+    label: 'pm-AMM program',
+    id: PMAMM_PROGRAM,
+    text: 'The market maker every market here trades on. The Veiled pool trades on it like any other wallet.',
+    links: [{ href: accountUrl(PMAMM_PROGRAM), text: 'Solana Explorer' }],
+  })
+}
+
 export function Verify() {
   return (
     <section id="verify" aria-labelledby="verify-title" className="relative py-24 sm:py-32">
@@ -43,7 +55,7 @@ export function Verify() {
           index="05"
           eyebrow="Verify"
           title="Don’t take our word for it. Check the chain."
-          lead="Everything on this page runs in the open on NEAR testnet. Inspect the accounts, read the code, or audit any Turbo round."
+          lead="Everything on this page runs in the open on Solana devnet. Inspect the accounts, read the code, or check any private trade on Radar."
         />
 
         <Stagger as="ul" gap={0.1} className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -77,10 +89,10 @@ export function Verify() {
           <div className="mt-5 flex gap-4 rounded-2xl border border-[#ffa502]/25 bg-[#ffa502]/[0.04] p-6">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#ffb733]" aria-hidden />
             <div className="text-[14.5px] leading-relaxed text-[#c4c8d0]">
-              <p className="font-semibold text-[#f3efe6]">Testnet beta. Test tokens only.</p>
+              <p className="font-semibold text-[#f3efe6]">Devnet beta. Test tokens only.</p>
               <p className="mt-1">
-                The code has not been audited. The circuit uses a single-contribution trusted setup, which is fine for
-                testnet; a mainnet launch needs a multi-party ceremony.
+                The program, circuit and relayer have not had an external audit. The proving key comes from a multi-party
+                phase-2 ceremony; a mainnet launch still waits on an audit.
               </p>
             </div>
           </div>

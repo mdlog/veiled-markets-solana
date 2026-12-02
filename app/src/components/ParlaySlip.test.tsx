@@ -17,7 +17,7 @@ vi.hoisted(() => {
   } as Storage;
 });
 // The contract views and the market reader are not under test: the slip renders from the stores.
-vi.mock('@/lib/near/parlay', () => ({ quoteParlay: vi.fn(), getParlayPool: vi.fn() }));
+vi.mock('@/lib/solana/parlay', () => ({ quoteParlay: vi.fn(), getParlayPool: vi.fn() }));
 vi.mock('@/lib/aleo-client', () => ({
   fetchAllMarkets: vi.fn(),
   getCurrentBlockHeight: async () => 100n,

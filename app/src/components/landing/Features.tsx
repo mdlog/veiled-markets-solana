@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion'
-import { Gavel, KeyRound, Layers, Scale, ShieldCheck, Timer, type LucideIcon } from 'lucide-react'
+import { Gavel, KeyRound, Layers, Radar, Scale, ShieldCheck, Timer, type LucideIcon } from 'lucide-react'
 import { useTurboPriceSource } from '@/hooks/useTurboPriceSource'
+import { FEATURES } from '@/lib/solana/config'
 import { Container, Rule, SectionHeading, Stagger, StaggerItem } from './shared'
 
 interface Feature {
@@ -10,13 +11,61 @@ interface Feature {
   spec: string
 }
 
+/**
+ * Solana: a venue feature's card shows while its FEATURES flag is on (NEAR-PORT §4.3). Until then the card in its place
+ * says what the pm-AMM markets do instead.
+ */
+const VENUE_CARDS: Record<string, { on: boolean; card: Feature }> = {
+  'Turbo rounds': {
+    on: FEATURES.turbo,
+    card: {
+      icon: Radar,
+      title: 'See the veil yourself',
+      text: 'Radar reads the public record anyone can pull. A private trade shows the Veiled pool as holder and the relayer as signer, never your wallet.',
+      spec: 'Radar · public record',
+    },
+  },
+  'Always-on pricing': {
+    on: FEATURES.liquidity,
+    card: {
+      icon: Scale,
+      title: 'Always-on pricing',
+      text: 'pm-AMM quotes YES and NO at all times, on a curve built for outcomes that settle at a deadline. Private trades swap against it through the Veiled pool.',
+      spec: 'pm-AMM · 2% swap fee',
+    },
+  },
+  'Up to four outcomes': {
+    on: FEATURES.venueMarkets,
+    card: {
+      icon: Layers,
+      title: 'Vetted markets, capped buys',
+      text: 'Private buys open on markets Veiled curates or has vetted, up to 10% of a market’s liquidity each. Selling or redeeming what you hold always works.',
+      spec: 'Listing · 10% buy cap',
+    },
+  },
+  'Community resolution': {
+    on: FEATURES.resolution,
+    card: {
+      icon: Gavel,
+      title: 'Resolution you can check',
+      text: 'Each pm-AMM market is resolved on chain by its authority: Veiled’s admin for a curated market, the creator for an external one, which is why external markets are vetted first.',
+      spec: 'Market authority · on chain',
+    },
+  },
+}
+
+const onThisDeployment = (f: Feature): Feature => {
+  const venue = VENUE_CARDS[f.title]
+  return venue && !venue.on ? venue.card : f
+}
+
 export function Features() {
   const source = useTurboPriceSource()
   const features: Feature[] = [
     {
       icon: ShieldCheck,
       title: 'Private positions',
-      text: 'Positions live as notes that only your browser can read. Nothing on chain ties them to your account.',
+      text: 'Positions live as notes that only your browser can read. Nothing on chain ties them to your wallet.',
       spec: 'Note pool · Groth16',
     },
     {
@@ -34,7 +83,7 @@ export function Features() {
     {
       icon: Layers,
       title: 'Up to four outcomes',
-      text: 'Ask a yes-or-no question, or offer up to four outcomes in one market. Markets can trade in NEAR or USDC.',
+      text: 'Ask a yes-or-no question, or offer up to four outcomes in one market. Markets can trade in USDC.',
       spec: '2 to 4 outcomes',
     },
     {
@@ -47,7 +96,7 @@ export function Features() {
       icon: KeyRound,
       title: 'Your notes on any device',
       text: 'Your note keys come from one wallet signature, so the same wallet finds your private balance again anywhere.',
-      spec: 'NEP-413 signMessage',
+      spec: 'Solana signMessage',
     },
   ]
 
@@ -60,7 +109,7 @@ export function Features() {
           index="04"
           eyebrow="Product"
           title="A complete prediction market, built around privacy."
-          lead="Everything you expect from a prediction market, running on a single NEAR contract."
+          lead="Everything you expect from a prediction market, on Solana: one Veiled program in front of pm-AMM’s markets."
         />
 
         <Stagger
@@ -68,7 +117,7 @@ export function Features() {
           gap={0.08}
           className="mt-14 grid gap-px overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.07] sm:grid-cols-2 lg:grid-cols-3"
         >
-          {features.map((f) => (
+          {features.map(onThisDeployment).map((f) => (
             <li key={f.title} className="bg-[#08090c]">
               <StaggerItem className="flex h-full flex-col p-7 sm:p-8">
                 <motion.span

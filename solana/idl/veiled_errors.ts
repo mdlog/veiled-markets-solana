@@ -55,7 +55,13 @@ export const VeiledErrorCode = {
   BuyTooLarge: 6052,
   NoPendingConfig: 6053,
   TimelockNotExpired: 6054,
-  BadProofEncoding: 6055
+  BadProofEncoding: 6055,
+  BadVenueAccount: 6056,
+  BadVenueProgram: 6057,
+  BadVenueReturn: 6058,
+  VenueMismatch: 6059,
+  ZeroMintBlind: 6060,
+  BadOutcomeCount: 6061
 };
 
 export type VeiledErrorName = keyof typeof VeiledErrorCode;

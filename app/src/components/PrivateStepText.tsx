@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { onPrivateStep } from '@/lib/near/executor'
-import type { PrivateStep } from '@/lib/near/private'
+import { onPrivateStep } from '@/lib/solana/executor'
+import type { PrivateStep } from '@/lib/solana/private'
 
 const LABEL: Record<PrivateStep, string> = {
   unlocking: 'Sign the message in your wallet to unlock your private balance…',

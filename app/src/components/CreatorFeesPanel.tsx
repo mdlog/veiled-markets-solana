@@ -4,17 +4,14 @@ import { useEffect, useState } from 'react'
 import { type Market, useWalletStore } from '@/lib/store'
 import { useAleoTransaction } from '@/hooks/useAleoTransaction'
 import { cn, formatCredits, getTokenSymbol } from '@/lib/utils'
-import {
-  buildWithdrawCreatorFeesInputs,
-  formatTimeRemaining,
-  getCurrentBlockHeight,
-  type MarketFeesData,
-  MARKET_STATUS,
-  getProgramIdForToken,
-} from '@/lib/aleo-client'
+import { formatTimeRemaining, getCurrentBlockHeight, MARKET_STATUS, getProgramIdForToken } from '@/lib/solana/market-client'
+import type { MarketFeesData } from '@/lib/solana/market-extras'
+import { unavailableInputs } from '@/lib/solana/venue-unavailable'
 import { useWinnerClaimPriority } from '@/hooks/useWinnerClaimPriority'
-import { getNearMarket } from '@/lib/near/chain'
+import { getNearMarket } from '@/lib/solana/chain'
 import { TransactionLink } from './TransactionLink'
+
+const buildWithdrawCreatorFeesInputs = unavailableInputs('withdraw_creator_fees')
 
 interface CreatorFeesPanelProps {
   market: Market

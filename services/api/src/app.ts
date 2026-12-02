@@ -16,7 +16,7 @@ import { parseRelayBody } from './relayer/request.js';
 import type { RpcStatus } from './chain/rpc.js';
 import { ProviderUnavailable, ScreeningRefused, type ScreeningService } from './screening/screening.js';
 import type {
-  AdminGlobalAltResponse, AdminListMarketResponse,
+  AdminGlobalAltResponse, AdminListMarketResponse, AdminVenueAltResponse,
   ClusterName,
   ConfigResponse,
   HealthResponse,
@@ -27,12 +27,24 @@ import type {
   ScreenResponse,
   TreeResponse,
   TreeRootResponse,
+  VenueMarketDetailResponse,
+  VenueMarketsResponse,
+  VenueMetadataPostResponse,
+  VenueMetadataResponse,
+  VenueQuoteResponse,
 } from './sdk.js';
 import { ApiError, badRequest, notFound, tooMany, unavailable } from './util/errors.js';
 import { decodePubkey, decodeU64, hex, InputError, isPubkey } from './util/bytes.js';
 import { clientIp, SlidingWindowLimiter } from './util/rate-limit.js';
 import { MAX_VALID_FOR, TREE_CAPACITY, type VeiledProgram } from './veiled/program.js';
 import type { VeiledState } from './veiled/state.js';
+import { canonicalMetadata, parseHashHex } from './venue/metadata.js';
+import { checkVenueMarket } from './relayer/venue.js';
+import { VENUE_ALT_KEY } from './relayer/relayer.js';
+import type { VenueProgram } from './venue/program.js';
+import { quoteVenue, VENUE_QUOTE_ACTIONS, VenueQuoteError, type VenueQuoteAction } from './venue/quote.js';
+import type { VenueState } from './venue/state.js';
+import { marketRef, VENUE_STATUS_FILTERS, venueDetail, venueQuoteView, venueSummary } from './venue/view.js';
 
 export interface ClusterView {
   index: MarketIndex;
@@ -49,6 +61,10 @@ export interface AppDeps {
   state?: VeiledState;
   relayer?: RelayService;
   indexer?: Indexer;
+  /** The venue program (NEAR-PORT §2.1): /v1/venue/* and actions 5–11. Absent = venue off. */
+  venue?: { program: VenueProgram; state: VenueState };
+  /** The venue program's indexer (its own transactions: admin, close, resolve, cancel). */
+  venueIndexer?: Indexer;
   rpcStatus: () => Promise<RpcStatus>;
   /** Recent blockhash for unsigned admin transactions (POST /v1/admin/markets/:market/list). */
   latestBlockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }>;
@@ -58,7 +74,10 @@ export interface AppDeps {
   logStream?: { write(line: string): void };
 }
 
-const ACTIONS = new Set(['buy', 'sell', 'redeem', 'withdraw']);
+const ACTIONS = new Set(['buy', 'sell', 'redeem', 'withdraw', 'mkt_buy', 'mkt_sell', 'mkt_redeem', 'mkt_refund', 'lp_add', 'lp_withdraw', 'mkt_create']);
+const METADATA_PATH = '/v1/venue/metadata';
+/** The relay action (5–10) of each venue quote action. */
+const VENUE_RELAY_ACTION: Record<VenueQuoteAction, number> = { buy: 5, sell: 6, redeem: 7, refund: 8, lp_add: 9, lp_withdraw: 10 };
 
 const REGISTER_PATH = /^\/v1\/markets\/[^/]+\/register\/?$/;
 
@@ -91,6 +110,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const screenLimit = new SlidingWindowLimiter(cfg.rate.screenPerMin, 60_000);
   const relayLimit = new SlidingWindowLimiter(cfg.rate.relayPerMin, 60_000, cfg.rate.relayGlobalPerMin);
   const registerLimit = new SlidingWindowLimiter(cfg.rate.registerPerMin, 60_000);
+  const metadataLimit = new SlidingWindowLimiter(cfg.rate.metadataPerMin, 60_000);
   const isRegister = (path: string) => REGISTER_PATH.test(path);
   const ipOf = (req: FastifyRequest) => clientIp(req.headers['x-forwarded-for'], req.socket.remoteAddress, cfg.trustedProxies);
 
@@ -98,7 +118,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const ip = ipOf(req);
     const path = req.url.split('?')[0];
     const limiter =
-      path === '/v1/relay' ? relayLimit : path === '/v1/screen' ? screenLimit : req.method === 'POST' && isRegister(path) ? registerLimit : readLimit;
+      path === '/v1/relay'
+        ? relayLimit
+        : path === '/v1/screen'
+          ? screenLimit
+          : req.method === 'POST' && isRegister(path)
+            ? registerLimit
+            : req.method === 'POST' && (path === METADATA_PATH || path === `${METADATA_PATH}/`)
+              ? metadataLimit
+              : readLimit;
     const r = limiter.take(ip);
     if (!r.ok) throw tooMany(r.scope === 'global' ? 'rate_limited_global' : 'rate_limited', r.retryAfterSec);
   });
@@ -302,6 +330,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         min_fee: cfg.relayer.minFee.toString(),
       },
       alts: relayer ? await relayer.opts.alts.addresses() : [],
+      venue_program: deps.venue?.program.programId.toBase58() ?? null,
+      venue_config: deps.venue?.program.configPda.toBase58() ?? null,
+      venue_vault: deps.venue?.program.vaultPda.toBase58() ?? null,
+      venue_alt: deps.venue ? ((await repo.getMarketAlt(VENUE_ALT_KEY).catch(() => null))?.alt ?? null) : null,
+      venue_deployed: deps.venue ? !!(await deps.venue.state.getConfig().catch(() => null)) : false,
     };
   });
 
@@ -352,14 +385,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!deps.relayer) throw unavailable('relayer_disabled', 'the relayer is not enabled on this server');
     const p = q(req);
     const action = p.action ?? '';
-    if (!ACTIONS.has(action)) throw badRequest('bad_action', 'action must be buy, sell, redeem or withdraw');
+    if (!ACTIONS.has(action)) throw badRequest('bad_action', `action must be one of ${[...ACTIONS].join(', ')}`);
     const amount = decodeU64('amount', p.amount);
     if (amount === 0n) throw badRequest('bad_amount', 'amount must be > 0');
-    const side = p.side === undefined ? undefined : Number(p.side);
+    const side = p.side === undefined || p.side === '' ? undefined : intParam(p.side, 'side', 0, 0, 255);
     if (p.market !== undefined) pubkeyParam(p.market, 'market');
     if (p.recipient !== undefined) pubkeyParam(p.recipient, 'recipient');
     return deps.relayer.quote({
-      action: action as 'buy' | 'sell' | 'redeem' | 'withdraw',
+      action: action as Parameters<RelayService['quote']>[0]['action'],
       market: p.market,
       side,
       amount,
@@ -498,6 +531,103 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return view.radar.wallet(wallet);
   });
 
+  // ---- venue (NEAR-PORT §2.2, I-4) ----
+
+  const venueOf = () => {
+    if (!deps.venue) throw unavailable('venue_disabled', 'the venue is not enabled on this server');
+    return deps.venue;
+  };
+  const marginSec = cfg.relayer.marketEndMarginSec;
+
+  app.get('/v1/venue/markets', async (req): Promise<VenueMarketsResponse> => {
+    const v = venueOf();
+    const p = q(req);
+    if (p.status !== undefined && !VENUE_STATUS_FILTERS.has(p.status)) {
+      throw badRequest('bad_input', `status must be one of ${[...VENUE_STATUS_FILTERS].join(', ')}`);
+    }
+    const category = p.category === undefined || p.category === '' ? undefined : intParam(p.category, 'category', 0, 0, 255);
+    if (p.listed !== undefined && p.listed !== 'true' && p.listed !== 'false') throw badRequest('bad_input', 'listed must be true or false');
+    const offset = intParam(p.offset, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
+    const limit = intParam(p.limit, 'limit', 50, 1, 200);
+    const live = [...(await v.state.getMarkets()).values()];
+    const [meta, stats] = await Promise.all([repo.venueMetadataFor(live.map((m) => m.metadataHash)), repo.venueTradeStats()]);
+    let all = live
+      .map((m) => venueSummary(m, meta.get(m.metadataHash), stats.get(m.address)?.volume))
+      .sort((a, b) => b.created_at - a.created_at || (BigInt(b.market_id) > BigInt(a.market_id) ? 1 : -1));
+    if (p.status) all = all.filter((m) => m.status === p.status);
+    if (category !== undefined) all = all.filter((m) => m.metadata?.category === category);
+    if (p.listed) all = all.filter((m) => m.listed === (p.listed === 'true'));
+    return { updated_at: Math.floor(Date.now() / 1000), count: all.length, offset, limit, markets: all.slice(offset, offset + limit) };
+  });
+
+  app.get('/v1/venue/markets/:id', async (req): Promise<VenueMarketDetailResponse> => {
+    const v = venueOf();
+    const address = marketRef((req.params as { id: string }).id, v.program, 'id');
+    const read = await v.state.readMarket(address);
+    if (read.kind === 'missing') throw notFound('market_not_found', 'no venue market at this address');
+    if (read.kind === 'foreign') throw notFound('not_a_venue_market', `this account is not a venue market (${read.reason})`);
+    const m = read.market;
+    const [cfgv, meta, trades, stats] = await Promise.all([
+      v.state.getConfig().catch(() => null),
+      repo.getVenueMetadata(m.metadataHash),
+      repo.venueTrades(m.address, 20),
+      repo.venueTradeStats(),
+    ]);
+    return venueDetail(m, cfgv, meta, trades, stats.get(m.address)?.volume, { now: Math.floor(Date.now() / 1000), marginSec });
+  });
+
+  app.get('/v1/venue/quote', async (req): Promise<VenueQuoteResponse> => {
+    const v = venueOf();
+    const p = q(req);
+    const action = (p.action ?? '') as VenueQuoteAction;
+    if (!VENUE_QUOTE_ACTIONS.includes(action)) throw badRequest('bad_action', `action must be one of ${VENUE_QUOTE_ACTIONS.join(', ')}`);
+    const address = marketRef(p.market, v.program);
+    const amount = decodeU64('amount', p.amount);
+    if (amount === 0n) throw badRequest('bad_amount', 'amount must be > 0');
+    const outcome = p.outcome === undefined || p.outcome === '' ? null : intParam(p.outcome, 'outcome', 0, 0, 255);
+    const slippageBps = intParam(p.slippage_bps, 'slippage_bps', 100, 0, 5_000);
+    const vcfg = await v.state.getConfig();
+    if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
+    // Quotes read the live Market account (never the indexer).
+    const read = await v.state.readMarket(address);
+    if (read.kind === 'missing') throw notFound('market_not_found', 'no venue market at this address');
+    if (read.kind === 'foreign') throw notFound('not_a_venue_market', `this account is not a venue market (${read.reason})`);
+    try {
+      const lp = action === 'lp_add' || action === 'lp_withdraw';
+      const now = Math.floor(Date.now() / 1000);
+      // What the relayer would refuse anyway (pauses, a trade at or past close_ts) is refused here with the same code.
+      checkVenueMarket(vcfg, read.market, VENUE_RELAY_ACTION[action], now, marginSec);
+      const r = quoteVenue(read.market, vcfg, { action, outcome: lp ? null : outcome, amountIn: amount, now });
+      return venueQuoteView(read.market.address, r, slippageBps);
+    } catch (e) {
+      if (e instanceof VenueQuoteError) throw badRequest(e.code, e.message, e.details);
+      throw e;
+    }
+  });
+
+  // The body of a market's metadata (only its hash is on chain). Per-IP limited like the other writes.
+  app.post(METADATA_PATH, { bodyLimit: 8 * 1024 }, async (req, reply): Promise<VenueMetadataPostResponse> => {
+    const v = venueOf();
+    const c = canonicalMetadata(req.body, (id) => v.program.marketPda(id));
+    const created = await repo.putVenueMetadata({
+      hash: c.hashHex,
+      marketId: c.marketId.toString(),
+      market: c.marketPda.toBase58(),
+      body: c.body,
+      category: c.doc.category,
+    });
+    reply.status(created ? 201 : 200);
+    return { hash: c.hashHex, market_id: c.marketId.toString(), market_pda: c.marketPda.toBase58(), created, bytes: c.bytes };
+  });
+
+  app.get(`${METADATA_PATH}/:hash`, async (req): Promise<VenueMetadataResponse> => {
+    venueOf();
+    const hash = parseHashHex((req.params as { hash: string }).hash);
+    const row = await repo.getVenueMetadata(hash);
+    if (!row) throw notFound('metadata_not_found', 'no metadata was posted under this hash');
+    return { hash: row.hash, market_id: row.marketId, market_pda: row.market, metadata: JSON.parse(row.body), created_at: row.createdAt };
+  });
+
   // ---- operator ----
 
   app.post('/v1/admin/relayer/pause', async (req) => {
@@ -518,6 +648,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const t = await relayer.prepareGlobal();
     if (!t) throw unavailable('not_initialized', 'the Veiled program is not initialized');
     req.log.info({ alt: t.address, entries: t.entries }, 'global lookup table ready');
+    return { address: t.address, entries: t.entries, tables: await relayer.opts.alts.addresses() };
+  });
+
+  // Deployment bootstrap for the venue: its program, VenueConfig and vault in the relayer's lookup table.
+  app.post('/v1/admin/alts/venue', async (req): Promise<AdminVenueAltResponse> => {
+    requireAdmin(req);
+    const relayer = deps.relayer;
+    if (!relayer) throw unavailable('relayer_disabled', 'the relayer is not enabled on this server');
+    venueOf();
+    const t = await relayer.prepareVenue();
+    if (!t) throw unavailable('not_initialized', 'the Veiled program is not initialized');
+    req.log.info({ alt: t.address, entries: t.entries }, 'venue lookup table ready');
     return { address: t.address, entries: t.entries, tables: await relayer.opts.alts.addresses() };
   });
 

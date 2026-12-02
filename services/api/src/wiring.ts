@@ -21,6 +21,8 @@ import { PM_AMM_USDC, type ClusterName } from './sdk.js';
 import { ProofVerifier } from './veiled/ext.js';
 import { VeiledProgram } from './veiled/program.js';
 import { VeiledState } from './veiled/state.js';
+import { VenueProgram } from './venue/program.js';
+import { VenueState } from './venue/state.js';
 
 export const VERSION = '0.1.0';
 const DEFAULT_VK = fileURLToPath(new URL('../../../circuits/build/verification_key.json', import.meta.url));
@@ -38,6 +40,10 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
 
   const program = cfg.veiledProgramId ? VeiledProgram.load(cfg.veiledProgramId, cfg.veiledIdlPath) : undefined;
   const state = program ? new VeiledState(program, conn) : undefined;
+  // NEAR-PORT §2.1: the venue (private actions 5–11 CPI into it). Off when VENUE_PROGRAM_ID=none.
+  const venueProgram = cfg.venueProgramId ? new VenueProgram(new PublicKey(cfg.venueProgramId)) : undefined;
+  const venueState = venueProgram ? new VenueState(venueProgram, conn, { marketsMs: cfg.venue.refreshSec * 1000 }) : undefined;
+  const venue = venueProgram && venueState ? { program: venueProgram, state: venueState } : undefined;
 
   const signer = cfg.screening.secretKey ? new ScreeningSigner(cfg.screening.secretKey) : undefined;
   const provider = cfg.screening.range ? new RangeProvider(cfg.screening.range) : new DenylistProvider(cfg.screening.denylist);
@@ -102,6 +108,15 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       screening,
       verifier: existsSync(vkPath) ? ProofVerifier.fromFile(vkPath) : undefined,
       readMarket: (m) => primaryIndex.fetch(m, true),
+      venue: venue
+        ? {
+            ...venue,
+            metadataOutcomes: async (hash) => {
+              const row = await repo.getVenueMetadata(hash);
+              return row ? (JSON.parse(row.body) as { outcomeLabels: unknown[] }).outcomeLabels.length : null;
+            },
+          }
+        : undefined,
       log: proxyLog,
       clusterCode: cfg.clusterCode,
       fees: {
@@ -125,6 +140,13 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       onSent: (sig) => indexer?.notify(sig),
     });
   }
+  // Venue events change markets and VenueConfig: drop the cached views.
+  const onVenueEvents = (names: string[]) => {
+    if (!names.length) return;
+    venueState?.invalidateMarkets();
+    if (names.includes('ConfigChanged')) venueState?.invalidateConfig();
+  };
+  let venueIndexer: Indexer | undefined;
   if (program && cfg.indexer.enabled) {
     indexer = new Indexer({
       program,
@@ -133,7 +155,9 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       log: proxyLog,
       pollSec: cfg.indexer.pollSec,
       finalizeSec: cfg.indexer.finalizeSec,
-      onApplied: ({ registered, events }) => {
+      venueProgramId: venueProgram?.programId.toBase58(),
+      onApplied: ({ registered, events, venueEvents }) => {
+        onVenueEvents(venueEvents);
         if (events.includes('Leaves') || events.includes('Deposited')) state?.invalidateTree();
         if (events.includes('ConfigChanged') || events.includes('TreeAdvanced')) state?.invalidateConfig();
         if (events.includes('TreeAdvanced')) state?.invalidateTree();
@@ -146,6 +170,24 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
         }
       },
     });
+    if (venueProgram) {
+      // The venue's own transactions (admin, close, resolve, cancel); a `veiled` transact that CPIs into it shows under
+      // both addresses and is stored once (txs is keyed by signature).
+      venueIndexer = new Indexer({
+        program,
+        rpc: conn,
+        repo,
+        log: proxyLog,
+        pollSec: cfg.indexer.pollSec,
+        finalizeSec: cfg.indexer.finalizeSec,
+        address: venueProgram.programId,
+        cursorPrefix: 'venue',
+        venueProgramId: venueProgram.programId.toBase58(),
+        // A venue-only transaction holds no Leaves/Settled event of `veiled`; its venue events still refresh caches.
+        subscribe: false,
+        onApplied: ({ venueEvents }) => onVenueEvents(venueEvents),
+      });
+    }
   }
 
   Object.assign(deps, {
@@ -157,6 +199,8 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
     state,
     relayer,
     indexer,
+    venue,
+    venueIndexer,
     rpcStatus: () => rpcStatus(conn),
     latestBlockhash: () => conn.getLatestBlockhash('confirmed'),
     version: VERSION,
@@ -170,6 +214,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
     async start() {
       for (const c of Object.values(clusters)) c?.index.start();
       indexer?.start();
+      venueIndexer?.start();
       if (relayer) {
         await relayer.balanceSol().catch(() => undefined);
         relayer.startTreeWatch(cfg.relayer.treeCheckSec);
@@ -184,6 +229,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
           program: program?.programId.toBase58() ?? null,
           idl: program?.idlSource ?? null,
           proofCheck: relayer?.opts.verifier ? (relayer.opts.verifier.setup ?? 'on') : 'off',
+          venue: venueProgram?.programId.toBase58() ?? null,
           clusters: Object.keys(clusters),
         },
         'service started',
@@ -193,6 +239,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       for (const c of Object.values(clusters)) c?.index.stop();
       relayer?.stopTreeWatch();
       await indexer?.stop();
+      await venueIndexer?.stop();
       await app.close();
       await repo.close();
     },

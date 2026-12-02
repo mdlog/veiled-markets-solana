@@ -1,7 +1,7 @@
 // The create page's form state. Also run under TZ=Asia/Jakarta: a template's instant must survive the form's
 // local date and time fields in any zone.
 import { describe, expect, it } from 'vitest';
-import { encodeMetadata, MAX_METADATA, metadataBytes } from '../near/chain';
+import { encodeMetadata, MAX_METADATA, metadataBytes } from '../solana/chain';
 import {
   afterReviewFailure,
   draftToForm,

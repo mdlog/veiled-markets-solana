@@ -1,0 +1,11 @@
+// The one place the keeper imports the shared SDK (packages/sdk, @veiled/sdk). Source imports by relative path, as
+// services/api/src/sdk.ts does: build.mjs keeps every npm package external, so their bare imports resolve from
+// services/keeper/node_modules at runtime (one copy of @solana/web3.js); vitest.config.ts aliases them to the same
+// copy.
+export {
+  assetIdFromHash, roundId, turboFeedPda, turboRoundPda, vaultPda, venueConfigPda,
+} from '../../../packages/sdk/src/venue/ids.js';
+export {
+  TURBO_ACTIVE, TURBO_CANCELLED, TURBO_DOWN, TURBO_RESOLVED, TURBO_UP, bettingDeadline,
+} from '../../../packages/sdk/src/venue/turbo.js';
+export { VENUE_PROGRAM_ID } from '../../../packages/sdk/src/constants.js';

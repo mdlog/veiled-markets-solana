@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { TURBO_ORACLE_URL } from '@/lib/near/config'
+import { TURBO_ORACLE_URL } from '@/lib/solana/config'
 
 /** The turbo oracle prices rounds with Pyth Hermes when it has an API key, otherwise with CoinGecko. */
 export type TurboPriceSource = 'pyth' | 'coingecko'

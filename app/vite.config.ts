@@ -1,23 +1,13 @@
+/// <reference types="vitest/config" />
 import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import { realpathSync } from 'fs'
 import { resolve } from 'path'
 import react from '@vitejs/plugin-react'
 
-// The pages import the Aleo wallet packages by name; on NEAR those names resolve to small stand-ins backed by
-// NEAR Connect (src/lib/near/compat). Keep in sync with "paths" in tsconfig.json.
-const compat = (file: string) => resolve(__dirname, 'src/lib/near/compat', file)
-const ALEO_PACKAGES: Record<string, string> = {
-  '@provablehq/aleo-wallet-adaptor-react-ui': compat('wallet-react-ui.tsx'),
-  '@provablehq/aleo-wallet-adaptor-react': compat('wallet-react.tsx'),
-  '@provablehq/aleo-wallet-adaptor-core': compat('wallet-core.ts'),
-  '@provablehq/aleo-wallet-adaptor-shield': compat('wallet-adapters.ts'),
-  '@provablehq/aleo-wallet-adaptor-leo': compat('wallet-adapters.ts'),
-  '@provablehq/aleo-wallet-adaptor-fox': compat('wallet-adapters.ts'),
-  '@provablehq/aleo-wallet-adaptor-soter': compat('wallet-adapters.ts'),
-  '@provablehq/aleo-types': compat('aleo-types.ts'),
-  '@provablehq/sdk': compat('provable-sdk.ts'),
-  '@puzzlehq/sdk': compat('puzzle-sdk.ts'),
-}
+// @veiled/sdk (packages/sdk) is bundled from source, as web/vite.config.ts does: its runtime dependencies are installed
+// in app/ and deduped, so the build does not depend on the SDK's gitignored dist/. The typecheck reads the SDK's
+// declarations from node_modules/.veiled-sdk-types (scripts/sdk-types.mjs).
+const sdk = resolve(__dirname, '../packages/sdk/src')
 
 // node_modules may be a symlink to a build cache on another disk; let the dev server read from there.
 const nodeModules = (() => {
@@ -32,16 +22,29 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: [
-      { find: '@', replacement: '/src' },
-      // lib/near/boot.ts imports 'buffer': use the npm polyfill instead of Vite's empty browser stub.
+      { find: /^@veiled\/sdk\/(.*)$/, replacement: `${sdk}/$1.ts` },
+      // poseidon-lite's root index ships all 16 arities; the SDK uses 1, 2 and 5 (src/lib/solana/poseidon-lite.ts).
+      { find: /^poseidon-lite$/, replacement: resolve(__dirname, 'src/lib/solana/poseidon-lite.ts') },
+      { find: '@', replacement: resolve(__dirname, 'src') },
+      // lib/solana/boot.ts imports 'buffer': use the npm polyfill instead of Vite's empty browser stub.
       { find: /^buffer$/, replacement: 'buffer/' },
-      { find: '@sdk', replacement: resolve(__dirname, '../sdk/src') },
-      ...Object.entries(ALEO_PACKAGES).map(([find, replacement]) => ({
-        find: new RegExp(`^${find.replace(/[/.]/g, '\\$&')}$`),
-        replacement,
-      })),
     ],
-    dedupe: ['react', 'react-dom'],
+    dedupe: [
+      'react',
+      'react-dom',
+      'snarkjs',
+      'poseidon-lite',
+      '@noble/curves',
+      '@noble/hashes',
+      '@noble/ciphers',
+      '@pm-amm/sdk',
+      '@solana/web3.js',
+    ],
+  },
+  preview: {
+    port: 8810,
+    host: true,
+    proxy: { '/v1': 'http://127.0.0.1:18790' },
   },
   worker: {
     format: 'es',
@@ -49,10 +52,11 @@ export default defineConfig({
   // Pre-bundle the packages the app only imports lazily (the prover worker). Otherwise the dev server discovers
   // them mid-session and reloads the page, which aborts a trade that is being proven.
   optimizeDeps: {
-    include: ['snarkjs', 'poseidon-lite'],
+    include: ['snarkjs', 'poseidon-lite/poseidon1', 'poseidon-lite/poseidon2', 'poseidon-lite/poseidon5'],
   },
   build: {
-    target: 'esnext',
+    target: 'es2022',
+    chunkSizeWarningLimit: 900,
     rollupOptions: {
       output: {
         format: 'es',
@@ -60,13 +64,17 @@ export default defineConfig({
     },
   },
   server: {
-    // Not 3000: the Aleo app runs there, and a shared origin would share its localStorage (bets, market ids).
     port: 3100,
     host: true,
+    proxy: { '/v1': 'http://127.0.0.1:18790' },
     fs: {
-      allow: [searchForWorkspaceRoot(process.cwd()), nodeModules, resolve(__dirname, '../near')],
+      allow: [searchForWorkspaceRoot(process.cwd()), nodeModules, sdk],
     },
-    // No COOP/COEP: wallet popups (Meteor) need window.opener, and the Groth16 prover does not
-    // need SharedArrayBuffer.
+  },
+  test: {
+    // Unit tests live next to the code; tests/e2e is Playwright's (npx playwright test).
+    include: ['src/**/*.test.{ts,tsx}'],
+    environment: 'node',
+    css: false,
   },
 })

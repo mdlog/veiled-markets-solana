@@ -2,7 +2,7 @@
 // Node >= 18). Every method maps to one endpoint; errors surface as ApiClientError with the server's code.
 import type {
   ActionName,
-  AdminGlobalAltResponse, AdminListMarketResponse,
+  AdminGlobalAltResponse, AdminListMarketResponse, AdminVenueAltResponse,
   ClusterName,
   ConfigResponse,
   HealthResponse,
@@ -20,6 +20,14 @@ import type {
   TreeLeaf,
   TreeResponse,
   TreeRootResponse,
+  VenueMarketDetailResponse,
+  VenueMarketsResponse,
+  VenueMetadata,
+  VenueMetadataPostResponse,
+  VenueMetadataResponse,
+  VenueQuoteAction,
+  VenueQuoteResponse,
+  VenueStatus,
 } from './types.js';
 
 export interface ApiClientOptions {
@@ -117,7 +125,8 @@ export class VeiledApi {
 
   // ---- relayer ----
 
-  quote(q: { action: ActionName; amount: bigint | string; market?: string; side?: 1 | 2; slippageBps?: number; recipient?: string }): Promise<QuoteResponse> {
+  /** Relayer quote. `side`: 1 YES / 2 NO for pm-AMM actions; the outcome 1..4 for mkt_buy, mkt_sell, mkt_redeem, mkt_refund. */
+  quote(q: { action: ActionName; amount: bigint | string; market?: string; side?: number; slippageBps?: number; recipient?: string }): Promise<QuoteResponse> {
     return this.request('GET', '/v1/quote', {
       action: q.action,
       amount: q.amount.toString(),
@@ -210,6 +219,40 @@ export class VeiledApi {
     return this.request('GET', `/v1/radar/wallet/${encodeURIComponent(address)}`, { cluster });
   }
 
+  // ---- venue (NEAR-PORT §2.2) ----
+
+  venueMarkets(f: { status?: VenueStatus; category?: number; listed?: boolean; offset?: number; limit?: number } = {}): Promise<VenueMarketsResponse> {
+    return this.request('GET', '/v1/venue/markets', f);
+  }
+
+  /** One venue market by its PDA (base58) or its decimal market id, read live from chain. */
+  venueMarket(idOrAddress: string | bigint): Promise<VenueMarketDetailResponse> {
+    return this.request('GET', `/v1/venue/markets/${encodeURIComponent(idOrAddress.toString())}`);
+  }
+
+  /** The venue's answer on the live market (no relayer fee; see `quote` with a mkt_* / lp_* action for that). */
+  venueQuote(q: { market: string; action: VenueQuoteAction; amount: bigint | string; outcome?: number; slippageBps?: number }): Promise<VenueQuoteResponse> {
+    return this.request('GET', '/v1/venue/quote', {
+      market: q.market,
+      action: q.action,
+      amount: q.amount.toString(),
+      outcome: q.outcome,
+      slippage_bps: q.slippageBps,
+    });
+  }
+
+  /**
+   * Stores a market's metadata before MKT_CREATE (the relayer refuses a create whose hash it does not know). The
+   * returned `hash` equals the SDK's `metadataHash(metadata)`. Idempotent.
+   */
+  postVenueMetadata(metadata: VenueMetadata): Promise<VenueMetadataPostResponse> {
+    return this.request('POST', '/v1/venue/metadata', undefined, metadata);
+  }
+
+  venueMetadata(hash: string): Promise<VenueMetadataResponse> {
+    return this.request('GET', `/v1/venue/metadata/${encodeURIComponent(hash)}`);
+  }
+
   // ---- operator ----
 
   /** Pauses or resumes the relayer (needs `headers: { authorization: 'Bearer <ADMIN_TOKEN>' }`). */
@@ -228,5 +271,10 @@ export class VeiledApi {
   /** Operator: the relayer's global lookup table, created (relayer-paid) if missing. Needs the admin Bearer token. */
   adminGlobalAlt(): Promise<AdminGlobalAltResponse> {
     return this.request('POST', '/v1/admin/alts/global', undefined, {});
+  }
+
+  /** Operator: the venue entries (venue program, VenueConfig, vault) in the relayer's lookup table. Admin Bearer token. */
+  adminVenueAlt(): Promise<AdminVenueAltResponse> {
+    return this.request('POST', '/v1/admin/alts/venue', undefined, {});
   }
 }

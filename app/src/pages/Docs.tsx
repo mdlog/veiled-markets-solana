@@ -6,6 +6,7 @@ import {
   Wallet,
 } from 'lucide-react'
 import { Footer } from '../components/Footer'
+import { PMAMM_PROGRAM, VEILED_PROGRAM } from '@/lib/solana/config'
 
 // ============================================================================
 // Docs: reference for Veiled Markets on NEAR testnet. Route /docs (/api-docs
@@ -13,9 +14,9 @@ import { Footer } from '../components/Footer'
 // docs/near/DESIGN.md and the testnet get_config; keep the numbers in sync.
 // ============================================================================
 
-const CONTRACT = 'v1.veiled-markets.testnet'
+const CONTRACT = 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i'
 const USDC = '3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af'
-const EXPLORER = 'https://testnet.nearblocks.io'
+const EXPLORER = 'https://explorer.solana.com'
 
 // ---------------------------------------------------------------- building blocks
 
@@ -302,7 +303,7 @@ function TocLinks({ active, onPick }: { active: string; onPick?: () => void }) {
 
 const READ_MARKETS = `// Lists the active prediction markets and their prices. Node 18+: node read-markets.mjs
 const RPC = 'https://rpc.testnet.fastnear.com'
-const CONTRACT = 'v1.veiled-markets.testnet'
+const CONTRACT = 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i'
 
 async function view(method, args = {}) {
   const res = await fetch(RPC, {
@@ -416,6 +417,16 @@ export function Docs() {
             How Veiled Markets works on NEAR testnet: the app, the contract <C>{CONTRACT}</C>, the zero-knowledge
             circuit, the relayer and turbo oracle APIs, and recipes that read live testnet data.
           </p>
+          {/* Solana: this reference is the NEAR deployment's, kept for the venue release (NEAR-PORT §4.3). */}
+          <div data-testid="docs-solana-notice">
+            <Callout tone="warn">
+              This reference still describes the NEAR deployment: its contract methods, relayer and oracle APIs, and
+              its recipes do not run against Solana. On Solana devnet the Veiled program is <C>{VEILED_PROGRAM}</C>, the
+              markets are pm-AMM&apos;s (<C>{PMAMM_PROGRAM}</C>), the app reads them from the services API
+              (<C>/v1/markets</C>, <C>/v1/config</C>), and <C>packages/sdk</C> builds the proofs. The live program, relayer
+              and fee bounds are on <Link to="/trust" className="text-brand-400 hover:text-brand-300">Trust &amp; Safety</Link>.
+            </Callout>
+          </div>
 
           {/* Mobile TOC */}
           <details ref={mobileToc} className="group lg:hidden mb-10 rounded-xl border border-white/[0.06] bg-white/[0.02]">
@@ -480,10 +491,10 @@ export function Docs() {
             <Table
               rows={[
                 ['Network', 'NEAR testnet (tokens have no monetary value)'],
-                ['Contract', <A key="c" href={`${EXPLORER}/address/${CONTRACT}`}>{CONTRACT}</A>],
+                ['Contract', <A key="c" href={`${EXPLORER}/address/${CONTRACT}?cluster=devnet`}>{CONTRACT}</A>],
                 ['Tokens', 'NEAR and USDC (Circle testnet USDC)'],
-                ['Wallet', 'Meteor Wallet'],
-                ['Explorer', <A key="e" href={EXPLORER}>testnet.nearblocks.io</A>],
+                ['Wallet', 'Phantom, Solflare, Backpack or MetaMask'],
+                ['Explorer', <A key="e" href={EXPLORER}>explorer.solana.com</A>],
               ]}
             />
             <Callout>
@@ -500,7 +511,7 @@ export function Docs() {
                   title: 'Connect a wallet',
                   body: (
                     <>
-                      Meteor Wallet, on NEAR testnet. For USDC, use Circle&apos;s faucet at{' '}
+                      Phantom, Solflare, Backpack or MetaMask, on Solana devnet. For mUSDC, use the devnet faucet in the deposit dialog.{' '}
                       <A href="https://faucet.circle.com">faucet.circle.com</A> and choose NEAR Testnet. The faucet also
                       registers your account with the USDC contract, which USDC withdrawals need.
                     </>
@@ -571,7 +582,7 @@ export function Docs() {
           <section className="mb-16">
             <SectionHeader id="architecture" icon={Network} title="Architecture" />
             <CodeBlock title="components">{`Browser (React + Vite), frontend/src/lib/near/
-  wallet   NEAR Connect: Meteor Wallet (list built into the app)
+  wallet   Solana Wallet Adapter: Phantom, Solflare, Backpack or MetaMask
   reads    contract view calls over NEAR RPC
   notes    scans leaves, decrypts memos, builds Merkle paths
   prover   snarkjs Groth16 in a web worker (/zk/spend.wasm, /zk/spend_final.zkey)
@@ -1183,7 +1194,7 @@ net if won       = potential payout − 2% fee`}</CodeBlock>
             <CodeBlock title="USDC deposit arguments (the app builds these)">{`// call ft_transfer_call on 3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af
 // with 1 yoctoNEAR attached
 {
-  receiver_id: 'v1.veiled-markets.testnet',
+  receiver_id: 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i',
   amount: '5000000',                                   // 5 USDC
   msg: JSON.stringify({ deposit: { owner_blind, memo } }),
 }`}</CodeBlock>
@@ -1490,7 +1501,7 @@ curl -s -X POST $RELAYER/relay -H 'content-type: application/json' \\
 
           <section className="mb-16">
             <SectionHeader id="recipe-run-locally" icon={Server} title="Run it locally" />
-            <P muted>Requires Node.js 20 or newer and a NEAR testnet account in Meteor Wallet.</P>
+            <P muted>Requires Node.js 20 or newer and a Solana devnet wallet (Phantom, Solflare, Backpack or MetaMask).</P>
             <CodeBlock title="terminal">{`# 1. Relayer (port 4100). Key: RELAYER_PRIVATE_KEY, or ~/.near-credentials/testnet/<RELAYER_ACCOUNT>.json
 cd backend && npm install
 npx tsx src/near-relayer.ts
@@ -1542,7 +1553,7 @@ npm run dev`}</CodeBlock>
                 [<C key="1">VITE_NEAR_CONTRACT</C>, CONTRACT],
                 [<C key="2">VITE_NEAR_RPC_URLS</C>, 'https://test.rpc.fastnear.com, https://near-testnet.drpc.org'],
                 [<C key="3">VITE_RELAYER_URL</C>, 'http://localhost:4100'],
-                [<C key="4">VITE_RELAYER_ACCOUNT</C>, 'veiled-relayer.testnet'],
+                [<C key="4">VITE_RELAYER_ACCOUNT</C>, 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd'],
                 [<C key="5">VITE_TURBO_ORACLE_URL</C>, 'http://localhost:4090'],
                 [<C key="6">VITE_AI_RESOLVER_URL</C>, 'https://ai-resolver-production.up.railway.app'],
               ]}

@@ -784,3 +784,34 @@ fn reserved_space_is_zero_and_sizes_are_fixed() {
     assert_eq!((m.parlay_leg, m.parlay_leg_cap_bps, m.reserved.len()), (false, 0, 32));
     assert!(b.data[472 - 35..].iter().all(|&x| x == 0), "Market tail (parlay fields + reserved) is zero");
 }
+
+/// Market addresses are public once the metadata is posted (and the id is derived from it): anyone can send lamports
+/// there (any rent-exempt amount, about 0.0009 SOL) before the creator's MKT_CREATE lands. A plain `create_account` would then fail for that market forever;
+/// the venue tops the account up, allocates and assigns it instead.
+#[test]
+fn create_survives_a_prefunded_market_address() {
+    let mut w = world();
+    let hash = meta("prefunded-market");
+    let id = venue_id(&hash);
+    let key = venue_market_pda(id);
+    let griefer = Keypair::new();
+    w.env.svm.airdrop(&griefer.pubkey(), 1_000_000_000).unwrap();
+    let ix = Instruction {
+        program_id: SYSTEM,
+        accounts: vec![AccountMeta::new(griefer.pubkey(), true), AccountMeta::new(key, false)],
+        data: {
+            let mut d = 2u32.to_le_bytes().to_vec(); // SystemInstruction::Transfer
+            d.extend_from_slice(&1_000_000u64.to_le_bytes()); // a new system account must be rent-exempt
+            d
+        },
+    };
+    ok(w.env.send(&[ix], &[&griefer]));
+    assert_eq!(w.env.lamports(&key), 1_000_000);
+    fund(&mut w, 100 * USDC);
+    ok(w.env.venue_create(&w.auth.insecure_clone(), w.auth_usdc, 2, 100 * USDC, hash, 3_600));
+    let a = w.env.svm.get_account(&key).unwrap();
+    assert_eq!(a.owner, VENUE);
+    assert_eq!(a.data.len(), 8 + venue::Market::INIT_SPACE);
+    assert_eq!(a.lamports, w.env.svm.minimum_balance_for_rent_exemption(a.data.len()));
+    assert_eq!(w.env.venue_market(id).n, 2);
+}

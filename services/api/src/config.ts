@@ -8,6 +8,8 @@ import { PM_AMM_USDC } from './sdk.js';
 
 export type Cluster = 'devnet' | 'mainnet' | 'localnet';
 export const DEFAULT_VEILED_PROGRAM_ID = 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i';
+/** NEAR-PORT §2.1: the `veiled_venue` program (private actions 5–11 CPI into it; `veiled` pins this id, V5). */
+export const DEFAULT_VENUE_PROGRAM_ID = '8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos';
 /** Cluster tag bound in attestations and extDataHash (§6): 1 = devnet, 2 = mainnet, 3 = localnet. */
 export const CLUSTER_CODE: Record<Cluster, number> = { devnet: 1, mainnet: 2, localnet: 3 };
 
@@ -38,6 +40,10 @@ const Env = z.object({
   // ARCHITECTURE §2: the Veiled program (same ID on devnet and localnet). Set to "none" to run markets/Radar only.
   VEILED_PROGRAM_ID: z.string().trim().default(DEFAULT_VEILED_PROGRAM_ID),
   VEILED_IDL_PATH: optStr,
+  // NEAR-PORT §2.1: the venue program. Set to "none" to turn the venue endpoints, venue relays and venue indexing off.
+  VENUE_PROGRAM_ID: z.string().trim().default(DEFAULT_VENUE_PROGRAM_ID),
+  // How long the venue market list (getProgramAccounts) is cached.
+  VENUE_REFRESH_SEC: int(10, 1, 3_600),
   VK_PATH: optStr,
   CORS_ORIGINS: z.string().default('*'),
   TRUSTED_PROXIES: int(1, 0, 10),
@@ -102,6 +108,8 @@ const Env = z.object({
   RATE_RELAY_GLOBAL_PER_MIN: int(120, 1),
   RATE_NULLIFIER_PER_10MIN: int(6, 1),
   RATE_REGISTER_PER_MIN: int(5, 1),
+  // POST /v1/venue/metadata, per client IP.
+  RATE_METADATA_PER_MIN: int(10, 1),
 });
 
 export interface Config {
@@ -117,6 +125,9 @@ export interface Config {
   databaseUrl: string;
   usdcMint: string;
   veiledProgramId?: string;
+  /** The venue program (NEAR-PORT §2.1); undefined = venue support off. */
+  venueProgramId?: string;
+  venue: { refreshSec: number };
   /** spend_v2 verifying key for the relayer's off-chain proof check (default circuits/build/verification_key.json). */
   vkPath?: string;
   veiledIdlPath?: string;
@@ -160,6 +171,7 @@ export interface Config {
     relayGlobalPerMin: number;
     nullifierPer10Min: number;
     registerPerMin: number;
+    metadataPerMin: number;
   };
 }
 
@@ -207,6 +219,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   const programId = e.VEILED_PROGRAM_ID === '' || e.VEILED_PROGRAM_ID.toLowerCase() === 'none' ? undefined : e.VEILED_PROGRAM_ID;
   if (programId !== undefined && !pubkey.safeParse(programId).success) throw new ConfigError('VEILED_PROGRAM_ID is not a base58 public key');
+  const venueProgramId = e.VENUE_PROGRAM_ID === '' || e.VENUE_PROGRAM_ID.toLowerCase() === 'none' ? undefined : e.VENUE_PROGRAM_ID;
+  if (venueProgramId !== undefined && !pubkey.safeParse(venueProgramId).success) throw new ConfigError('VENUE_PROGRAM_ID is not a base58 public key');
   if (e.RELAYER_ENABLED && !keypair) throw new ConfigError('RELAYER_ENABLED needs RELAYER_SECRET_KEY or RELAYER_KEYPAIR_PATH');
   if (e.RELAYER_ENABLED && !programId) throw new ConfigError('RELAYER_ENABLED needs VEILED_PROGRAM_ID');
   if (e.RELAYER_ENABLED && e.CLUSTER === 'mainnet') throw new ConfigError('the relayer is devnet/localnet only in v1');
@@ -230,6 +244,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     databaseUrl: e.DATABASE_URL,
     usdcMint,
     veiledProgramId: programId,
+    venueProgramId,
+    venue: { refreshSec: e.VENUE_REFRESH_SEC },
     vkPath: e.VK_PATH,
     veiledIdlPath: e.VEILED_IDL_PATH,
     corsOrigins: e.CORS_ORIGINS.trim() === '*' ? '*' : parseList(e.CORS_ORIGINS),
@@ -273,6 +289,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       relayGlobalPerMin: e.RATE_RELAY_GLOBAL_PER_MIN,
       nullifierPer10Min: e.RATE_NULLIFIER_PER_10MIN,
       registerPerMin: e.RATE_REGISTER_PER_MIN,
+      metadataPerMin: e.RATE_METADATA_PER_MIN,
     },
   };
 }
@@ -295,6 +312,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
     db: c.databaseUrl.startsWith('postgres') ? 'postgres' : 'sqlite',
     usdcMint: c.usdcMint,
     veiledProgramId: c.veiledProgramId ?? null,
+    venueProgramId: c.venueProgramId ?? null,
     indexer: c.indexer.enabled,
     relayer: c.relayer.enabled ? { paused: c.relayer.paused, feePayer: c.relayer.keypair?.publicKey.toBase58() } : false,
     screening: { signer: !!c.screening.secretKey, provider: c.screening.range ? 'range' : 'denylist', denylist: c.screening.denylist.size },

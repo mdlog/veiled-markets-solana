@@ -6,6 +6,8 @@ import {
   VersionedTransaction,
 } from '@solana/web3.js';
 import type { PublicKeyLike } from '../bytes.js';
+import { VENUE_PROGRAM_ID } from '../constants.js';
+import { vaultPda, venueConfigPda } from '../venue/ids.js';
 import { type Attestation, screeningInstruction } from './attestation.js';
 import {
   INSTRUCTIONS_SYSVAR_ID, PMAMM_PROGRAM_ID, PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, TRANSACT_COMPUTE_UNITS,
@@ -45,6 +47,16 @@ export function globalLookupTableAddresses(p: { usdcMint: PublicKeyLike; daoUsdc
 export function marketLookupTableAddresses(m: TransactMarket & { programId?: PublicKeyLike }): PublicKey[] {
   const a = marketAccounts(m.market, { program: m.programId });
   return [a.record, a.poolYes, a.poolNo, a.market, a.yesMint, a.noMint, a.vault, pk(m.creatorUsdc)];
+}
+
+/**
+ * The venue's entries (NEAR-PORT §2.4): the venue program, VenueConfig and the vault, shared by every venue action
+ * (5–11). The relayer adds them to its global table; a venue Market PDA stays a static key (one per market, and
+ * MKT_CREATE's does not exist before the transaction).
+ */
+export function venueLookupTableAddresses(p: { venueProgramId?: PublicKeyLike } = {}): PublicKey[] {
+  const venue = p.venueProgramId ?? VENUE_PROGRAM_ID;
+  return [pk(venue), venueConfigPda(venue), vaultPda(venue)];
 }
 
 export interface TransactTxParams extends TransactParams {

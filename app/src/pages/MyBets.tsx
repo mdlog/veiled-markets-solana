@@ -1,3 +1,4 @@
+import { explorerTx } from '@/lib/solana/explorer'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   TrendingUp,
@@ -12,9 +13,6 @@ import {
   RefreshCcw,
   Gift,
   Search,
-  Plus,
-  X,
-  Download,
   DollarSign,
   BarChart2,
   Shield,
@@ -26,9 +24,9 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { useWalletStore, useBetsStore, type Bet, type Market, outcomeToIndex, outcomeToString } from '@/lib/store'
+import { useWalletStore, useBetsStore, type Bet, type Market, outcomeToIndex } from '@/lib/store'
 import { useParlayStore, type ParlayRecord } from '@/lib/parlay-store'
-import { marketPath } from '@/lib/near/market-tx'
+import { marketPath } from '@/lib/solana/market-tx'
 import { useRealMarketsStore } from '@/lib/market-store'
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
@@ -36,6 +34,7 @@ import { ClaimWinningsModal } from '@/components/ClaimWinningsModal'
 import { ParlayClaimModal } from '@/components/ParlayClaimModal'
 import { EmptyState } from '@/components/EmptyState'
 import { PrivateBalancePanel } from '@/components/PrivateBalancePanel'
+import { PrivateAccount } from '@/components/solana/PrivateAccount'
 import { useRepairParlayExplorerIds } from '@/hooks/useRepairParlayExplorerIds'
 import { cn, formatCredits, getTokenSymbol } from '@/lib/utils'
 import { syncTurboBetStatus, isTurboMarket } from '@/lib/turbo-client'
@@ -49,8 +48,8 @@ import {
   getShortParlayId,
 } from '@/lib/parlay-helpers'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
-import { FEATURES, isChainTxId } from '@/lib/near/config'
-import { onNotesChanged } from '@/lib/near/notes/store'
+import { FEATURES, isChainTxId } from '@/lib/solana/config'
+import { onNotesChanged } from '@/lib/solana/notes-store'
 
 type BetFilter = 'all' | 'accepted' | 'unredeemed' | 'settled' | 'history' | 'watchlist'
 
@@ -271,7 +270,6 @@ export function MyBets() {
     syncBetStatuses,
     reconcileClaimedBets,
     markBetUnclaimed,
-    addPendingBet,
     removePendingBet,
     refreshChainPositions,
   } = useBetsStore()
@@ -283,15 +281,8 @@ export function MyBets() {
   const [claimParlay, setClaimParlay] = useState<ParlayRecord | null>(null)
   const [claimRepairNotice, setClaimRepairNotice] = useState<string | null>(null)
 
-  // Import Bet state
-  const [showImport, setShowImport] = useState(false)
-  const [importTxId, setImportTxId] = useState('')
-  const [importMarketId, setImportMarketId] = useState('')
-  const [importAmount, setImportAmount] = useState('')
-  const [importOutcome, setImportOutcome] = useState<string>('yes')
-  const [importError, setImportError] = useState('')
-  const [importSuccess, setImportSuccess] = useState(false)
-
+  // NEAR-PORT §1.9: the Aleo "Import bet" (an at1… transaction id) is not ported; private positions come from
+  // your notes (Private positions above).
   useRepairParlayExplorerIds({
     parlays,
     patchParlay,
@@ -449,8 +440,9 @@ export function MyBets() {
 
   // Redirect handled by ProtectedRoute wrapper in App.tsx
 
-  // NEAR: positions held on chain show up as soon as this page's notes change (unlocking the private balance here
-  // scans them), not only after a reload. A status sync follows only when that adds a position.
+  // Solana: positions held on chain show up as soon as this page's notes change (unlocking the private balance here
+  // scans them), not only after a reload. A status sync follows only when that adds a position. The notes are read
+  // from the indexer, so a poll stands in for the NEAR contract's change event.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const off = onNotesChanged(() => {
@@ -497,7 +489,7 @@ export function MyBets() {
       // Auto-unclaim turbo bets whose claim tx was rejected on-chain.
       // This fixes the case where optimistic marking stuck but tx failed.
       try {
-        const { diagnoseTransaction } = await import('@/lib/aleo-client')
+        const { diagnoseTransaction } = await import('@/lib/solana/market-extras')
         const storeStateCheck = useBetsStore.getState()
         const turboClaimed = storeStateCheck.userBets.filter(b =>
           b.claimed &&
@@ -568,59 +560,6 @@ export function MyBets() {
     setClaimModalMode(mode)
   }
 
-  // Handle import bet
-  const handleImportBet = () => {
-    setImportError('')
-    const txId = importTxId.trim()
-    if (!txId) {
-      setImportError('Transaction ID is required')
-      return
-    }
-    if (!txId.startsWith('at1')) {
-      setImportError('Transaction ID must start with "at1"')
-      return
-    }
-    if (!importMarketId) {
-      setImportError('Please select a market')
-      return
-    }
-    const amountNum = parseFloat(importAmount)
-    if (!amountNum || amountNum <= 0) {
-      setImportError('Enter a valid amount')
-      return
-    }
-    // Check for duplicate
-    const allExisting = [...userBets, ...pendingBets]
-    if (allExisting.some(b => b.id === txId)) {
-      setImportError('This transaction is already tracked')
-      return
-    }
-
-    const amountMicro = BigInt(Math.floor(amountNum * 1_000_000))
-    const market = markets.find(m => m.id === importMarketId)
-
-    addPendingBet({
-      id: txId,
-      marketId: importMarketId,
-      amount: amountMicro,
-      outcome: importOutcome,
-      placedAt: Date.now(),
-      status: 'active',
-      marketQuestion: market?.question,
-    })
-
-    setImportSuccess(true)
-    setTimeout(() => {
-      setShowImport(false)
-      setImportTxId('')
-      setImportMarketId('')
-      setImportAmount('')
-      setImportOutcome('yes')
-      setImportSuccess(false)
-      setImportError('')
-    }, 1500)
-  }
-
   // Empty state config per tab
   const emptyConfig: Record<BetFilter, { title: string; subtitle: string }> = {
     all: {
@@ -674,14 +613,6 @@ export function MyBets() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => setShowImport(true)}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/[0.03] border border-white/[0.04] hover:bg-white/[0.06] transition-colors text-surface-400 hover:text-white text-sm"
-                title="Import existing bet"
-              >
-                <Download className="w-4 h-4" />
-                <span className="hidden sm:inline">Import</span>
-              </button>
               <button
                 onClick={handleRefresh}
                 disabled={isLoading}
@@ -817,7 +748,7 @@ export function MyBets() {
                       }}
                       formatter={(value) => {
                         const pnl = Number(value ?? 0)
-                        return [`${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} NEAR`, 'P&L']
+                        return [`${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} USDC`, 'P&L']
                       }}
                     />
                     <Line
@@ -850,6 +781,9 @@ export function MyBets() {
             <PrivateBalancePanel className="flex-1" />
           </motion.div>
           </div>
+
+          {/* Solana: the positions, history and receipts read from the private notes (shown once unlocked). */}
+          <PrivateAccount />
 
           {/* Filter Tabs — premium style */}
           <div className="flex items-center gap-1 p-1 mb-8 rounded-xl bg-white/[0.02] border border-white/[0.04] w-fit">
@@ -1239,149 +1173,6 @@ export function MyBets() {
 
       <Footer />
 
-      {/* Import Bet Modal */}
-      <AnimatePresence>
-        {showImport && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-            onClick={(e) => e.target === e.currentTarget && setShowImport(false)}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="w-full max-w-md glass-card p-6 rounded-2xl"
-            >
-              <div className="flex items-center justify-between mb-5">
-                <h2 className="text-lg font-bold text-white">Import Bet</h2>
-                <button
-                  onClick={() => setShowImport(false)}
-                  className="p-1.5 rounded-lg hover:bg-white/[0.03] transition-colors text-surface-400"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <p className="text-xs text-surface-400 mb-4">
-                Import an existing on-chain bet by entering its transaction details.
-              </p>
-
-              <div className="space-y-4">
-                {/* Transaction ID */}
-                <div>
-                  <label className="block text-xs font-medium text-surface-400 mb-1.5">
-                    Transaction ID
-                  </label>
-                  <input
-                    type="text"
-                    value={importTxId}
-                    onChange={(e) => setImportTxId(e.target.value)}
-                    placeholder="at1..."
-                    className="w-full px-3 py-2.5 rounded-lg bg-white/[0.03] border border-white/[0.06] text-white text-sm placeholder:text-surface-600 focus:outline-none focus:border-brand-500/50"
-                  />
-                </div>
-
-                {/* Market */}
-                <div>
-                  <label className="block text-xs font-medium text-surface-400 mb-1.5">
-                    Market
-                  </label>
-                  <select
-                    value={importMarketId}
-                    onChange={(e) => setImportMarketId(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-lg bg-white/[0.03] border border-white/[0.06] text-white text-sm focus:outline-none focus:border-brand-500/50 appearance-none"
-                  >
-                    <option value="" className="bg-surface-900">Select market...</option>
-                    {markets.map((m) => (
-                      <option key={m.id} value={m.id} className="bg-surface-900">
-                        {m.question}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Amount */}
-                <div>
-                  <label className="block text-xs font-medium text-surface-400 mb-1.5">
-                    Amount (NEAR)
-                  </label>
-                  <input
-                    type="number"
-                    value={importAmount}
-                    onChange={(e) => setImportAmount(e.target.value)}
-                    placeholder="1.0"
-                    step="0.1"
-                    min="0"
-                    className="w-full px-3 py-2.5 rounded-lg bg-white/[0.03] border border-white/[0.06] text-white text-sm placeholder:text-surface-600 focus:outline-none focus:border-brand-500/50"
-                  />
-                </div>
-
-                {/* Outcome */}
-                <div>
-                  <label className="block text-xs font-medium text-surface-400 mb-1.5">
-                    Prediction
-                  </label>
-                  {(() => {
-                    const selectedMarket = markets.find(m => m.id === importMarketId)
-                    const numOutcomes = selectedMarket?.numOutcomes ?? 2
-                    const labels = selectedMarket?.outcomeLabels ?? (numOutcomes === 2 ? ['Yes', 'No'] : Array.from({ length: numOutcomes }, (_, i) => `Outcome ${i + 1}`))
-                    const btnColors = [
-                      { active: 'bg-yes-500 text-white', inactive: 'bg-white/[0.03] text-surface-400 hover:bg-white/[0.06]' },
-                      { active: 'bg-no-500 text-white', inactive: 'bg-white/[0.03] text-surface-400 hover:bg-white/[0.06]' },
-                      { active: 'bg-purple-500 text-white', inactive: 'bg-white/[0.03] text-surface-400 hover:bg-white/[0.06]' },
-                      { active: 'bg-yellow-500 text-white', inactive: 'bg-white/[0.03] text-surface-400 hover:bg-white/[0.06]' },
-                    ]
-                    return (
-                      <div className={cn('grid gap-2', numOutcomes <= 2 ? 'grid-cols-2' : 'grid-cols-2')}>
-                        {labels.map((label, i) => {
-                          const key = outcomeToString(i + 1)
-                          const colors = btnColors[i] || btnColors[0]
-                          return (
-                            <button
-                              key={key}
-                              onClick={() => setImportOutcome(key)}
-                              className={cn(
-                                'py-2.5 rounded-lg text-sm font-medium transition-all',
-                                importOutcome === key ? colors.active : colors.inactive
-                              )}
-                            >
-                              {label.toUpperCase()}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )
-                  })()}
-                </div>
-
-                {/* Error */}
-                {importError && (
-                  <p className="text-xs text-red-400">{importError}</p>
-                )}
-
-                {/* Success */}
-                {importSuccess && (
-                  <p className="text-xs text-yes-400">Bet imported successfully!</p>
-                )}
-
-                {/* Submit */}
-                <button
-                  onClick={handleImportBet}
-                  disabled={importSuccess}
-                  className="w-full py-2.5 rounded-lg text-sm font-medium bg-brand-500 hover:bg-brand-400 text-white transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  <Plus className="w-4 h-4" />
-                  Import Bet
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* Claim/Refund Modal */}
       <ClaimWinningsModal
         mode={claimModalMode}
@@ -1644,7 +1435,7 @@ function BetCard({
 
           {isChainTxId(bet.id) ? (
             <a
-              href={`https://testnet.nearblocks.io/txns/${bet.id}`}
+              href={explorerTx(bet.id)}
               target="_blank"
               rel="noopener noreferrer"
               className="p-1.5 rounded-lg hover:bg-white/[0.03] transition-colors"

@@ -15,10 +15,12 @@ import { useState, useEffect, useCallback } from 'react'
 import { type Bet, useBetsStore, useWalletStore, outcomeToIndex } from '@/lib/store'
 import { useAleoTransaction } from '@/hooks/useAleoTransaction'
 import { cn, formatCredits, getTokenSymbol } from '@/lib/utils'
-import { diagnoseTransaction, getMarketCredits, getRedeemFunction, getRefundFunction, getProgramIdForToken } from '@/lib/aleo-client'
+import { getProgramIdForToken } from '@/lib/solana/market-client'
+import { getMarketCredits, getRedeemFunction, getRefundFunction } from '@/lib/solana/claim-inputs'
+import { diagnoseTransaction } from '@/lib/solana/market-extras'
 import { fetchTurboShareRecords, TURBO_PROGRAM_ID, fetchMarketCredits as fetchTurboMarketCredits, fetchTurboPool } from '@/lib/turbo-client'
 import { getMarketOutcomeLabels } from '@/lib/market-outcomes'
-import { fetchOutcomeShareRecords, type ParsedOutcomeShare } from '@/lib/credits-record'
+import { fetchOutcomeShareRecords, type ParsedOutcomeShare } from '@/lib/solana/share-records'
 import { TransactionLink } from './TransactionLink'
 
 interface ClaimWinningsModalProps {
@@ -46,7 +48,7 @@ function inspectOutcomeShareInput(text: string): InspectedOutcomeShareInput {
   const claimUnitsMatch = text.match(/claim_units:\s*(\d+)u128/) || qtyMatch
   const refundAmountMatch = text.match(/refund_amount:\s*(\d+)u128/) || qtyMatch
   const marketMatch = text.match(/market_id:\s*(\d+field)/)
-  const ownerMatch = text.match(/owner:\s*(aleo1[a-z0-9]+)/)
+  const ownerMatch = text.match(/owner:\s*([1-9A-HJ-NP-Za-km-z]{32,44})/)
 
   return {
     marketId: marketMatch ? marketMatch[1] : null,
@@ -143,7 +145,7 @@ export function ClaimWinningsModal({
           claimUnits: tr.claimUnits,
           refundAmount: tr.refundAmount,
           marketId: tr.marketId,
-          owner: tr.owner,
+          ...(tr.owner ? { owner: tr.owner } : {}),
         }))
       } else {
         const betTokenType = (bet.tokenType || 'NEAR') as 'NEAR' | 'USDCX' | 'USAD'
@@ -764,7 +766,7 @@ export function ClaimWinningsModal({
                               setPastedRecord(e.target.value)
                               setSelectedRecord(null)
                             }}
-                            placeholder="{ owner: aleo1..., market_id: ...field, outcome: 1u8, quantity: ...u128, share_nonce: ...field, token_type: 1u8, _nonce: ...group.public }"
+                            placeholder="{ owner: Solana address, market: address, outcome: 1, quantity: ..., share_nonce: ... }"
                             className="w-full p-3 rounded-lg bg-surface-900 border border-surface-700 text-xs text-surface-300 font-mono resize-none focus:border-brand-500/50 focus:outline-none"
                             rows={4}
                           />

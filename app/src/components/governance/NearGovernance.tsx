@@ -4,17 +4,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, ArrowUpRight, Coins, Scale, ShieldAlert, Vote, type LucideIcon } from 'lucide-react'
-import {
-  decodeMetadata,
-  getGovernanceValues,
-  getNearConfig,
-  getNearHeight,
-  getResolverRewardBps,
-  listNearMarkets,
-  type NearConfig,
-  type NearMarket,
-} from '@/lib/near/chain'
-import { accountUrl, TOKEN_SYMBOL, VEILED_CONTRACT } from '@/lib/near/config'
+import { decodeMetadata, getNearHeight, listNearMarkets, type NearConfig, type NearMarket } from '@/lib/solana/chain'
+import { getGovernanceValues, getNearConfig, getResolverRewardBps } from '@/lib/solana/near-config'
+import { accountUrl, TOKEN_SYMBOL, VEILED_CONTRACT } from '@/lib/solana/config'
 import {
   formatWindow,
   microToUnits,
@@ -23,8 +15,8 @@ import {
   resolutionStage,
   stageSummary,
   type ResolutionStage,
-} from '@/lib/near/governance'
-import { useMarketPath } from '@/lib/near/market-tx'
+} from '@/lib/solana/governance'
+import { useMarketPath } from '@/lib/solana/market-tx'
 import { cn } from '@/lib/utils'
 
 const card = 'rounded-2xl border border-white/[0.06] bg-surface-900/40'

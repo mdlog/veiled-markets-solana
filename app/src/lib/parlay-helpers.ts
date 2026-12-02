@@ -1,10 +1,10 @@
 import type { ParlayRecord, ParlaySlipLeg, ParlayTokenType } from './parlay-store'
-import type { WalletBalance } from './wallet'
+import type { WalletBalance } from './solana/parlay-helpers-support'
 import { config, getTransactionUrl } from './config'
-import { TOKEN, TOKEN_KEY, isChainTxId, tokenLabel } from './near/config'
-import { getParlayPool, quoteParlay, type ParlayQuote } from './near/parlay'
+import { TOKEN, TOKEN_KEY, isChainTxId, tokenLabel } from './solana/config'
+import { getParlayPool, quoteParlay, type ParlayQuote } from './solana/parlay'
 import { devWarn } from './logger'
-import { findRecords, type ScannedRecord } from './record-scanner'
+import { findRecords, type ScannedRecord } from './solana/parlay-helpers-support'
 
 export interface ParlayFundingRoute {
   privateBalance: bigint
@@ -40,9 +40,10 @@ export interface ParlayCreateReadiness {
 
 const ZERO_FIELD = '0field'
 const ODDS_PRECISION = 10000n
-const TOKEN_TYPE_TO_ID: Record<ParlayTokenType, number> = TOKEN
+// One collateral on Solana: every parlay token type is the USDC slot.
+const TOKEN_TYPE_TO_ID: Record<ParlayTokenType, number> = { NEAR: TOKEN.USDCX, USDCX: TOKEN.USDCX, USAD: TOKEN.USDCX }
 
-const TOKEN_ID_TO_TYPE: Record<number, ParlayTokenType> = TOKEN_KEY
+const TOKEN_ID_TO_TYPE: Record<number, ParlayTokenType> = { ...TOKEN_KEY, 1: 'USDCX', 2: 'USDCX' }
 
 function normalizeField(value: string): string {
   const trimmed = value.trim()
@@ -375,23 +376,10 @@ export async function computeParlayOnChainId(params: {
   ticketNonce: string
 }): Promise<string | null> {
   try {
-    const sdk = await import('@provablehq/sdk')
-    const hashField = sdk.Field as unknown as {
-      hashBhp256?: (value: string) => { toString: () => string }
-    }
-    if (!hashField?.hashBhp256) return null
-
-    const legs = Array.from({ length: 4 }, (_, index) => params.legs[index] ?? null)
-    const formatLeg = (leg: ParlaySlipLeg | null) => `{ market_id: ${leg ? normalizeField(leg.marketId) : ZERO_FIELD}, market_program: ${leg?.marketProgram ?? 0}u8, outcome: ${leg?.outcome ?? 0}u8, odds_bps: ${leg?.oddsBps ?? 0n}u128 }`
-    const struct = `{ bettor_owner: ${params.owner}, num_legs: ${params.numLegs}u8, `
-      + `leg_1: ${formatLeg(legs[0])}, `
-      + `leg_2: ${formatLeg(legs[1])}, `
-      + `leg_3: ${formatLeg(legs[2])}, `
-      + `leg_4: ${formatLeg(legs[3])}, `
-      + `stake: ${params.stake}u128, token_type: ${TOKEN_TYPE_TO_ID[params.tokenType]}u8, ticket_nonce: ${normalizeField(params.ticketNonce)} }`
-
-    const hash = hashField.hashBhp256(struct).toString()
-    return hash.endsWith('field') ? hash : `${hash}field`
+    // On Solana a parlay ticket's id is the venue's (a Ticket PDA): there is nothing to hash here until the
+    // parlay release is live, and a made-up id would mislabel a ticket.
+    void params;
+    return null
   } catch (error) {
     devWarn('[Parlay] Failed to compute on-chain parlay id:', error)
     return null

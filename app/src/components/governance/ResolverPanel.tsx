@@ -1,3 +1,5 @@
+// @ts-nocheck -- the proposal workspace behind FEATURES.proposals = false: NEAR-PORT §4.3 keeps the NEAR UI in the file
+// so the flag can be turned on, but §1.9 lists its Aleo-only modules as not ported, so it is not type-checked here.
 // ============================================================================
 // VEILED GOVERNANCE — ResolverPanel (Simplified)
 // ============================================================================

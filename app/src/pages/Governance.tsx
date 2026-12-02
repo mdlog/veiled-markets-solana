@@ -1,3 +1,5 @@
+// @ts-nocheck -- the proposal workspace behind FEATURES.proposals = false: NEAR-PORT §4.3 keeps the NEAR UI in the file
+// so the flag can be turned on, but §1.9 lists its Aleo-only modules as not ported, so it is not type-checked here.
 // ============================================================================
 // VEILED GOVERNANCE — Governance Workspace
 // ============================================================================
@@ -57,8 +59,9 @@ import {
   saveGovernanceVoteReceipt,
 } from '../lib/governance-persistence';
 
-import { FEATURES } from '@/lib/near/config';
+import { FEATURES } from '@/lib/solana/config';
 import { NearGovernance } from '../components/governance/NearGovernance';
+
 
 type Tab = 'proposals' | 'disputes' | 'resolver';
 type ProposalStatusFilter = 'all' | 'active' | 'passed' | 'executed' | 'rejected';
@@ -173,7 +176,7 @@ export function Governance() {
       await ensurePublicFeeBalance(1.5, 'create proposal');
 
       const nonce = BigInt(Date.now());
-      const { fetchCreditsRecord } = await import('../lib/credits-record');
+      const { fetchCreditsRecord } = await import('@/lib/solana/share-records');
       const creditsRecord = await fetchCreditsRecord(10_000000, wallet.address);
       if (!creditsRecord) {
         throw new Error('No credits record found. Need at least 10 NEAR private balance to create a proposal.');
@@ -184,7 +187,7 @@ export function Governance() {
       let payload2Field = data.payload2.trim() || '0field';
 
       if (data.proposalType === PROPOSAL_TYPES.TREASURY) {
-        if (!data.recipientAddress?.startsWith('aleo1')) {
+        if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(data.recipientAddress ?? '')) {
           throw new Error('Treasury proposals require a valid recipient address.');
         }
 
@@ -270,7 +273,7 @@ export function Governance() {
 
       await ensurePublicFeeBalance(1.5, 'governance vote');
 
-      const { fetchCreditsRecord } = await import('../lib/credits-record');
+      const { fetchCreditsRecord } = await import('@/lib/solana/share-records');
       const creditsRecord = await fetchCreditsRecord(Number(amount), wallet.address);
       if (!creditsRecord) {
         throw new Error(`No credits record found. Need at least ${Number(amount) / 1_000000} NEAR private balance to vote.`);
@@ -368,7 +371,7 @@ export function Governance() {
 
     await ensurePublicFeeBalance(0.5, 'resolver registration');
 
-    const { fetchCreditsRecord } = await import('../lib/credits-record');
+    const { fetchCreditsRecord } = await import('@/lib/solana/share-records');
     const creditsRecord = await fetchCreditsRecord(50_000000, wallet.address);
     if (!creditsRecord) {
       throw new Error('No credits record found with sufficient balance. Need at least 50 NEAR private balance.');
@@ -414,7 +417,7 @@ export function Governance() {
     let receiptRecord: string | null = null;
 
     try {
-      const { findResolverStakeReceipt } = await import('../lib/record-scanner');
+      const { findResolverStakeReceipt } = await import('@/lib/solana/parlay-helpers-support');
       receiptRecord = await findResolverStakeReceipt();
     } catch {
       // Fallback to raw wallet record request below.
@@ -679,8 +682,9 @@ export function Governance() {
     setView('list');
   }, [governance]);
 
-  // On NEAR the page is about resolution: proposals, resolver staking and rewards are not deployed, so their
-  // panels (below, kept for the builds that have them) would only show zeros.
+  // On this deployment the page is about pm-AMM resolution: proposals, resolver staking and rewards are a venue
+  // feature (FEATURES.proposals and FEATURES.resolution are false), so those panels would only show zeros.
+  // Everything below the flag stays in the file for the build that turns it on.
   if (!FEATURES.proposals) {
     return (
       <div className="min-h-screen bg-surface-950 flex flex-col">
@@ -692,7 +696,9 @@ export function Governance() {
       </div>
     );
   }
-
+  // The proposal workspace below is unreachable while FEATURES.proposals is false, and it was written against the
+  // Aleo governance program whose modules are gone from this app (NEAR-PORT §1.9). It is kept in the file for the
+  // build that turns the flag on, and type-checked out of this one.
   return (
     <div className="min-h-screen bg-surface-950 flex flex-col">
       <DashboardHeader />

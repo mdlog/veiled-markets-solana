@@ -24,6 +24,22 @@ const leaves = (t: any) => ({
 });
 
 describe('VeiledProgram (IDL-driven)', () => {
+  it('pins the transact account order: 30 accounts, the four venue accounts (NEAR-PORT §2.2) at 24–27', () => {
+    const accts = program.instructionAccounts('transact')!;
+    const rows = accts.map((a) => [a.name, !!a.writable, !!a.signer, !!a.optional].join(':'));
+    expect(rows).toEqual([
+      'relayer:true:true:false', 'config:false:false:false', 'tree:true:false:false', 'input_tree:false:false:false',
+      'nullifier1:true:false:false', 'nullifier2:true:false:false', 'authority:true:false:false', 'pool_usdc:true:false:false',
+      'treasury_usdc:true:false:false', 'token_program:false:false:false', 'system_program:false:false:false',
+      'record:true:false:true', 'pool_yes:true:false:true', 'pool_no:true:false:true', 'pm_amm_program:false:false:true',
+      'market:true:false:true', 'collateral_mint:false:false:true', 'yes_mint:true:false:true', 'no_mint:true:false:true',
+      'market_vault:true:false:true', 'dao_usdc:true:false:true', 'creator_usdc:true:false:true', 'recipient_usdc:true:false:true',
+      'instructions:false:false:true',
+      'venue_market:true:false:true', 'venue_program:false:false:true', 'venue_config:true:false:true', 'venue_vault:true:false:true',
+      'event_authority:false:false:false', 'program:false:false:false',
+    ]);
+  });
+
   it("loads B's IDL from the SDK (compiled in, no run-time path) with the fixed program id", () => {
     const shipped = VeiledProgram.load(PROGRAM_ID);
     expect(shipped.idlSource).toBe('sdk');

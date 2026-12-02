@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { FEATURES } from '@/lib/solana/config'
 import {
   ChevronLeft,
   ChevronRight,
@@ -49,7 +50,7 @@ type OutcomeDatum = {
   pct: number
 }
 
-function MarketSlide({
+export function MarketSlide({
   market,
   onClick,
   controls,
@@ -309,7 +310,7 @@ function StatRow({
   )
 }
 
-const slideVariants = {
+export const slideVariants = {
   enter: {
     opacity: 0.76,
     scale: 0.995,
@@ -406,7 +407,7 @@ export function DashboardHero({
   )
 
   const aleoVolume = useMemo(
-    () => markets.filter(m => !m.tokenType || m.tokenType === 'NEAR').reduce((sum, m) => sum + m.totalVolume, 0n),
+    () => markets.reduce((sum, m) => sum + m.totalVolume, 0n),
     [markets]
   )
 
@@ -556,7 +557,7 @@ export function DashboardHero({
         </div>
 
         {/* Symbol tabs — switch between BTC/ETH/SOL */}
-        {turboSymbols && turboSymbols.length > 1 && (
+        {FEATURES.turbo && turboSymbols && turboSymbols.length > 1 && (
           <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20 flex gap-1.5">
             {turboSymbols.map((sym) => {
               const isActive = sym === (activeHeroSymbol || 'BTC')
@@ -582,6 +583,7 @@ export function DashboardHero({
         {/* Hero always shows Turbo rolling market — locked mode keeps the
             current round visible and shows a "Live Market" button when it
             resolves, instead of auto-rotating to the next round. */}
+        {FEATURES.turbo ? (
         <TurboRollingView
           key={activeHeroSymbol || 'BTC'}
           symbol={(activeHeroSymbol || turboMarket?.symbol || 'BTC') as TurboSymbol}
@@ -590,6 +592,25 @@ export function DashboardHero({
           lockedMode
           showGrid={false}
         />
+        ) : activeMarkets[currentSlide] ? (
+          // Turbo rounds are a venue feature (FEATURES.turbo is off): the hero slides through the live pm-AMM markets.
+          <AnimatePresence initial={false} mode="wait">
+            <motion.div
+              key={activeMarkets[currentSlide].id}
+              variants={slideVariants}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              className="absolute inset-0"
+            >
+              <MarketSlide
+                market={activeMarkets[currentSlide]}
+                onClick={() => onMarketClick(activeMarkets[currentSlide])}
+                controls={sliderControls}
+              />
+            </motion.div>
+          </AnimatePresence>
+        ) : null}
       </div>
 
       <div className="glass-card flex flex-col rounded-2xl border border-white/[0.05] p-3.5 lg:p-4">
@@ -600,6 +621,8 @@ export function DashboardHero({
             </p>
           </div>
 
+          {/* Creating a market is a venue feature (FEATURES.create). */}
+          {FEATURES.create && (
           <button
             onClick={onCreateMarket}
             className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all active:scale-[0.96]"
@@ -612,6 +635,7 @@ export function DashboardHero({
             <Plus className="h-3.5 w-3.5" />
             New Market
           </button>
+          )}
         </div>
 
         <div className="mb-3 grid grid-cols-2 gap-3">
@@ -636,9 +660,9 @@ export function DashboardHero({
 
           <div className="divide-y divide-white/[0.04]">
             <StatRow
-              icon={<img src="/near-logo.svg" alt="NEAR" className="h-4 w-4 rounded-full object-contain" />}
-              label="NEAR Volume"
-              value={`${formatCredits(aleoVolume)} NEAR`}
+              icon={<img src="/usdc-logo.svg" alt="mUSDC" className="h-4 w-4 rounded-full object-contain" />}
+              label="Total Volume"
+              value={`${formatCredits(aleoVolume)} mUSDC`}
               color="text-brand-400"
             />
             <StatRow
@@ -699,7 +723,7 @@ export function DashboardHero({
         <div className="mt-auto pt-3">
           <div className="flex items-center justify-center gap-2 rounded-xl border border-white/[0.05] bg-white/[0.02] px-4 py-3 text-xs text-surface-500">
             <div className="h-1.5 w-1.5 rounded-full bg-yes-400 animate-pulse" />
-            <span>Live on NEAR Testnet</span>
+            <span>Live on Solana Devnet</span>
           </div>
         </div>
       </div>

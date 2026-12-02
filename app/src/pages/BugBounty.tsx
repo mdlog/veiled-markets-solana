@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { ArrowLeft, Shield, Clock, ArrowRight } from 'lucide-react'
 import { Footer } from '../components/Footer'
+import { VEILED_PROGRAM } from '@/lib/solana/config'
 
 export function BugBounty() {
   return (
@@ -41,7 +42,7 @@ export function BugBounty() {
               {[
                 {
                   title: 'Smart Contract Scope',
-                  desc: 'The NEAR contract v1.veiled-markets.testnet: the private note pool, FPMM prediction markets, bonded resolution and committee escalation, turbo rounds, parlays and the parlay payout pool, NEAR and USDC deposits and withdrawals',
+                  desc: `The Veiled program on Solana devnet (${VEILED_PROGRAM}): the private note pool, private trades routed to pm-AMM markets, the relayer's fee bounds, USDC deposits (screened) and withdrawals to the depositing wallet`,
                 },
                 {
                   title: 'Zero-Knowledge Scope',

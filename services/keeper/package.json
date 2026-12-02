@@ -1,0 +1,27 @@
+{
+  "name": "@veiled/keeper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Veiled Markets on Solana: the turbo keeper (opens, settles, cancels and closes veiled_venue turbo rounds from Pyth push-oracle accounts)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node --enable-source-maps --disable-warning=ExperimentalWarning dist/main.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "1.2.2",
+    "@noble/hashes": "1.8.0",
+    "@solana/web3.js": "1.98.4"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}

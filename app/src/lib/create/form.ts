@@ -1,6 +1,6 @@
 // The create page's form state: what a saved draft may hold, how a template's instant becomes the form's local date
 // and time fields, and which fields an AI review covers. Every new market is Yes/No.
-import { MAX_METADATA, type MarketMetadata } from '../near/chain';
+import { MAX_METADATA, type MarketMetadata } from '../solana/chain';
 import type { MarketDraft, MarketReview, ReviewRequest, SourceCheck } from './market-ai-client';
 
 export type MarketOrigin = 'manual' | 'template' | 'ai';

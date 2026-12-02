@@ -1,11 +1,12 @@
 {
   "compilerOptions": {
-    "target": "ES2020",
+    "target": "ES2022",
     "useDefineForClassFields": true,
     "lib": [
-      "ES2020",
+      "ES2022",
       "DOM",
-      "DOM.Iterable"
+      "DOM.Iterable",
+      "WebWorker"
     ],
     "module": "ESNext",
     "skipLibCheck": true,
@@ -19,43 +20,17 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
+    "types": [
+      "vite/client",
+      "node"
+    ],
     "baseUrl": ".",
     "paths": {
       "@/*": [
         "src/*"
       ],
-      "@sdk/*": [
-        "../sdk/src/*"
-      ],
-      "@provablehq/aleo-wallet-adaptor-react-ui": [
-        "src/lib/near/compat/wallet-react-ui.tsx"
-      ],
-      "@provablehq/aleo-wallet-adaptor-react": [
-        "src/lib/near/compat/wallet-react.tsx"
-      ],
-      "@provablehq/aleo-wallet-adaptor-core": [
-        "src/lib/near/compat/wallet-core.ts"
-      ],
-      "@provablehq/aleo-wallet-adaptor-shield": [
-        "src/lib/near/compat/wallet-adapters.ts"
-      ],
-      "@provablehq/aleo-wallet-adaptor-leo": [
-        "src/lib/near/compat/wallet-adapters.ts"
-      ],
-      "@provablehq/aleo-wallet-adaptor-fox": [
-        "src/lib/near/compat/wallet-adapters.ts"
-      ],
-      "@provablehq/aleo-wallet-adaptor-soter": [
-        "src/lib/near/compat/wallet-adapters.ts"
-      ],
-      "@provablehq/aleo-types": [
-        "src/lib/near/compat/aleo-types.ts"
-      ],
-      "@provablehq/sdk": [
-        "src/lib/near/compat/provable-sdk.ts"
-      ],
-      "@puzzlehq/sdk": [
-        "src/lib/near/compat/puzzle-sdk.ts"
+      "@veiled/sdk/*": [
+        "node_modules/.veiled-sdk-types/*"
       ]
     }
   },

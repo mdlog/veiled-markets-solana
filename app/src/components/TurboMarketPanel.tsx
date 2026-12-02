@@ -17,12 +17,12 @@
 // market.category === TURBO.
 // ============================================================================
 
+import { explorerTx } from '@/lib/solana/explorer'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { TrendingUp, TrendingDown, Loader2, CheckCircle2, ShoppingCart } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
-  buildBuyUpDownInputs,
   buildClaimRefundInputs,
   buildClaimWinningsInputs,
   fetchMarketCredits,
@@ -35,9 +35,10 @@ import {
   type TurboSide,
 } from '@/lib/turbo-client'
 import { useAleoTransaction } from '@/hooks/useAleoTransaction'
-import { useBetsStore, useWalletStore } from '@/lib/store'
-import { isChainTxId, SECONDS_PER_TICK } from '@/lib/near/config'
-import { getNearTurbo } from '@/lib/near/chain'
+import { useBetsStore } from '@/lib/store'
+import { isChainTxId, SECONDS_PER_TICK, TURBO_ORACLE_URL } from '@/lib/solana/config'
+import { getNearTurbo } from '@/lib/solana/near-config'
+import { VenueUnavailableError } from '@/lib/solana/errors'
 import { drawPriceAxis } from '@/lib/turbo-chart'
 
 // Note: price data now streams from the BACKEND operator (/stream endpoint),
@@ -154,17 +155,6 @@ function writeCachedTicks(symbol: string, marketId: string, ticks: PriceTick[]) 
 // This lets the claim flow work without manual paste.
 const SHARE_STORAGE_KEY = 'veiled_turbo_shares'
 
-function saveTurboShareRecord(marketId: string, record: string) {
-  try {
-    const stored = JSON.parse(localStorage.getItem(SHARE_STORAGE_KEY) || '{}')
-    if (!stored[marketId]) stored[marketId] = []
-    // Deduplicate
-    if (!stored[marketId].includes(record)) {
-      stored[marketId].push(record)
-    }
-    localStorage.setItem(SHARE_STORAGE_KEY, JSON.stringify(stored))
-  } catch { /* ignore */ }
-}
 
 function loadTurboShareRecords(marketId: string): string[] {
   try {
@@ -180,26 +170,6 @@ function loadTurboShareRecords(marketId: string): string[] {
  * After a bet tx confirms, poll the wallet adapter's requestRecords API
  * until the new TurboShare record appears, then save plaintext to localStorage.
  */
-async function captureTurboShareFromTx(_txId: string, marketId: string) {
-  const maxWait = 120_000 // 2 min — give wallet time to sync after tx confirm
-  const pollInterval = 5_000
-  const start = Date.now()
-
-  while (Date.now() - start < maxWait) {
-    try {
-      const records = await fetchTurboShareRecords(marketId)
-      // Look for a record matching this marketId
-      const match = records.find(r => r.marketId === marketId && r.quantity > 0n)
-      if (match) {
-        saveTurboShareRecord(marketId, match.plaintext)
-        console.log('[turbo] share record captured from wallet and saved')
-        return
-      }
-    } catch { /* wallet not ready yet */ }
-    await new Promise(r => setTimeout(r, pollInterval))
-  }
-  console.warn('[turbo] could not capture share record — wallet may not have synced the bet tx yet')
-}
 
 // Canvas rounded-rect helper (used for the "Target" pill)
 // ── Flip digit animation — new digit slides in from bottom ──
@@ -361,7 +331,6 @@ export function TurboMarketPanel({
   showGrid = true,
 }: TurboMarketPanelProps) {
   const { executeTransaction } = useAleoTransaction()
-  const { wallet } = useWalletStore()
   const [pool, setPool] = useState<TurboPoolView | null>(null)
   const [marketCredits, setMarketCredits] = useState<bigint | null>(null)
   /** Wall-clock time at which the contract stops taking bets on this round (null until it is known). */
@@ -497,7 +466,7 @@ export function TurboMarketPanel({
     // so all charts freeze simultaneously.
     if (frozen || status === 'resolved' || status === 'cancelled') return
 
-    const oracleUrl = (import.meta as any).env?.VITE_TURBO_ORACLE_URL || 'http://localhost:4090'
+    const oracleUrl = TURBO_ORACLE_URL
     const url = `${oracleUrl}/stream?symbol=${symbol}`
     const es = new EventSource(url)
 
@@ -955,120 +924,9 @@ export function TurboMarketPanel({
         await onBuy(side, amountMicro)
         return
       }
-      // v9 parimutuel: refundable stake = amount_to_pool = amount_in - fee
-      const protocolFee = (amountMicro * 50n) / 10000n
-      const expectedShares = amountMicro - protocolFee
-
-      // Fetch a private credits record for the bet amount
-      const { fetchCreditsRecord, reserveCreditsRecord, releaseCreditsRecord } =
-        await import('@/lib/credits-record')
-      const { resolveTransactionCallerAddress } = await import('@/lib/wallet')
-      const liveSigner = await resolveTransactionCallerAddress(wallet.walletType)
-      const expectedOwner = liveSigner || wallet.address || null
-      if (!expectedOwner) {
-        throw new Error('Could not determine the active signer address for this wallet.')
-      }
-      const creditsRecord = await fetchCreditsRecord(Number(amountMicro), expectedOwner)
-      if (!creditsRecord) {
-        throw new Error(
-          `No Credits record with at least ${amountAleo.toFixed(2)} NEAR found. ` +
-          `Private betting requires an unspent Credits record owned by the active signer (not just public balance).`
-        )
-      }
-      reserveCreditsRecord(creditsRecord)
-
-      if (wallet.address && liveSigner && wallet.address !== liveSigner) {
-        console.warn('[turbo] store address differs from live signer', {
-          storeAddress: wallet.address,
-          liveSigner,
-        })
-      }
-
-      const tx = buildBuyUpDownInputs(marketId, side, amountMicro, expectedShares, creditsRecord)
-      let txSucceeded = false
-      setTxPhase('submitting')
-      try {
-        const result = await executeTransaction({
-          program: tx.programId,
-          function: tx.functionName,
-          inputs: tx.inputs,
-          fee: 1.5,
-          recordIndices: [5], // credits_in is at index 5
-        } as any)
-        const txId = (result as any)?.transactionId || `turbo_${Date.now()}`
-        setLastTxId(txId)
-        txSucceeded = true
-        setTxPhase('pending')
-
-        // Poll for tx status. Handles BOTH at1... (direct explorer query)
-        // and UUID formats (query wallet to resolve to at1 first).
-        void (async () => {
-          const { diagnoseTransaction } = await import('@/lib/aleo-client')
-          const { lookupWalletTransactionStatus } = await import('@/lib/wallet')
-          const maxChecks = 40 // 40 × 1.5s = 60s
-          let resolvedTxId = txId.startsWith('at1') ? txId : null
-
-          for (let i = 0; i < maxChecks; i++) {
-            if (i > 0) await new Promise(r => setTimeout(r, 1500))
-
-            // Ask wallet for status — works for both at1 and UUID IDs.
-            // Returns { status, transactionId } — resolve UUID to at1.
-            try {
-              const ws = await lookupWalletTransactionStatus(txId)
-              if (ws) {
-                if (ws.transactionId && ws.transactionId.startsWith('at1')) {
-                  resolvedTxId = ws.transactionId
-                  if (resolvedTxId) setLastTxId(resolvedTxId)
-                }
-                if (ws.status === 'accepted') { setTxPhase('confirmed'); return }
-                if (ws.status === 'rejected') {
-                  setTxPhase('failed')
-                  setErrorMsg('Transaction was rejected on-chain.')
-                  return
-                }
-              }
-            } catch { /* ignore */ }
-
-            // Also query explorer if we have an at1 ID
-            if (resolvedTxId) {
-              try {
-                const result = await diagnoseTransaction(resolvedTxId)
-                if (result.status === 'accepted') { setTxPhase('confirmed'); return }
-                if (result.status === 'rejected') {
-                  setTxPhase('failed')
-                  setErrorMsg('Transaction was rejected on-chain.')
-                  return
-                }
-              } catch { /* keep polling */ }
-            }
-          }
-        })()
-
-        // After tx confirms, fetch the TurboShare output record from explorer
-        // and save to localStorage for claim. We do this in background.
-        if (txId && !txId.startsWith('demo_')) {
-          captureTurboShareFromTx(txId, marketId).catch(() => {})
-        }
-
-        // Save to portfolio store so it appears in MyBets/Portfolio page
-        useBetsStore.getState().addPendingBet({
-          id: txId,
-          marketId,
-          amount: amountMicro,
-          outcome: side === 'UP' ? 'up' : 'down',
-          placedAt: Date.now(),
-          status: 'active',
-          type: 'buy',
-          marketQuestion: `${symbol} Up or Down — 5 Minutes`,
-          sharesReceived: expectedShares,
-          tokenType: 'NEAR',
-          claimed: false,
-        })
-      } finally {
-        // Only release reservation on failure. On success, record is SPENT
-        // and must stay reserved so the next bet doesn't reuse it.
-        if (!txSucceeded) releaseCreditsRecord(creditsRecord)
-      }
+      // Turbo rounds are a venue feature (veiled_venue): this deployment does not serve them yet.
+      // The panel keeps its pages and controls behind FEATURES.turbo, and nothing is faked here.
+      throw new VenueUnavailableError('Turbo betting');
     } catch (err: any) {
       console.error('[turbo] bet failed:', err)
       setErrorMsg(err?.message || String(err))
@@ -1299,7 +1157,7 @@ export function TurboMarketPanel({
                   </div>
                   {isChainTxId(lastTxId) && (
                     <a
-                      href={`https://testnet.nearblocks.io/txns/${lastTxId}`}
+                      href={explorerTx(lastTxId)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-xs text-brand-300 hover:text-brand-200 underline"
@@ -1340,7 +1198,7 @@ export function TurboMarketPanel({
                   </span>
                   {isChainTxId(lastTxId) && (
                     <a
-                      href={`https://testnet.nearblocks.io/txns/${lastTxId}`}
+                      href={explorerTx(lastTxId)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="underline hover:opacity-80 flex-shrink-0"
@@ -1524,7 +1382,7 @@ export function TurboMarketPanel({
                 <div className="text-[11px] text-emerald-400 text-center">
                   Submitted:{' '}
                   <a
-                    href={`https://testnet.nearblocks.io/txns/${lastTxId}`}
+                    href={explorerTx(lastTxId)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="underline"
@@ -1571,7 +1429,7 @@ export function TurboMarketPanel({
               </span>
               {isChainTxId(lastTxId) && (
                 <a
-                  href={`https://testnet.nearblocks.io/txns/${lastTxId}`}
+                  href={explorerTx(lastTxId)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="underline hover:opacity-80"
@@ -1718,7 +1576,7 @@ export function TurboMarketPanel({
             <div className="text-[11px] text-emerald-400">
               Submitted:{' '}
               <a
-                href={`https://testnet.nearblocks.io/txns/${lastTxId}`}
+                href={explorerTx(lastTxId)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="underline"
@@ -1801,7 +1659,7 @@ export function TurboMarketPanel({
               <textarea
                 value={pastedRecord}
                 onChange={(e) => setPastedRecord(e.target.value)}
-                placeholder="{ owner: aleo1..., market_id: ...field, side: 1u8, claim_units: ...u128, refund_amount: ...u128, share_nonce: ...field }"
+                placeholder="{ owner: Solana address, market: address, side: 1, claim_units: ..., refund_amount: ..., share_nonce: ... }"
                 className="w-full bg-surface-800/60 border border-surface-700/40 rounded-lg px-2 py-1 text-[10px] text-white font-mono h-20 focus:outline-none focus:border-surface-600"
               />
               <div className="flex gap-2">
@@ -1881,7 +1739,7 @@ export function TurboMarketPanel({
             <div className="text-[11px] text-emerald-400">
               Submitted:{' '}
               <a
-                href={`https://testnet.nearblocks.io/txns/${lastTxId}`}
+                href={explorerTx(lastTxId)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="underline"

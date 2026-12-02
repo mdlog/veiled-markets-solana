@@ -17,9 +17,10 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { TurboMarketPanel, type TurboSymbol } from './TurboMarketPanel'
 import { cn } from '@/lib/utils'
+import { TURBO_ORACLE_URL } from '@/lib/solana/config'
 import { TrendingUp, TrendingDown, Loader2, Radio } from 'lucide-react'
 
-const ORACLE_URL = (import.meta as any).env?.VITE_TURBO_ORACLE_URL || 'http://localhost:4090'
+const ORACLE_URL = TURBO_ORACLE_URL
 const SECS_PER_BLOCK = Number((import.meta as any).env?.VITE_ALEO_SECONDS_PER_BLOCK || 4)
 const RESULT_DISPLAY_MS = 2000 // show result screen briefly before rotating to next round
 

@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils'
 import { getTransactionUrl } from '@/lib/config'
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
-import { TURBO_ORACLE_URL } from '@/lib/near/config'
+import { TURBO_ORACLE_URL } from '@/lib/solana/config'
 
 const PYTH_FEED_IDS: Record<string, string> = {
   BTC: '0xe62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43',
@@ -416,7 +416,7 @@ export function VerifyTurbo() {
 {`# 1. Read the price the operator submitted on NEAR
 TX=<transaction hash from above>
 curl -s https://test.rpc.fastnear.com -H 'content-type: application/json' \\
-  -d '{"jsonrpc":"2.0","id":1,"method":"tx","params":{"tx_hash":"'$TX'","sender_account_id":"veiled-oracle.testnet"}}' \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tx","params":{"tx_hash":"'$TX'","sender_account_id":"WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd"}}' \\
   | jq -r '.result.transaction.actions[0].FunctionCall.args | @base64d'
 
 # 2. Ask Pyth Hermes for the price at the same moment (needs your own API key)

@@ -11,8 +11,8 @@
 // ============================================================================
 
 import { config } from './config';
-import { TOKEN } from './near/config';
-import { buildDefaultMerkleProofs } from './aleo-client';
+import { TOKEN } from './solana/config';
+import { buildDefaultMerkleProofs } from './solana/share-inputs';
 import { devLog } from './logger';
 
 const RESERVED_TOKEN_RECORDS = new Map<string, number>();
@@ -99,8 +99,10 @@ export async function findTokenRecord(
   tokenType: 'USDCX' | 'USAD',
   minAmount: bigint,
 ): Promise<string | null> {
-  const { spendableRecord } = await import('./near/wallet-records');
-  return spendableRecord(TOKEN[tokenType], minAmount);
+  const { spendableRecord } = await import('./solana/wallet-records');
+  // Solana has one collateral (USDC): both internal keys are its slot.
+  void tokenType;
+  return spendableRecord(TOKEN.USDCX, minAmount);
 }
 
 /**
