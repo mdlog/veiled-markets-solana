@@ -1,0 +1,29 @@
+[package]
+name = "veiled-venue"
+version = "0.1.0"
+description = "Veiled Markets on Solana: the native FPMM venue (markets, liquidity, resolution)"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "veiled_venue"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+anchor-debug = []
+custom-heap = []
+custom-panic = []
+
+[dependencies]
+anchor-lang = { version = "=1.2.2", features = ["init-if-needed", "event-cpi"] }
+veiled-fpmm = { path = "../../crates/veiled-fpmm" }
+solana-sha256-hasher = "=3.1.0"
+
+[lints.rust.unexpected_cfgs]
+level = "allow"

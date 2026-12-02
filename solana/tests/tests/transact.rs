@@ -449,8 +449,12 @@ fn bad_action_side_reveal_recipient_combinations() {
     let n = usdc_note(&env, alice);
     let p = env.prepare(&Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC));
     let mut q = p.clone();
-    q.args.action = 9;
+    q.args.action = 12; // 5-11 are the venue actions; 12 is turbo, not in this program yet
     assert_veiled_err(env.submit(&q), VeiledError::BadAction);
+    // A venue action without its venue accounts is refused before any proof work.
+    let mut q = p.clone();
+    q.args.action = ACTION_MKT_BUY;
+    assert_veiled_err(env.submit(&q), VeiledError::MissingMarketAccounts);
     let mut q = p.clone();
     q.args.side = 0;
     assert_veiled_err(env.submit(&q), VeiledError::BadSide);

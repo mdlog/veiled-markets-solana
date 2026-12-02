@@ -119,6 +119,10 @@ fn submit(fx: &mut Fx, t: &serde_json::Value, market: Option<&Market>) -> Res {
         creator_usdc: market.map(|m| m.creator_usdc),
         recipient_usdc: withdraw.then(|| ata(&args.recipient, &usdc)),
         instructions: withdraw.then_some(INSTRUCTIONS_SYSVAR_ID),
+        venue_market: None,
+        venue_program: None,
+        venue_config: None,
+        venue_vault: None,
         event_authority: EVENT_AUTHORITY,
         program: VEILED,
     };

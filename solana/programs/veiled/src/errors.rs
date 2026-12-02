@@ -119,4 +119,17 @@ pub enum VeiledError {
     TimelockNotExpired,
     #[msg("Proof is not three canonical compressed BN254 points")]
     BadProofEncoding,
+    // --- venue actions (NEAR-PORT §2.2, V1-V7) ---
+    #[msg("The venue account is not a market of the venue program")]
+    BadVenueAccount,
+    #[msg("The venue program account is not the venue program")]
+    BadVenueProgram,
+    #[msg("The venue returned no result, or one from another program")]
+    BadVenueReturn,
+    #[msg("The venue's result does not match the action's account movements")]
+    VenueMismatch,
+    #[msg("The mint owner blind must not be zero")]
+    ZeroMintBlind,
+    #[msg("Outcomes must be between 2 and 4")]
+    BadOutcomeCount,
 }

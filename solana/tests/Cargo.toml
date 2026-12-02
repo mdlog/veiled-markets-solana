@@ -11,6 +11,8 @@ resolver = "3"
 
 [dependencies]
 veiled = { path = "../programs/veiled", features = ["no-entrypoint"] }
+veiled-venue = { path = "../programs/veiled_venue", features = ["no-entrypoint"] }
+veiled-fpmm = { path = "../crates/veiled-fpmm" }
 anchor-lang = "=1.2.2"
 litesvm = { version = "=0.18.3", features = ["precompiles"] }
 solana-account = "4.3"

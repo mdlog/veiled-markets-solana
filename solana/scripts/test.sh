@@ -12,7 +12,8 @@ export RUSTUP_HOME="${VEILED_RUSTUP_HOME:-$VEILED_B/rustup}"
 toolchain=1.98.1
 rustup toolchain list | grep -q "^$toolchain" || rustup toolchain install "$toolchain" --profile minimal
 export VEILED_SO="${VEILED_SO:-$VEILED_B/deploy/veiled.so}"
-[ -f "$VEILED_SO" ] || "$here/build.sh" --no-idl
+export VENUE_SO="${VENUE_SO:-$VEILED_B/deploy/veiled_venue.so}"
+if [ ! -f "$VEILED_SO" ] || [ ! -f "$VENUE_SO" ]; then "$here/build.sh" --no-idl; fi
 if [ -z "${VEILED_PROGRAMS_DIR:-}" ]; then
   if [ -f "$VEILED_B/programs/pm_amm.so" ]; then export VEILED_PROGRAMS_DIR="$VEILED_B/programs";
   else export VEILED_PROGRAMS_DIR="$root/spikes/pmamm-cpi/programs"; fi

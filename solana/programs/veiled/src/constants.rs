@@ -30,18 +30,42 @@ pub const TREE_GROWTH_BYTES: u32 = TREE_GROWTH_STEP as u32;
 /// Largest encrypted memo per leaf (ARCHITECTURE §3).
 pub const MAX_MEMO: usize = 96;
 
-/// Note kinds and assets (ARCHITECTURE §3).
+/// Note kinds and assets (ARCHITECTURE §3; venue kinds NEAR-PORT §2.2).
 pub const KIND_BALANCE: u64 = 1;
 pub const KIND_SHARES: u64 = 2;
+pub const KIND_VENUE_LP: u64 = 3;
+pub const KIND_TURBO: u64 = 4;
+pub const KIND_PARLAY: u64 = 5;
+pub const KIND_VENUE_SHARES: u64 = 6;
 pub const USDC_ASSET: u64 = 1;
 pub const YES: u8 = 1;
 pub const NO: u8 = 2;
 
-/// `transact` actions (ARCHITECTURE §5.3).
+/// `transact` actions (ARCHITECTURE §5.3; venue actions NEAR-PORT §2.2).
 pub const ACTION_BUY: u8 = 1;
 pub const ACTION_SELL: u8 = 2;
 pub const ACTION_REDEEM: u8 = 3;
 pub const ACTION_WITHDRAW: u8 = 4;
+pub const ACTION_MKT_BUY: u8 = 5;
+pub const ACTION_MKT_SELL: u8 = 6;
+pub const ACTION_MKT_REDEEM: u8 = 7;
+pub const ACTION_MKT_REFUND: u8 = 8;
+pub const ACTION_LP_ADD: u8 = 9;
+pub const ACTION_LP_WITHDRAW: u8 = 10;
+pub const ACTION_MKT_CREATE: u8 = 11;
+
+/// The venue program (V5: the CPI target is this constant, never an account).
+pub const VENUE_PROGRAM_ID: Pubkey = pubkey!("8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos");
+
+/// True for the private actions `veiled_venue` executes.
+pub fn is_venue_action(action: u8) -> bool {
+    (ACTION_MKT_BUY..=ACTION_MKT_CREATE).contains(&action)
+}
+
+/// True for a venue action that spends USDC from the pool (V4).
+pub fn venue_spends_usdc(action: u8) -> bool {
+    matches!(action, ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE)
+}
 
 /// Cluster tags bound into extDataHash and screening attestations (ARCHITECTURE §6, §7).
 pub const CLUSTER_DEVNET: u8 = 1;
