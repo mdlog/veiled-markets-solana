@@ -18,6 +18,7 @@ logs, state and the admin token. Keys are read by path from `$DEVNET_KEYS` and n
 source scripts/devnet/env.sh
 node scripts/devnet/run.mjs bootstrap   # idempotent: every step checks chain / service state first
 node scripts/devnet/run.mjs smoke       # demo user: deposit → BUY → SELL → WITHDRAW, with the privacy check
+node scripts/devnet/run.mjs venue-init      # veiled_venue initialize once (--check: read-only)
 node scripts/devnet/run.mjs resolve short   # evidence → resolve_curated_market → settle → private REDEEM (--check: read-only)
 bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash scripts/devnet/stop.sh stops it
 ```
@@ -55,6 +56,9 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 | mUSDC mint (pm-AMM devnet collateral) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
 | pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
 | pm-AMM DAO mUSDC (`dao_usdc`, ATA of `4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph`) | `8b3zL2mXyVC33xuobCRcDhSGxzFHm61HJvZWDEyYm7Dp` |
+| Venue program `veiled_venue` (deployed 2 Dec, binary sha256 `aefe24de…` = commit 2c8529a; upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 474,232 B) |
+| VenueConfig `["venue"]` (526 B; `caller_authority` = the Authority PDA above) | `fS5RpBUikiyLWo1ZCQ252aFmN3ix1bU4zJyVYNiejgB` |
+| Venue vault `["vault"]` (mUSDC token account owned by the VenueConfig PDA) | `C5NwwBJ5CBtwayrKvRvYcwjmZp97VW2wEjWCURHuyNmz` |
 
 ## Config
 

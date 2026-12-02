@@ -10,7 +10,7 @@ import { existsSync, symlinkSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const name = process.argv[2];
-if (!['bootstrap', 'smoke', 'resolve', 'demo-market'].includes(name ?? '')) throw new Error('usage: node scripts/devnet/run.mjs bootstrap|smoke|resolve [short|long|demo]|demo-market');
+if (!['bootstrap', 'smoke', 'resolve', 'demo-market', 'venue-init'].includes(name ?? '')) throw new Error('usage: node scripts/devnet/run.mjs bootstrap|smoke|resolve [short|long|demo]|demo-market|venue-init');
 const here = fileURLToPath(new URL('.', import.meta.url));
 const sdkModules = new URL('../../packages/sdk/node_modules', import.meta.url);
 if (!existsSync(sdkModules)) throw new Error('packages/sdk/node_modules is missing: npm ci in packages/sdk first');
