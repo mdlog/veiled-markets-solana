@@ -1,0 +1,38 @@
+[package]
+name = "veiled-tests"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.1"
+publish = false
+description = "LiteSVM tests for the veiled program against the dumped pm-AMM, p-token and Metaplex binaries"
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+veiled = { path = "../programs/veiled", features = ["no-entrypoint"] }
+anchor-lang = "=1.2.2"
+litesvm = { version = "=0.18.3", features = ["precompiles"] }
+solana-account = "4.3"
+solana-address-lookup-table-interface = { version = "3.1", features = ["bincode"] }
+solana-clock = "3.2"
+solana-instruction = "3.5"
+solana-keypair = "3.1.2"
+solana-message = { version = "4.2.4", features = ["wincode"] }
+solana-signer = "3.0.1"
+solana-transaction = "4.1.5"
+solana-transaction-error = "3.4"
+solana-poseidon = "=5.0.1"
+sha2 = "0.10"
+hex = "0.4"
+num-bigint = "0.4"
+serde_json = "1"
+rand = "0.8"
+base64 = "0.22"
+bytemuck = "1"
+
+[profile.test]
+opt-level = 1
+
+[profile.test.package."*"]
+opt-level = 3

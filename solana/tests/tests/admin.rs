@@ -1,0 +1,261 @@
+//! initialize, update_config, two-step admin transfer, guardian pause, market listing, treasury withdrawal.
+use veiled_tests::*;
+
+#[test]
+fn constants_match_runtime_ids() {
+    assert_eq!(TOKEN_PROGRAM_ID.to_string(), "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+    assert_eq!(ED25519_PROGRAM_ID, Pubkey::from_str_const("Ed25519SigVerify111111111111111111111111111"));
+    assert_eq!(INSTRUCTIONS_SYSVAR_ID, Pubkey::from_str_const("Sysvar1nstructions1111111111111111111111111"));
+    assert_eq!(ATA_PROGRAM_ID, Pubkey::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"));
+    assert_eq!(VEILED.to_string(), "DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i");
+    // The compile-time PDAs equal the runtime derivation.
+    for (seed, addr) in [
+        (CONFIG_SEED, CONFIG_ADDRESS),
+        (TREE_SEED, TREE_ADDRESS),
+        (AUTHORITY_SEED, AUTHORITY_ADDRESS),
+        (POOL_USDC_SEED, POOL_USDC_ADDRESS),
+        (TREASURY_SEED, TREASURY_ADDRESS),
+    ] {
+        assert_eq!(pda(&[seed], &VEILED), addr);
+    }
+    let (_, b) = Pubkey::find_program_address(&[AUTHORITY_SEED], &VEILED);
+    assert_eq!(b, AUTHORITY_BUMP);
+    assert_eq!(veiled::vk::SETUP_LEVEL, "single-contributor");
+}
+
+#[test]
+fn initialize_creates_config_tree_and_pool_accounts() {
+    let env = Env::new();
+    let c = env.config();
+    assert_eq!(c.version, CONFIG_VERSION);
+    assert_eq!(c.cluster, CLUSTER_LOCALNET);
+    assert_eq!(c.admin, env.admin.pubkey());
+    assert_eq!(c.guardian, env.guardian.pubkey());
+    assert_eq!(c.screening_signer, env.screener.pubkey());
+    assert_eq!(c.usdc_mint, env.usdc);
+    assert_eq!(c.dao_usdc, env.dao_usdc);
+    assert_eq!(c.pmamm_program, PM_AMM);
+    assert_eq!((c.pool_usdc, c.treasury_usdc, c.authority, c.tree), (POOL_USDC_ADDRESS, TREASURY_ADDRESS, AUTHORITY_ADDRESS, TREE_ADDRESS));
+    assert_eq!((c.min_fee, c.max_deposit, c.wallet_cap_24h, c.tvl_cap, c.tvl), (MIN_FEE, MAX_DEPOSIT, WALLET_CAP, TVL_CAP, 0));
+    assert!(!c.deposits_paused);
+    for k in [POOL_USDC_ADDRESS, TREASURY_ADDRESS] {
+        let a = env.svm.get_account(&k).unwrap();
+        assert_eq!(a.owner, TOKEN_PROGRAM_ID);
+        assert_eq!(&a.data[..32], env.usdc.as_ref());
+        assert_eq!(&a.data[32..64], AUTHORITY_ADDRESS.as_ref(), "owned by the Authority PDA");
+    }
+    // Empty tree root = zeros[20]; the host mirror agrees.
+    assert_eq!(env.onchain_root(), tree_root(&[]));
+    assert_eq!(env.tree().next_index, 0);
+}
+
+#[test]
+fn initialize_only_by_upgrade_authority() {
+    let mut env = Env::boot();
+    let intruder = Keypair::new();
+    env.svm.airdrop(&intruder.pubkey(), 10_000_000_000).unwrap();
+    let ix = env.initialize_ix(&intruder.pubkey(), env.default_params());
+    assert_veiled_err(env.send(&[ix], &[&intruder]), VeiledError::NotUpgradeAuthority);
+    // A program whose upgrade authority was removed cannot be initialized either.
+    let mut env2 = Env::boot();
+    let pd = pda(&[VEILED.as_ref()], &LOADER_V3);
+    let mut a = env2.svm.get_account(&pd).unwrap();
+    a.data[12] = 0;
+    a.data.drain(13..45);
+    env2.svm.set_account(pd, a).unwrap();
+    let p = env2.default_params();
+    assert_veiled_err(env2.initialize(p), VeiledError::NotUpgradeAuthority);
+}
+
+#[test]
+fn initialize_once() {
+    let mut env = Env::new();
+    let p = env.default_params();
+    assert!(env.initialize(p).is_err());
+}
+
+#[test]
+fn setup_level_gates_the_cluster() {
+    // A's dev key is "single-contributor": localnet and devnet only, never mainnet (ARCHITECTURE §12).
+    let mut env = Env::boot();
+    let mut p = env.default_params();
+    p.cluster = CLUSTER_MAINNET;
+    assert_veiled_err(env.initialize(p.clone()), VeiledError::SetupLevelNotAllowed);
+    p.cluster = 9;
+    assert_veiled_err(env.initialize(p.clone()), VeiledError::BadConfig);
+    p.cluster = CLUSTER_DEVNET;
+    ok(env.initialize(p));
+    assert_eq!(env.config().cluster, CLUSTER_DEVNET);
+    // The pure rule, for every level.
+    use veiled::crypto::setup_allows_cluster as allows;
+    assert!(allows("local-insecure", false, CLUSTER_LOCALNET) && !allows("local-insecure", false, CLUSTER_DEVNET));
+    assert!(!allows("local-insecure", false, CLUSTER_MAINNET));
+    assert!(allows("single-contributor", false, CLUSTER_DEVNET) && !allows("single-contributor", false, CLUSTER_MAINNET));
+    assert!(allows("ceremony", false, CLUSTER_MAINNET) && allows("ceremony", false, CLUSTER_DEVNET));
+    assert!(!allows("ceremony", true, CLUSTER_DEVNET), "an insecure test key is localnet-only whatever its label");
+    assert!(!allows("unknown", false, CLUSTER_LOCALNET));
+}
+
+#[test]
+fn initialize_rejects_bad_params() {
+    let cases: Vec<(&str, Box<dyn Fn(&mut veiled::InitializeParams)>)> = vec![
+        ("min_fee 0", Box::new(|p| p.min_fee = 0)),
+        ("max_deposit 0", Box::new(|p| p.max_deposit = 0)),
+        ("wallet cap 0", Box::new(|p| p.wallet_cap_24h = 0)),
+        ("tvl cap 0", Box::new(|p| p.tvl_cap = 0)),
+        ("ttl 0", Box::new(|p| p.attestation_max_ttl = 0)),
+        ("ttl > 24h", Box::new(|p| p.attestation_max_ttl = MAX_ATTESTATION_TTL + 1)),
+        ("no guardian", Box::new(|p| p.guardian = Pubkey::default())),
+        ("no screener", Box::new(|p| p.screening_signer = Pubkey::default())),
+    ];
+    for (name, f) in cases {
+        let mut env = Env::boot();
+        let mut p = env.default_params();
+        f(&mut p);
+        let r = env.initialize(p);
+        assert!(matches!(&r, Err(e) if e.code() == Some(code_of(VeiledError::BadConfig))), "{name}: {:?}", r.err());
+    }
+    // dao_usdc must be a USDC account of the pm-AMM DAO.
+    let mut env = Env::boot();
+    let fake = Pubkey::new_unique();
+    let owner = Keypair::new().pubkey();
+    env.token_account_at(fake, &owner, 0);
+    env.dao_usdc = fake;
+    let p = env.default_params();
+    assert_veiled_err(env.initialize(p), VeiledError::BadConfig);
+}
+
+#[test]
+fn update_config_admin_only_and_validated() {
+    let mut env = Env::new();
+    let stranger = Keypair::new();
+    env.svm.airdrop(&stranger.pubkey(), 1_000_000_000).unwrap();
+    let u = veiled::ConfigUpdate { min_fee: Some(20_000), ..Default::default() };
+    assert_veiled_err(env.update_config(&stranger, u.clone(), None), VeiledError::NotAdmin);
+    let g = env.guardian.insecure_clone();
+    assert_veiled_err(env.update_config(&g, u.clone(), None), VeiledError::NotAdmin);
+
+    let admin = env.admin.insecure_clone();
+    let new_screener = Keypair::new().pubkey();
+    let sent = ok(env.update_config(
+        &admin,
+        veiled::ConfigUpdate {
+            min_fee: Some(20_000),
+            max_deposit: Some(5 * USDC),
+            wallet_cap_24h: Some(7 * USDC),
+            tvl_cap: Some(9 * USDC),
+            attestation_max_ttl: Some(60),
+            screening_signer: Some(new_screener),
+            guardian: Some(stranger.pubkey()),
+            dao_usdc: None,
+        },
+        None,
+    ));
+    assert_eq!(decode_events::<events::ConfigChanged>(&sent.meta.logs).len(), 7);
+    let c = env.config();
+    assert_eq!((c.min_fee, c.max_deposit, c.wallet_cap_24h, c.tvl_cap, c.attestation_max_ttl), (20_000, 5 * USDC, 7 * USDC, 9 * USDC, 60));
+    assert_eq!((c.screening_signer, c.guardian), (new_screener, stranger.pubkey()));
+
+    for bad in [
+        veiled::ConfigUpdate { min_fee: Some(0), ..Default::default() },
+        veiled::ConfigUpdate { tvl_cap: Some(0), ..Default::default() },
+        veiled::ConfigUpdate { attestation_max_ttl: Some(MAX_ATTESTATION_TTL + 1), ..Default::default() },
+        veiled::ConfigUpdate { attestation_max_ttl: Some(-1), ..Default::default() },
+        veiled::ConfigUpdate { guardian: Some(Pubkey::default()), ..Default::default() },
+        veiled::ConfigUpdate { screening_signer: Some(Pubkey::default()), ..Default::default() },
+        // dao_usdc without the account
+        veiled::ConfigUpdate { dao_usdc: Some(env.dao_usdc), ..Default::default() },
+    ] {
+        assert_veiled_err(env.update_config(&admin, bad, None), VeiledError::BadConfig);
+    }
+    // dao_usdc: must be a DAO-owned USDC account, and the account passed must be the one named.
+    let other = Pubkey::new_unique();
+    env.token_account_at(other, &PMAMM_DAO, 0);
+    let not_dao = Pubkey::new_unique();
+    env.token_account_at(not_dao, &stranger.pubkey(), 0);
+    assert_veiled_err(
+        env.update_config(&admin, veiled::ConfigUpdate { dao_usdc: Some(not_dao), ..Default::default() }, Some(not_dao)),
+        VeiledError::BadConfig,
+    );
+    assert_veiled_err(
+        env.update_config(&admin, veiled::ConfigUpdate { dao_usdc: Some(other), ..Default::default() }, Some(not_dao)),
+        VeiledError::BadConfig,
+    );
+    ok(env.update_config(&admin, veiled::ConfigUpdate { dao_usdc: Some(other), ..Default::default() }, Some(other)));
+    assert_eq!(env.config().dao_usdc, other);
+}
+
+#[test]
+fn admin_transfer_is_two_step() {
+    let mut env = Env::new();
+    let admin = env.admin.insecure_clone();
+    let next = Keypair::new();
+    let stranger = Keypair::new();
+    for k in [&next, &stranger] {
+        env.svm.airdrop(&k.pubkey(), 1_000_000_000).unwrap();
+    }
+    // Nothing pending: nobody can accept.
+    assert_veiled_err(env.accept_admin(&next), VeiledError::NotPendingAdmin);
+    assert_veiled_err(env.propose_admin(&stranger, stranger.pubkey()), VeiledError::NotAdmin);
+    ok(env.propose_admin(&admin, next.pubkey()));
+    assert_eq!(env.config().pending_admin, next.pubkey());
+    assert_eq!(env.config().admin, admin.pubkey(), "proposal alone changes nothing");
+    assert_veiled_err(env.accept_admin(&stranger), VeiledError::NotPendingAdmin);
+    // Cancel, then accepting fails.
+    ok(env.propose_admin(&admin, Pubkey::default()));
+    assert_veiled_err(env.accept_admin(&next), VeiledError::NotPendingAdmin);
+    ok(env.propose_admin(&admin, next.pubkey()));
+    ok(env.accept_admin(&next));
+    let c = env.config();
+    assert_eq!((c.admin, c.pending_admin), (next.pubkey(), Pubkey::default()));
+    // The old admin lost its rights.
+    assert_veiled_err(env.set_paused(&admin, true).map(|s| s), VeiledError::NotGuardian);
+    assert_veiled_err(env.update_config(&admin, veiled::ConfigUpdate::default(), None), VeiledError::NotAdmin);
+    ok(env.update_config(&next, veiled::ConfigUpdate { min_fee: Some(11_000), ..Default::default() }, None));
+}
+
+#[test]
+fn pause_by_guardian_or_admin_only() {
+    let mut env = Env::new();
+    let (g, a, s) = (env.guardian.insecure_clone(), env.admin.insecure_clone(), Keypair::new());
+    env.svm.airdrop(&s.pubkey(), 1_000_000_000).unwrap();
+    assert_veiled_err(env.set_paused(&s, true), VeiledError::NotGuardian);
+    ok(env.set_paused(&g, true));
+    assert!(env.config().deposits_paused);
+    ok(env.set_paused(&a, false));
+    assert!(!env.config().deposits_paused);
+    ok(env.set_paused(&a, true));
+    ok(env.set_paused(&g, false));
+    assert!(!env.config().deposits_paused);
+}
+
+#[test]
+fn market_listing_admin_only() {
+    let mut env = Env::new();
+    let m = env.market(11);
+    let (g, a) = (env.guardian.insecure_clone(), env.admin.insecure_clone());
+    assert_veiled_err(env.set_listed(&g, m, false), VeiledError::NotAdmin);
+    ok(env.set_listed(&a, m, false));
+    assert!(!env.record(&env.markets[m]).listed);
+    ok(env.set_listed(&a, m, true));
+    assert!(env.record(&env.markets[m]).listed);
+}
+
+#[test]
+fn treasury_withdrawal() {
+    let mut env = Env::new();
+    env.mint_usdc(&TREASURY_ADDRESS, 50 * USDC);
+    env.mint_usdc(&POOL_USDC_ADDRESS, 10 * USDC);
+    let (a, g) = (env.admin.insecure_clone(), env.guardian.insecure_clone());
+    let to = Pubkey::new_unique();
+    env.token_account_at(to, &a.pubkey(), 0);
+    assert_veiled_err(env.withdraw_treasury(&g, to, USDC), VeiledError::NotAdmin);
+    assert_veiled_err(env.withdraw_treasury(&a, POOL_USDC_ADDRESS, USDC), VeiledError::BadDestination);
+    assert_veiled_err(env.withdraw_treasury(&a, TREASURY_ADDRESS, USDC), VeiledError::BadDestination);
+    assert_veiled_err(env.withdraw_treasury(&a, to, 0), VeiledError::BadConfig);
+    assert!(env.withdraw_treasury(&a, to, 51 * USDC).is_err(), "more than the treasury holds");
+    ok(env.withdraw_treasury(&a, to, 20 * USDC));
+    assert_eq!(env.balance(&to), 20 * USDC);
+    assert_eq!(env.balance(&TREASURY_ADDRESS), 30 * USDC);
+    assert_eq!(env.balance(&POOL_USDC_ADDRESS), 10 * USDC, "pool untouched");
+}

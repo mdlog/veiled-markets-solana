@@ -1,0 +1,19 @@
+[toolchain]
+anchor_version = "1.2.2"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+veiled = "DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i"
+
+[programs.devnet]
+veiled = "DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i"
+
+[provider]
+cluster = "devnet"
+wallet = "/media/mdlog/mdlog/build-cache/veiled-solana/keys/deployer.json"
+
+[scripts]
+test = "bash scripts/test.sh"

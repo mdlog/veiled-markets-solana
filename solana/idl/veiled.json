@@ -1,0 +1,2198 @@
+{
+  "address": "DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i",
+  "metadata": {
+    "name": "veiled",
+    "version": "0.2.0",
+    "spec": "0.1.0",
+    "description": "Veiled Markets on Solana: private positions on pm-AMM prediction markets"
+  },
+  "instructions": [
+    {
+      "name": "accept_admin",
+      "docs": [
+        "Admin transfer, step 2: signed by the proposed admin."
+      ],
+      "discriminator": [
+        112,
+        42,
+        45,
+        90,
+        116,
+        181,
+        13,
+        170
+      ],
+      "accounts": [
+        {
+          "name": "new_admin",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "create_curated_market",
+      "docs": [
+        "Admin: create a pm-AMM market owned by the Authority PDA, fund it from Treasury, register it as curated."
+      ],
+      "discriminator": [
+        52,
+        247,
+        101,
+        7,
+        200,
+        65,
+        155,
+        0
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        },
+        {
+          "name": "authority",
+          "writable": true,
+          "address": "Fb5wScKZAejJq25W6miCmfwg1cfhgnRyrtBYiw5s97bW"
+        },
+        {
+          "name": "treasury_usdc",
+          "writable": true,
+          "address": "CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85"
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "record",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  107,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool_yes",
+          "writable": true
+        },
+        {
+          "name": "pool_no",
+          "writable": true
+        },
+        {
+          "name": "collateral_mint"
+        },
+        {
+          "name": "yes_mint",
+          "writable": true
+        },
+        {
+          "name": "no_mint",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "yes_metadata",
+          "writable": true
+        },
+        {
+          "name": "no_metadata",
+          "writable": true
+        },
+        {
+          "name": "lp_position",
+          "writable": true
+        },
+        {
+          "name": "pm_amm_program",
+          "address": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
+        },
+        {
+          "name": "token_metadata_program",
+          "address": "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "rent",
+          "address": "SysvarRent111111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "CuratedMarketParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "deposit",
+      "docs": [
+        "Screened, capped public deposit: mints `P(1, 1, 0, amount, P(inner, origin(depositor)))`."
+      ],
+      "discriminator": [
+        242,
+        35,
+        198,
+        137,
+        82,
+        225,
+        242,
+        182
+      ],
+      "accounts": [
+        {
+          "name": "depositor",
+          "docs": [
+            "Signs the transfer, pays the Depositor PDA rent, and is the origin the note is bound to."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        },
+        {
+          "name": "tree",
+          "writable": true,
+          "address": "DDPfa7EykxEfEAHWF4hthM2iby9cwsfM3XTbBMu2vJ7R"
+        },
+        {
+          "name": "depositor_state",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  112
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "depositor"
+              }
+            ]
+          }
+        },
+        {
+          "name": "depositor_usdc",
+          "writable": true
+        },
+        {
+          "name": "pool_usdc",
+          "writable": true,
+          "address": "6SxNVxKNixcw3Lnz5RyT7jLkgwaTXs7Vx8p2WxKzcutU"
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "inner",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "memo",
+          "type": "bytes"
+        }
+      ]
+    },
+    {
+      "name": "initialize",
+      "docs": [
+        "Create Config, Tree, Pool USDC and Treasury USDC. Signer must be the program's upgrade authority; the",
+        "verifying key's setup level must allow `params.cluster`."
+      ],
+      "discriminator": [
+        175,
+        175,
+        109,
+        31,
+        13,
+        152,
+        155,
+        237
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "docs": [
+            "Must be the program's upgrade authority (prevents a front-run `initialize` after deploy)."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tree",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  114,
+                  101,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "address": "Fb5wScKZAejJq25W6miCmfwg1cfhgnRyrtBYiw5s97bW"
+        },
+        {
+          "name": "pool_usdc",
+          "writable": true,
+          "address": "6SxNVxKNixcw3Lnz5RyT7jLkgwaTXs7Vx8p2WxKzcutU"
+        },
+        {
+          "name": "treasury_usdc",
+          "writable": true,
+          "address": "CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85"
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "dao_usdc"
+        },
+        {
+          "name": "program",
+          "address": "DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "pm_amm_program",
+          "address": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "InitializeParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "propose_admin",
+      "docs": [
+        "Admin transfer, step 1 (default pubkey cancels)."
+      ],
+      "discriminator": [
+        121,
+        214,
+        199,
+        212,
+        87,
+        39,
+        117,
+        234
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        }
+      ],
+      "args": [
+        {
+          "name": "new_admin",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "register_market",
+      "docs": [
+        "Anyone: register a live pm-AMM binary market of the configured collateral."
+      ],
+      "discriminator": [
+        24,
+        163,
+        183,
+        185,
+        145,
+        243,
+        36,
+        146
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        },
+        {
+          "name": "market"
+        },
+        {
+          "name": "record",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  107,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool_yes",
+          "writable": true
+        },
+        {
+          "name": "pool_no",
+          "writable": true
+        },
+        {
+          "name": "yes_mint"
+        },
+        {
+          "name": "no_mint"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "resolve_curated_market",
+      "docs": [
+        "Admin: resolve a curated market (1 = YES, 2 = NO) after its end time."
+      ],
+      "discriminator": [
+        116,
+        13,
+        66,
+        192,
+        188,
+        87,
+        123,
+        61
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        },
+        {
+          "name": "record",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  107,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "address": "Fb5wScKZAejJq25W6miCmfwg1cfhgnRyrtBYiw5s97bW"
+        },
+        {
+          "name": "pm_amm_program",
+          "address": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "side",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "set_deposits_paused",
+      "docs": [
+        "Guardian or admin: pause/unpause deposits. Trades, redemptions and withdrawals are never pausable."
+      ],
+      "discriminator": [
+        160,
+        98,
+        241,
+        200,
+        54,
+        132,
+        77,
+        203
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        }
+      ],
+      "args": [
+        {
+          "name": "paused",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "set_market_listed",
+      "docs": [
+        "Admin: allow or stop new BUYs in a market."
+      ],
+      "discriminator": [
+        135,
+        93,
+        189,
+        149,
+        67,
+        109,
+        92,
+        112
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        },
+        {
+          "name": "record",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  107,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "record.market",
+                "account": "MarketRecord"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "listed",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "settle",
+      "docs": [
+        "Anyone: after pm-AMM resolution, claim the pool's whole position in a market."
+      ],
+      "discriminator": [
+        175,
+        42,
+        185,
+        87,
+        144,
+        131,
+        102,
+        212
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        },
+        {
+          "name": "record",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  107,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "writable": true,
+          "address": "Fb5wScKZAejJq25W6miCmfwg1cfhgnRyrtBYiw5s97bW"
+        },
+        {
+          "name": "pool_usdc",
+          "writable": true,
+          "address": "6SxNVxKNixcw3Lnz5RyT7jLkgwaTXs7Vx8p2WxKzcutU"
+        },
+        {
+          "name": "pool_yes",
+          "writable": true
+        },
+        {
+          "name": "pool_no",
+          "writable": true
+        },
+        {
+          "name": "pm_amm_program",
+          "address": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
+        },
+        {
+          "name": "market"
+        },
+        {
+          "name": "collateral_mint"
+        },
+        {
+          "name": "yes_mint",
+          "writable": true
+        },
+        {
+          "name": "no_mint",
+          "writable": true
+        },
+        {
+          "name": "market_vault",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "transact",
+      "docs": [
+        "One private action (BUY, SELL, REDEEM, WITHDRAW), submitted by a relayer with a spend_v2 proof."
+      ],
+      "discriminator": [
+        217,
+        149,
+        130,
+        143,
+        221,
+        52,
+        252,
+        119
+      ],
+      "accounts": [
+        {
+          "name": "relayer",
+          "docs": [
+            "Relayer: the only signer and fee payer; pays the two nullifier PDAs' rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        },
+        {
+          "name": "tree",
+          "writable": true,
+          "address": "DDPfa7EykxEfEAHWF4hthM2iby9cwsfM3XTbBMu2vJ7R"
+        },
+        {
+          "name": "nullifier1",
+          "docs": [
+            "means spent, so creation fails with `NullifierSpent` if it already exists."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  110,
+                  102
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "nf1"
+              }
+            ]
+          }
+        },
+        {
+          "name": "nullifier2",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  110,
+                  102
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "nf2"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "writable": true,
+          "address": "Fb5wScKZAejJq25W6miCmfwg1cfhgnRyrtBYiw5s97bW"
+        },
+        {
+          "name": "pool_usdc",
+          "writable": true,
+          "address": "6SxNVxKNixcw3Lnz5RyT7jLkgwaTXs7Vx8p2WxKzcutU"
+        },
+        {
+          "name": "relayer_usdc",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "record",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "pool_yes",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "pool_no",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "pm_amm_program",
+          "optional": true,
+          "address": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "collateral_mint",
+          "optional": true
+        },
+        {
+          "name": "yes_mint",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "no_mint",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "market_vault",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "dao_usdc",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "creator_usdc",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "recipient_usdc",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "instructions",
+          "optional": true,
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "nf1",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "nf2",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "TransactArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_config",
+      "docs": [
+        "Admin: caps, fee floor, screening signer, guardian, DAO fee account."
+      ],
+      "discriminator": [
+        29,
+        158,
+        252,
+        191,
+        10,
+        83,
+        219,
+        99
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        },
+        {
+          "name": "new_dao_usdc",
+          "optional": true
+        }
+      ],
+      "args": [
+        {
+          "name": "update",
+          "type": {
+            "defined": {
+              "name": "ConfigUpdate"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_treasury",
+      "docs": [
+        "Admin: move Treasury USDC (never Pool USDC)."
+      ],
+      "discriminator": [
+        40,
+        63,
+        122,
+        158,
+        144,
+        216,
+        83,
+        96
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "address": "2pwebnmi3JPNqNMwuwCe9g5LGx7P2Cb8622eWc7y5bCm"
+        },
+        {
+          "name": "authority",
+          "address": "Fb5wScKZAejJq25W6miCmfwg1cfhgnRyrtBYiw5s97bW"
+        },
+        {
+          "name": "treasury_usdc",
+          "writable": true,
+          "address": "CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85"
+        },
+        {
+          "name": "to",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Config",
+      "discriminator": [
+        155,
+        12,
+        170,
+        224,
+        30,
+        250,
+        204,
+        130
+      ]
+    },
+    {
+      "name": "Depositor",
+      "discriminator": [
+        219,
+        74,
+        92,
+        245,
+        101,
+        149,
+        45,
+        97
+      ]
+    },
+    {
+      "name": "MarketRecord",
+      "discriminator": [
+        94,
+        211,
+        91,
+        230,
+        184,
+        177,
+        170,
+        100
+      ]
+    },
+    {
+      "name": "Tree",
+      "discriminator": [
+        100,
+        9,
+        213,
+        154,
+        6,
+        136,
+        109,
+        55
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "ConfigChanged",
+      "discriminator": [
+        147,
+        25,
+        86,
+        98,
+        98,
+        77,
+        78,
+        192
+      ]
+    },
+    {
+      "name": "Deposited",
+      "discriminator": [
+        111,
+        141,
+        26,
+        45,
+        161,
+        35,
+        100,
+        57
+      ]
+    },
+    {
+      "name": "Leaves",
+      "discriminator": [
+        149,
+        41,
+        95,
+        44,
+        199,
+        67,
+        232,
+        107
+      ]
+    },
+    {
+      "name": "MarketRegistered",
+      "discriminator": [
+        242,
+        192,
+        131,
+        54,
+        137,
+        236,
+        116,
+        90
+      ]
+    },
+    {
+      "name": "Settled",
+      "discriminator": [
+        232,
+        210,
+        40,
+        17,
+        142,
+        124,
+        145,
+        238
+      ]
+    },
+    {
+      "name": "Withdrawn",
+      "discriminator": [
+        20,
+        89,
+        223,
+        198,
+        194,
+        124,
+        219,
+        13
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "InvalidProof",
+      "msg": "Groth16 proof does not verify for the rebuilt public inputs"
+    },
+    {
+      "code": 6001,
+      "name": "Hash",
+      "msg": "Poseidon hash failed"
+    },
+    {
+      "code": 6002,
+      "name": "UnknownRoot",
+      "msg": "Root is not one of the last 128 tree roots"
+    },
+    {
+      "code": 6003,
+      "name": "DuplicateNullifier",
+      "msg": "nf1 and nf2 are equal"
+    },
+    {
+      "code": 6004,
+      "name": "NotAFieldElement",
+      "msg": "Value is not a canonical BN254 field element"
+    },
+    {
+      "code": 6005,
+      "name": "TreeFull",
+      "msg": "The tree is full"
+    },
+    {
+      "code": 6006,
+      "name": "Expired",
+      "msg": "valid_until has passed"
+    },
+    {
+      "code": 6007,
+      "name": "FeeTooLow",
+      "msg": "Relayer fee is below Config.min_fee"
+    },
+    {
+      "code": 6008,
+      "name": "BadAction",
+      "msg": "Unknown action"
+    },
+    {
+      "code": 6009,
+      "name": "BadSide",
+      "msg": "Side is not valid for this action"
+    },
+    {
+      "code": 6010,
+      "name": "BadReveal",
+      "msg": "reveal_origin / origin_out do not match the action"
+    },
+    {
+      "code": 6011,
+      "name": "WrongOrigin",
+      "msg": "origin_out is not origin(recipient)"
+    },
+    {
+      "code": 6012,
+      "name": "BadRecipient",
+      "msg": "recipient must be zero unless the action is WITHDRAW"
+    },
+    {
+      "code": 6013,
+      "name": "AmountTooSmall",
+      "msg": "Amount must be larger than the fee"
+    },
+    {
+      "code": 6014,
+      "name": "MemoTooLong",
+      "msg": "Memo is longer than 96 bytes"
+    },
+    {
+      "code": 6015,
+      "name": "BadFeeRecipient",
+      "msg": "Fee recipient cannot be a pool account"
+    },
+    {
+      "code": 6016,
+      "name": "BadMarket",
+      "msg": "Account is not a pm-AMM market of the configured collateral"
+    },
+    {
+      "code": 6017,
+      "name": "MarketMismatch",
+      "msg": "Market account set does not match the market record"
+    },
+    {
+      "code": 6018,
+      "name": "MissingMarketAccounts",
+      "msg": "Market accounts are required for this action"
+    },
+    {
+      "code": 6019,
+      "name": "MarketResolved",
+      "msg": "Market is resolved"
+    },
+    {
+      "code": 6020,
+      "name": "MarketEnded",
+      "msg": "Market has ended"
+    },
+    {
+      "code": 6021,
+      "name": "NotListed",
+      "msg": "Market is not listed for new buys"
+    },
+    {
+      "code": 6022,
+      "name": "NotResolved",
+      "msg": "Market is not resolved yet"
+    },
+    {
+      "code": 6023,
+      "name": "AlreadySettled",
+      "msg": "Market is already settled"
+    },
+    {
+      "code": 6024,
+      "name": "LosingSide",
+      "msg": "Only the winning side can be redeemed"
+    },
+    {
+      "code": 6025,
+      "name": "NotCurated",
+      "msg": "Market is not curated by Veiled"
+    },
+    {
+      "code": 6026,
+      "name": "BadCreatorAccount",
+      "msg": "creator_usdc must be Treasury USDC for curated markets"
+    },
+    {
+      "code": 6027,
+      "name": "AccountingMismatch",
+      "msg": "Pool balances changed by an unexpected amount during the swap"
+    },
+    {
+      "code": 6028,
+      "name": "DepositsPaused",
+      "msg": "Deposits are paused"
+    },
+    {
+      "code": 6029,
+      "name": "BadDepositAmount",
+      "msg": "Amount is zero or above max_deposit"
+    },
+    {
+      "code": 6030,
+      "name": "WalletCapExceeded",
+      "msg": "Deposit would exceed the per-wallet 24 h cap"
+    },
+    {
+      "code": 6031,
+      "name": "TvlCapExceeded",
+      "msg": "Deposit would exceed the TVL cap"
+    },
+    {
+      "code": 6032,
+      "name": "MissingAttestation",
+      "msg": "A screening attestation (Ed25519 instruction) must immediately precede this instruction"
+    },
+    {
+      "code": 6033,
+      "name": "BadAttestation",
+      "msg": "Screening attestation is malformed or signed by the wrong key"
+    },
+    {
+      "code": 6034,
+      "name": "AttestationSubjectMismatch",
+      "msg": "Screening attestation is for another address or cluster"
+    },
+    {
+      "code": 6035,
+      "name": "AttestationExpired",
+      "msg": "Screening attestation has expired"
+    },
+    {
+      "code": 6036,
+      "name": "AttestationTooLong",
+      "msg": "Screening attestation validity exceeds attestation_max_ttl"
+    },
+    {
+      "code": 6037,
+      "name": "BadTokenAccount",
+      "msg": "Token account is not a USDC account of the expected owner"
+    },
+    {
+      "code": 6038,
+      "name": "NotAdmin",
+      "msg": "Signer is not the admin"
+    },
+    {
+      "code": 6039,
+      "name": "NotGuardian",
+      "msg": "Signer is not the guardian or the admin"
+    },
+    {
+      "code": 6040,
+      "name": "NotPendingAdmin",
+      "msg": "Signer is not the pending admin"
+    },
+    {
+      "code": 6041,
+      "name": "BadConfig",
+      "msg": "Invalid configuration value"
+    },
+    {
+      "code": 6042,
+      "name": "SetupLevelNotAllowed",
+      "msg": "This verifying key's setup level is not allowed on this cluster"
+    },
+    {
+      "code": 6043,
+      "name": "NotUpgradeAuthority",
+      "msg": "Signer is not the program's upgrade authority"
+    },
+    {
+      "code": 6044,
+      "name": "BadDestination",
+      "msg": "Destination cannot be a pool account"
+    },
+    {
+      "code": 6045,
+      "name": "Overflow",
+      "msg": "Arithmetic overflow"
+    },
+    {
+      "code": 6046,
+      "name": "AccountInUse",
+      "msg": "Account address already in use"
+    },
+    {
+      "code": 6047,
+      "name": "NullifierSpent",
+      "msg": "Note already spent (nullifier exists)"
+    }
+  ],
+  "types": [
+    {
+      "name": "Config",
+      "docs": [
+        "Global configuration, PDA `[\"config\"]`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "version",
+            "type": "u8"
+          },
+          {
+            "name": "cluster",
+            "docs": [
+              "1 devnet, 2 mainnet, 3 localnet. Immutable after `initialize`."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "authority_bump",
+            "type": "u8"
+          },
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "pending_admin",
+            "docs": [
+              "Two-step admin transfer: set by `propose_admin`, cleared by `accept_admin`. Default = none."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "guardian",
+            "type": "pubkey"
+          },
+          {
+            "name": "screening_signer",
+            "docs": [
+              "Ed25519 public key whose signature makes a screening attestation (§7 A1/A3)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "usdc_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "pmamm_program",
+            "type": "pubkey"
+          },
+          {
+            "name": "dao_usdc",
+            "docs": [
+              "pm-AMM DAO fee account for `usdc_mint` (for clients and the relayer's ALT; pm-AMM validates the one passed)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "tree",
+            "type": "pubkey"
+          },
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "pool_usdc",
+            "type": "pubkey"
+          },
+          {
+            "name": "treasury_usdc",
+            "type": "pubkey"
+          },
+          {
+            "name": "min_fee",
+            "docs": [
+              "Smallest relayer fee a private action may carry (micro-USDC). Also the anti-spam floor."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "max_deposit",
+            "docs": [
+              "Largest single deposit (micro-USDC)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "wallet_cap_24h",
+            "docs": [
+              "Largest total a wallet may deposit per 24 h window (micro-USDC)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "tvl_cap",
+            "docs": [
+              "Largest `tvl` (micro-USDC)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "tvl",
+            "docs": [
+              "Net deposits: + deposit amount, − withdrawn `out_amount`, saturating at 0 (trading profits can exit)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "attestation_max_ttl",
+            "docs": [
+              "Longest validity a screening attestation may claim (`expires_at − now`), seconds."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "deposits_paused",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigChanged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigUpdate",
+      "docs": [
+        "`None` leaves a field unchanged."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "guardian",
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "screening_signer",
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "min_fee",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "max_deposit",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "wallet_cap_24h",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "tvl_cap",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "attestation_max_ttl",
+            "type": {
+              "option": "i64"
+            }
+          },
+          {
+            "name": "dao_usdc",
+            "docs": [
+              "Requires the account `new_dao_usdc` (validated as the pm-AMM DAO's USDC account)."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "CuratedMarketParams",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "docs": [
+              "pm-AMM market id (the market PDA is `[\"market\", id LE]` in pm-AMM); must be unused."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "end_ts",
+            "type": "i64"
+          },
+          {
+            "name": "name",
+            "docs": [
+              "Market title (pm-AMM limit: 64 bytes)."
+            ],
+            "type": "string"
+          },
+          {
+            "name": "initial_price_bps",
+            "type": "u16"
+          },
+          {
+            "name": "liquidity",
+            "docs": [
+              "Treasury USDC moved into the market as liquidity (pm-AMM `deposit_liquidity`)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "authority_funding",
+            "docs": [
+              "Lamports sent from the admin to the Authority PDA, which pays pm-AMM's rent for the new accounts."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Deposited",
+      "docs": [
+        "A public deposit inserted `(commitment, 0)` at `index`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "commitment",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "depositor",
+            "type": "pubkey"
+          },
+          {
+            "name": "memo",
+            "type": "bytes"
+          },
+          {
+            "name": "root",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Depositor",
+      "docs": [
+        "Per-wallet deposit window, PDA `[\"dep\", wallet]`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "window_start",
+            "type": "i64"
+          },
+          {
+            "name": "amount_in_window",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InitializeParams",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "cluster",
+            "type": "u8"
+          },
+          {
+            "name": "guardian",
+            "type": "pubkey"
+          },
+          {
+            "name": "screening_signer",
+            "type": "pubkey"
+          },
+          {
+            "name": "min_fee",
+            "type": "u64"
+          },
+          {
+            "name": "max_deposit",
+            "type": "u64"
+          },
+          {
+            "name": "wallet_cap_24h",
+            "type": "u64"
+          },
+          {
+            "name": "tvl_cap",
+            "type": "u64"
+          },
+          {
+            "name": "attestation_max_ttl",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Leaves",
+      "docs": [
+        "A private action inserted `(left, right)` at `index` (left = change, right = minted note; 0 for WITHDRAW).",
+        "`memo_a` belongs to `left`, `memo_b` to `right`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "nf1",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "nf2",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "left",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "right",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "action",
+            "type": "u8"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "minted_amount",
+            "type": "u64"
+          },
+          {
+            "name": "root",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "memo_a",
+            "type": "bytes"
+          },
+          {
+            "name": "memo_b",
+            "type": "bytes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketRecord",
+      "docs": [
+        "One pm-AMM market the pool can trade, PDA `[\"mkt\", market]`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "yes_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "no_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "pool_yes",
+            "docs": [
+              "Pool outcome token accounts `[\"pos\", market, [side]]`, owner = Authority (closed by pm-AMM at settlement)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "pool_no",
+            "type": "pubkey"
+          },
+          {
+            "name": "curated",
+            "docs": [
+              "Created by Veiled (`market.authority` = Authority PDA): its creator fees go to Treasury."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "listed",
+            "docs": [
+              "New BUYs allowed. SELL / REDEEM / WITHDRAW are never blocked."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "settled",
+            "docs": [
+              "The pool's whole position was claimed (`claim_winnings`); per-note REDEEM is internal accounting after this."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "winning_side",
+            "docs": [
+              "1 = YES, 2 = NO, 0 = not settled."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketRegistered",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "curated",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Settled",
+      "docs": [
+        "The pool's whole position in `market` was claimed; `amount` = USDC received."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "winning_side",
+            "type": "u8"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TransactArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "proof",
+            "docs": [
+              "Groth16 proof: A (negated, 64) || B (128, c1||c0 per coordinate) || C (64), big-endian."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                256
+              ]
+            }
+          },
+          {
+            "name": "root",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "change_commitment",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "out_amount",
+            "docs": [
+              "Amount released from the spent notes (USDC for BUY/WITHDRAW, shares for SELL/REDEEM)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "action",
+            "type": "u8"
+          },
+          {
+            "name": "side",
+            "docs": [
+              "1 YES, 2 NO; 0 for WITHDRAW."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "min_output",
+            "docs": [
+              "Slippage bound passed to pm-AMM (BUY: shares out; SELL: USDC out before the relayer fee)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "fee",
+            "docs": [
+              "Relayer fee in micro-USDC, paid to `relayer_usdc`."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "mint_owner_blind",
+            "docs": [
+              "Owner field of the note the program mints: `P(P(pk, mintBlinding), origin)`."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "reveal_origin",
+            "type": "u8"
+          },
+          {
+            "name": "origin_out",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "valid_until",
+            "docs": [
+              "Unix time after which the proof can no longer be submitted."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "recipient",
+            "docs": [
+              "WITHDRAW: wallet that receives the USDC; must be the notes' origin. Zero otherwise."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "new_memo",
+            "type": "bytes"
+          },
+          {
+            "name": "change_memo",
+            "type": "bytes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Tree",
+      "docs": [
+        "Incremental Poseidon Merkle tree, PDA `[\"tree\"]` (zero-copy). Leaves are only emitted in events."
+      ],
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "next_index",
+            "docs": [
+              "Index of the next leaf (always even: leaves are inserted in pairs)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "root_index",
+            "docs": [
+              "Slot of the newest root in `roots`."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "filled",
+            "docs": [
+              "Left siblings on the frontier, per level."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                20
+              ]
+            }
+          },
+          {
+            "name": "zeros",
+            "docs": [
+              "`zeros[0] = 0`, `zeros[i+1] = P(zeros[i], zeros[i])`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                21
+              ]
+            }
+          },
+          {
+            "name": "roots",
+            "docs": [
+              "Ring of the last `ROOTS` roots."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                128
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Withdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "nf1",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "nf2",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "recipient",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "fee",
+            "type": "u64"
+          }
+        ]
+      }
+    }
+  ]
+}
