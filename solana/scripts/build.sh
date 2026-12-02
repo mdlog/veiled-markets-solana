@@ -12,9 +12,12 @@ source "$here/env.sh"
 cd "$here/.."
 mkdir -p "$VEILED_B/deploy" idl
 ARCH="${SBF_ARCH:-v3}"
-cargo-build-sbf --arch "$ARCH" --manifest-path programs/veiled/Cargo.toml --sbf-out-dir "$VEILED_B/deploy"
+# v3 needs a platform-tools release with the sbpfv3 sysroot (v1.52 has none): v1.58, installed once with
+# `cargo-build-sbf --install-only --tools-version v1.58` (here into build-cache via a ~/.cache/solana/v1.58 symlink).
+TOOLS="${SBF_TOOLS:-$([ "$ARCH" = v3 ] && echo v1.58 || echo v1.52)}"
+cargo-build-sbf --tools-version "$TOOLS" --arch "$ARCH" --manifest-path programs/veiled/Cargo.toml --sbf-out-dir "$VEILED_B/deploy"
 sha256sum "$VEILED_B/deploy/veiled.so"
-cargo-build-sbf --arch "$ARCH" --manifest-path programs/veiled_venue/Cargo.toml --sbf-out-dir "$VEILED_B/deploy"
+cargo-build-sbf --tools-version "$TOOLS" --arch "$ARCH" --manifest-path programs/veiled_venue/Cargo.toml --sbf-out-dir "$VEILED_B/deploy"
 sha256sum "$VEILED_B/deploy/veiled_venue.so"
 if [ "${1:-}" != "--no-idl" ]; then
   anchor idl build -p veiled -o idl/veiled.json -t idl/veiled.ts
