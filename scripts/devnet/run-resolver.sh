@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Builds services/resolver (the create page's AI draft / review / source check) and runs it on
+# 127.0.0.1:${RESOLVER_PORT:-18791}, detached, like run-service.sh. serve-web.mjs proxies /ai/* to it when AI_URL is set.
+#
+# The model key is optional and read by path, never printed: MARKET_AI_KEY_FILE=<file with the key>. Without it,
+# /draft and /review answer 503 and /health reports ai: false; /check-source still works. MARKET_AI_BASE_URL and
+# MARKET_AI_MODEL pass through (default: the Anthropic API, see services/resolver/README.md).
+# Logs: $DEVNET_DIR/resolver.log. Stop: kill "$(cat "$DEVNET_DIR/resolver.pid")".
+set -euo pipefail
+source "$(dirname "$0")/env.sh"
+SVC="$REPO/services/resolver"
+PORT_="${RESOLVER_PORT:-18791}"
+[ -d "$SVC/node_modules" ] || (cd "$SVC" && npm ci --no-audit --no-fund >/dev/null)
+(cd "$SVC" && node build.mjs >/dev/null 2>&1)
+
+if [ -f "$DEVNET_DIR/resolver.pid" ] && kill -0 "$(cat "$DEVNET_DIR/resolver.pid")" 2>/dev/null; then
+  kill "$(cat "$DEVNET_DIR/resolver.pid")"; sleep 1
+fi
+(
+  export NODE_ENV=production HOST=127.0.0.1 PORT="$PORT_"
+  export MARKET_AI_ORIGINS="${MARKET_AI_ORIGINS:-https://veiled.mdloglabs.org,http://127.0.0.1:8797}"
+  if [ -n "${MARKET_AI_KEY_FILE:-}" ]; then
+    [ -s "$MARKET_AI_KEY_FILE" ] || { echo "MARKET_AI_KEY_FILE is empty or missing"; exit 1; }
+    MARKET_AI_API_KEY="$(tr -d '\n' <"$MARKET_AI_KEY_FILE")"
+    export MARKET_AI_API_KEY
+  fi
+  cd "$SVC"
+  setsid nohup node --enable-source-maps --disable-warning=ExperimentalWarning dist/server.js >>"$DEVNET_DIR/resolver.log" 2>&1 </dev/null &
+  echo $! >"$DEVNET_DIR/resolver.pid"
+)
+for _ in $(seq 1 20); do curl -sf "http://127.0.0.1:$PORT_/health" >/dev/null && break; sleep 1; done
+curl -sf "http://127.0.0.1:$PORT_/health" || { echo "resolver did not start, see $DEVNET_DIR/resolver.log"; tail -20 "$DEVNET_DIR/resolver.log"; exit 1; }
+echo
+echo "resolver up at http://127.0.0.1:$PORT_ (pid $(cat "$DEVNET_DIR/resolver.pid"))"
