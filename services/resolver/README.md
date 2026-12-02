@@ -1,0 +1,81 @@
+# @veiled/resolver
+
+AI drafting, review and source check for the create page (workstream W6, NEAR-PORT N-13, N-14, N-15).
+
+A standalone Node 22 TypeScript service. It serves the same three endpoints with the same request and response
+shapes as the pre-hackathon NEAR AI resolver (`backend/src/`), so the app's `market-ai-client.ts` works unchanged:
+
+- `GET /check-source?url=…` — can the resolver read this source?
+- `POST /draft` — turn an idea into a Yes/No market (`{ idea, category? }`)
+- `POST /review` — score a draft market (`{ question, rules, source, closes_at, resolution_deadline_at }`)
+- `GET /health` — `{ ok: true, ai, drafting }` (`ai` is whether a model key is configured)
+
+Without `MARKET_AI_API_KEY`, `/draft` and `/review` answer 503, as on NEAR.
+
+## Run it
+
+```sh
+cd services/resolver
+npm install
+npm run build
+PORT=18791 HOST=127.0.0.1 \
+MARKET_AI_ORIGINS=https://app.example \
+MARKET_AI_API_KEY=... MARKET_AI_MODEL=claude-opus-5-5 \
+node dist/server.js
+```
+
+Health check (no key needed):
+
+```sh
+curl -s http://127.0.0.1:18791/health
+curl -s "http://127.0.0.1:18791/check-source?url=https://api.coinbase.com/v2/prices/SOL-USD/spot"
+```
+
+## Env
+
+| Var | Default | Meaning |
+|---|---|---|
+| `PORT` | `18791` | Port to listen on |
+| `HOST` | `127.0.0.1` | Bind address (loopback: only the site's proxy reaches it) |
+| `MARKET_AI_ORIGINS` | (none) | Comma-separated origins allowed CORS (`access-control-allow-origin`) |
+| `MARKET_AI_CLIENT_PER_HOUR` | `10` | AI calls allowed per client per hour (NEAR value) |
+| `MARKET_AI_DAILY_CAP` | `150` | AI calls allowed across all clients per UTC day (NEAR value) |
+| `MARKET_AI_API_KEY` | (none) | Owner's model key. Unset → `/draft` and `/review` answer 503 |
+| `MARKET_AI_MODEL` | `claude-opus-5-5` | Model name sent to the API |
+| `MARKET_AI_BASE_URL` | SDK default (`https://api.anthropic.com`) | Point at an Anthropic-compatible endpoint (e.g. `https://api.meta.ai` with a `muse-*` model) |
+
+Source checks stay at the NEAR limits: 30 per client per minute, at most 4 in flight (2 per client), 60 s cache
+for passes and 5 s for failures.
+
+## Base URL behaviour
+
+`MARKET_AI_BASE_URL` selects the request shape in `src/anthropic-model.ts`:
+
+- **Anthropic's own API** (unset, or `https://api.anthropic.com`): full request — `betas:
+  [server-side-fallback-2026-07-01]`, `fallbacks: 'default'`, and `output_config: { effort: 'medium', format:
+  { type: 'json_schema', schema } }`.
+- **Any other host**: those three Anthropic-only options are left out. The `json_schema` format stays, because the
+  callers parse the answer against `DRAFT_SCHEMA`/`REVIEW_SCHEMA` and compatible `muse-*` endpoints serve it.
+
+## Behind the proxy
+
+The client address for rate limits comes from `X-Forwarded-For`. The site's proxy is Cloudflare Tunnel into the
+local Node proxy (`scripts/deploy/serve-web.mjs`), which overwrites that header with the visitor's address from
+`CF-Connecting-IP`, so the header holds exactly one hop and the last entry is the client.
+
+## Notes on the port
+
+- Prompts say "on Solana" (were "on NEAR"). Drafts stay Yes/No.
+- Times were already ISO 8601 UTC instants; no block/tick validation existed, so nothing changed there.
+- The 2,048-byte stored-text cap (`question` + `rules` + `source` as `{v,q,d,s,o}`) is kept as a readability budget,
+  even though on Solana only the sha256 of that text goes on chain (N-16).
+- The `net-utils.ts` helpers (`sourceUrl`, `isPrivateAddress`, `htmlToText`, `sha256Hex`) are extracted verbatim
+  from `backend/src/ai-resolver-core.ts`; the voting loop in that module is not ported.
+- Relative imports gained `.js` extensions (NodeNext resolution, matching `services/api`).
+
+## Scripts
+
+- `npm test` — vitest (70 tests, no network: the model and the source reader are stubbed)
+- `npm run typecheck` — `tsc --noEmit`
+- `npm run build` — esbuild bundle to `dist/server.js`
+- `npm start` — run the built server

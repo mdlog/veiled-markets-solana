@@ -1,0 +1,26 @@
+{
+  "name": "@veiled/resolver",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Veiled Markets on Solana: AI drafting, review and source check for the create page (port of the NEAR AI resolver endpoints)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node --enable-source-maps --disable-warning=ExperimentalWarning dist/server.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.8.0",
+    "undici": "6.29.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}
