@@ -705,3 +705,138 @@ The 10 skipped tests are the Postgres repository suite, which needs `TEST_DATABA
     a filter still returns Markets.
 - **What was not done.** Nothing was committed or deployed. The live API on port 18790 was not restarted.
   No devnet writes were made.
+
+# Wave 3: parlays (actions 14 PARLAY_BUY and 15 PARLAY_CLAIM)
+
+Branch `port/services2`. Nothing is committed and nothing is deployed, and the live API on port 18790 was not
+touched. No devnet transaction was sent. No devnet read was made either: `ParlayGlobals` has not been reported as
+initialized yet, so every check runs on fixtures encoded with the venue IDL coder. The brief is
+`briefs/services-parlay.md`. The sources were `solana/programs/veiled_venue/REPORT.md` "Parlays", `src/parlay/*`
+and `veiled`'s parlay binding.
+
+## W3.1 What changed
+
+| Where | What |
+| --- | --- |
+| `packages/sdk/src/program/pda.ts` | `parlayGlobalsPda` (`["parlay"]`), `parlayTicketId(legs, nf1)` (`sha256(id_1 u64 LE ‖ outcome_1 ‖ … ‖ nf1)`, 2–4 legs, outcomes 1–4), `parlayTicketPda` (`["ticket", id]`), `parlayAssetId` (the low 63 bits of big-endian bytes 24..32) |
+| `packages/sdk/src/program/instructions.ts` | `transact` accepts actions 5–15. 12–13 take the round as the venue account. 14 takes the Ticket plus remaining accounts `[ParlayGlobals (w), legs (r)]`, with `side` = n. 15 takes the Ticket plus `[ParlayGlobals (w), legs (w)]`, with the legs empty or all n. Every earlier layout is unchanged. `transactRemainingAccounts` builds the remaining accounts. |
+| `packages/sdk/src/api/*` | `RelayRequest.legs`; `quote({legs})`; `parlayPool`, `parlayLegs`, `parlayQuote`, `parlayTicket` and their response types; `toRelayRequest(…, legs)` |
+| `src/venue/program.ts` | Actions 14 and 15 as rows of `VENUE_ACTION_SPECS`; `PAUSE_PARLAY` (16); the `Market` fields `snap_reserves`, `snap_slot`, `parlay_leg`, `parlay_leg_cap_bps`; ParlayGlobals and Ticket decoders; the ticket PDA |
+| `src/venue/advance.ts` | A port of `advance.rs`: the status a leg market moves to when a claim settles it on use |
+| `src/venue/parlay.ts` | `checkSlip` (PARLAY_BUY's checks in `execute.rs` order, priced through the twin's `quoteParlay`) and `checkClaim` (`claim` with settle on use). The error table maps program name → API code. |
+| `src/venue/state.ts` | `getParlayGlobals`, `getParlayLegs` (getProgramAccounts on `parlay_leg = 1`, `withContext`), `readSlip` (globals, legs and the ticket in one `getMultipleAccountsInfoAndContext`, so at one slot), `readTicket`, the ticket rent |
+| `src/relayer/*` | Relay and quote for 14 and 15; `legs` in the relay body; the CU limit, 300k for 14 and 15 |
+| `src/app.ts`, `src/venue/view.ts` | The four routes; `parlay_buy`, `parlay_claim` and `legs` in `/v1/quote` |
+
+## W3.2 SDK PDAs and ids: how the vectors were made
+
+`test/program-parlay.test.ts` pins three cases: 2 legs; 4 legs with a `u64::MAX` id; and 3 legs with an id of
+`2^63 − 1` and nf1 = 0xff…. For each it pins the ticket id, the asset id and the PDA. They were computed outside
+this codebase by an independent Python re-implementation of `constants.rs` (`ticket_id`, `asset_id`,
+`ticket_address`, `globals_address`). That script uses `hashlib` sha256, and its own `find_program_address`
+with an ed25519 off-curve check. ParlayGlobals came out at `Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes`
+(bump 252). The test also checks the new functions against the twin `venue/ids.ts`.
+
+## W3.3 Relayer actions 14 and 15
+
+The order of checks is the same as for 5–13: shape, VenueConfig, the chain reads, the fee, root and nullifiers,
+the ext hash, then Groth16. All of it runs before any SOL is spent. Each refusal below has its own test in
+`test/relayer-parlay.test.ts`.
+
+| Action | Shape (400) | Chain, in the program's order |
+| --- | --- | --- |
+| 14 PARLAY_BUY | `side` 2–4 (`parlay_leg_count`). `recipient` bytes 0..n are the outcomes 1–4 and the rest are 0 (`parlay_bad_outcomes`). `legs` has n entries (`parlay_legs_required`). `market` = the Ticket (`market_required`). `out > fee` (`bad_amount`). | `PAUSE_PARLAY` (`venue_paused`). One read of globals, legs and ticket at one slot. Globals exist (503 `parlay_not_initialized`). Each leg is a venue Market (`market_not_found` / `not_a_venue_market`, with `leg`). The ticket is the PDA of the leg ids in slip order, the outcomes and nf1 (`parlay_ticket_mismatch`, with `expected`). Then `checkSlip` with stake = `out − fee` and min payout = `min_output`: `parlay_disabled`, `parlay_min_stake`, `parlay_duplicate_leg`, `parlay_leg_not_approved`, `parlay_leg_closed` (ACTIVE and more than the margin before close), `bad_outcome`, `parlay_leg_odds`, `parlay_combined_odds`, `parlay_overflow`, `slippage_exceeded`, `parlay_max_payout`, `parlay_pool_capacity`, `parlay_leg_liquidity` (each with `leg`, and `payout` / `max_stake` when priced). The ticket address is empty: system-owned with no data, though lamports are allowed (`parlay_ticket_exists`). |
+| 15 PARLAY_CLAIM | `side` 0 (`bad_side`), `min_output` 0 (`bad_min_output`), zero recipient (`unexpected_recipient`), `market` given (`market_required`), no `legs` (`unexpected_legs`) | Never paused. The Ticket exists (`ticket_not_found`). It is owned by the venue, decodes as a Ticket, and sits at the PDA of its id with that id's asset id (`not_a_parlay_ticket`). Not claimed (`parlay_already_claimed`). `out_amount` = payout (`parlay_wrong_amount`). An ACTIVE ticket has every leg settled with `advance` (`parlay_leg_accounts`, `parlay_not_final`, `ticket_lost`); a settled one is used as stored. Globals exist (503). What it pays must exceed the fee (`proceeds_below_fee`). |
+
+**Accounts.** `venue_market` (writable) is the Ticket. The remaining accounts are ParlayGlobals (writable) plus the
+legs. For 14 the legs are read-only. For 15 the legs are writable when the ticket is ACTIVE, and absent once it is
+settled. The test checks this account list and the data against the SDK builder, key by key.
+
+**Fee (USDC only).**
+- For 14 the fee comes out of `out_amount`. It includes the 218-byte Ticket's rent, as MKT_CREATE's fee includes
+  the Market rent. The rent comes back to the relayer only through `close_ticket` after a claim or a loss, so an
+  unclaimed winning ticket keeps it.
+- Above `max_fee`, 14 is refused with 503 `create_fee_above_max`.
+- For 15 the fee comes out of the measured proceeds:
+  - won: the payout less the ticket's win fee;
+  - cancelled: the stake.
+
+**Simulation errors.** The 27 parlay error names map by Anchor name, `veiled`'s ParlayTicketMismatch included.
+
+| Action | CU limit | Measured (program report, LiteSVM) | Size here (v0, one combined table) |
+| --- | --- | --- | --- |
+| 14 PARLAY_BUY, 4 legs | 300,000 | 241,776 | 1,125 B |
+| 15 PARLAY_CLAIM, 4 legs settled on use | 300,000 | 240,774 | 1,125 B |
+| 15 PARLAY_CLAIM, ticket already settled | 300,000 | not measured | 993 B |
+
+**ALT.** No new entries. The relayer's venue table is unchanged (program, config, vault, trees). ParlayGlobals and
+the legs are static keys, and a 4-leg transaction is still 107 B under the 1,232 B limit. The program report's
+992 B puts globals and legs in a table. If 5+ legs ever exist, ParlayGlobals is the first entry to add.
+
+CU was not measured here: no on-chain run is allowed in this wave. The figures are the program report's, and
+300k leaves 24 % headroom. The sender still sets the limit at the simulation's figure +15 %.
+
+## W3.4 Routes (read from chain, never from the index)
+
+| Route | Notes |
+| --- | --- |
+| `GET /v1/venue/parlay` | ParlayGlobals plus `reserved` = `ceil(exposure × 1.1)` and `headroom`; `paused` from VenueConfig. 503 `parlay_not_initialized` |
+| `GET /v1/venue/parlay/legs` | Approved, ACTIVE, open markets, soonest close first. Per leg: the cap (own or default), depth, `max_payout`, odds and eligibility per outcome, all on the K-1 reserves of the read slot. Paged, `limit` ≤ 200 |
+| `GET /v1/venue/parlay/quote` | Globals and legs in one read, then `checkSlip`. Returns combined odds, payout, win fee, `max_stake`, `min_payout`, and `relayer_fee` / `out_amount`. When refused: the program's error name, the API code and the leg. Input: at most 8 pairs (u64 ids, outcomes 1–4); 1 or 5–8 legs get `ParlayLegCount` |
+| `GET /v1/venue/parlay/tickets/:address` | By PDA or 64-hex id. Shows the legs after `advance` (status, winner, leg state), `status` stored, `settled_status` on read, and `claim` (`claimable`, `paid`, `fee` or `refusal`). 404 `ticket_not_found` / `not_a_parlay_ticket` |
+
+**Same results as `math.rs`.** `test/venue-parlay-routes.test.ts` replays every vector in
+`packages/sdk/test/vectors/parlay.json` through `checkSlip`, in the program's order with the program's names:
+- 32 buys: 16 priced and 16 refused, all equal;
+- 5 claims;
+- 11 settles, through `checkClaim` on encoded markets.
+
+The test also covers:
+- K-1: a leg traded in the read slot is priced on its snapshot, and in the next slot on its live reserves;
+- the u64 overflow;
+- the `advance` port: count, tie, finalize, deadline cancel.
+
+## W3.5 Privacy
+
+- A Ticket has no owner identity, and no route serves the stored rent `payer` (the relayer).
+- This wave adds no table. The generic venue event log from the merge keys ParlayPlaced and ParlaySettled to the
+  ticket address, with the public event fields. It has no payer or wallet column. Nothing reads that log for these
+  routes.
+- The tickets route answers only for an address or id the caller already has.
+- A test checks that no key in the ticket answer names a payer, wallet, origin, owner or signer.
+
+## W3.6 Test counts (observed)
+
+| Suite | Result |
+| --- | --- |
+| `services/api`: `npx tsc --noEmit` | pass |
+| `services/api`: `npx vitest run` | 18 files, **338 passed**, 10 skipped (baseline 299 passed, 10 skipped) |
+| `services/api`: `npm run build` | pass |
+| `packages/sdk`: `npx tsc --noEmit` | pass |
+| `packages/sdk`: `npx vitest run` | 12 files, **154 passed** (baseline 144) |
+
+| File | Tests | What they cover |
+| --- | --- | --- |
+| `test/relayer-parlay.test.ts` | 22 | A 4-leg buy and a 4-leg claim relayed with real proofs. Builder parity with the SDK `transact`. The flags of the remaining accounts. CU, ALT and size. A claim of a settled ticket. Claims never paused. A prefunded ticket address. Quotes, including the Ticket rent and `create_fee_above_max`. Every refusal code. Simulation error mapping. |
+| `test/venue-parlay-routes.test.ts` | 17 | The four routes. Vector replay. K-1. Overflow. The `advance` port. Ticket states on read. `/v1/quote` with legs. SDK client methods over HTTP. |
+| `packages/sdk/test/program-parlay.test.ts` | 10 | PDA and id vectors, twin parity, the builder for 12–15, refusals, unchanged layouts |
+
+Changed existing tests:
+- `relayer.test.ts` now uses action 16 as invalid (14 is valid now);
+- `venue-api.test.ts` uses an unknown name instead of `parlay_buy`;
+- `relayer-turbo.test.ts` now checks the 12–13 CU limits instead of "14 has none";
+- `helpers/venue-env.ts` gains globals and ticket encoders, a slot, every memcmp filter, `withContext`, and parlay
+  proofs.
+
+## W3.7 Twin disagreement, left out
+
+- **The twin disagrees with the program.** The case is a payout above u64, which needs
+  stake × combined / 10,000 ≥ 2^64.
+  - `math.rs` `payout_of` returns `Overflow`, before Slippage.
+  - The twin `venue/parlay.ts` (`checkParlayBuy`) returns `MaxPayout` instead.
+  - The API follows the program (`parlay_overflow`). The twin is not on this wave's edit list, so it is unchanged.
+  - No vector covers the case.
+- **CU** is cited from the program report, not measured on chain.
+- **No devnet reads.** They wait for the reviewer to say ParlayGlobals exists.
+- **No parlay index.** There are no ticket tables. The parlay events stay in the generic log, keyed to the ticket,
+  as merged before this wave.

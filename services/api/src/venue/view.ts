@@ -5,16 +5,20 @@ import { PublicKey } from '@solana/web3.js';
 import type {
   IndexedRound, IndexedVenueState, VenueChangeRow, VenueMetadataRow, VenuePriceRow, VenueTradeRow,
 } from '../db/repository.js';
-import type {
-  TurboFeed, TurboPrice, TurboRound, VenueMarketChange, VenueMarketDetailResponse, VenueMarketSummary, VenueMetadata, VenuePricePoint,
-  VenueQuoteResponse, VenueResolution, VenueStatus, VenueTrade,
+import {
+  parlayMath,
+  type ParlayLeg, type ParlayPoolResponse, type ParlayTicketResponse, type TurboFeed, type TurboPrice, type TurboRound, type VenueMarketChange,
+  type VenueMarketDetailResponse, type VenueMarketSummary, type VenueMetadata, type VenuePricePoint, type VenueQuoteResponse, type VenueResolution,
+  type VenueStatus, type VenueTrade,
 } from '../sdk.js';
 import { badRequest } from '../util/errors.js';
 import { isPubkey, unhex } from '../util/bytes.js';
 import {
-  CANCEL_REASON_NAMES, RESOLVED_BY_NAMES, ROUND_STATUS_NAMES, TURBO, TURBO_SIDE_NAMES, VENUE_PAUSE, VENUE_STATUS, VENUE_STATUS_NAMES,
-  type TurboFeedAccount, type TurboRoundAccount, type VenueConfigInfo, type VenueMarket, type VenueProgram,
+  CANCEL_REASON_NAMES, LEG_STATE_NAMES, PARLAY, PARLAY_STATUS_NAMES, RESOLVED_BY_NAMES, ROUND_STATUS_NAMES, TURBO, TURBO_SIDE_NAMES, VENUE_PAUSE,
+  VENUE_STATUS, VENUE_STATUS_NAMES, type ParlayGlobalsAccount, type ParlayTicketAccount, type TurboFeedAccount, type TurboRoundAccount,
+  type VenueConfigInfo, type VenueMarket, type VenueProgram,
 } from './program.js';
+import { legCapBps, legMaxPayout, outcomeOdds, PARLAY_ERRORS, pricingReserves, type ClaimCheck } from './parlay.js';
 import { scaledPrice, type PythPrice } from './pyth.js';
 import type { PriceRead } from './state.js';
 import { pricesOf, withSlippage, type VenueQuote } from './quote.js';
@@ -308,4 +312,119 @@ export function marketRef(v: unknown, program: VenueProgram, field = 'market'): 
   }
   if (!isPubkey(v)) throw badRequest('bad_input', `${field} must be a venue Market address (base58) or a decimal market id`);
   return new PublicKey(v);
+}
+
+// ---- parlays (actions 14–15) ----
+
+/** A ticket reference in a path: its PDA (base58) or its 64-hex ticket id. */
+export function ticketRef(v: unknown, program: VenueProgram): PublicKey {
+  if (typeof v === 'string' && /^[0-9a-f]{64}$/i.test(v)) return program.ticketPda(unhex(v.toLowerCase()));
+  if (!isPubkey(v)) throw badRequest('bad_input', 'address must be a Ticket address (base58) or its 64-hex ticket id');
+  return new PublicKey(v);
+}
+
+const U64_MAX = (1n << 64n) - 1n;
+/** Slips longer than this are refused as input; 1 and 5–8 legs are answered with the program's ParlayLegCount. */
+const MAX_SLIP_INPUT = 8;
+
+/** `legs=<market_id>:<outcome>,…` (slip order): ids are u64 decimals, outcomes 1–4 (what `recipient` can carry). */
+export function parseSlip(v: unknown): { marketId: bigint; outcome: number }[] {
+  if (typeof v !== 'string' || v === '') throw badRequest('bad_input', 'legs must be `market_id:outcome` pairs separated by commas');
+  const parts = v.split(',');
+  if (parts.length > MAX_SLIP_INPUT) throw badRequest('bad_input', `legs: at most ${MAX_SLIP_INPUT} pairs`);
+  return parts.map((p, i) => {
+    const m = /^(\d{1,20}):([1-4])$/.exec(p.trim());
+    if (!m) throw badRequest('bad_input', `legs[${i}] must be market_id:outcome with an outcome of 1 to 4`);
+    const marketId = BigInt(m[1]!);
+    if (marketId > U64_MAX) throw badRequest('bad_input', `legs[${i}]: the market id is not a u64`);
+    return { marketId, outcome: Number(m[2]) };
+  });
+}
+
+/** `ceil(exposure × 1.1)` (state.rs `reserved_for_exposure`). */
+export const reservedForExposure = (exposure: bigint): bigint => (exposure * PARLAY.SAFETY_BPS + PARLAY.ODDS_PRECISION - 1n) / PARLAY.ODDS_PRECISION;
+
+export function parlayPoolView(g: ParlayGlobalsAccount, cfg: VenueConfigInfo | null, slot: number, now: number): ParlayPoolResponse {
+  const reserved = reservedForExposure(g.exposure);
+  return {
+    address: g.address,
+    enabled: g.enabled,
+    paused: !!cfg && (cfg.paused & VENUE_PAUSE.PARLAY) !== 0,
+    pool: s(g.pool),
+    exposure: s(g.exposure),
+    fees: s(g.fees),
+    reserved: s(reserved),
+    headroom: s(g.pool > reserved ? g.pool - reserved : 0n),
+    min_stake: s(g.minStake),
+    max_payout: s(g.maxPayout),
+    fee_bps: g.feeBps,
+    default_leg_cap_bps: g.defaultLegCapBps,
+    max_combined_odds_bps: s(g.maxCombinedOddsBps),
+    min_legs: PARLAY.MIN_LEGS,
+    max_legs: PARLAY.MAX_LEGS,
+    tickets: s(g.tickets),
+    active_tickets: s(g.activeTickets),
+    slot,
+    read_at: now,
+  };
+}
+
+/** One approved leg as /v1/venue/parlay/legs lists it, priced on the K-1 reserves of `slot`. */
+export function parlayLegView(m: VenueMarket, g: ParlayGlobalsAccount, slot: number, meta: VenueMetadataRow | null | undefined): ParlayLeg {
+  const r = pricingReserves(m, slot);
+  const cap = legCapBps(m, g);
+  const depth = parlayMath.legDepth(r, m.n);
+  return {
+    market_id: s(m.id),
+    market: m.address,
+    n: m.n,
+    close_ts: m.closeTs,
+    cap_bps: cap,
+    own_cap: m.parlayLegCapBps !== 0,
+    depth: s(depth),
+    max_payout: s(legMaxPayout(depth, cap)),
+    outcomes: outcomeOdds(m, slot).map((o) => ({ outcome: o.outcome, odds_bps: s(o.oddsBps), eligible: o.eligible })),
+    reserves: first(r, m.n),
+    metadata: metadataDoc(meta),
+  };
+}
+
+/** A ticket with every leg settled on read (as PARLAY_CLAIM settles it on use) and what a claim would pay now. */
+export function parlayTicketView(t: ParlayTicketAccount, c: ClaimCheck, program: VenueProgram, now: number): ParlayTicketResponse {
+  return {
+    address: t.address,
+    ticket_id: t.ticketId,
+    asset_id: s(t.assetId),
+    n: t.n,
+    legs: t.legs.map((l, i) => {
+      const settled = c.legs[i]!;
+      return {
+        market_id: s(l.marketId),
+        market: program.marketPda(l.marketId).toBase58(),
+        outcome: l.outcome,
+        odds_bps: s(l.oddsBps),
+        market_status: settled.status === null ? null : statusName(settled.status),
+        winner: settled.winner,
+        state: LEG_STATE_NAMES[settled.state] ?? 'pending',
+      };
+    }),
+    stake: s(t.stake),
+    payout: s(t.payout),
+    combined_odds_bps: s(t.combinedOddsBps),
+    fee_bps: t.feeBps,
+    status: PARLAY_STATUS_NAMES[t.status] ?? 'active',
+    settled_status: PARLAY_STATUS_NAMES[c.status] ?? 'active',
+    claimed: t.claimed,
+    created_ts: t.createdTs,
+    created_slot: t.createdSlot,
+    settled_ts: t.settledTs,
+    claim: {
+      claimable: c.refusal === null,
+      paid: c.paid === null ? null : s(c.paid),
+      fee: c.fee === null ? null : s(c.fee),
+      refusal: c.refusal,
+      refusal_code: c.refusal ? PARLAY_ERRORS[c.refusal]![0] : null,
+    },
+    read_at: now,
+  };
 }

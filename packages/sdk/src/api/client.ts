@@ -10,6 +10,10 @@ import type {
   MarketsResponse,
   MarketStatus,
   NullifiersResponse,
+  ParlayLegsResponse,
+  ParlayPoolResponse,
+  ParlayQuoteResponse,
+  ParlayTicketResponse,
   QuoteResponse,
   RadarMarketResponse,
   RegisterMarketResponse,
@@ -136,7 +140,16 @@ export class VeiledApi {
    * Relayer quote. `side`: 1 YES / 2 NO for pm-AMM actions; the outcome 1..4 for mkt_buy, mkt_sell, mkt_redeem,
    * mkt_refund; 1 UP / 2 DOWN for turbo_bet and turbo_claim (`market` is then the TurboRound).
    */
-  quote(q: { action: ActionName; amount: bigint | string; market?: string; side?: number; slippageBps?: number; recipient?: string }): Promise<QuoteResponse> {
+  quote(q: {
+    action: ActionName;
+    amount: bigint | string;
+    market?: string;
+    side?: number;
+    slippageBps?: number;
+    recipient?: string;
+    /** parlay_buy: the slip, in order. */
+    legs?: readonly { marketId: bigint | string; outcome: number }[];
+  }): Promise<QuoteResponse> {
     return this.request('GET', '/v1/quote', {
       action: q.action,
       amount: q.amount.toString(),
@@ -144,6 +157,7 @@ export class VeiledApi {
       side: q.side,
       slippage_bps: q.slippageBps,
       recipient: q.recipient,
+      legs: q.legs ? legsParam(q.legs) : undefined,
     });
   }
 
@@ -268,6 +282,33 @@ export class VeiledApi {
     return this.request('GET', '/v1/venue/turbo/feeds');
   }
 
+  // ---- parlays (actions 14–15) ----
+
+  /** The parlay house pool (ParlayGlobals): enabled, pool, exposure, fees, limits, ticket counts. 503 before init. */
+  parlayPool(): Promise<ParlayPoolResponse> {
+    return this.request('GET', '/v1/venue/parlay');
+  }
+
+  /** Approved, ACTIVE and open leg markets with their cap, depth, odds per outcome and largest payout. */
+  parlayLegs(f: { offset?: number; limit?: number } = {}): Promise<ParlayLegsResponse> {
+    return this.request('GET', '/v1/venue/parlay/legs', f);
+  }
+
+  /** A slip priced as PARLAY_BUY prices it now, with the program's refusal for a stake it would not accept. */
+  parlayQuote(q: { legs: readonly { marketId: bigint | string; outcome: number }[]; stake: bigint | string; minPayout?: bigint | string; slippageBps?: number }): Promise<ParlayQuoteResponse> {
+    return this.request('GET', '/v1/venue/parlay/quote', {
+      legs: legsParam(q.legs),
+      stake: q.stake.toString(),
+      min_payout: q.minPayout?.toString(),
+      slippage_bps: q.slippageBps,
+    });
+  }
+
+  /** One ticket by its PDA (base58) or its 64-hex ticket id, with what a claim would pay now. */
+  parlayTicket(idOrAddress: string): Promise<ParlayTicketResponse> {
+    return this.request('GET', `/v1/venue/parlay/tickets/${encodeURIComponent(idOrAddress)}`);
+  }
+
   /** SOL and the cluster's USDC of a wallet, read by the server (cached 10 s). */
   walletBalances(address: string): Promise<WalletBalancesResponse> {
     return this.request('GET', `/v1/wallet/${encodeURIComponent(address)}/balances`);
@@ -325,4 +366,9 @@ export class VeiledApi {
   adminVenueAlt(): Promise<AdminVenueAltResponse> {
     return this.request('POST', '/v1/admin/alts/venue', undefined, {});
   }
+}
+
+/** `market_id:outcome,…` for the parlay query parameters. */
+function legsParam(legs: readonly { marketId: bigint | string; outcome: number }[]): string {
+  return legs.map((l) => `${l.marketId.toString()}:${l.outcome}`).join(',');
 }

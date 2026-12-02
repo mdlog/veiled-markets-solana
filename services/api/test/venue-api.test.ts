@@ -274,9 +274,9 @@ describe('/v1/config, /v1/quote and the venue lookup table', () => {
     const r = await get(`/v1/quote?action=mkt_buy&market=${MARKET.toBase58()}&side=2&amount=5000000`);
     expect(r.statusCode).toBe(200);
     expect(r.json()).toMatchObject({ action: 'mkt_buy', side: 2, cu_limit: 300_000, pmamm_fee: '0', creates_market_account: false });
-    const bad = (await get('/v1/quote?action=parlay_buy&amount=5000000')).json();
+    const bad = (await get('/v1/quote?action=parlay_settle&amount=5000000')).json();
     expect(bad.error.code).toBe('bad_action');
-    expect(bad.error.message).toContain('turbo_claim');
+    expect(bad.error.message).toContain('parlay_claim');
   });
 
   it('POST /v1/admin/alts/venue needs the admin token and puts the venue entries in the relayer table', async () => {

@@ -120,8 +120,13 @@ export interface RelayRequest {
   nf1: string;
   nf2: string;
   args: RelayArgs;
-  /** pm-AMM market (required for BUY/SELL/REDEEM), or the venue Market PDA (5–10; for 11 the new market's PDA). */
+  /**
+   * pm-AMM market (required for BUY/SELL/REDEEM), or the venue account: the Market PDA (5–10; for 11 the new market's
+   * PDA), the TurboRound (12–13), the Ticket PDA (14: `plan.parlay.ticket`; 15: the ticket claimed).
+   */
   market?: string;
+  /** PARLAY_BUY only: the leg Market PDAs in slip order (`plan.parlay.remaining` without its first entry, the globals). */
+  legs?: string[];
 }
 
 export interface RelayResponse {
@@ -195,6 +200,8 @@ export interface QuoteResponse {
   creates_token_account: boolean;
   /** mkt_create: the relayer pays the new Market account's rent (included in network_rent_lamports and the fee). */
   creates_market_account?: boolean;
+  /** parlay_buy: the relayer pays the new Ticket account's rent (included in network_rent_lamports and the fee). */
+  creates_ticket_account?: boolean;
   /** Venue actions: the compute-unit limit the relayer requests (it sizes the priority fee in relayer_fee). */
   cu_limit?: number;
   price_before: number | null;
@@ -549,6 +556,179 @@ export interface WalletBalancesResponse {
   /** False when the wallet has no token account for the mint yet. */
   usdc_account: boolean;
   /** When the server read it (answers are cached 10 s). */
+  read_at: number;
+}
+
+// ---- parlays (actions 14–15): GET /v1/venue/parlay, /legs, /quote, /tickets/:address ----
+
+export type ParlayStatus = 'active' | 'won' | 'lost' | 'cancelled';
+export type ParlayLegState = 'pending' | 'won' | 'lost' | 'cancelled';
+
+/** GET /v1/venue/parlay: the house pool (ParlayGlobals), read from chain (cached a few seconds). Amounts in micro-USDC. */
+export interface ParlayPoolResponse {
+  /** The ParlayGlobals PDA (`["parlay"]` of the venue). */
+  address: string;
+  /** Buys are accepted while true (claims never stop). */
+  enabled: boolean;
+  /** VenueConfig's PAUSE_PARLAY bit: buys are paused by the guardian. */
+  paused: boolean;
+  /** USDC backing the open tickets (funding, plus stakes, less payouts). */
+  pool: string;
+  /** What the open tickets could still cost the pool. */
+  exposure: string;
+  /** Win fees held for the Treasury (not pool capital). */
+  fees: string;
+  /** `ceil(exposure × 1.1)`: what the pool must keep. */
+  reserved: string;
+  /** `pool − reserved` (0 when below): the headroom new tickets share. */
+  headroom: string;
+  min_stake: string;
+  max_payout: string;
+  /** Win fee on a won ticket's payout (fixed per ticket at buy). */
+  fee_bps: number;
+  /** A leg's payout cap in bps of its depth, for markets without their own. */
+  default_leg_cap_bps: number;
+  max_combined_odds_bps: string;
+  min_legs: number;
+  max_legs: number;
+  /** Tickets bought, and those not settled yet. */
+  tickets: string;
+  active_tickets: string;
+  /** The slot the account was read at. */
+  slot: number;
+  read_at: number;
+}
+
+export interface ParlayLegOutcome {
+  outcome: number;
+  /** Odds in bps of the stake on the K-1 pricing reserves (25,000 = 2.5×). */
+  odds_bps: string;
+  /** A buy may back it: odds above 1× and at most 100×. */
+  eligible: boolean;
+}
+
+/** One approved, ACTIVE and open market a slip may use. */
+export interface ParlayLeg {
+  market_id: string;
+  market: string;
+  n: number;
+  close_ts: number;
+  /** The cap that applies: the market's own, or the pool default (`own_cap` false). */
+  cap_bps: number;
+  own_cap: boolean;
+  /** `n × min(reserves)` of the pricing reserves. */
+  depth: string;
+  /** The largest payout one ticket with this leg may have: `depth × cap_bps / 10,000`. */
+  max_payout: string;
+  outcomes: ParlayLegOutcome[];
+  /** The reserves legs are priced on at `slot` (K-1: the slot's first-trade snapshot when the market traded in it). */
+  reserves: string[];
+  metadata: VenueMetadata | null;
+}
+
+export interface ParlayLegsResponse {
+  updated_at: number;
+  /** The slot the markets were read at (odds are K-1 for this slot). */
+  slot: number;
+  count: number;
+  offset: number;
+  limit: number;
+  legs: ParlayLeg[];
+}
+
+export interface ParlayQuoteLeg {
+  market_id: string;
+  /** The Market PDA of the id. */
+  market: string;
+  outcome: number;
+  /** Null when the slip does not price (see `refusal`). */
+  odds_bps: string | null;
+  depth: string | null;
+  cap_bps: number | null;
+  max_payout: string | null;
+}
+
+/**
+ * GET /v1/venue/parlay/quote: the slip priced as PARLAY_BUY prices it now (the pool and legs read from chain in one
+ * call, K-1 for that slot). `refusal` is the program's error name a buy of `stake` would fail with now (null = it would
+ * be accepted); the numbers are present whenever the legs price.
+ */
+export interface ParlayQuoteResponse {
+  ok: boolean;
+  /** The venue error name (ParlayMinStake, ParlayLegOdds, …) and the relayer's code for it. */
+  refusal: string | null;
+  refusal_code: string | null;
+  /** The leg (0-based) a refusal is about, when it is about one. */
+  refusal_leg: number | null;
+  stake: string;
+  legs: ParlayQuoteLeg[];
+  combined_odds_bps: string | null;
+  /** `stake × combined / 10,000`: the ticket note's amount, paid less the win fee if every leg wins. */
+  payout: string | null;
+  fee_bps: number;
+  fee_if_won: string | null;
+  net_if_won: string | null;
+  /** The largest stake the pool, max_payout and the leg caps accept now. */
+  max_stake: string | null;
+  /** `payout` less `slippage_bps`: a min_output (minimum payout) to bind. */
+  min_payout: string | null;
+  slippage_bps: number;
+  /** The relayer fee for parlay_buy now, and the note amount to spend (`stake + relayer_fee`); null without a relayer. */
+  relayer_fee: string | null;
+  out_amount: string | null;
+  pool: string;
+  exposure: string;
+  slot: number;
+  read_at: number;
+}
+
+export interface ParlayTicketLeg {
+  market_id: string;
+  market: string;
+  outcome: number;
+  /** The odds the leg was bought at. */
+  odds_bps: string;
+  /** The leg market's status as a claim would settle it now (null when the market could not be read). */
+  market_status: VenueStatus | null;
+  /** 1..n once its market is resolved, else 0. */
+  winner: number;
+  state: ParlayLegState;
+}
+
+/**
+ * GET /v1/venue/parlay/tickets/:address: one ticket read from chain, with what a claim would pay now (every leg
+ * settled on read, as PARLAY_CLAIM settles it on use). A ticket carries no owner: its kind-5 note is the claim right.
+ */
+export interface ParlayTicketResponse {
+  address: string;
+  ticket_id: string;
+  /** The kind-5 note's asset. */
+  asset_id: string;
+  n: number;
+  legs: ParlayTicketLeg[];
+  stake: string;
+  payout: string;
+  combined_odds_bps: string;
+  fee_bps: number;
+  /** As stored. */
+  status: ParlayStatus;
+  /** After settling every leg now (what a claim or `settle_ticket` would write). */
+  settled_status: ParlayStatus;
+  claimed: boolean;
+  created_ts: number;
+  created_slot: number;
+  /** 0 until settled. */
+  settled_ts: number;
+  claim: {
+    /** A claim spending the whole note (out_amount = payout) would pay now. */
+    claimable: boolean;
+    /** USDC the venue pays (before the relayer fee), and the win fee it keeps. */
+    paid: string | null;
+    fee: string | null;
+    /** The program error a claim would fail with now (TicketLost, ParlayNotFinal, ParlayAlreadyClaimed), and its code. */
+    refusal: string | null;
+    refusal_code: string | null;
+  };
   read_at: number;
 }
 

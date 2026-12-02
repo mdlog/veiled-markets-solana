@@ -1,6 +1,8 @@
 // Program-derived addresses of the veiled program (§5.1) and the pm-AMM accounts a market uses.
+import { sha256 } from '@noble/hashes/sha256';
 import { PublicKey } from '@solana/web3.js';
 import { type PublicKeyLike, pubkeyBytes, u64ToLeBytes } from '../bytes.js';
+import { VENUE_PROGRAM_ID } from '../constants.js';
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID, METADATA_PROGRAM_ID, PMAMM_PROGRAM_ID, PROGRAM_ID, SEEDS, TOKEN_PROGRAM_ID,
 } from './constants.js';
@@ -87,3 +89,50 @@ export const metadataPda = (mint: PublicKeyLike) =>
 
 export const lpPositionPda = (market: PublicKeyLike, owner: PublicKeyLike, pmamm: PublicKeyLike = PMAMM_PROGRAM_ID) =>
   find([enc('lp'), pubkeyBytes(market), pubkeyBytes(owner)], pmamm);
+
+// ---------------------------------------------------------------- venue parlays (actions 14–15)
+// Byte for byte veiled_venue `src/parlay/constants.rs` (`globals_address`, `ticket_id`, `ticket_address`, `asset_id`)
+// and `veiled`'s `venue::parlay_binding`, which re-derives the ticket before the CPI.
+
+/** One leg of a slip: the venue market id and the outcome backed (1-based). */
+export interface ParlayLegRef {
+  marketId: bigint;
+  outcome: number;
+}
+
+/** Legs per ticket (`MIN_LEGS` / `MAX_LEGS`). */
+export const PARLAY_MIN_LEGS = 2;
+export const PARLAY_MAX_LEGS = 4;
+
+/** `["parlay"]` of the venue program: the ParlayGlobals account (pool, exposure, limits). */
+export const parlayGlobalsPda = (venue: PublicKeyLike = VENUE_PROGRAM_ID) => find([enc('parlay')], venue);
+
+/**
+ * The ticket id: `sha256(id_1 u64 LE ‖ outcome_1 u8 ‖ … ‖ id_n u64 LE ‖ outcome_n u8 ‖ nf1)`, the legs in slip order
+ * and `nf1` the 32-byte big-endian first nullifier of the PARLAY_BUY spend. 2–4 legs with outcomes 1–4, as `veiled`
+ * requires (`BadOutcomeCount`, `BadRecipient`); the venue refuses a market twice later (`ParlayDuplicateLeg`).
+ */
+export function parlayTicketId(legs: readonly ParlayLegRef[], nf1: Uint8Array): Uint8Array {
+  if (legs.length < PARLAY_MIN_LEGS || legs.length > PARLAY_MAX_LEGS) throw new RangeError('a parlay ticket has 2 to 4 legs');
+  if (nf1.length !== 32) throw new RangeError('nf1 must be 32 bytes');
+  const pre = new Uint8Array(legs.length * 9 + 32);
+  legs.forEach((l, i) => {
+    if (!Number.isInteger(l.outcome) || l.outcome < 1 || l.outcome > 4) throw new RangeError('a leg outcome must be 1..4');
+    pre.set(u64ToLeBytes(l.marketId), i * 9);
+    pre[i * 9 + 8] = l.outcome;
+  });
+  pre.set(nf1, legs.length * 9);
+  return sha256(pre);
+}
+
+/** `["ticket", ticket_id]` of the venue program: where PARLAY_BUY creates the Ticket (`ext.market` of the proof). */
+export const parlayTicketPda = (ticketId: Uint8Array, venue: PublicKeyLike = VENUE_PROGRAM_ID) => {
+  if (ticketId.length !== 32) throw new RangeError('ticket id must be 32 bytes');
+  return find([enc('ticket'), ticketId], venue);
+};
+
+/** The kind-5 note's `asset` of a ticket: the low 63 bits of the big-endian bytes 24..32 of its id (`asset_id`). */
+export function parlayAssetId(ticketId: Uint8Array): bigint {
+  if (ticketId.length !== 32) throw new RangeError('ticket id must be 32 bytes');
+  return new DataView(ticketId.buffer, ticketId.byteOffset + 24, 8).getBigUint64(0, false) & ((1n << 63n) - 1n);
+}

@@ -40,15 +40,16 @@ import { buyCap } from '../markets/market-index.js';
 import { ACTION, ACTION_NAMES, dedupe, MAX_FEE_CEILING, MAX_VALID_FOR, type MarketRecordInfo, type VeiledConfig, type VeiledProgram } from '../veiled/program.js';
 import type { VeiledState } from '../veiled/state.js';
 import type { AltManager } from './alt.js';
-import { quoteRelayFee, type FeePolicy } from './fees.js';
+import { quoteRelayFee, type FeePolicy, type FeeQuote } from './fees.js';
 import type { RelayInput } from './request.js';
 import { cuLimitFor, isTransientRpcError, SendFailed, SimulationFailed, TxTooLarge, type TxSender } from './sender.js';
 import {
-  checkTurboRound, checkVenueChain, checkVenueMarket, checkVenueShape, QUOTE_ACTION, quoteError, readTurboRound, VENUE_ERRORS, type VenuePlan,
-  type VenueRelayDeps,
+  checkTurboRound, checkVenueChain, checkVenueMarket, checkVenueShape, evaluateClaim, parlayError, QUOTE_ACTION, quoteError, readParlayTicket,
+  readTurboRound, requireGlobals, slipError, VENUE_ERRORS, type VenuePlan, type VenueRelayDeps,
 } from './venue.js';
+import { checkSlip, type SlipCheck } from '../venue/parlay.js';
 import {
-  isTurboAction, isVenueAction, VENUE_ACTION, VENUE_ACTION_CODES, VENUE_ACTION_NAMES, VENUE_PAUSE, type VenueActionName,
+  isParlayAction, isTurboAction, isVenueAction, VENUE_ACTION, VENUE_ACTION_CODES, VENUE_ACTION_NAMES, VENUE_PAUSE, type VenueActionName,
 } from '../venue/program.js';
 import { quoteVenue, withSlippage, type VenueQuote } from '../venue/quote.js';
 
@@ -65,7 +66,7 @@ export interface RelayerOptions {
   screening: ScreeningService;
   verifier?: ProofVerifier;
   readMarket: (market: string) => Promise<PmAmmMarket | null>;
-  /** The venue (actions 5–13); absent = those actions are refused with `venue_disabled`. */
+  /** The venue (actions 5–15); absent = those actions are refused with `venue_disabled`. */
   venue?: VenueRelayDeps;
   log: FastifyBaseLogger;
   clusterCode: number;
@@ -226,10 +227,21 @@ export class RelayService {
     return getAssociatedTokenAddressSync(new PublicKey(m.collateralMint), new PublicKey(m.authority), true);
   }
 
-  async quote(q: { action: QuoteAction; market?: string; side?: number; amount: bigint; slippageBps: number; recipient?: string }): Promise<QuoteResponse> {
+  async quote(q: {
+    action: QuoteAction;
+    market?: string;
+    side?: number;
+    amount: bigint;
+    slippageBps: number;
+    recipient?: string;
+    /** parlay_buy: the slip, 2–4 legs `(market id, outcome)` in order. */
+    legs?: { marketId: bigint; outcome: number }[];
+  }): Promise<QuoteResponse> {
     if (q.action in VENUE_ACTION_CODES) {
       const a = q.action as VenueActionName;
-      return isTurboAction(VENUE_ACTION_CODES[a]) ? this.quoteTurboAction({ ...q, action: a }) : this.quoteVenueAction({ ...q, action: a });
+      const code = VENUE_ACTION_CODES[a];
+      if (isParlayAction(code)) return this.quoteParlayAction({ ...q, action: a });
+      return isTurboAction(code) ? this.quoteTurboAction({ ...q, action: a }) : this.quoteVenueAction({ ...q, action: a });
     }
     const cfg = await this.opts.state.getConfig().catch(() => null);
     const onchainMinFee = cfg?.minFee;
@@ -344,7 +356,7 @@ export class RelayService {
     const maxFee = this.maxFee(cfg);
     // The fee is capped at the program's max_fee (exits are never priced out, §12 F-01); for a new market the cap may
     // cut the margin, never the network cost: when the rent alone exceeds max_fee the relayer does not create it.
-    if (create && fq.networkUsdc > maxFee) throw createAboveMax(fq.networkUsdc, maxFee);
+    if (create && fq.networkUsdc > maxFee) throw createAboveMax(fq.networkUsdc, maxFee, 'creating a market');
     const fee = fq.fee > maxFee ? maxFee : fq.fee;
     const spends = action === VENUE_ACTION.MKT_BUY || action === VENUE_ACTION.LP_ADD || create;
     if (spends && q.amount <= fee) throw badRequest('amount_too_small', `amount must exceed the relayer fee (${fee})`);
@@ -480,6 +492,120 @@ export class RelayService {
     };
   }
 
+  /**
+   * The relayer fee of a venue action now: the action's CU limit, the account it creates (MKT_CREATE's Market,
+   * PARLAY_BUY's Ticket), the min-fee floors, capped at the program's max_fee. An account the relayer would pay more for
+   * than max_fee is not created (503 create_fee_above_max).
+   */
+  async venueRelayFee(action: number): Promise<{ fee: bigint; fq: FeeQuote; maxFee: bigint; feeRecipient: string | null; cuLimit: number }> {
+    const venue = this.opts.venue;
+    if (!venue) throw unavailable('venue_disabled', 'the venue is not enabled on this server');
+    const cfg = await this.opts.state.getConfig().catch(() => null);
+    const rent =
+      action === VENUE_ACTION.MKT_CREATE ? await venue.state.marketRentLamports() : action === VENUE_ACTION.PARLAY_BUY ? await venue.state.ticketRentLamports() : 0;
+    const cuLimit = cuLimitFor(action, this.opts.fees.cuLimit);
+    const fq = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg?.minFee, cuLimit, marketRentLamports: rent });
+    const maxFee = this.maxFee(cfg);
+    if (rent > 0 && fq.networkUsdc > maxFee) throw createAboveMax(fq.networkUsdc, maxFee, action === VENUE_ACTION.PARLAY_BUY ? 'opening a parlay ticket' : 'creating a market');
+    return { fee: fq.fee > maxFee ? maxFee : fq.fee, fq, maxFee, feeRecipient: cfg ? this.feeAccount(cfg).toBase58() : null, cuLimit };
+  }
+
+  /**
+   * /v1/quote for a parlay action. parlay_buy: `amount` is the USDC note amount (out_amount); the stake is it less the
+   * relayer fee (which includes the Ticket's rent), priced on the legs read now (K-1) with every check PARLAY_BUY
+   * makes; the minted note holds the payout. parlay_claim: `market` is the Ticket and `amount` its whole note (the
+   * payout); the claim settles every leg on use and pays the payout less the win fee (or the stake back), less the
+   * relayer fee.
+   */
+  private async quoteParlayAction(q: {
+    action: VenueActionName;
+    market?: string;
+    amount: bigint;
+    slippageBps: number;
+    legs?: { marketId: bigint; outcome: number }[];
+  }): Promise<QuoteResponse> {
+    const venue = this.opts.venue;
+    if (!venue) throw unavailable('venue_disabled', 'the venue is not enabled on this server');
+    const action = VENUE_ACTION_CODES[q.action];
+    const buy = action === VENUE_ACTION.PARLAY_BUY;
+    const now = this.nowSec();
+    const vcfg = await venue.state.getConfig().catch(() => null);
+    if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
+    const r = await this.venueRelayFee(action);
+    const fee = r.fee;
+    let expected: bigint;
+    let minOut = 0n;
+    let venueFee = 0n;
+    if (buy) {
+      if (!q.legs) throw badRequest('parlay_legs_required', 'legs (2–4 `market_id:outcome` pairs, in slip order) are required for parlay_buy');
+      if (q.amount <= fee) throw badRequest('amount_too_small', `amount must exceed the relayer fee (${fee})`);
+      const c = await this.checkParlaySlip(vcfg, q.legs, q.amount - fee, 0n, now);
+      if (c.refusal) throw slipError(c);
+      expected = c.quote!.payout;
+      minOut = withSlippage(expected, q.slippageBps);
+    } else {
+      if (!q.market) throw badRequest('market_required', 'market (the Ticket account) is required');
+      const t = await readParlayTicket(venue.state, new PublicKey(q.market));
+      if (t.claimed) throw parlayError('ParlayAlreadyClaimed');
+      if (q.amount !== t.payout) throw parlayError('ParlayWrongAmount', { payout: t.payout.toString() });
+      const c = await evaluateClaim(venue, vcfg, t, now);
+      if (c.paid <= fee) {
+        throw badRequest('proceeds_below_fee', `this claim pays ${c.paid} micro-USDC, not more than the relayer fee (${fee})`, {
+          expected_proceeds: c.paid.toString(),
+          fee: fee.toString(),
+        });
+      }
+      expected = c.paid - fee;
+      venueFee = c.fee;
+    }
+    return {
+      action: q.action,
+      market: buy ? null : (q.market ?? null),
+      side: buy ? q.legs!.length : 0,
+      amount: q.amount.toString(),
+      // A buy mints the ticket note (its payout); a claim mints USDC less the relayer fee.
+      expected_output: expected.toString(),
+      min_output: minOut.toString(),
+      slippage_bps: q.slippageBps,
+      relayer_fee: fee.toString(),
+      pmamm_fee: '0',
+      venue_fee: venueFee.toString(),
+      network_rent_lamports: r.fq.rentLamports.toString(),
+      network_fee_lamports: r.fq.txFeeLamports.toString(),
+      network_cost_usdc: r.fq.networkUsdc.toString(),
+      relayer_margin_usdc: (fee - r.fq.networkUsdc).toString(),
+      sol_usd: this.opts.fees.solUsd,
+      creates_token_account: false,
+      creates_market_account: false,
+      creates_ticket_account: buy,
+      price_before: null,
+      price_after: null,
+      avg_price: null,
+      fee_recipient: r.feeRecipient,
+      valid_until_suggested: now + Math.min(600, this.maxValidFor - 60),
+      max_fee: r.feeRecipient ? r.maxFee.toString() : null,
+      listed: null,
+      buy_cap: null,
+      cu_limit: r.cuLimit,
+    };
+  }
+
+  /**
+   * A slip as PARLAY_BUY would see it now: ParlayGlobals and the legs (`["market", id]`) read in one call, priced on
+   * the K-1 reserves of that slot, every check in the program's order (venue/parlay.ts `checkSlip`).
+   */
+  async checkParlaySlip(vcfg: Parameters<typeof checkSlip>[0]['cfg'], legs: readonly { marketId: bigint; outcome: number }[], stake: bigint, minPayout: bigint, now: number): Promise<SlipCheck & { slot: number }> {
+    const venue = this.opts.venue;
+    if (!venue) throw unavailable('venue_disabled', 'the venue is not enabled on this server');
+    const read = await venue.state.readSlip(legs.map((l) => venue.program.marketPda(l.marketId)));
+    const g = requireGlobals(read.globals);
+    const slip = legs.map((l, i) => {
+      const r = read.legs[i]!;
+      return { marketId: l.marketId, outcome: l.outcome, market: r.kind === 'market' ? r.market : null };
+    });
+    return { ...checkSlip({ cfg: vcfg, g, legs: slip, stake, minPayout, now, slot: read.slot, marginSec: this.opts.marketEndMarginSec }), slot: read.slot };
+  }
+
   // ---- relay ----
 
   static relayId(nf1: Uint8Array, nf2: Uint8Array): string {
@@ -509,6 +635,7 @@ export class RelayService {
     const action = args.action;
     const isWithdraw = action === ACTION.WITHDRAW;
     const venue = isVenueAction(action);
+    if (input.legs && !venue) throw badRequest('unexpected_legs', 'only PARLAY_BUY carries legs');
     if (venue) {
       if (!this.opts.venue) throw unavailable('venue_disabled', 'the venue is not enabled on this server');
       checkVenueShape(input);
@@ -613,7 +740,9 @@ export class RelayService {
     const quoted = fq.fee;
     // Every action's fee is capped at max_fee (exits are never priced out, §12 F-01). MKT_CREATE: the cap may cut the
     // margin but never the network cost (the new Market's rent): above max_fee the relayer does not create it.
-    if (action === VENUE_ACTION.MKT_CREATE && fq.networkUsdc > this.maxFee(cfg)) throw createAboveMax(fq.networkUsdc, this.maxFee(cfg));
+    // MKT_CREATE and PARLAY_BUY create an account: above max_fee its rent alone would be a loss, so it is not created.
+    if (action === VENUE_ACTION.MKT_CREATE && fq.networkUsdc > this.maxFee(cfg)) throw createAboveMax(fq.networkUsdc, this.maxFee(cfg), 'creating a market');
+    if (action === VENUE_ACTION.PARLAY_BUY && fq.networkUsdc > this.maxFee(cfg)) throw createAboveMax(fq.networkUsdc, this.maxFee(cfg), 'opening a parlay ticket');
     const required = quoted > this.maxFee(cfg) ? this.maxFee(cfg) : quoted;
     if (args.fee < required) throw badRequest('fee_too_low', `fee must be at least ${required} micro-USDC (see /v1/quote)`, { required: required.toString() });
 
@@ -961,7 +1090,7 @@ export class RelayService {
     }
     if (recipientAta) accounts.recipient_usdc = recipientAta;
     const bytes = (b: Uint8Array) => [...b];
-    return p.buildInstruction('transact', accounts, {
+    const ix = p.buildInstruction('transact', accounts, {
       nf1: bytes(input.nf1),
       nf2: bytes(input.nf2),
       args: {
@@ -983,6 +1112,9 @@ export class RelayService {
         change_memo: Buffer.from(a.changeMemo),
       },
     });
+    // Parlays: `[ParlayGlobals (w), legs …]` after the named accounts (Anchor remaining accounts, forwarded to the venue).
+    for (const r of venuePlan?.remaining ?? []) ix.keys.push({ pubkey: r.pubkey, isSigner: false, isWritable: r.isWritable });
+    return ix;
   }
 
   /** Global entries + this market's entries, in one table (979 B transactions). */
@@ -1165,8 +1297,8 @@ export class RelayService {
 }
 
 /** MKT_CREATE whose network cost (rent included) exceeds the program's max_fee: the relayer would pay the difference. */
-function createAboveMax(cost: bigint, maxFee: bigint): ApiError {
-  return new ApiError(503, 'create_fee_above_max', `creating a market costs the relayer ${cost} micro-USDC in rent and fees, above the program's max_fee (${maxFee})`, {
+function createAboveMax(cost: bigint, maxFee: bigint, what: string): ApiError {
+  return new ApiError(503, 'create_fee_above_max', `${what} costs the relayer ${cost} micro-USDC in rent and fees, above the program's max_fee (${maxFee})`, {
     network_cost: cost.toString(),
     max_fee: maxFee.toString(),
   });
