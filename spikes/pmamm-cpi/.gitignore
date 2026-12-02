@@ -1,0 +1,4 @@
+deploy/
+programs/
+target/
+prover/node_modules
