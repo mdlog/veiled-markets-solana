@@ -154,8 +154,8 @@ const R = {
     }),
 };
 
-/** A later stage's event (not in this IDL): Anchor's discriminator rule, sha256("event:ParlayPlaced")[..8]. */
-const parlayPlaced = () => Buffer.concat([createHash('sha256').update('event:ParlayPlaced').digest().subarray(0, 8), Buffer.alloc(41, 3)]).toString('base64');
+/** A later program version's event (not in this IDL): Anchor's discriminator rule, sha256("event:NotInThisIdl")[..8]. */
+const laterEvent = () => Buffer.concat([createHash('sha256').update('event:NotInThisIdl').digest().subarray(0, 8), Buffer.alloc(41, 3)]).toString('base64');
 
 const venueLines = (payloads: string[]) => [
   `Program ${VENUE} invoke [2]`,
@@ -212,7 +212,7 @@ interface Step {
 /** The whole history, in chain order (slot ascending). Signatures are 64-byte base58 strings, as on chain. */
 const HISTORY: Step[] = [
   { sig: sig(1), raw: veiledTx(300, 11, [E.created()], MARKET, 3, 300_000_000n) },
-  { sig: sig(2), raw: veiledTx(301, 5, [E.traded(), parlayPlaced()], MARKET, 2, 28_000_000n) },
+  { sig: sig(2), raw: veiledTx(301, 5, [E.traded(), laterEvent()], MARKET, 2, 28_000_000n) },
   { sig: sig(3), raw: veiledTx(302, 9, [E.liquidity()], MARKET, 0, 30_000_000n) },
   { sig: sig(4), raw: venueTx(310, [E.closed(), E.early()]) },
   { sig: sig(5), raw: venueTx(320, [E.voted(VA, 1, 1)]) },

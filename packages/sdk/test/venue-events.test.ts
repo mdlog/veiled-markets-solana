@@ -1,8 +1,8 @@
 // The venue event decoder (program/venue-events.ts) against @anchor-lang/core's BorshCoder over the same IDL: every one
-// of the 23 IDL events encoded by Anchor with values that reach the edges of their types (u64 above 2^53, negative
+// of the 29 IDL events encoded by Anchor with values that reach the edges of their types (u64 above 2^53, negative
 // i64 and i32, multi-byte strings), decoded field for field; the Stage 1 prefixes of Resolved and Cancelled; trailing
 // bytes; payloads that do not decode and later-stage events (kept as Unknown); the innermost-program rule of
-// parseVenueEvents; and the subject (market, round or feed) of each event.
+// parseVenueEvents; and the subject (market, round, feed or ticket) of each event.
 import { BN, BorshCoder, type Idl } from '@anchor-lang/core';
 import { createHash } from 'node:crypto';
 import { PublicKey } from '@solana/web3.js';
@@ -13,7 +13,7 @@ import {
 } from '../src/program/venue-events.js';
 import { VENUE_IDL } from '../src/program/venue-idl.js';
 
-type IdlTy = string | { array?: [IdlTy, number]; vec?: IdlTy };
+type IdlTy = string | { array?: [IdlTy, number]; vec?: IdlTy; defined?: { name: string } };
 interface IdlField { name: string; type: IdlTy }
 const IDL = VENUE_IDL as unknown as { events: { name: string; discriminator: number[] }[]; types: { name: string; type: { fields: IdlField[] } }[] };
 const coder = new BorshCoder({ ...(VENUE_IDL as unknown as Idl) });
@@ -30,6 +30,8 @@ function sample(t: IdlTy, i: number, event: string): unknown {
       case 'pubkey': return key(i);
       case 'bool': return i % 2 === 0;
       case 'u8': return 200 + (i % 50);
+      case 'u16': return 65_535 - i;
+      case 'bytes': return Buffer.from([i % 256, (i + 1) % 256, (i + 2) % 256]);
       case 'i32': return -8 - i;
       case 'u32': return 4_000_000_000 - i;
       case 'u64': return new BN('18446744073709551615').subn(i * 1_000);
@@ -40,6 +42,7 @@ function sample(t: IdlTy, i: number, event: string): unknown {
   }
   if (t.array) return Array.from({ length: t.array[1] }, (_, j) => (t.array![0] === 'u8' ? (i * 31 + j) % 256 : sample(t.array![0], i + j, event)));
   if (t.vec) return [0, 1, 2].map((j) => sample(t.vec!, i * 10 + j, event));
+  if (t.defined) return Object.fromEntries(fieldsOf(t.defined.name).map((f, j) => [f.name, sample(f.type, i + j, event)]));
   throw new Error(`no sample for ${JSON.stringify(t)}`);
 }
 
@@ -47,11 +50,16 @@ function sample(t: IdlTy, i: number, event: string): unknown {
 function expected(t: IdlTy, v: unknown): unknown {
   if (typeof t === 'string') {
     if (t === 'u64' || t === 'i64') return BigInt((v as BN).toString());
+    if (t === 'bytes') return Uint8Array.from(v as Buffer);
     return v;
   }
   if (t.array?.[0] === 'u8') return Uint8Array.from(v as number[]);
   if (t.array) return (v as unknown[]).map((x) => expected(t.array![0], x));
   if (t.vec) return (v as unknown[]).map((x) => expected(t.vec!, x));
+  if (t.defined) {
+    const o = v as Record<string, unknown>;
+    return Object.fromEntries(fieldsOf(t.defined.name).map((f) => [camel(f.name), expected(f.type, o[f.name])]));
+  }
   return v;
 }
 
@@ -61,6 +69,7 @@ function norm(v: unknown): unknown {
   if (v instanceof Uint8Array) return `hex:${Buffer.from(v).toString('hex')}`;
   if (typeof v === 'bigint') return `n:${v}`;
   if (Array.isArray(v)) return v.map(norm);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, norm(x)]));
   return v;
 }
 
@@ -82,9 +91,9 @@ function sampleEvent(name: string): { data: Record<string, unknown>; want: Recor
 const asRecord = (e: VenueEvent) => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, k === 'name' ? v : norm(v)]));
 
 describe('decodeVenueEvent: every IDL event, field for field against the Anchor coder', () => {
-  it('the SDK decodes exactly the IDL events (23)', () => {
+  it('the SDK decodes exactly the IDL events (29)', () => {
     expect([...VENUE_EVENT_NAMES].sort()).toEqual(IDL.events.map((e) => e.name).sort());
-    expect(VENUE_EVENT_NAMES).toHaveLength(23);
+    expect(VENUE_EVENT_NAMES).toHaveLength(29);
   });
 
   for (const name of VENUE_EVENT_NAMES) {
@@ -125,11 +134,23 @@ describe('Stage 1 prefixes and payloads that do not decode', () => {
     const full = anchorPayload('TurboBet', data);
     const cut = decodeVenueEvent(full.subarray(0, full.length - 5))!;
     expect(cut).toMatchObject({ name: 'Unknown', idlName: 'TurboBet' });
-    const parlay = Buffer.concat([createHash('sha256').update('event:ParlayPlaced').digest().subarray(0, 8), Buffer.alloc(40, 7)]);
-    const unknown = decodeVenueEvent(parlay)!;
+    const later = Buffer.concat([createHash('sha256').update('event:NotInThisIdl').digest().subarray(0, 8), Buffer.alloc(40, 7)]);
+    const unknown = decodeVenueEvent(later)!;
     expect(unknown).toMatchObject({ name: 'Unknown', idlName: null });
-    expect(Buffer.from((unknown as { data: Uint8Array }).data).equals(parlay)).toBe(true);
+    expect(Buffer.from((unknown as { data: Uint8Array }).data).equals(later)).toBe(true);
     expect(decodeVenueEvent(new Uint8Array(7))).toBeNull();
+  });
+
+  it('a parlay of more than 4 legs, or more than 4 leg states, is not the layout (Unknown)', () => {
+    const { data } = sampleEvent('ParlaySettled');
+    const leg = (data.legs as unknown[])[0];
+    const five = decodeVenueEvent(anchorPayload('ParlaySettled', { ...data, legs: [leg, leg, leg, leg, leg] }))!;
+    expect(five).toMatchObject({ name: 'Unknown', idlName: 'ParlaySettled' });
+    const states = decodeVenueEvent(anchorPayload('ParlaySettled', { ...data, leg_states: Buffer.from([1, 2, 1, 2, 1]) }))!;
+    expect(states).toMatchObject({ name: 'Unknown', idlName: 'ParlaySettled' });
+    const four = decodeVenueEvent(anchorPayload('ParlaySettled', { ...data, legs: [leg, leg, leg, leg], leg_states: Buffer.from([1, 2, 1, 2]) }))!;
+    expect(four).toMatchObject({ name: 'ParlaySettled' });
+    expect((four as { legs: unknown[] }).legs).toHaveLength(4);
   });
 
   it('a committee longer than 15 members is not the layout (Unknown, never a 16-key read past the payload)', () => {
@@ -164,12 +185,18 @@ describe('parseVenueEvents and venueEventSubject', () => {
     expect(parseVenueEvents(logs, VENUE).map((e) => e.name)).toEqual(['TurboBet', 'RoundSettled']);
   });
 
-  it('the subject: the market, the round or the feed; none for venue-wide events', () => {
+  it('the subject: the market, the round, the feed or the ticket; none for venue-wide events', () => {
     const subject = (name: string) => venueEventSubject(decodeVenueEvent(anchorPayload(name, sampleEvent(name).data)) as KnownVenueEvent);
     expect(subject('Voted')?.toBase58()).toBe(key(0).toBase58());
     expect(subject('TurboBet')?.toBase58()).toBe(key(0).toBase58());
     expect(subject('TurboFeedSet')?.toBase58()).toBe(key(0).toBase58());
     expect(subject('CommitteeSet')).toBeNull();
     expect(subject('ConfigChanged')).toBeNull();
+    expect(subject('ParlayLegSet')?.toBase58()).toBe(key(0).toBase58());
+    expect(subject('ParlayPlaced')?.toBase58()).toBe(key(0).toBase58());
+    expect(subject('ParlaySettled')?.toBase58()).toBe(key(0).toBase58());
+    expect(subject('TicketClosed')?.toBase58()).toBe(key(0).toBase58());
+    expect(subject('ParlayConfigSet')).toBeNull();
+    expect(subject('ParlayPoolChanged')).toBeNull();
   });
 });

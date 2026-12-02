@@ -1,15 +1,15 @@
 // Decoders for the `veiled_venue` program's log events (NEAR-PORT §2.2, I-5): every event of the venue IDL, from the
-// markets (Stage 1), the resolution stage (votes, disputes, committee, bonds) and turbo rounds. The venue uses
+// markets (Stage 1), the resolution stage (votes, disputes, committee, bonds), turbo rounds and parlays. The venue uses
 // `emit!`, so its events are `Program data:` log lines; they appear in the venue's own transactions (admin, close,
 // resolution, turbo keeper) and inside `veiled` transactions that CPI into it (private actions 5–13). Discriminators
 // come from the venue IDL.
 //
 // A `Program data:` line counts only while the venue program is the innermost running program (the same rule as
 // `parseEvents` for `veiled`), so no other program in the transaction can forge a venue event. A line whose
-// discriminator this SDK does not know (an event of a later stage: ParlayPlaced, ParlaySettled, ...) is returned as
+// discriminator this SDK does not know (an event added by a later program version) is returned as
 // `{ name: 'Unknown' }` with its raw bytes instead of being dropped or throwing.
 //
-// Layouts follow `veiled_venue/src/events.rs` and `src/turbo/events.rs` field for field. `Resolved` and `Cancelled`
+// Layouts follow `veiled_venue/src/events.rs`, `src/turbo/events.rs` and `src/parlay/events.rs` field for field. `Resolved` and `Cancelled`
 // gained fields after Stage 1 (appended): a payload that ends after the Stage 1 prefix still decodes, with the later
 // fields null. Bytes after a known layout are ignored, so a field appended by a later program version does not turn
 // an event into `Unknown`.
@@ -286,6 +286,85 @@ export interface TurboClaimedEvent {
   status: number;
 }
 
+// ------------------------------------------------------------------------------------------------------- parlays
+
+/** One leg of a parlay ticket: the market, the outcome backed and its odds when the ticket was bought (bps, 1e4 = 1x). */
+export interface TicketLeg {
+  marketId: bigint;
+  outcome: number;
+  oddsBps: bigint;
+}
+/** The parlay pool's limits were set (`init_parlay` / `set_parlay_config`). */
+export interface ParlayConfigSetEvent {
+  name: 'ParlayConfigSet';
+  enabled: boolean;
+  minStake: bigint;
+  maxPayout: bigint;
+  feeBps: number;
+  maxCombinedOddsBps: bigint;
+  defaultLegCapBps: number;
+}
+/** A market was approved (or withdrawn) as a parlay leg, with its exposure cap. */
+export interface ParlayLegSetEvent {
+  name: 'ParlayLegSet';
+  market: PublicKey;
+  marketId: bigint;
+  approved: boolean;
+  capBps: number;
+}
+/** PARLAY_BUY (action 14): a ticket was minted. It names no buyer: the ticket is owned by a note asset (`assetId`). */
+export interface ParlayPlacedEvent {
+  name: 'ParlayPlaced';
+  ticket: PublicKey;
+  ticketId: Uint8Array;
+  assetId: bigint;
+  legs: TicketLeg[];
+  stake: bigint;
+  payout: bigint;
+  combinedOddsBps: bigint;
+  feeBps: number;
+  /** The pool and its exposure after the buy. */
+  pool: bigint;
+  exposure: bigint;
+}
+/** The pool was funded (kind 1), withdrawn from (2) or its fees swept (3). */
+export interface ParlayPoolChangedEvent {
+  name: 'ParlayPoolChanged';
+  kind: number;
+  amount: bigint;
+  pool: bigint;
+  exposure: bigint;
+  fees: bigint;
+}
+/** A ticket left ACTIVE (`settle_ticket`, or the claim that settled it), or was claimed (`paid` > 0). */
+export interface ParlaySettledEvent {
+  name: 'ParlaySettled';
+  ticket: PublicKey;
+  assetId: bigint;
+  legs: TicketLeg[];
+  /** Each leg's state at settlement (pending, won, lost, cancelled). */
+  legStates: Uint8Array;
+  stake: bigint;
+  payout: bigint;
+  /** Won, lost or cancelled. */
+  status: number;
+  claimed: boolean;
+  /** USDC paid by this claim (0 for a settlement without a claim). */
+  paid: bigint;
+  /** Win fee kept for the Treasury by this claim. */
+  fee: bigint;
+  pool: bigint;
+  exposure: bigint;
+}
+/** A settled ticket's account was closed; its rent went to `rentTo`. */
+export interface TicketClosedEvent {
+  name: 'TicketClosed';
+  ticket: PublicKey;
+  assetId: bigint;
+  status: number;
+  rentTo: PublicKey;
+}
+
 /**
  * A venue log event this decoder cannot read: a later stage's event (its discriminator is not in this IDL), or a known
  * discriminator whose payload does not decode (`idlName` then names it). `data` is the whole payload.
@@ -300,7 +379,8 @@ export type KnownVenueEvent =
   | MarketCreatedEvent | MarketTradedEvent | LiquidityChangedEvent | ResolvedEvent | CancelledEvent | VenueConfigChangedEvent
   | TradingClosedEvent | EarlyCloseSetEvent | VotedEvent | VotesCountedEvent | DisputedEvent | EscalatedEvent
   | CommitteeVotedEvent | CommitteeDecidedEvent | CommitteeSetEvent | BondClaimedEvent
-  | TurboFeedSetEvent | RoundOpenedEvent | RoundSettledEvent | RoundCancelledEvent | RoundClosedEvent | TurboBetEvent | TurboClaimedEvent;
+  | TurboFeedSetEvent | RoundOpenedEvent | RoundSettledEvent | RoundCancelledEvent | RoundClosedEvent | TurboBetEvent | TurboClaimedEvent
+  | ParlayConfigSetEvent | ParlayLegSetEvent | ParlayPlacedEvent | ParlayPoolChangedEvent | ParlaySettledEvent | TicketClosedEvent;
 export type VenueEvent = KnownVenueEvent | UnknownVenueEvent;
 
 /** Names of the venue events this SDK decodes: every event of the venue IDL. */
@@ -309,6 +389,7 @@ export const VENUE_EVENT_NAMES = [
   'TradingClosed', 'EarlyCloseSet', 'Voted', 'VotesCounted', 'Disputed', 'Escalated',
   'CommitteeVoted', 'CommitteeDecided', 'CommitteeSet', 'BondClaimed',
   'TurboFeedSet', 'RoundOpened', 'RoundSettled', 'RoundCancelled', 'RoundClosed', 'TurboBet', 'TurboClaimed',
+  'ParlayConfigSet', 'ParlayLegSet', 'ParlayPlaced', 'ParlayPoolChanged', 'ParlaySettled', 'TicketClosed',
 ] as const satisfies readonly KnownVenueEvent['name'][];
 
 interface Named {
@@ -319,6 +400,8 @@ const EVENTS = (VENUE_IDL.events as unknown as readonly Named[]).map((e) => ({ n
 
 /** A committee holds at most 15 members (`MAX_COMMITTEE`); a longer vector is not this layout. */
 const MAX_COMMITTEE = 15;
+/** A parlay ticket has at most 4 legs (`parlay::constants::MAX_LEGS`); a longer vector is not this layout. */
+const MAX_LEGS = 4;
 
 const key = (r: Reader) => new PublicKey(r.fixed(32));
 const reserves = (r: Reader): VenueReserves => [r.u64(), r.u64(), r.u64(), r.u64()];
@@ -326,6 +409,16 @@ const i32 = (r: Reader): number => {
   const b = r.fixed(4);
   return new DataView(b.buffer, b.byteOffset, 4).getInt32(0, true);
 };
+function legs(r: Reader): TicketLeg[] {
+  const n = r.u32();
+  if (n > MAX_LEGS) throw new RangeError(`parlay of ${n} legs`);
+  return Array.from({ length: n }, () => ({ marketId: r.u64(), outcome: r.u8(), oddsBps: r.u64() }));
+}
+function legStates(r: Reader): Uint8Array {
+  const b = r.bytes();
+  if (b.length > MAX_LEGS) throw new RangeError(`${b.length} leg states`);
+  return b;
+}
 function keys(r: Reader): PublicKey[] {
   const n = r.u32();
   if (n > MAX_COMMITTEE) throw new RangeError(`committee of ${n} members`);
@@ -411,6 +504,26 @@ function decodeKnown(name: string, r: Reader, end: number): KnownVenueEvent | nu
       };
     case 'TurboClaimed':
       return { name, round: key(r), assetId: r.u64(), side: r.u8(), stake: r.u64(), payout: r.u64(), status: r.u8() };
+    case 'ParlayConfigSet':
+      return {
+        name, enabled: r.bool(), minStake: r.u64(), maxPayout: r.u64(), feeBps: r.u16(), maxCombinedOddsBps: r.u64(), defaultLegCapBps: r.u16(),
+      };
+    case 'ParlayLegSet':
+      return { name, market: key(r), marketId: r.u64(), approved: r.bool(), capBps: r.u16() };
+    case 'ParlayPlaced':
+      return {
+        name, ticket: key(r), ticketId: r.fixed(32), assetId: r.u64(), legs: legs(r), stake: r.u64(), payout: r.u64(), combinedOddsBps: r.u64(),
+        feeBps: r.u16(), pool: r.u64(), exposure: r.u64(),
+      };
+    case 'ParlayPoolChanged':
+      return { name, kind: r.u8(), amount: r.u64(), pool: r.u64(), exposure: r.u64(), fees: r.u64() };
+    case 'ParlaySettled':
+      return {
+        name, ticket: key(r), assetId: r.u64(), legs: legs(r), legStates: legStates(r), stake: r.u64(), payout: r.u64(), status: r.u8(),
+        claimed: r.bool(), paid: r.u64(), fee: r.u64(), pool: r.u64(), exposure: r.u64(),
+      };
+    case 'TicketClosed':
+      return { name, ticket: key(r), assetId: r.u64(), status: r.u8(), rentTo: key(r) };
     default:
       return null;
   }
@@ -433,13 +546,15 @@ export function decodeVenueEvent(data: Uint8Array): VenueEvent | null {
 }
 
 /**
- * The account an event is about: the market (market and resolution events), the round (turbo round events) or the
- * feed (TurboFeedSet). Null for venue-wide events (ConfigChanged, CommitteeSet) and unknown ones.
+ * The account an event is about: the market (market, resolution and ParlayLegSet events), the round (turbo round
+ * events), the feed (TurboFeedSet) or the ticket (ParlayPlaced, ParlaySettled, TicketClosed). Null for venue-wide
+ * events (ConfigChanged, CommitteeSet, ParlayConfigSet, ParlayPoolChanged) and unknown ones.
  */
 export function venueEventSubject(e: VenueEvent): PublicKey | null {
   if ('market' in e) return e.market;
   if ('round' in e) return e.round;
   if ('feed' in e) return e.feed;
+  if ('ticket' in e) return e.ticket;
   return null;
 }
 

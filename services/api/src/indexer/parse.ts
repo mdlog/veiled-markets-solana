@@ -49,6 +49,9 @@ export function venueEventJson(e: VenueEvent): Record<string, Json> {
     if (v instanceof Uint8Array) return hex(v);
     if (v && typeof v === 'object' && 'toBase58' in v) return (v as { toBase58(): string }).toBase58();
     if (typeof v === 'bigint') return v.toString();
+    if (Array.isArray(v)) return v.map(one);
+    // A nested struct (a parlay's TicketLeg): its fields the same way.
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, one(x)]));
     return v as Json;
   };
   const data: Record<string, Json> = {};
