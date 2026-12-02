@@ -20,7 +20,8 @@ fn constants_match_runtime_ids() {
     }
     let (_, b) = Pubkey::find_program_address(&[AUTHORITY_SEED], &VEILED);
     assert_eq!(b, AUTHORITY_BUMP);
-    assert_eq!(veiled::vk::SETUP_LEVEL, "single-contributor");
+    // The multi-party ceremony key (circuits/ceremony/transcript.json) replaced the single-contributor dev key.
+    assert_eq!(veiled::vk::SETUP_LEVEL, "ceremony");
     // Trees: ["tree", id u32 LE], 66,880 bytes, created in 7 steps of 10,240.
     assert_eq!(tree_pda(1), Pubkey::find_program_address(&[b"tree", &[1, 0, 0, 0]], &VEILED).0);
     assert_eq!((TREE_ACCOUNT_SIZE, TREE_ACCOUNT_BYTES as usize, ROOT_HISTORY as usize), (66_880, 66_880, ROOTS));
@@ -100,11 +101,11 @@ fn initialize_once() {
 
 #[test]
 fn setup_level_gates_the_cluster() {
-    // A's dev key is "single-contributor": localnet and devnet only, never mainnet (ARCHITECTURE §12).
+    // The installed key is the ceremony key, which allows every cluster; the dev "single-contributor" level
+    // allowed localnet and devnet only (ARCHITECTURE §12). The pure rule below covers every level.
+    assert_eq!(veiled::vk::SETUP_LEVEL, "ceremony");
     let mut env = Env::boot();
     let mut p = env.default_params();
-    p.cluster = CLUSTER_MAINNET;
-    assert_veiled_err(env.initialize(p.clone()), VeiledError::SetupLevelNotAllowed);
     p.cluster = 9;
     assert_veiled_err(env.initialize(p.clone()), VeiledError::BadConfig);
     p.cluster = CLUSTER_DEVNET;

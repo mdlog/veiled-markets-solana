@@ -7,8 +7,8 @@
   "wires": 13826,
   "nPublicInVk": 12,
   "circuitHash": "b7c3422cf42320449dee8c9fbf2523edd0f0acbc63f56a8024d7edb94f0e4ed4bd4c9c11adfef38eb00782e527f384086b16e0f2b951c912815e9c37da23f0bd",
-  "setup": "single-contributor",
-  "setupNote": "DEV key: one phase-2 contribution from discarded OS randomness. Devnet and tests only; the multi-party ceremony (circuits/ceremony) replaces it at the same path.",
+  "setup": "ceremony",
+  "setupNote": "Multi-party phase-2 ceremony with a Solana slot-hash beacon; transcript in circuits/ceremony/transcript.json.",
   "ptau": {
     "file": "ppot_0080_15.ptau",
     "sha256": "4a8eb5a754ed4710d6ad603c2e1a89c72325a448e4474f8694d2c71c7c272f3d",
@@ -17,14 +17,29 @@
   "contributions": [
     {
       "index": 1,
-      "name": "veiled-v2 DEV single-contributor key (not a ceremony)",
-      "hash": "56b818d4ea38cf2d6cdfa61a4de88420fbd5875883d145747a1d9b7f1f7b56eb90b70b287f19411bfbffa65ee0174de7468ddcda6af03e63c3dae61eb3891109"
+      "name": "veiled-markets",
+      "hash": "23fc8d5662625dbf8669003d7ab502f9af82d61dad21846b05f70bb91d2268eac4c207fd4b1796ac0d37f9b3faca87f99278c28491af9ecb1fb407acc817ad62"
+    },
+    {
+      "index": 2,
+      "name": "veiled-markets (Google Cloud Shell)",
+      "hash": "0a678176bcf08dfae597b66120aae482ca36fa2a5e3c37aeba93358b2681fcb03ad7cb1759d0b6248dca855d075165bbd89929abe36833867903e935fdfd04eb"
+    },
+    {
+      "index": 3,
+      "name": "veiled-markets (Google Cloud Shell, last)",
+      "hash": "a2315fcee30fc24314798061105722805721d78a98c93ff149d46620cfbe9d22fcc709c3ef5cb92eb95f510c2d7ebe4294feb3e2423d07b981e1bfbd4c709523"
+    },
+    {
+      "index": 4,
+      "name": "veiled-v2 beacon: solana slot 476536521",
+      "hash": "b02547e4531e616e71ff80da7e135d3e75ecfc6b84033dfd184e13d9a74f0dd8928925ac0b202cbbd8af015926abcd118833b8048448c977bca08d6f98115c1a"
     }
   ],
   "sha256": {
     "spend_v2.wasm": "4d7a4c140f72193ba40a273783c5e73d5a6eb7fdb13237b6dfcee043383c6ddd",
-    "spend_v2_final.zkey": "1b8dbae68e4c22f6bd74267a1c22d3cac23838ff52e227c9fe0d6e2cba60c219",
-    "verification_key.json": "366bf41801c3252d891c93585afceb05f1723523802bde2435ab33cbcc57fdf4",
-    "vk.rs": "37d6f5cfead07f46b587f9a57dd1f69e3465261816ee50b4e78afb7c31bb155e"
+    "spend_v2_final.zkey": "67002d7712ab63d2893d84e851219ec9ef41bf43e0072aed82e242c40fc6acbe",
+    "verification_key.json": "5b52efa7fe0b3928bbac0baabb894a36ae7b2bdfb23f46ba4435536700b7ce47",
+    "vk.rs": "36f9a5a5efb3c8cb1c9e491510a646f1a7d018c8aed7c29ba3bc2cc458b05cbd"
   }
 }

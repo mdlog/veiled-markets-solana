@@ -1,0 +1,8 @@
+Veiled Markets spend_v2 Phase-2 ceremony: contribution #2
+Name: veiled-markets (Google Cloud Shell)
+Circuit hash: b7c3422cf42320449dee8c9fbf2523edd0f0acbc63f56a8024d7edb94f0e4ed4bd4c9c11adfef38eb00782e527f384086b16e0f2b951c912815e9c37da23f0bd
+Previous zkey (spend_v2_0001.zkey) sha256: 24d9abb74a89e00578b2de5cbb9b123e08c92bc0dd02bc84942fb430b60e52a4
+New zkey (spend_v2_0002.zkey) sha256: a1b5f2ddf98853f40fd037a3505556ba90f92592a96aadfe155b25aaad478b5b
+Contribution hash: 0a678176bcf08dfae597b66120aae482ca36fa2a5e3c37aeba93358b2681fcb03ad7cb1759d0b6248dca855d075165bbd89929abe36833867903e935fdfd04eb
+Date: 2026-12-02T09:57:55.331Z
+My entropy was generated on my own machine, combined with 64 bytes of OS randomness, and never recorded or shared.

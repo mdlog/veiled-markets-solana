@@ -38,7 +38,7 @@ service to Helius RPC.
 ```markdown
 **Every prediction-market bet on Solana is public.** Look up a wallet and you see its side, size and timing in every market. Veiled lets you trade the same public pm-AMM markets without that link. Your browser builds a Groth16 proof, a relayer submits it, and the chain shows only the Veiled pool. Money only ever returns to the wallet it came from.
 
-Status: **devnet only, unaudited, single-contributor trusted setup.** Program `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i`.
+Status: **devnet only, unaudited, trusted setup from a one-party ceremony (3 contributions on 2 machines, Solana mainnet beacon).** Program `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i`.
 
 ### Who it is for
 Veiled is for traders whose wallet is already known: a leaderboard account, a fund, a public figure. Their edge gets copied, their size gets traded against, and a bet on a sensitive question becomes public information about a person. The app's Radar page shows this on live devnet data: who holds what in any pm-AMM market, and every open position of any wallet.

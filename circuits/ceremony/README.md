@@ -9,7 +9,7 @@ public value nobody could choose.
 discarded it, and the beacon (a Solana block hash at a slot announced in advance) was unpredictable at the time of
 the last contribution. Phase 1 has the same property across its 80 contributions.
 
-Until this ceremony completes, `circuits/build/spend_v2_final.zkey` is the DEV key, with
+**Status: completed on 2 Dec 2026 as a one-party ceremony; see [RESULT.md](RESULT.md).** Before it, `circuits/build/spend_v2_final.zkey` was the DEV key, with
 `SETUP_LEVEL = "single-contributor"`. The program accepts that key on localnet and devnet only, and the UI shows
 "single-contributor setup" (ARCHITECTURE §10, §12).
 

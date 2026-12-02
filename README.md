@@ -10,7 +10,7 @@
 The markets, prices, pools, volume and resolution all stay public on pm-AMM. What stays private is which wallet holds which position.
 Money only ever returns to the wallet it came from.
 
-**Devnet only · unaudited · single-contributor trusted setup (ceremony pending).** See [Known limits](#known-limits-and-roadmap).
+**Devnet only · unaudited · trusted setup from a one-party ceremony (3 contributions on 2 machines + a Solana mainnet beacon; [details](circuits/ceremony/RESULT.md)).** See [Known limits](#known-limits-and-roadmap).
 
 </div>
 

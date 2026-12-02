@@ -166,7 +166,7 @@ verifying key itself, and the program accepts it only on localnet and devnet. Ev
   (about 1 hour) ahead, so neither the coordinator nor a contributor can pick it. `verify` checks that order from the transcript.
 - A standalone contributor kit takes about 5 minutes per person.
 - Phase 1 is the PSE Perpetual Powers of Tau, pinned by sha256.
-- TODO(ceremony): ceremony status at submission. If it has not run, say so.
+- Ceremony status: run on 2 Dec 2026 as a one-party ceremony: 3 contributions from the project owner on 2 machines (desktop, Google Cloud Shell), then a Solana mainnet blockhash beacon announced in advance (`circuits/ceremony/RESULT.md`). Stronger than a single-contributor key, but not independent contributors; a multi-party rerun is a pre-mainnet step.
 
 **Evidence.** `circuits/ceremony/README.md`; `circuits/ceremony/kit/CONTRIBUTE.md`; `circuits/build/MANIFEST.json`;
 review I-06.

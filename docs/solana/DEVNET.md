@@ -60,7 +60,7 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 
 | Field | Value |
 |---|---|
-| cluster | 1 (devnet). The vk is "single-contributor", which allows devnet and localnet. |
+| cluster | 1 (devnet). Since 2 Dec 11:0x UTC the vk is the ceremony key (`SETUP_LEVEL = "ceremony"`, [result](../../circuits/ceremony/RESULT.md)); upgrade signature `5WBdttDwKcbNYYLM3xjHEt7D1qwJ2EbaJ1J7x8GDzzveHpSQ8k2X2XU3x1Sp81WSpy2ExSLn3XieTgQ5DYVGESrv`. |
 | min_fee / max_fee | 0.01 / 0.2 mUSDC |
 | min_deposit / max_deposit | 1 / 1,000 mUSDC |
 | wallet_cap_24h | 5,000 mUSDC |
