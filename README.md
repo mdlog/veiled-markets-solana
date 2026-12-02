@@ -1,416 +1,552 @@
-<!-- trace: idea="Veiled Markets on Solana: private positions on public Solana prediction markets (pm-AMM)" | event="Solana Foundation: Perps and Prediction Markets" | deadline="2026-12-08 21:00 UTC (re-checked on the live event page 2026-12-02 09:45 UTC)" | source=submission-packager -->
 <div align="center">
 
 <img src="./logo-veiled-markets.png" alt="Veiled Markets" width="96"/>
 
 # Veiled Markets on Solana
 
-**Trade Solana's public prediction markets without showing your hand.**
+**Trade Solana prediction markets without showing your hand.**
 
-The markets, prices, pools, volume and resolution all stay public on pm-AMM. What stays private is which wallet holds which position.
-Money only ever returns to the wallet it came from.
+Veiled is a private account for prediction markets on Solana. You deposit once, and from then on every trade, market
+you create, turbo bet and parlay goes through one zero-knowledge note pool, so the chain shows the pool as the
+trader, not your wallet. Money only ever returns to the wallet it came from.
 
-**Devnet only · unaudited · trusted setup from a one-party ceremony (3 contributions on 2 machines + a Solana mainnet beacon; [details](circuits/ceremony/RESULT.md)).** See [Known limits](#known-limits-and-roadmap).
+**Live demo (devnet): https://veiled.mdloglabs.org**
+
+**Devnet only · unaudited · trusted setup from a one-party ceremony (3 contributions by the project owner on 2
+machines, then a Solana mainnet beacon; [details](circuits/ceremony/RESULT.md)).** See
+[Known limits and open risks](#known-limits-and-open-risks).
 
 </div>
 
 | | |
 |---|---|
-| **Event** | Solana Foundation "Perps and Prediction Markets", 1–8 Dec 2026. Bounty tracks: Spark "Best use of the pm-AMM" and Helius (free RPC) |
-| **Cluster** | **Devnet**, with pm-AMM's devnet collateral (mUSDC, 6 decimals). No real money is used anywhere. |
-| **Program** | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` ([devnet explorer](https://explorer.solana.com/address/DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i?cluster=devnet)) |
-| **Devnet deployment** | Initialized on 2 Dec 2026 (09:49–09:58 UTC). A private round trip ran at 09:59 UTC: a deposit, a BUY, a SELL and a WITHDRAW to the origin wallet. The relayer was the only signer of the trades. Addresses and signatures: [`docs/solana/DEVNET.md`](docs/solana/DEVNET.md) and [below](#devnet). |
-| **Live demo** | TODO(devnet): public demo URL. Today the devnet service runs on the team's machine; `scripts/deploy/serve-web.mjs` serves the app and the API on one origin behind a Cloudflare Tunnel. |
-| **Videos** | Pitch (≤ 3 min): TODO(video): pitch video URL · Technical (≤ 5 min): TODO(video): technical video URL |
-| **Built during the hackathon** | Everything in `solana/`, `circuits/`, `packages/sdk/`, `services/api/`, `web/`, `scripts/e2e/`, `spikes/` and `docs/solana/`. See [What's new during the hackathon](#whats-new-during-the-hackathon). |
+| **Event** | Solana Foundation "Perps and Prediction Markets", 1–8 Dec 2026. Main track, and Spark's "Best use of the pm-AMM" bounty |
+| **Cluster** | **Devnet**, with pm-AMM's devnet collateral (mUSDC, 6 decimals). No real money is used anywhere |
+| **Programs** | `veiled` (the note pool) [`DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i`](https://explorer.solana.com/address/DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i?cluster=devnet) · `veiled_venue` (markets, resolution, turbo, parlays) [`8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`](https://explorer.solana.com/address/8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos?cluster=devnet) |
+| **What the app shows today** | Private trading on pm-AMM markets. The venue features are live on chain and are being wired into the app: see [What works today](#what-works-today) |
+| **Videos** | Pitch (≤ 3 min): TODO(video) · Technical (≤ 5 min): TODO(video) |
+| **Built during the hackathon** | Both programs, the circuit port, the SDK, the services, the keeper and the scripts. The app's UI is the pre-hackathon NEAR frontend, ported. See [What's new during the hackathon](#whats-new-during-the-hackathon) |
 
-## The problem, as a picture
+## The problem and the user
 
-Open **Radar** (`/radar` in the app) and pick any pm-AMM market on devnet. You get a ledger like this one
-(from [screenshot 09](web/docs/screenshots/09-radar-veil-find-the-wallet.png)):
+Every prediction-market position on Solana is public. Pick any pm-AMM market and you can list its holders by
+wallet, with side, size and value; pick any wallet and you get every position it holds. No login or API key is
+needed, because it is all on chain. The app's **Radar** page (`/radar`) does exactly this on live devnet data
+([screenshot](app/docs/port-screens/radar.png)).
 
-```
-Sutli demo: SOL above $74 at 12-20 21:00 UTC?            YES 66.0¢   NO 34.0¢      ANYONE CAN SEE
-OWNER                            YES        NO      VALUE
-DY3USf…aRkb94  MARKET CREATOR    310.13     0       204.69
-▨▨ VEILED POOL ▨▨  owners: not on chain    36.11      0       23.83     [ Find the wallet ]
-```
+**Who uses Veiled** (`docs/solana/POSITIONING.md`):
+- **Traders whose wallet is already known.** Each of their positions gets copied or traded against.
+- **People whose position could become news or a target** only because their wallet is public. A bet on a sensitive
+  question becomes public information about a person.
 
-Each holder appears with their wallet address, their side, their size and the value at the current price. Click
-a wallet and you get its dossier: every open pm-AMM position it holds in every market, with sizes and value. Nobody
-needs a login or an API key for this, because it is all read straight from the chain. That is what anyone can see
-about any prediction-market trader on Solana today. A known wallet can have its edge copied and its size traded
-against, and a bet on a sensitive question becomes public information about a person.
+**Who it is not for:** anyone hiding from the law. Deposits and withdrawals are public and screened, and money exits
+only to the wallet that deposited (see [Trust model](#trust-model-and-compliance)).
 
-Now look at the last row: a hatched gold bar labelled **Veiled pool**, with `owners: not on chain`.
-Press **Find the wallet**. The trail shows token accounts owned by the Veiled program's authority PDA (a program
-address with no private key), the trades that moved shares into it, and the signer of each one: **the relayer, every
-time**. The chain has no answer to "whose position is this?"
+On Radar the Veiled pool appears as one holder, labelled `owners: not on chain`. **Find the wallet** follows the
+trail to the signer of each trade, and it ends at the relayer every time.
 
-Screenshots: [Radar by market](web/docs/screenshots/03-radar-market.png),
-[a wallet's dossier](web/docs/screenshots/04-radar-wallet.png),
-[the Veiled pool row and "Find the wallet"](web/docs/screenshots/09-radar-veil-find-the-wallet.png).
-The markets, prices and holders in these screenshots are live devnet pm-AMM data. The Veiled pool row in them comes
-from the in-browser demo pool and is labelled DEMO. TODO(devnet): replace them with screenshots of the live devnet
-pool.
+## What works today
+
+This is the one place where per-feature status is kept. Other files link here. "In the app" follows `FEATURES` in
+[`app/src/lib/solana/config.ts`](app/src/lib/solana/config.ts), where only `pmamm` is on today.
+
+| Feature | On chain (devnet) | In the app | Proof |
+|---|---|---|---|
+| Screened deposit into the pool | Yes | Yes | [deposit `25D91S…rVXvZ`](https://explorer.solana.com/tx/25D91SLiNAJbooKzfCv6nKe2oJa3DBmyffD8ZVwruwG8Y9TmqAVhcw1GfabLps5VnDtfjCZDi9cofPSHF1KrVXvZ?cluster=devnet) |
+| Private BUY and SELL on pm-AMM markets | Yes: relayer-signed, the user's key is not in the transaction | Yes (`FEATURES.pmamm`) | [BUY `5Bf3SW…VMVFnB3`](https://explorer.solana.com/tx/5Bf3SWTZkQz9jqWtqAMaUAFAHyB4zPip1vV6SRLG2TAsjT17Q2bJHZ1v8zZz4GGxvbeVVjdPkoh22ZYC5VMVFnB3?cluster=devnet) · [SELL `67fT8j…wxsbhh`](https://explorer.solana.com/tx/67fT8jWvtvpbFPFkHH9TzFMqbNddTat2P8str8iHUgREffNV7FGGysy3QQxYwqhNR1SrNHQSmqHk8v5EZmwxsbhh?cluster=devnet) |
+| Private REDEEM after a pm-AMM market resolves | Yes | Yes (`FEATURES.pmamm`) | [REDEEM `2kgXwC…GoP2zdZ5`](https://explorer.solana.com/tx/2kgXwCNCX3oyR4Nst64mXLbR61viznuQPg2PMqT5NeYEJLfuwnGtVKwH3jF9PqjcWiKpW4HxBTgUwcWtGoP2zdZ5?cluster=devnet) |
+| WITHDRAW, only to the wallet that deposited | Yes | Yes | [WITHDRAW `4Fp7UA…gLR39`](https://explorer.solana.com/tx/4Fp7UA2y9xkLiFD1G2tKAmU83SZuLTxqqzP7kjm66zER2iSzu6vvbu3ys1HB6pk2NQD3t8jvups26EcbiSZgLR39?cluster=devnet) |
+| Radar: pm-AMM holders by wallet, and the pool's trail | Reads the chain | Yes (`/radar`) | [screenshot](app/docs/port-screens/radar.png) |
+| Selective disclosure: a note receipt checked against the chain | Reads the chain | Yes (`/verify`) | [screenshot](app/docs/port-screens/verify.png) |
+| Venue markets: private MKT_CREATE with 2–4 outcomes and creator liquidity | Yes: 5 markets | No: `FEATURES.venueMarkets` and `create` are off. TODO(ui) | [create `4wsCs3…7Bc2k4Zr`](https://explorer.solana.com/tx/4wsCs3GykS2jptLEmKAVvnSKeAnwN6zXzY21mmQJ37VcJ1KS1wDnpvexYWcb6aevN91tg9EsR5KLwGRq7Bc2k4Zr?cluster=devnet) (market [`9fjasR…i7bR`](https://explorer.solana.com/address/9fjasR5g58uDE9MW7DqKcbTkxLwvqhZGH19EybR2i7bR?cluster=devnet)) |
+| Venue trading: private MKT_BUY and MKT_SELL | Yes | No. TODO(ui) | [MKT_BUY `CrS2jM…4YG1RRg`](https://explorer.solana.com/tx/CrS2jML5SZv8mv5hdpjJFVUZYgnrvoQv5EghDnoojxABAWpLQV9Awx1Fq9UiKW32GGqDgPTNrZB9iALT4YG1RRg?cluster=devnet) · [MKT_SELL `g8DTQS…hX24G5w`](https://explorer.solana.com/tx/g8DTQSfEk86gu9C69zHyVtV9UYBqq3rVRDrWDnn3j9n8nZG4FH8gCvSssSNtEKY4vX9GB4sWMs2UeZmJhX24G5w?cluster=devnet) |
+| Venue liquidity: private LP_ADD; LP_WITHDRAW, MKT_REDEEM, MKT_REFUND | LP_ADD yes. The other three are deployed and tested in LiteSVM, not yet run on devnet | No (`FEATURES.liquidity`). TODO(ui) | [LP_ADD `5UabYg…aGau2TEh`](https://explorer.solana.com/tx/5UabYg7uAc2bUzxAi398s9NkyPjYiyBw4G2kEmyU6HyaN2FaFeEWvVj6PtSJ9rEAvt6Fuoy97cW8LLmxaGau2TEh?cluster=devnet) |
+| Resolution: bonded votes, disputes, committee | Deployed. Committee of 3 keys (quorum 2) and the bond floor are set. No vote has been cast on devnet yet | No (`FEATURES.resolution`, `committee`). TODO(ui) | [committee `BCNiTo…W7u5m`](https://explorer.solana.com/address/BCNiToqHjkSTsf3JxzPQcav7dbny7LczLNaVyyDW7u5m?cluster=devnet) |
+| AI drafting, review and source check for new markets (`services/resolver`) | Off chain | No (`FEATURES.create`, `aiResolver`). TODO(ui) | [`services/resolver/README.md`](services/resolver/README.md) |
+| Turbo: 5-minute UP/DOWN rounds on SOL and BTC, opened and settled from Pyth by the keeper | Yes: the first rounds ran 2 Dec 16:00–16:06 UTC, and the API lists live SOL and BTC rounds. A private TURBO_BET or TURBO_CLAIM has not run on devnet yet | No (`FEATURES.turbo`). TODO(ui) | [keeper `DVss8N…6jQo3r`](https://explorer.solana.com/address/DVss8NtavX2i5JPUYmjZqpHdvrHyGLE728vFBM6jQo3r?cluster=devnet) · [SOL turbo feed config](https://explorer.solana.com/address/DtTYpS6W36s41TR2icN1wbAiVM3grT7WFtJrGV3ZQCAA?cluster=devnet) |
+| Parlays: private PARLAY_BUY of 2–4 legs against a house pool; PARLAY_CLAIM | Buy: yes, one ticket. Claim: deployed and tested, waiting for the legs to resolve | No (`FEATURES.parlays`). TODO(ui) | [PARLAY_BUY `4Tsygr…4PJT6fav`](https://explorer.solana.com/tx/4TsygrGiqw4Zg85RRMjAu8mAE4qkaMA4yfyC137KdCohMCQXMCSFU8PqEGJGVqvPqe4EhNy5b1V6xWe64PJT6fav?cluster=devnet) · [pool `Hi5VpS…ZbES`](https://explorer.solana.com/address/Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes?cluster=devnet) |
+
+Sources: `docs/solana/DEVNET.md` (the pm-AMM round trip, the REDEEM, the committee, the keeper, the parlay), and the
+live API's `/v1/tree` and `/v1/venue/*` (the venue transactions, read 2 Dec 2026 about 22:30 UTC). The live devnet
+click-through of the app (`app/tests/e2e/devnet.spec.ts`) is not recorded in the repo yet. TODO(ui)
 
 ## How it works
 
+### The private account (`veiled`)
+
 ```
- your wallet ──(1) deposit USDC: public, screened, capped──────────────▶ Veiled pool (program PDAs)
+ your wallet ──(1) deposit USDC: public, screened, capped────────────────▶ Veiled pool (program PDAs)
                                                                           a note = Poseidon commitment bound to your wallet ("origin")
  your browser ─(2) Groth16 proof─▶ relayer ─tx─▶ veiled.transact:
-                                                  verify ▸ nullify ▸ CPI pm-AMM swap ▸ insert notes   (one instruction)
-                                                  outcome tokens stay in pool accounts; your position is an encrypted note
-               (3) after resolution: REDEEM (the pool claims once via pm-AMM claim_winnings; notes redeem 1:1)
- your wallet ◀─(4) WITHDRAW: screened, and only to the wallet that deposited────────────────────────────
+                                                  verify ▸ nullify ▸ CPI ▸ insert notes   (one instruction)
+                                                     │ actions 1–4  ─▶ pm-AMM (swap, claim_winnings)
+                                                     │ actions 5–15 ─▶ veiled_venue.execute (markets, LP, turbo, parlays)
+                                                  your position is an encrypted note; the chain sees the pool
+ your wallet ◀─(3) WITHDRAW: screened, and only to the wallet that deposited──────────────────────────────
 ```
 
-0. **Unlock.** You sign one message, and no transaction is involved. The browser derives your spending key and memo key
-   from that signature, and keeps them in memory only. Phantom, Solflare and Backpack produce deterministic ed25519 signatures, so the
-   same keys come back on any device. On first unlock the app asks for the signature twice and refuses any wallet whose
-   two signatures differ (`circuits/NOTES.md` #5).
-1. **Deposit.** This is the only transaction your wallet signs on the private side. It carries an Ed25519 screening
-   attestation: an 89-byte message bound to the program ID, the wallet, an expiry and the cluster. The program checks
-   it in the same transaction. The program also enforces a minimum and maximum per deposit, a 24-hour cap per wallet and
-   a pool cap. It computes your note's `origin = Poseidon(wallet pubkey)` from the signer itself, so a depositor cannot
-   claim someone else's origin.
-2. **Trade privately.** Your browser builds the witness and a Groth16 proof in a Web Worker, measured at 823 ms for the
-   first proof and 484 ms after that in headless Chrome (`packages/sdk/README.md`). The relayer then checks the request,
-   verifies the proof off chain and simulates the transaction. It sends a v0 transaction with two lookup tables.
-   Inside **one instruction** the program:
-   - rebuilds all 12 public inputs (the note class comes from the action and the market record, never from the caller);
-   - checks the root against the last 2,048 roots of the input tree;
-   - decompresses and verifies the 128-byte proof;
-   - creates the two nullifier PDAs;
-   - CPIs pm-AMM `swap` signed by its Authority PDA;
-   - measures exactly what the pool received;
-   - inserts your change note and your new position note, and emits `Leaves` as a self-CPI event.
+1. **Unlock.** You sign one message; no transaction. The browser derives your spending key and memo key from that
+   signature and keeps them in memory only. On first unlock it asks twice and refuses a wallet whose two signatures
+   differ.
+2. **Deposit.** The only transaction your wallet signs on the private side. It carries an Ed25519 screening
+   attestation bound to the program, the wallet, an expiry and the cluster, checked in the same transaction. The
+   program enforces a minimum and maximum per deposit, a 24-hour cap per wallet and a pool cap, and it computes your
+   note's `origin = Poseidon(wallet)` from the signer itself.
+3. **Act privately.** Your browser builds a Groth16 proof in a Web Worker (823 ms for the first proof, 484 ms after
+   that, in headless Chrome: `packages/sdk/README.md`). The relayer checks the request, verifies the proof off chain,
+   simulates, and sends a v0 transaction. Inside one instruction `veiled` rebuilds all 12 public inputs itself,
+   checks the root against the last 2,048 roots, verifies the 128-byte proof, creates two nullifier accounts, makes
+   the CPI with its Authority PDA as signer, measures what the pool received, and inserts your new notes. The relayer
+   is the only signer.
+4. **Withdraw.** The proof reveals the notes' origin. The program pays only a recipient whose hash equals it, and
+   only with a fresh screening attestation for that recipient.
 
-   The explorer shows the relayer as the only signer. Your wallet does not appear anywhere in the transaction.
-3. **Redeem.** The first REDEEM in a resolved market settles the pool's whole position through pm-AMM
-   `claim_winnings`. Winning notes then become private USDC notes 1:1, minus the relayer fee.
-4. **Withdraw.** The proof reveals the notes' origin. The program pays out only when `origin_out == Poseidon(recipient)`
-   and a fresh screening attestation for that recipient sits right before the instruction. The money goes to the
-   recipient's canonical USDC token account.
+Your notes are stored by nobody in readable form. Each leaf carries an encrypted memo, and your browser finds your
+notes by trial-decrypting the memos the indexer serves.
 
-Your notes are never stored by anyone in readable form. Each leaf carries a 79-byte AES-256-GCM memo, and your
-browser finds your notes by trial-decrypting the memos the indexer serves (`packages/sdk/README.md`).
+**One circuit, six note kinds.** `spend_v2` did not change for the venue. The program, not the caller, derives each
+note's class from the action and the market account: 1 USDC, 2 pm-AMM shares, 3 venue LP, 4 turbo stake, 5 parlay
+ticket, 6 venue shares (`docs/solana/NEAR-PORT.md` §2.2). Every minted note stays bound to its origin wallet,
+whatever its kind.
+
+**Two venues behind one pool.** Actions 1–4 trade pm-AMM. Actions 5–15 call `veiled_venue::execute` by CPI. Seven
+invariants, V1–V7, guard that call. In `veiled`, the venue account must be owned by the venue, the CPI target and the
+return data must come from the constant venue program ID, and both USDC deltas are measured, not trusted. In the
+venue, `execute` requires the signature of `veiled`'s Authority PDA. Each has a LiteSVM negative test
+(`solana/programs/veiled_venue/REPORT.md`).
+
+### pm-AMM markets (actions 1–4)
+
+BUY and SELL swap on pm-AMM from the pool's PDA. REDEEM settles the pool's whole position in a resolved market once,
+through `claim_winnings`, and then pays notes 1:1. A BUY is allowed only on listed markets, and it may spend at most
+10 % of the market vault's USDC. SELL, REDEEM and WITHDRAW never depend on listing. On devnet 11 pm-AMM markets are
+listed: 3 curated by Veiled (2 of them resolved) and 8 external markets vetted from the live mUSDC markets
+(`docs/solana/DEVNET.md`, `/v1/markets?listed=true`).
+
+### Venue markets (actions 5–11)
+
+`veiled_venue` is the NEAR contract's market design rebuilt as an Anchor program: FPMM markets with 2–4 outcomes in
+USDC. The math is a `no_std` port of the NEAR math, checked against 2,400 differential vectors that the SDK's
+TypeScript twin also matches.
+- **Private creation.** A creator turns private USDC into creator liquidity with MKT_CREATE and gets an LP note. The
+  creator's wallet never appears. The proof binds the metadata hash, the outcome count and both times. The question
+  text is posted to the API; only its hash goes on chain.
+- **Trading and liquidity.** MKT_BUY, MKT_SELL, LP_ADD and LP_WITHDRAW are private; so are MKT_REDEEM and MKT_REFUND.
+  Devnet fees: 0.5 % protocol and 0.5 % creator on every trade, plus 1 % to LPs on a sell
+  (`scripts/devnet/venue-init.mts`). The creator share goes to the market's LP pot, not to a public wallet.
+- **Protocol fees** leave the vault only for `veiled`'s Treasury USDC, a constant in the program.
+
+### Resolution
+
+Resolution is ported from NEAR and runs in public, wallet-signed instructions:
+- **Bonded votes.** From the close time any wallet can vote, with evidence of up to 300 bytes and a USDC bond of
+  max(1 mUSDC, 1 % of the market's collateral) on devnet.
+- **Disputes.** One dispute per market, with a bond of 3× the total bonded.
+- **Committee.** A dispute, a tie or a dispute timeout goes to a committee. On devnet it has 3 members and a quorum
+  of 2, and **the operator holds all three keys** (NEAR-PORT R-9).
+- **Payouts.** Losing bonds go pro rata to the winning side's voters and disputer.
+- **The admin's hand.** The admin can resolve or cancel a market only while no bonded vote exists, and otherwise
+  only writes the committee's decision.
+- **Settle on use.** Every resolution instruction, and every venue action 5–10, first applies the stage the clock
+  has reached, so a REDEEM, REFUND or LP withdrawal needs no crank first.
+
+### Turbo rounds (actions 12–13)
+
+Pari-mutuel UP/DOWN rounds of 5 minutes on SOL and BTC in USDC, bet and claimed privately.
+- **Prices.** No instruction takes a price. `open_round` and `settle_round` read Pyth `PriceUpdateV2` accounts on
+  chain, require Full verification and the configured feed, and check confidence and size of the move.
+- **Settle window.** SOL rounds settle within 60 s of the close, BTC rounds within 150 s.
+- **Betting** closes for the last fifth of the round. The fee is 0.5 % of each bet.
+- **Outcomes.** A tie goes DOWN. A round whose winning side has no stake is cancelled, and every stake refunds.
+- **The keeper** (`services/keeper`) opens, settles, cancels and closes rounds. Anyone can do each of those.
+
+ETH is not enabled, because its devnet price account is stale.
+
+### Parlays (actions 14–15)
+
+2–4 legs on approved venue markets, against a house pool the admin funds (300 mUSDC on devnet).
+- **Pricing.** Legs are priced on reserves snapshotted at the start of the slot, so a leg trade in the same slot
+  cannot move the odds (the K-1 fix).
+- **Limits.** Pool ≥ 110 % of open exposure; leg odds ≤ 100×; combined odds ≤ 1,000×; a payout ≤ the tightest leg's
+  depth × its cap; win fee 2 %, fixed at purchase.
+- **Binding.** The ticket's address is derived from the legs, the outcomes and the first nullifier, so the relayer
+  cannot swap a leg.
+- **Claiming** needs every leg final. Any lost leg makes the ticket lost.
+
+### What is public and what is hidden
+
+| Feature | Public on chain | Hidden |
+|---|---|---|
+| Deposit / withdraw | Wallet and amount (by design, and screened) | Nothing; this is the public edge of the pool |
+| pm-AMM trading | Each pool trade: market, side, amount, time; the pool's total holdings per market | Which wallet owns which position |
+| Venue markets | The question's hash, reserves, prices, collateral; each trade's outcome and amounts; LP changes | Who created the market, who traded, who holds LP |
+| Resolution | Every vote, dispute and committee vote, with the signer's wallet and bond | Nothing: resolution is public by design |
+| Turbo | Each round's baseline and close price; each bet's round, side and net stake | Which wallet placed or claimed a bet |
+| Parlays | Each ticket's legs, outcomes, stake and payout | Which wallet holds the ticket |
+
+The services API keeps less than the chain: it stores no turbo bet amounts and no ticket owner
+(`services/api/VENUE-REPORT.md` W2.5, W3.5).
 
 ## Why Solana
 
-<!-- Numbers: solana/README.md "Measured compute units and transaction sizes" (LiteSVM 0.18.3 with the devnet
-     pm-AMM / p-token / Metaplex binaries), solana/NOTES.md (feature gates), spikes/pmamm-cpi/README.md (pm-AMM ELF). -->
+<!-- Numbers: solana/README.md "Measured compute units and transaction sizes"; solana/programs/veiled_venue/REPORT.md
+     (perf.rs); docs/solana/DEVNET.md (devnet smoke and parlay). -->
 
-- **The liquidity is already here.** pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`) runs the same binary on
-  devnet and mainnet. Veiled is a private account on top of that public liquidity. It is not another venue that would
-  have to find its own.
-- **Zero-knowledge verification is cheap.** Groth16 verification with 12 public inputs costs about 100k CU through
-  the `alt_bn128` syscalls. Solana's Poseidon syscall gives the same output as circomlib, so the browser, the circuit and the
-  program all compute the same hashes.
-- **One transaction per private action.** Verify, nullify, swap on pm-AMM and insert all run in a single instruction,
-  so a trade either happens completely or not at all.
+- **The liquidity is already here.** pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`) runs the same program on
+  devnet and mainnet. Veiled is a private account on top of that public liquidity.
+- **Zero-knowledge verification is cheap.** Groth16 with 12 public inputs costs about 100k CU through the
+  `alt_bn128` syscalls. Solana's Poseidon syscall matches circomlib, so the browser, the circuit and the program
+  compute the same hashes.
+- **One transaction per private action.** Verify, nullify, CPI and insert run in one instruction, so an action
+  happens completely or not at all.
+- **It fits in one packet.** The proof goes on chain as 128 bytes of compressed curve points. Every private action is
+  a v0 transaction with lookup tables, under the 1,232-byte limit.
+- **Oracles as accounts.** Turbo reads Pyth price accounts inside the program, so the operator never supplies a price.
 
-| Instruction (measured, LiteSVM, real pm-AMM binary) | Compute units |
-|---|---|
-| `deposit` (with the attestation check) | 45,749 |
-| `transact` BUY, typical | 404,616 – 415,490 |
-| `transact` BUY, worst case found (40-swap sweep up to the whole vault, last minute before expiry) | 858,447 (budget 1,200,000) |
-| `transact` SELL | 312,257 |
-| `transact` REDEEM (first one settles inline / already settled) | 231,175 / 210,300 |
-| `transact` WITHDRAW (with the Ed25519 attestation) | 200,555 |
-
-pm-AMM's own swap math accounts for most of the BUY cost and most of its variation. It costs about 100k CU when the market was
-already touched in the same second, and 450k–750k CU otherwise (`services/api/NOTES.md`).
-
-**On devnet** (the 2 Dec smoke test, `docs/solana/DEVNET.md`):
-
-| Transaction | CU | Size |
+| Private action (LiteSVM, real binaries) | Compute units | Bytes (v0 + lookup tables) |
 |---|--:|--:|
-| Deposit | 47,399 | 877 B |
-| BUY | 679,988 | 931 B |
-| SELL | 633,091 | 931 B |
-| WITHDRAW | 200,864 | 1,112 B |
+| `deposit` (with the attestation check) | 45,749 | — |
+| pm-AMM BUY, typical / worst case found | 404,616–415,490 / 858,447 (budget 1.2M) | 954 |
+| pm-AMM SELL | 312,257 | 954 |
+| WITHDRAW (with the attestation) | 200,555 | 1,100 |
+| Venue MKT_CREATE / MKT_BUY / MKT_SELL / LP_ADD | 223,887 / 224,582 / 237,761 / 222,844 | 951 |
+| TURBO_BET / TURBO_CLAIM | 212,160 / 214,001 | 951 |
+| PARLAY_BUY / PARLAY_CLAIM, 4 legs | 241,776 / 240,774 | 992 |
 
-The devnet trades fall in pm-AMM's slower accrual band, and the relayer requests 1.2M CU for every BUY and SELL. They
-are smaller than the LiteSVM figures because the relayer's per-market lookup table holds every market key. WITHDRAW is
-1,100 B plus the 12-byte priority-fee instruction (`services/api/NOTES.md`).
+**Measured on devnet:**
+- **Deposit:** 47,399 CU, 877 B.
+- **BUY / SELL:** 679,988 / 633,091 CU, 931 B each.
+- **WITHDRAW:** 200,864 CU, 1,112 B.
+- **2-leg PARLAY_BUY:** 228,957 CU, 1,059 B.
 
-- **It fits in one packet.** Each proof goes on chain as **128 bytes** (compressed G1/G2 points), and the program
-  decompresses them with the `alt_bn128` compression syscalls. That feature is active on devnet since epoch 716 and on
-  mainnet since epoch 641 (`solana/NOTES.md`).
-
-| Action | v0 transaction + 2 lookup tables | Headroom to 1,232 B |
-|---|---|---|
-| BUY / SELL / REDEEM | 954 B | 278 B |
-| WITHDRAW (with the attestation instruction) | 1,100 B | 132 B |
-
-With the uncompressed 256-byte proof, WITHDRAW from a closed tree measured 1,229 B, 3 bytes under the limit. The
-compressed form costs about 16.3k CU more per action. The same BUY sent as a legacy transaction does not fit, and a test asserts that.
-- **The relayer pays.** It covers transaction fees and nullifier rent in SOL and charges a USDC fee that is bound
-  into the proof and capped on chain. Your wallet needs SOL only for the deposit.
+pm-AMM's own swap math accounts for most of a BUY. It costs about 100k CU when the market was touched in the same
+second, and 450k–750k CU otherwise (`services/api/NOTES.md`). The relayer pays the network fees and the nullifier
+rent in SOL and charges a USDC fee that is bound into the proof and capped on chain. Your wallet needs SOL only for
+the deposit.
 
 ## Why the pm-AMM
 
-<!-- Curve: web/src/data/pmamm-math.ts and packages/sdk/src/pmamm/math.ts (numerics from @pm-amm/sdk 0.2.0). -->
-
-pm-AMM prices outcome tokens on a Gaussian curve: `x = L(uΦ(u)+φ(u)−u)`, `y = L(uΦ(u)+φ(u))` with
-`L = L₀·√(T−t)`, and the price is `P = Φ((y−x)/L)`. Veiled builds on it for four reasons:
+pm-AMM prices outcome tokens on a Gaussian curve: `x = L(uΦ(u)+φ(u)−u)`, `y = L(uΦ(u)+φ(u))` with `L = L₀·√(T−t)`,
+and the price is `P = Φ((y−x)/L)`. Veiled builds on it for four reasons:
 
 - **The pool can trade from a PDA, atomically, inside the instruction that checks the proof.** pm-AMM always quotes
-  from public on-chain state, which lets the proof bind `min_output` and lets the relayer simulate before sending. An order book
-  would need resting orders, and those would sit in public and need a live key to cancel.
-- **Positions can be sold before resolution.** That gives SELL, and not only REDEEM. A parimutuel pool would lock every stake until the end.
-- **Outcome tokens are standard SPL tokens.** One Authority PDA owns the pool's YES, NO and USDC accounts, and a single
+  from public on-chain state, so the proof can bind `min_output` and the relayer can simulate first. An order book
+  would need resting orders, which would sit in public and need a live key to cancel.
+- **Positions can be sold before resolution.** That gives SELL, not only REDEEM. A parimutuel pool would lock every
+  stake until the end.
+- **Outcome tokens are standard SPL tokens.** One Authority PDA owns the pool's YES, NO and USDC accounts, and one
   `claim_winnings` per market settles every private holder at once.
-- **Market creation is open.** Veiled can create its own curated markets with its Authority PDA as the market
-  authority. The creator half of pm-AMM's fee then flows into the Veiled Treasury, which pays for relaying.
+- **Market creation is open.** Veiled creates its own curated markets with its Authority PDA as the authority. The
+  creator half of pm-AMM's fee then flows into the Veiled Treasury, which pays for relaying.
 
-**How deep the integration goes.** Veiled CPIs five pm-AMM instructions: `swap`, `claim_winnings`,
-`initialize_market`, `deposit_liquidity` and `resolve_market`. It pins pm-AMM's program ID and the market account
-layout, and caps each private BUY at `max_buy_bps` (default 10 %) of the USDC in the market's vault. Quotes, Radar and
-the market index all use pm-AMM's own math package (`@pm-amm/sdk` 0.2.0).
+**How deep the integration goes.**
+- **Five CPIs.** Veiled calls `swap`, `claim_winnings`, `initialize_market`, `deposit_liquidity` and
+  `resolve_market`.
+- **Pinned.** It pins pm-AMM's program ID and market account layout.
+- **Capped.** Each private BUY is capped at 10 % of the USDC in the market's vault.
+- **Same math everywhere.** Quotes, Radar and the market index use `@pm-amm/sdk` 0.2.0.
+
+pm-AMM is the venue the app runs on today.
+
+**Why there is also a second AMM.** The venue program exists for what this design cannot do on pm-AMM:
+- markets with 3–4 outcomes (pm-AMM markets are YES/NO);
+- private creation with the creator's liquidity held as a note;
+- parlay legs priced on same-slot snapshots (pm-AMM's prices live in another program and are not
+  snapshot-protected: NEAR-PORT §2.8);
+- pari-mutuel turbo rounds.
+
+We did not benchmark pm-AMM against an LMSR or an order book. The case above is design fit, not a measurement.
+
+## What's new during the hackathon
+
+Veiled Markets existed before this event as a NEAR app (with an earlier Aleo app layer). Its README is kept, byte for
+byte, at [`docs/near/README-near.md`](docs/near/README-near.md).
+- **Baseline tag.** **`pre-solana-hackathon`** marks that baseline: commit `7dab99f`, 15 Nov 2026.
+- **First Solana commit.** `98e1e48`, 2 Dec 2026 01:34 UTC, after the event opened on 1 Dec 13:30 UTC.
+
+<!-- git diff --name-status pre-solana-hackathon..solana at commit 33a7052. -->
+
+`git diff --name-status pre-solana-hackathon..solana` at commit `33a7052` lists 881 added files and 1 modified
+file: this README. No file in the baseline directories (`frontend/`, `backend/`, `near/`, `sdk/`, and the baseline
+files in `docs/`) was changed.
+
+**Ported from NEAR or Aleo, not scored as new.**
+
+| What | Where it came from | How it was reused | Evidence |
+|---|---|---|---|
+| The app's UI: pages, components, layout, landing, styles | `frontend/` at the tag | 263 files copied verbatim into `app/` in one commit, then ported: `lib/near/*` replaced by `lib/solana/*` with the same exports. Since the copy: 317 files changed, +22,228 / −26,045 lines | `08192e9` (copy), `2cb54c8` (port), [`app/PORT-REPORT.md`](app/PORT-REPORT.md); `git diff pre-solana-hackathon:frontend solana:app` |
+| The venue's design: FPMM markets, resolution, turbo and parlay rules | `near/contract/` | Re-implemented in Rust/Anchor. The FPMM and parlay math match NEAR integer for integer | [`docs/solana/NEAR-PORT.md`](docs/solana/NEAR-PORT.md) §1–§2 |
+| AI drafting, review and source check | `backend/src/` | Copied into `services/resolver/`; each copied file says so in its first line | `04255be`, [`services/resolver/REPORT.md`](services/resolver/REPORT.md) |
+| The spend circuit's structure | `near/circuits/spend.circom` | `spend_v2` is derived from it and adds origin binding, so it needed a new setup | `76a6570`, [`circuits/NOTES.md`](circuits/NOTES.md) |
+| The relayer's guard pattern; the brand | `backend/`, `frontend/` | Re-implemented in `services/api` and `web/` | — |
+
+**Built new on Solana during the hackathon.**
+
+| What | Where | Added files | Key commits |
+|---|---|--:|---|
+| `veiled` (note pool, pm-AMM CPI, actions 1–15) and `veiled_venue` (markets, resolution, turbo, parlays), the `veiled-fpmm` and `veiled-pyth` crates, the LiteSVM suite | `solana/` | 131 | `20535bf`, `20b3934`, `d192543`, `54a45de`, `283a9e6`, `81bed8f`, `977e648`, `c066f63` |
+| `spend_v2` circuit, ceremony tooling and result | `circuits/` | 36 | `76a6570`, `0c16fa4`, `5233772` |
+| `@veiled/sdk`: notes, proofs, planning for actions 1–15, program and API clients, math twins | `packages/sdk/` | 66 | `f4aebfb`, `a9bd532` |
+| Relayer, indexer, screening, Radar and venue API; turbo keeper; AI create helper (copied, above) | `services/` | 125 | `64fc555`, `1a689bd`, `cf8fb30`, `c2cc19c`, `bd9090f` |
+| The app's Solana layer (`lib/solana/*`) and the pages carried in from `web/` | `app/` | 299 (incl. the 263 copied) | `2cb54c8`, `c6a00d4`, `a9cf983` |
+| The first web app (2 Dec). Its pm-AMM pages, Radar, Trust and Verify were carried into `app/` | `web/` | 135 | `8c46cb2` |
+| Devnet bootstrap, smoke and upgrade scripts; localnet e2e; deploy units | `scripts/` | 33 | `288c69a`, `9de001f`, `39d24c5` |
+| 2 Dec spikes (ZK verification on Solana; verify + nullify + pm-AMM CPI + insert in one instruction) | `spikes/` | 39 | `98e1e48`, `2175bbc` |
+| Rules snapshot, research, positioning, PRD, architecture, NEAR-PORT, review, devnet record, submission | `docs/` | 17 | — |
+
+## Traction
+
+**Devnet only, no real money, and all of it our own testing.** Read from the live indexer (`/v1/tree`,
+`/v1/venue/*`, `/v1/markets`) on 2 Dec 2026 at about 22:30 UTC:
+
+| What | Count |
+|---|--:|
+| Screened deposits into the pool | 10 |
+| Relayed private actions | 29 |
+| … pm-AMM BUY / SELL / REDEEM, across 5 pm-AMM markets | 9 / 5 / 1 |
+| … WITHDRAW to the origin wallet | 5 |
+| … venue MKT_CREATE / MKT_BUY / MKT_SELL / LP_ADD | 5 / 1 / 1 / 1 |
+| … PARLAY_BUY | 1 |
+| … TURBO_BET / TURBO_CLAIM | 0 / 0 |
+| pm-AMM markets listed for private trading | 11 |
+| Venue markets, venue trades, venue volume | 5, 2, 4.688424 mUSDC |
+| Parlay pool (300 mUSDC funded + 2 mUSDC stake), open exposure | 302 mUSDC, 12 mUSDC |
+| Turbo rounds settled from Pyth by the keeper, among those in the API's index (opened 22:20–22:40 UTC; read 22:45 UTC) | 10. None had a bet, so each ended CANCELLED and was closed |
+
+As far as `docs/solana/DEVNET.md` records, they come from our smoke tests, the demo user and a web test wallet. We
+know of no outside user and count none of them as users. Turbo rounds open and settle every 5 minutes from Pyth,
+but nobody has bet yet. Rounds from before 22:20 UTC are not in the API's index, so the turbo row undercounts.
+
+TODO(traction): final counts at submission. Count distinct depositing wallets minus the team's, private trades,
+volume and fees on pm-AMM, turbo rounds settled, and parlay tickets.
 
 ## Trust model and compliance
 
 The pool hides your positions from the public. It does not hide them from the law.
 
-<!-- docs/solana/PRD.md §6; also shown on the app's /trust page (web/src/pages/Trust.tsx). -->
+<!-- app/src/pages/Trust.tsx (TRUST, CONTROLS, LIMITS); docs/solana/PRD.md §6. -->
 
 | Party | Sees | Can | Cannot |
 |---|---|---|---|
 | Public / explorers | Deposits and withdrawals (wallet, amount); every pool trade (market, side, amount, time) | Correlate by timing if a user trades right after depositing | Link a trade or a position to a wallet |
 | Relayer | Same as public, plus request metadata (IP) | Delay or refuse to relay | Change the action, amount, fee or recipient (bound by the proof); steal funds |
-| Admin multisig | Same as public | Pause deposits, list or delist markets for new buys, change caps; change fees or the screening key only after a public timelock (10 min on devnet, 72 h on mainnet); upgrade the program; resolve curated markets | Freeze withdrawals instantly; take more than the capped fee; send fees anywhere but Treasury; spend user notes |
+| Admin (one key on devnet; mainnet needs a multisig) | Same as public | Pause deposits, list or delist markets for new buys, change caps; change fees or the screening key only after a public timelock (10 min on devnet, 72 h on mainnet); upgrade the programs; resolve curated markets | Freeze withdrawals instantly; take more than the capped fee; send fees anywhere but Treasury; spend user notes |
 | Screening service | Depositing and withdrawing wallets | Refuse an attestation for a specific wallet, which can block that wallet's exit (the compliance trade-off) | See positions |
-| Market creator (external markets) | Same as public | Resolve its market; trade against the pool like any counterparty | Touch notes. External markets are vetted before they are listed for private buys |
+| Market creator (external pm-AMM markets) | Same as public | Resolve its market; trade against the pool like any counterparty | Touch notes. External markets are vetted before they are listed for private buys |
+| Venue committee (3 operator-held keys on devnet) | Same as public | Decide a disputed, tied or timed-out venue market | Override a market that bonded voters settled without a dispute |
 | User | Own notes | Disclose any note or the full history | Send value to another person inside the pool |
 
 | Control | Rule | Enforced by |
 |---|---|---|
-| A1 Screened deposits | Signed attestation for the depositing wallet (Range risk API when a key is set, otherwise a deny list on devnet) | program + services |
-| A2 Caps | Minimum and maximum per deposit, 24-hour cap per wallet, pool cap measured on the USDC the pool actually holds | program |
+| A1 Screened deposits | Signed attestation for the depositing wallet (Range risk API when a key is set; a deny list on devnet) | program + services |
+| A2 Caps | Minimum and maximum per deposit, 24-hour cap per wallet, pool cap measured on the USDC the pool holds | program |
 | A3 Screened exits | Every WITHDRAW needs an attestation for the recipient | program |
 | A4 Pause deposits only | The guardian can pause deposits; trades, redemptions and withdrawals can never be paused | program |
-| A5 Selective disclosure | A receipt for one note, or a viewing key for the full history, checkable against the chain at `/verify` | SDK + web |
-| B1 Origin-bound notes | Value never changes owner inside the pool; a withdrawal can pay only the wallet that deposited | circuit + program |
+| A5 Selective disclosure | A receipt for one note, or a viewing key for the full history, checkable at `/verify` | SDK + app |
+| B1 Origin-bound notes | Value never changes owner inside the pool; a withdrawal pays only the wallet that deposited | circuit + program |
 
-## Security review status
+In the venue, REDEEM, REFUND, LP withdrawal and turbo and parlay claims have no pause check. A pause can stop only
+BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys (`veiled_venue/REPORT.md`).
 
-- **Review.** On 2 Dec 2026 we ran a separate review of the program and circuit at commit `20535bf`, with a proof of concept
-  for each finding: [`docs/solana/reviews/program-review-2026-12-02.md`](docs/solana/reviews/program-review-2026-12-02.md).
-  It found **1 critical, 1 high, 3 medium, 1 low and 7 informational** issues. It found no way to steal another user's notes,
-  double-spend or make the pool insolvent. The serious findings broke the compliance guarantee and availability:
-  - **F-01 (critical).** An uncapped relayer fee sent to any token account could move value to an unscreened wallet.
-  - **F-02, F-03, F-04.** A full tree, a flushed root history or admin settings could block withdrawals.
-  - **F-05.** A thin market controlled by its creator could absorb a private buy.
-  - **F-06.** The TVL cap drifted away from the real pool balance.
-- **Fixes.** All six findings are fixed: fees go only to Treasury and are capped at 1 USDC; trees roll over and keep
-  2,048 roots each; settings that affect exits are bounded and timelocked; external markets start unlisted and BUY is
-  capped; the TVL cap reads the live pool balance. Informational items I-01 (program ID in the attestation) and I-07
-  (proof validity ≤ 1 h) are fixed as well. Each fix has a regression test in `solana/tests/tests/review_poc.rs` (11 tests).
-  The fixes are recorded in `docs/solana/ARCHITECTURE.md` §12.
-- **Not yet done.** No external audit. The fixed code has not been reviewed again by anyone outside the team. The proving key
-  has a **single contributor**, so whoever ran that setup could forge proofs. The program accepts that key only on localnet
-  and devnet: `initialize` checks the key's setup level against the cluster. The upgrade authority can replace the program.
-  The residual risks are listed on the Trust page and in [Known limits](#known-limits-and-roadmap).
+## Security status
 
-## What's new during the hackathon
+- **Review of `veiled`.** On 2 Dec 2026 we reviewed the program and circuit at commit `20535bf`, with a proof of
+  concept for each finding ([`docs/solana/reviews/program-review-2026-12-02.md`](docs/solana/reviews/program-review-2026-12-02.md)).
+  - **Findings.** 1 critical, 1 high, 3 medium, 1 low and 7 informational. No way to steal another user's notes,
+    double-spend or make the pool insolvent.
+  - **Fixes.** All six were fixed: fees to Treasury only and capped at 1 USDC, tree rollover with 2,048 roots,
+    timelocked exit-affecting settings, unlisted external markets plus a buy cap, and a live-balance TVL cap. Each fix
+    has a regression test in `solana/tests/tests/review_poc.rs`.
+- **Review of `veiled_venue`.** The venue's first stage was reviewed. Its seven findings (F1–F7) are fixed, each
+  with a test (`solana/programs/veiled_venue/REPORT.md`). We have no review record for the resolution, turbo and
+  parlay stages beyond their tests, and the `veiled` changes for actions 5–15 were not part of the 2 Dec review.
+- **Trusted setup.** The proving key comes from a phase-2 ceremony with three contributions, **all by one party** (the
+  project owner, on a desktop and a Google Cloud Shell VM), and a Solana mainnet blockhash beacon announced in
+  advance. `ceremony.mjs verify` passes on the transcript ([`circuits/ceremony/RESULT.md`](circuits/ceremony/RESULT.md)).
+  Whoever controlled both machines and kept the randomness could forge proofs. A multi-party rerun is a pre-mainnet
+  step.
+- **Mainnet gate.** The relayer refuses to start on mainnet in v1 (`services/api/src/config.ts`). The program's
+  setup-level check no longer blocks mainnet with the ceremony key (`solana/programs/veiled/src/crypto.rs`). So
+  holding mainnet back depends on that relayer check and on us.
+- **No external audit** of either program, the circuit or the services.
 
-Veiled Markets existed before this hackathon as a NEAR app; its README is now
-[`docs/near/README-near.md`](docs/near/README-near.md). The git tag **`pre-solana-hackathon`** marks that baseline
-(15 Nov 2026). The first Solana commit is dated 2 Dec 2026 01:34 UTC, after the event opened on 1 Dec 13:30 UTC.
+## Known limits and open risks
 
-<!-- git diff --stat / --name-status / --numstat pre-solana-hackathon..HEAD, at commit 0c16fa4.
-     Line counts exclude lockfiles, generated IDLs, circuit build artifacts, fixtures, JSON and screenshots. -->
+**Trust and keys**
+- **The admin is one key on devnet.** `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R` is the admin of both programs
+  and their upgrade authority. It is not yet a multisig, so read "Admin" in the trust table that way.
+- **The committee keys are operator-held on devnet** (NEAR-PORT R-9). The three members (`Ef4ZeQPd…`, `CK8dvsDW…`,
+  `CfWssfih…`) are keys the operator holds, so a disputed venue market is in practice decided by the operator.
+  Mainnet needs distinct signers or a multisig.
+- **Unaudited**, and the setup comes from **a one-party ceremony** (above).
 
-`git diff --name-status pre-solana-hackathon..HEAD` lists **only added files: 360, and no baseline file modified**.
-The NEAR and Aleo directories are untouched. The table counts the hand-written part: 292 of those files. It leaves out
-lockfiles, generated IDLs, circuit build artifacts, fixtures, JSON and screenshots.
+**Venue economics**
+- **Turbo settler choice within the window.** Any Full Pyth update published between the close and the end of the
+  window (60 s SOL, 150 s BTC) can settle a round, and Pyth updates are permissionless. Whoever settles first can
+  choose among the real prices published in that window. The keeper narrows this by settling on the first qualifying
+  update it sees.
+- **Turbo opener timing.** The opener picks when, within ±60 s of the boundary, to read the baseline. This moves no
+  value between bettors.
+- **Unclaimed turbo stakes go to the Treasury after 30 days**, when `close_round` sweeps the round. Stakes whose payout
+  does not exceed the relayer fee cannot be claimed through the relayer.
+- **An unclaimed winning parlay ticket keeps its payout reserved** in the pool's exposure forever. There is no expiry.
+- **Parlay leg caps are per ticket, not aggregate.** The pool takes the house side. The caps bound one ticket, not the
+  sum of tickets on one leg, so a run of winning tickets can drain the pool down to what the 110 % rule allows.
+- **The twin disagrees in one case.** For a payout above `u64`, the SDK twin reports `MaxPayout` and the program
+  reports `Overflow`. The API follows the program (`services/api/VENUE-REPORT.md` W3.7).
+- **A venue market takes at most 255 votes** (`total_voters` is a `u8`).
+- **Fees taken before resolution lower the resolver's reward.**
+- **Fee pots are not refunded on cancel.** Cancelled markets refund traders by collateral and return every bond.
+- **`PAUSE_TRADING` also stops MKT_SELL.** Holders of a paused market exit by REDEEM or REFUND.
+- **LP economics follow NEAR.** There is no LP fee on a buy, and LP is locked until the market resolves or is cancelled.
 
-| Added | What | Files | Lines |
-|---|---|---:|---:|
-| `solana/` | Anchor program `veiled`, LiteSVM test suite, SDK client tests, build/test/deploy scripts | 41 | 8,570 |
-| `circuits/` | `spend_v2.circom` (origin binding, minted-note binding, origin reveal), tests, Rust cross-checks, ceremony tooling and contributor kit | 20 | 2,883 |
-| `packages/sdk/` | `@veiled/sdk`: notes, memos, ext hash, trees, prover, wallet planning, program client, pm-AMM, API client | 41 | 8,707 |
-| `services/api/` | Relayer, indexer, screening, market index, Radar | 49 | 8,221 |
-| `web/` | Production web app, unit and Playwright tests | 97 | 12,394 |
-| `scripts/e2e/` | Localnet harness: real pm-AMM, p-token and Metaplex binaries, full private flow and refusals | 9 | 822 |
-| `spikes/` | 2 Dec spikes: NEAR circuit verified on Solana; verify + nullify + pm-AMM CPI + insert in one instruction | 27 | 2,714 |
-| `docs/solana/` | Rules snapshot, research, positioning, PRD, architecture, security review | 8 | 2,409 |
+**Costs and infrastructure**
+- **The MKT_CREATE fee cap on mainnet.** MKT_CREATE's network cost includes the Market account's rent. With the
+  1 USDC fee ceiling, the relayer refuses to create markets once SOL is above about $164.47
+  (`create_fee_above_max`). PARLAY_BUY, whose fee includes the ticket rent, has the same rule. On devnet the relayer
+  charges only its floors.
+- **Public RPC rate limits on devnet.** Unless `HELIUS_RPC_URL` is set, the services read the public devnet RPC. It
+  answered "429 Connection rate limits exceeded" during the bootstrap. The services retry with backoff, and the keeper
+  budgets its requests.
+- **Pyth on devnet.** The ETH price account is stale, so turbo runs SOL and BTC only. BTC updates every 62–89 s, so
+  the keeper sometimes skips a boundary.
+- **Each action's nullifier rent (2 × 946,560 lamports) is not recovered.**
 
-**What we reused, and say so.** The new circuit `spend_v2` is derived from the NEAR circuit
-(`near/circuits/spend.circom`): it adds origin binding and needs a new setup. The services reuse the relayer's guard
-pattern (client IP behind trusted proxies, a sliding-window limiter, an off-chain proof check before spending gas,
-per-nullifier rate limits) from `backend/`. The web app reuses the brand (palette, hatched veil, Instrument Sans) and
-the prover-in-a-Web-Worker pattern from `frontend/`. The NEAR version's own AMM, turbo rounds, parlays, governance and
-AI resolver are **not** part of this build.
+**Privacy and product**
+- **The anonymity set is small.** A position hides among the pool's other users, and today they are our own test
+  wallets. Timing gives things away: a deposit followed by a trade a minute later can be linked. Deposits and
+  withdrawals are public, so the net result of each deposit-to-exit is visible.
+- **Pooled pm-AMM settlement is all-or-nothing per market.** If pm-AMM's claim fails for a market, no private winner of
+  that market can redeem until it succeeds. An expired market that is never resolved locks its shares.
+- **Screening can block an exit.** That is the price of screened exits.
+- **Counterparties can win your stake.** B1 holds per note, not economically. This is why external markets are vetted
+  and buys are capped.
+
+**Open risks from NEAR-PORT §6**
+- R-1, scope: the venue UI is still being wired (above).
+- R-2, the new program and the `veiled` CPI change are unaudited.
+- R-4, Pyth on devnet.
+- R-6, compute and size. The tightest relayed action is a 4-leg PARLAY_BUY at 1,125 B.
+- R-7, the app's NEAR-to-Solana shim layer is fragile.
+- R-8, TypeScript and Rust math can drift. Shared vectors guard it, and W3.7 above is the one known gap.
+- R-9, the committee is operator-held.
+- R-3 (devnet SOL) and R-10 (ownership across parallel workstreams) are about how we build, not about the product.
+
+**Not built:** the NEAR AI resolver that casts bonded votes (only AI drafting, review and source check were ported),
+NEAR's gasless deposits and cross-chain USDC, an exit to Privacy Rings, and perps.
+
+## Roadmap
+
+1. Wire the venue into the app: markets, creation, LP and resolution first, then turbo and parlays.
+2. A multi-party phase-2 ceremony with at least three independent contributors (`circuits/ceremony/`, `make-kit.sh`).
+3. An external audit of both programs, the circuit and the services, then a legal review, before any mainnet
+   deployment.
+4. Distinct committee signers and a multisig admin.
+5. A compressed nullifier set, to remove the per-action rent.
+6. An exit to Helius Privacy Rings. Then perps on the same private account (v2, not started).
 
 ## Repository map
 
 | Path | What |
 |---|---|
-| [`solana/`](solana/README.md) | Anchor 1.2.2 program `veiled`, IDL, LiteSVM tests, SDK client tests, scripts. Details: [`solana/NOTES.md`](solana/NOTES.md) |
-| [`circuits/`](circuits/NOTES.md) | `spend_v2.circom`, build artifacts (wasm, DEV zkey, vk), fixtures, `vkgen/` (Rust cross-checks), [`ceremony/`](circuits/ceremony/README.md) |
-| [`packages/sdk/`](packages/sdk/README.md) | `@veiled/sdk`, the TypeScript SDK shared by the web app, services and e2e |
-| [`services/api/`](services/api/README.md) | Node 22 service: relayer, indexer, screening, markets, Radar. Integration notes: [`NOTES.md`](services/api/NOTES.md) |
-| [`web/`](web/README.md) | React app: Landing, Markets, Market, Portfolio, Radar, Trust, Verify, Docs. Design: [`DESIGN.md`](web/DESIGN.md) |
-| `scripts/e2e/` | Localnet end-to-end harness |
+| [`solana/`](solana/README.md) | Anchor 1.2.2 workspace: `programs/veiled`, `programs/veiled_venue` ([report](solana/programs/veiled_venue/REPORT.md)), `crates/veiled-fpmm`, `crates/veiled-pyth`, IDLs, LiteSVM tests, scripts. Notes: [`solana/NOTES.md`](solana/NOTES.md) |
+| [`circuits/`](circuits/NOTES.md) | `spend_v2.circom`, build artifacts, fixtures, `vkgen/` (Rust cross-checks), [`ceremony/`](circuits/ceremony/README.md) |
+| [`packages/sdk/`](packages/sdk/README.md) | `@veiled/sdk`, shared by the app, the services and the scripts |
+| [`services/api/`](services/api/README.md) | Relayer, indexer, screening, markets, Radar and `/v1/venue/*`. Reports: [`NOTES.md`](services/api/NOTES.md), [`VENUE-REPORT.md`](services/api/VENUE-REPORT.md) |
+| [`services/keeper/`](services/keeper/README.md) | The turbo keeper |
+| [`services/resolver/`](services/resolver/README.md) | AI drafting, review and source check for market creation (copied from `backend/`) |
+| `app/` | The live app: the NEAR UI ported to Solana. [`PORT-REPORT.md`](app/PORT-REPORT.md), screenshots in `app/docs/port-screens/` |
+| `web/` | The first Solana web app (2 Dec), superseded by `app/` |
+| `scripts/` | `devnet/` (bootstrap, smoke tests, upgrades, keeper and service runners), `e2e/` (localnet harness), `deploy/` (one-origin server, systemd units) |
 | `spikes/` | Evidence from 2 Dec: [`solana-zk`](spikes/solana-zk/README.md), [`pmamm-cpi`](spikes/pmamm-cpi/README.md) |
-| [`docs/solana/`](docs/solana/) | Rules, research, positioning, PRD, architecture, review, submission texts |
-| `frontend/`, `backend/`, `near/`, `sdk/`, `docs/near/` | **Pre-hackathon baseline** (NEAR, with the Aleo app layer). Not used by the Solana build. |
+| [`docs/solana/`](docs/solana/) | Rules, research, positioning, PRD, architecture, NEAR-PORT, review, devnet record, submission texts |
+| `frontend/`, `backend/`, `near/`, `sdk/`, `docs/near/`, `docs/README-aleo.md` | **Pre-hackathon baseline** (NEAR, with the Aleo app layer). Not changed; `docs/near/README-near.md` is an identical copy of the old root README |
 
 ## How to run
 
-Toolchain: Rust with the Solana CLI (`cargo-build-sbf` 3.1.14), Anchor 1.2.2, Node 22, circom 2.2.3. The scripts
-default their caches to the authors' build drive, so set your own before you start:
+Toolchain: Rust with `cargo-build-sbf` 3.1.14 and platform-tools v1.58 (SBPFv3), Anchor 1.2.2, Node 22, circom
+2.2.3. The scripts default their caches to the authors' build drive, so set your own first:
 
 ```bash
-export VEILED_B=$HOME/.cache/veiled/b            # program build, cargo and the Rust toolchain for LiteSVM
+export VEILED_B=$HOME/.cache/veiled/b
 export CIRCUITS_CACHE=$HOME/.cache/veiled/circuits
 export E2E_DIR=$HOME/.cache/veiled/e2e
 ```
 
 ### Tests
 
-<!-- Counts: circuits/NOTES.md, packages/sdk/README.md, solana/README.md, web/README.md. Re-run 2 Dec 2026 ~09:51–10:10 UTC
-     at commit 0c16fa4: circuit 32/32, SDK 59/59, program (LiteSVM) 86/86, services 206 passed + 10 Postgres-only
-     skipped, web unit 54/54. vkgen, sdk-tests and Playwright counts are from the READMEs, not re-run. -->
+The counts are the latest each source reports. They were not all re-run at one commit.
 
-| Suite | Command | Tests |
-|---|---|---:|
-| Circuit: valid spends, every negative case, R1CS tampering of all 12 public signals | `cd circuits && npm ci && npm test` | 32 |
-| Circuit fixtures through groth16-solana and solana-bn254 (Rust) | `cd circuits/vkgen && cargo test --release` | 8 |
-| SDK against the circuit fixtures; wallet, re-proving, blinding (I-02) | `cd packages/sdk && npm ci && npm test` | 59 |
-| Program, LiteSVM with the real pm-AMM, p-token and Metaplex binaries | `cd solana && ./scripts/build.sh && ./scripts/test.sh` | 86 |
-| Program client, byte-for-byte against Anchor, plus one localnet test | `cd solana && ./scripts/test-sdk.sh` | 14 + 1 |
-| Services (10 need `PG_TEST_URL`) | `cd services/api && npm ci && npm test` | 216 |
-| Web unit (real spend_v2 proofs in the demo engine) | `cd web && npm install && npm test` | 54 |
-| Web Playwright, desktop and mobile | `cd web && npm run e2e` | 30 |
-
-That makes 500 tests across 8 suites. The program suite breaks down as `admin` 15, `deposit` 10, `market` 8, `transact` 28,
-`fixtures` 5, `trees` 5, `review_poc` 11, `invariants` 1 (a randomized run that checks pool solvency after every step) and `perf` 3
-(CU and size assertions).
+| Suite | Command | Tests | Source |
+|---|---|--:|---|
+| Circuit | `cd circuits && npm ci && npm test` | 32 | `circuits/NOTES.md` |
+| Circuit fixtures through groth16-solana (Rust) | `cd circuits/vkgen && cargo test --release` | 8 | `circuits/NOTES.md` |
+| Both programs, LiteSVM with the real pm-AMM, p-token and Metaplex binaries | `cd solana && ./scripts/build.sh && ./scripts/test.sh` | 202 | `docs/solana/DEVNET.md` |
+| SDK | `cd packages/sdk && npm ci && npm test` | 154 | `services/api/VENUE-REPORT.md` W3.6 |
+| Services API (10 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 338 | `services/api/VENUE-REPORT.md` W3.6 |
+| Keeper | `cd services/keeper && npm ci && npm test` | 88 | `services/keeper/README.md` |
+| Resolver | `cd services/resolver && npm install && npm test` | 70 | `services/resolver/README.md` |
+| App unit / Playwright | `cd app && npm install && npm test` / `npm run e2e` | 142 / 38 | `app/PORT-REPORT.md` |
 
 ### End to end on localnet
 
 ```bash
-scripts/e2e/run.sh     # validator with real pm-AMM / p-token / Metaplex + the built veiled.so, a pm-AMM market,
-                       # the services API, smoke checks, then the private flow (about 8 minutes)
+scripts/e2e/run.sh     # validator with the real pm-AMM / p-token / Metaplex binaries and the built veiled.so, a pm-AMM
+                       # market, the services API, then the private flow: deposit, BUY, SELL, REDEEM, WITHDRAW
 scripts/e2e/stop.sh
 ```
 
-The private flow takes these steps:
-1. It initializes Veiled and builds tree 0.
-2. It creates a pm-AMM market and registers it through the relayer, where it starts unlisted.
-3. It makes a screened deposit.
-4. It shows a BUY refused on the unlisted market, lists the market, and shows a BUY over the cap refused.
-5. It proves with the real circuit and relays BUY, SELL, REDEEM (after resolve and settle) and a WITHDRAW to the origin wallet.
-
-For each relayed transaction it checks the size, that only the relayer signed, that the events agree with the indexer
-and that the wallet's root equals the chain's. It also checks that Treasury received exactly the four relay fees. It ends
-with refusals that move nothing: a withdrawal re-addressed after proving, a valid proof paying a non-origin wallet, a
-spent note in a new pair, an expired `valid_until`, and a `valid_until` more than an hour ahead.
-
-### Web app
+### The app against a local API
 
 ```bash
 cd services/api && npm ci && npm run build
-RPC_URL=https://api.devnet.solana.com MAINNET_RPC_URL=https://api.mainnet-beta.solana.com npm start   # :8787
-cd web && npm install && npm run dev    # http://localhost:5173
+PORT=18790 RPC_URL=https://api.devnet.solana.com npm start
+cd app && npm install && npm run dev        # Vite proxies /v1 to 127.0.0.1:18790
 ```
 
-Without the API, add `?source=mock` to any page for demo data. With `VITE_PRIVATE_ENGINE=auto` (the default), the app
-uses the real private engine as soon as `/v1/config` reports the program deployed and the relayer enabled. Until then
-it runs a demo pool in the browser: the keys, notes and Groth16 proofs are real, the chain side is simulated, and a banner
-says so.
+Add `?source=mock` to use the in-browser demo pool. Its keys, notes and proofs are real; the pool is simulated, and
+the app says so.
 
 ### Devnet
 
-Full record: [`docs/solana/DEVNET.md`](docs/solana/DEVNET.md). It covers the addresses, the Config values, the bootstrap
-signatures, the curated and external markets (and how the external ones were vetted) and SOL spent. Deployment steps are in
-[`solana/README.md`](solana/README.md#deploy-devnet), and the service runbook is in
-[`services/api/README.md`](services/api/README.md).
+Full record: [`docs/solana/DEVNET.md`](docs/solana/DEVNET.md): addresses, Config values, every bootstrap and smoke
+signature, the listed markets and how they were vetted, the venue, the keeper and the parlay pool. The runbook is in
+its "How to run it again" section (`scripts/devnet/run.mjs`).
 
 | What | Devnet |
 |---|---|
-| Admin and upgrade authority | `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R`: **a single key for now, not yet a multisig** |
-| Guardian (can only pause deposits) | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
+| Admin and upgrade authority of both programs | `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R` (one key) |
+| Guardian (pauses deposits only) | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
+| Relayer fee payer | `WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd` |
 | Treasury USDC (every relay fee) | `CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85` |
-| Config | min/max fee 0.01 / 0.2 mUSDC; deposit 1–1,000 mUSDC; 5,000 mUSDC per wallet per 24 h; pool cap 100,000 mUSDC; BUY ≤ 10 % of the market vault |
-| Markets | 2 Veiled-curated markets with written resolution sources (Coinbase SOL-USD candle, Pyth cross-check). 5 external markets, vetted from the 315 live mUSDC pm-AMM markets (50 passed; at most one per creator), registered by the relayer and listed by the admin |
-
-Smoke test, 2 Dec 09:59 UTC, run by a team wallet (`7dyU4s…Z5M4`):
-
-| Step | Signer | User's key in the transaction? | Explorer |
-|---|---|---|---|
-| Deposit 50 mUSDC (screened) | user | yes, public by design | [25D91S…rVXvZ](https://explorer.solana.com/tx/25D91SLiNAJbooKzfCv6nKe2oJa3DBmyffD8ZVwruwG8Y9TmqAVhcw1GfabLps5VnDtfjCZDi9cofPSHF1KrVXvZ?cluster=devnet) |
-| BUY 5 mUSDC → YES (curated market) | **relayer** | **no** | [5Bf3SW…VMVFnB3](https://explorer.solana.com/tx/5Bf3SWTZkQz9jqWtqAMaUAFAHyB4zPip1vV6SRLG2TAsjT17Q2bJHZ1v8zZz4GGxvbeVVjdPkoh22ZYC5VMVFnB3?cluster=devnet) |
-| SELL half the YES | **relayer** | **no** | [67fT8j…wxsbhh](https://explorer.solana.com/tx/67fT8jWvtvpbFPFkHH9TzFMqbNddTat2P8str8iHUgREffNV7FGGysy3QQxYwqhNR1SrNHQSmqHk8v5EZmwxsbhh?cluster=devnet) |
-| WITHDRAW 40 mUSDC to the origin wallet (39.8 received) | relayer | yes, as the recipient | [4Fp7UA…gLR39](https://explorer.solana.com/tx/4Fp7UA2y9xkLiFD1G2tKAmU83SZuLTxqqzP7kjm66zER2iSzu6vvbu3ys1HB6pk2NQD3t8jvups26EcbiSZgLR39?cluster=devnet) |
-
-The check searched the account keys (including those loaded from lookup tables) and every byte of each message for the
-user's public key and USDC account. It found them only in the deposit and the withdrawal. These four transactions
-are a team test, not user traction.
-
-## Known limits and roadmap
-
-**Limits today**
-- **The devnet admin is one key.** The admin and upgrade authority on devnet is a single key (`DcrXyn…`). The planned
-  Squads multisig is not in place yet, so read "Admin multisig" in the trust table as the target.
-- **Devnet only.** No real money. Mainnet waits on the ceremony, an external audit and a legal review. In v1 the relayer
-  refuses to start on mainnet.
-- **The anonymity set is small at launch.** A position hides among the pool's other users, and there are few of them at
-  first. Timing gives things away: depositing and trading a minute later while nobody else is active lets an observer guess. Deposits and
-  withdrawals are public, so the net result of each deposit-to-exit is visible. The positions in between are not.
-- **The trusted setup has a single contributor** until the multi-party ceremony runs. The tooling and contributor kit
-  are in `circuits/ceremony/`.
-- **Pooled settlement is all-or-nothing per market.** If pm-AMM's claim fails for a market, no private winner of that
-  market can redeem until it succeeds. An expired market that is never resolved locks its shares.
-- **Screening can block an exit.** The screening service can refuse a specific wallet. That is the price of screened exits.
-- **Counterparties can win your stake.** Trading moves value to the other side of the market, as it would without
-  Veiled. B1 holds per note, not economically. This is why external markets are vetted and buys are capped.
-- **Each action's nullifier rent (2 × 946,560 lamports) is not recovered.**
-- **Not built:** an AI resolver for curated markets (the admin resolves them through `resolve_curated_market`), the
-  Privacy Rings exit rail, and on-chain relayer registration (the operator is reimbursed from Treasury by the admin).
-
-**Roadmap**
-1. Run the multi-party phase-2 ceremony: at least 3 contributors, then a Solana slot-hash beacon announced at least
-   9,000 slots ahead.
-2. External audit of the program, circuit and relayer, followed by a legal review, before any mainnet deployment.
-3. A compressed nullifier set (an indexed Merkle tree or Light compressed accounts) to remove the per-action rent.
-4. An exit to Helius Privacy Rings, so proceeds land in the balance Solflare Private Mode shows.
-5. **Perps (v2):** the same private account trading Phoenix perps through an adapter. This is not started. The open
-   design question is that a keeper needs liquidation data.
+| VenueConfig / venue vault | `fS5RpBUikiyLWo1ZCQ252aFmN3ix1bU4zJyVYNiejgB` / `C5NwwBJ5CBtwayrKvRvYcwjmZp97VW2wEjWCURHuyNmz` |
+| Pool config | relayer fee 0.01–0.2 mUSDC; deposit 1–1,000 mUSDC; 5,000 mUSDC per wallet per 24 h; pool cap 100,000 mUSDC; pm-AMM BUY ≤ 10 % of the vault |
+| Builds | Both programs run SBPFv3 builds of commit `e12c8db`, upgraded through `scripts/devnet/upgrade-program.mts` |
 
 ## Docs
 
 | Document | What |
 |---|---|
-| [`docs/solana/PRD.md`](docs/solana/PRD.md) | Product requirements, flows F1–F11, trust model, demo script |
-| [`docs/solana/ARCHITECTURE.md`](docs/solana/ARCHITECTURE.md) | Interfaces: note scheme, circuit, accounts, instructions, events, ext hash, compliance, HTTP API; §12 change log |
-| [`docs/solana/reviews/program-review-2026-12-02.md`](docs/solana/reviews/program-review-2026-12-02.md) | Security review with PoCs |
-| [`docs/solana/POSITIONING.md`](docs/solana/POSITIONING.md) | Positioning and judge fit (Indonesian) |
-| [`docs/solana/research/`](docs/solana/research/) | Judges and organizer, problem and competition, feasibility and compliance |
+| [`docs/solana/DEVNET.md`](docs/solana/DEVNET.md) | What is live on devnet, with addresses and signatures |
+| [`docs/solana/NEAR-PORT.md`](docs/solana/NEAR-PORT.md) | The 54 NEAR features and how each maps to Solana; risks |
+| [`docs/solana/ARCHITECTURE.md`](docs/solana/ARCHITECTURE.md) | Note scheme, circuit, accounts, instructions, events, compliance, HTTP API; change log |
+| [`solana/programs/veiled_venue/REPORT.md`](solana/programs/veiled_venue/REPORT.md) | The venue: instructions, invariants, turbo, resolution, parlays, residual risks |
+| [`docs/solana/reviews/program-review-2026-12-02.md`](docs/solana/reviews/program-review-2026-12-02.md) | Security review of `veiled`, with PoCs |
+| [`docs/solana/PRD.md`](docs/solana/PRD.md), [`docs/solana/POSITIONING.md`](docs/solana/POSITIONING.md) | Product requirements and trust model; positioning (Indonesian) |
+| [`docs/solana/research/`](docs/solana/research/) | Judges and organizer, problem and competition, feasibility and compliance, Pyth on devnet |
 | [`docs/solana/RULES_2026-12-02.md`](docs/solana/RULES_2026-12-02.md) | Event rules snapshot |
-| [`docs/solana/submission/`](docs/solana/submission/) | Submission form text, video scripts, judge Q&A, rubric self-score |
-| [`solana/README.md`](solana/README.md), [`solana/NOTES.md`](solana/NOTES.md) | Program: build, test, deploy, CU and sizes, security notes, deviations |
-| [`circuits/NOTES.md`](circuits/NOTES.md), [`circuits/ceremony/README.md`](circuits/ceremony/README.md) | Circuit choices and checks; ceremony |
-| [`packages/sdk/README.md`](packages/sdk/README.md) | SDK usage |
-| [`services/api/README.md`](services/api/README.md) | Service: run, configure, deploy, endpoints, ops runbook |
-| [`web/README.md`](web/README.md), [`web/DESIGN.md`](web/DESIGN.md) | Web app and design system |
+| [`docs/solana/submission/`](docs/solana/submission/) | Form text, judge Q&A, rubric self-score, video scripts |
+| [`circuits/ceremony/RESULT.md`](circuits/ceremony/RESULT.md) | The ceremony and what it does and does not give |
 
 ## Open-source components
 
-The project uses these open-source components:
-
 | Part | Components |
 |---|---|
-| Program | `anchor-lang` 1.2.2, `groth16-solana` 0.3.1, `solana-bn254` 3.2.1, `solana-poseidon` 5.0.1; tests with LiteSVM 0.18.3 |
+| Programs | `anchor-lang` 1.2.2, `groth16-solana` 0.3.1, `solana-bn254` 3.2.1, `solana-poseidon` 5.0.1; tests with LiteSVM 0.18.3 |
 | Circuit | circom 2.2.3, circomlib 2.0.5, circomlibjs 0.1.7, snarkjs 0.7.5, PSE Perpetual Powers of Tau (`ppot_0080_15.ptau`) |
-| SDK and services | `@anchor-lang/core` 1.2.2, `@solana/web3.js`, `@pm-amm/sdk` 0.2.0, `poseidon-lite`, `@noble/*`, Fastify 5, zod, `pg` |
-| Web | React 18, Vite 6, TypeScript, Tailwind CSS 3, TanStack Query, Radix UI, Solana wallet adapter, Playwright, Lighthouse |
-| On chain | The pm-AMM program by PREDICT / Spark (`GV1F…N16y`). Veiled calls it and does not modify it. |
+| SDK and services | `@anchor-lang/core` 1.2.2, `@solana/web3.js`, `@pm-amm/sdk` 0.2.0, `poseidon-lite`, `@noble/*`, Fastify 5, zod, `pg`; the resolver uses the Anthropic SDK |
+| App | React 18, Vite 5, TypeScript, Tailwind CSS 3, framer-motion, Radix UI, TanStack Query, Solana wallet adapter, snarkjs 0.7.5, Playwright |
+| On chain | The pm-AMM program by PREDICT / Spark (`GV1F…N16y`), called and not modified. Pyth price accounts read through the Pyth receiver |
 
 ## License
 

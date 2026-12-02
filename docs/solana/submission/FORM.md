@@ -1,15 +1,13 @@
-<!-- trace: idea="Veiled Markets on Solana: private positions on public Solana prediction markets (pm-AMM)" | event="Solana Foundation: Perps and Prediction Markets" | deadline="2026-12-08 21:00 UTC (re-checked on the live event page 2026-12-02 09:45 UTC)" | source=submission-packager -->
 # Submission form: text for every field
 
-- **Form.** hackathons.solana.com → Perps and Prediction Markets → Submit Project. It has five steps: Project Info → Links → Team & Contact
-  → Bounty Tracks → Review & Submit. Field names and limits come from the platform's submit-form bundle, dumped 2 Dec
-  (`~/Project-MDlabs/Solana/perps-prediction-markets/docs/.scout-dumps/2026-12-02/js/`, module `94881`): Short
-  Description ≤ 280 characters, Full Description ≤ 5,000, contact ≤ 300, and at most 3 bounty tracks.
-- **Deadline.** **2026-12-08 21:00 UTC** (Tue 8 Dec 4:00 pm ET; **Wed 9 Dec 05:00 WITA**). We re-checked it on the live
-  page on 2026-12-02 at about 09:45 UTC: the payload has `submission_deadline` `2026-12-08T21:00:00.000Z`, 1,222 registered and 39
-  submissions. Edits are allowed until the deadline. Projects stay private until judging ends (15 Dec 21:00 UTC).
-- **Before pasting.** Replace every `TODO(...)` and keep the Full Description under 5,000 characters. The draft below is
-  4,920 characters.
+- **Form.** hackathons.solana.com → Perps and Prediction Markets → Submit Project. Five steps: Project Info → Links →
+  Team & Contact → Bounty Tracks → Review & Submit (`docs/solana/RULES_2026-12-02.md`, "Formulir submit").
+- **Limits.** Short Description ≤ 280 characters, Full Description ≤ 5,000, contact ≤ 300, at most 3 bounty tracks.
+  These were read from the form's code on 2 Dec and carried over from the previous version of this file.
+- **Deadline.** **2026-12-08 21:00 UTC** (Tue 8 Dec 4:00 pm ET). Edits are allowed until then (RULES).
+- **Before pasting.** Replace every `TODO(...)`. Feature status lives in one place, the README's
+  [What works today](../../../README.md#what-works-today) table. If a `TODO(ui)` there has changed, update the
+  "What works today" lines below to match.
 
 ---
 
@@ -21,88 +19,77 @@
 Veiled Markets
 ```
 
-### Short Description (270 / 280)
+### Short Description (274 / 280)
 
 ```
-Private positions on public Solana prediction markets. Trade listed pm-AMM markets through one ZK pool: your browser proves, a relayer submits, and the chain shows only the pool. Deposits and exits are screened, and money only returns to the wallet it came from. Devnet.
+Private positions on Solana prediction markets. Deposit once; your browser proves, a relayer submits, and the chain shows the Veiled pool, not you. Private pm-AMM trading is in the app; venue markets, turbo and parlays run on chain. Money only returns to its wallet. Devnet.
 ```
 
-### Full Description (Markdown, 4,920 / 5,000 as drafted)
-
-The devnet facts come from `docs/solana/DEVNET.md` (smoke test, 2 Dec 09:59 UTC). There are 80 characters of headroom.
-On 2 Dec the devnet service ran on the **public** RPC: `HELIUS_RPC_URL` was unset, and the bootstrap hit 429s. Once it runs
-on Helius, add `- Indexer, relayer and Radar read devnet through Helius RPC.` (60 characters) under "What works today".
-The Helius bounty asks to be mentioned "if we helped", so add the line only when it is true. That is TODO(devnet): switch the
-service to Helius RPC.
+### Full Description (Markdown; 4,374 / 5,000 as drafted)
 
 ```markdown
-**Every prediction-market bet on Solana is public.** Look up a wallet and you see its side, size and timing in every market. Veiled lets you trade the same public pm-AMM markets without that link. Your browser builds a Groth16 proof, a relayer submits it, and the chain shows only the Veiled pool. Money only ever returns to the wallet it came from.
+**Every prediction-market position on Solana is public.** Look up a wallet and you see its side, size and value in every market. Veiled is a private account for those markets: you deposit once, your browser builds a Groth16 proof for each action, a relayer submits it, and the chain shows the Veiled pool, not your wallet. Money only ever returns to the wallet it came from.
 
-Status: **devnet only, unaudited, trusted setup from a one-party ceremony (3 contributions on 2 machines, Solana mainnet beacon).** Program `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i`.
+Status: **devnet only, unaudited, trusted setup from a one-party ceremony** (3 contributions by the project owner on 2 machines, then a Solana mainnet beacon). Live demo: https://veiled.mdloglabs.org
 
 ### Who it is for
-Veiled is for traders whose wallet is already known: a leaderboard account, a fund, a public figure. Their edge gets copied, their size gets traded against, and a bet on a sensitive question becomes public information about a person. The app's Radar page shows this on live devnet data: who holds what in any pm-AMM market, and every open position of any wallet.
+Traders whose wallet is already known, so each position gets copied or traded against, and people whose bet could become news only because their wallet is public. The app's Radar page shows the problem on live devnet data: every pm-AMM holder by wallet.
+
+### What works today (devnet)
+- In the app: screened deposit, private BUY, SELL and REDEEM on pm-AMM markets, WITHDRAW to the origin wallet, Radar, and disclosure checks.
+- On chain, not yet in the app (being wired now): private market creation with 2–4 outcomes, venue trading and LP, bonded resolution with disputes and a committee, 5-minute turbo rounds on SOL and BTC settled from Pyth by a keeper, and parlays against a house pool. The first private parlay ticket is on chain.
+- The README table has an explorer link for each.
 
 ### How it works
-1. **Deposit** USDC from your wallet. The deposit is public, screened (a signed attestation checked on chain) and capped.
-2. **Trade privately.** One instruction verifies the proof, records two nullifiers, CPIs pm-AMM `swap` from the pool's PDA and inserts your new notes. The relayer is the only signer. Your position is an encrypted note that only your keys open.
-3. **Redeem** after resolution. The pool claims once through `claim_winnings`.
-4. **Withdraw** only to the wallet that deposited. The circuit binds every note to its origin wallet and the program checks it, together with a screening attestation for the recipient.
+One instruction per private action: `veiled` verifies the proof, records two nullifiers, CPIs pm-AMM (actions 1–4) or our venue program `veiled_venue` (actions 5–15) from its PDA, and inserts the new notes. The relayer is the only signer. The circuit binds every note to the wallet that deposited it, so value cannot change owner inside the pool, and a withdrawal pays only that wallet, with a screening attestation.
 
 ### Why Solana
-- The liquidity is already here. pm-AMM runs the same program on devnet and mainnet, so Veiled is a private account on that liquidity, not a new venue.
-- Each private action is one transaction. Measured in LiteSVM against the real pm-AMM binary: BUY 404,616–415,490 CU typical and 858,447 at the worst case found, SELL 312,257, WITHDRAW 200,555. Groth16 verification costs about 100k CU with the alt_bn128 syscalls.
-- A 128-byte compressed proof keeps every action in one packet: BUY is 954 B and WITHDRAW 1,100 B, against a 1,232 B limit.
-- The relayer pays the network costs, so your wallet signs only the deposit.
+- pm-AMM runs the same program on devnet and mainnet, so the liquidity is already here.
+- Groth16 verification costs ~100k CU; a 128-byte compressed proof keeps every private action in one v0 packet.
+- Turbo reads Pyth price accounts inside the program, so no operator supplies a price.
 
-### Why the pm-AMM (Spark track)
-The pool must trade atomically from a PDA, inside the same instruction that checks the proof. pm-AMM always quotes from public state, so the proof can bind `min_output` and the relayer can simulate first. There is no resting order to expose or cancel, and a position can be sold before expiry. Veiled CPIs five pm-AMM instructions (`swap`, `claim_winnings`, `initialize_market`, `deposit_liquidity`, `resolve_market`). It caps each private buy at 10% of the market vault's USDC. On Veiled-curated markets it routes the creator half of the fee to its Treasury, which pays for relaying.
+### Why the pm-AMM (Spark bounty)
+The pool must trade atomically from a PDA inside the instruction that checks the proof. pm-AMM quotes from public state, so the proof binds `min_output` and the relayer simulates first. There is no resting order to expose, positions can be sold before expiry, and one `claim_winnings` settles every private holder. Veiled CPIs five pm-AMM instructions and caps each private buy at 10% of the market vault. pm-AMM is the venue the app runs on today; our own FPMM covers 3–4 outcomes, parlays and turbo.
 
 ### Trust and compliance
-Veiled is private from the public, not from the law:
-- Deposits and withdrawals are public and screened, and amounts are capped.
-- Value cannot move between people inside the pool.
-- The guardian can pause deposits but never withdrawals.
-- Fee and screening-key changes are timelocked.
-- Users can disclose one note or their whole history with a viewing key.
-
-The Trust page lists who sees what and who can do what, along with every known limit.
+Private from the public, not from the law: deposits and exits are public, screened and capped; the guardian can pause deposits, never withdrawals; users can disclose one note or their whole history. Honest limits: the devnet admin is one key, the venue committee's three keys are operator-held, and the setup ceremony had one party. The Trust page lists who sees what.
 
 ### Security
-On 2 Dec we reviewed the program and circuit and wrote a proof of concept for every finding. The review found 1 critical, 1 high, 3 medium and 1 low issue. All six are fixed, and each has a regression test. It found no way to steal notes, double-spend or make the pool insolvent. There has been no external audit yet.
+A review of `veiled` with a PoC per finding found 1 critical, 1 high, 3 medium and 1 low issue; all six are fixed with regression tests. The venue's first stage was reviewed too (7 fixes). No external audit yet.
 
 ### What we built during the hackathon
-Veiled existed on NEAR before this event; the git tag `pre-solana-hackathon` marks that version. Everything here was added after the tag: 360 files, with no baseline file modified. That covers the Anchor program, the spend_v2 circuit (origin binding is new), the SDK, the relayer/indexer/screening/Radar service, the web app, the e2e harness and the spikes. We reused the NEAR circuit's structure, the relayer's guard pattern and the brand.
+Veiled existed on NEAR before this event; the tag `pre-solana-hackathon` marks it. Built new on Solana: both Anchor programs (the note pool and the venue), the spend_v2 circuit port with origin binding and its ceremony, the SDK, the relayer/indexer/Radar API, the turbo keeper, the devnet scripts and the tests. Reused and disclosed: the app's UI is the pre-hackathon NEAR frontend, copied verbatim in one commit and then ported to Solana; the venue re-implements the NEAR contract's market, resolution, turbo and parlay rules; the AI market-drafting helper is copied from the NEAR backend. The README lists the commits.
 
-### What works today
-- On localnet, the full private flow (deposit, BUY, SELL, REDEEM, WITHDRAW) runs through the real program, relayer, circuit and pm-AMM binary, scripted in `scripts/e2e`, along with the refusal cases.
-- On devnet (2 Dec), a deposit, BUY, SELL and WITHDRAW ran on the program. The user's key is only in the deposit and the withdrawal ([relayer-signed BUY](https://explorer.solana.com/tx/5Bf3SWTZkQz9jqWtqAMaUAFAHyB4zPip1vV6SRLG2TAsjT17Q2bJHZ1v8zZz4GGxvbeVVjdPkoh22ZYC5VMVFnB3?cluster=devnet)).
-- 500 automated tests cover the circuit, SDK, program, services and web.
+### Traction
+Devnet only, all our own testing: 10 screened deposits and 29 relayed private actions (15 on pm-AMM), 5 venue markets, 1 parlay ticket. TODO(traction): final numbers.
 
 ### Next
-A multi-party trusted-setup ceremony (the tooling is ready), an external audit and a legal review, all before any mainnet launch. After that: Privacy Rings as an exit rail, and private perps on Phoenix with the same account (v2).
+Wire the venue into the app, a multi-party ceremony, distinct committee signers and a multisig admin, an external audit and a legal review before mainnet, then perps on the same private account.
 
 Open-source components are listed in the README.
 ```
 
-Sources for every number: `solana/README.md` (CU, sizes), `docs/solana/reviews/program-review-2026-12-02.md`
-(findings), `git diff --name-status pre-solana-hackathon..HEAD` (360 added files at commit `0c16fa4`; re-count before
-submitting, since later commits add files), `docs/solana/DEVNET.md` (devnet round trip), and the README test table
-(500 tests).
+### Tech stack (for a "built with" field, or as the last line of the description)
 
-**Traction, stated honestly.** Spark's biggest weight is traction ("real, on-chain results"). As of 2 Dec the only
-private activity on devnet is the team's smoke test:
-- 1 wallet;
-- 1 deposit and 3 relayed actions (BUY, SELL, WITHDRAW);
-- 0.6 mUSDC of relay fees and 0.07 mUSDC of pm-AMM creator fees into Treasury.
+```
+Solana devnet · Anchor 1.2.2 (Rust): veiled + veiled_venue · Circom 2.2.3 + Groth16 (snarkjs 0.7.5, groth16-solana, alt_bn128 and Poseidon syscalls) · pm-AMM by PREDICT/Spark via CPI (@pm-amm/sdk 0.2.0) · Pyth PriceUpdateV2 · TypeScript SDK · Fastify 5 + Postgres relayer/indexer · Node 22 turbo keeper · React 18 + Vite 5 + Tailwind · LiteSVM, Vitest, Playwright
+```
 
-Do not present that as users. If testers join before the deadline, count them as follows:
-- wallets = distinct `depositor` in `Deposited` events, **minus the team's wallets**;
-- trades = `Leaves` events with action 1 or 2;
-- volume = the sum of their swap amounts.
+Sources: the README's "Open-source components" and "How to run"; `app/`, `services/*` and `packages/sdk/`
+`package.json`.
 
-Read the events from program `DUq696…` on devnet, through the services indexer or `eventsFromTransaction`. Then add one
-line: `- Devnet testers: TODO(devnet): N wallets, N private trades, N mUSDC volume.` Never round these numbers up.
+Sources for each line: the README (What works today, How it works, Why Solana, Why the pm-AMM, Traction, Security
+status, Known limits), `docs/solana/DEVNET.md`, `circuits/ceremony/RESULT.md`,
+`docs/solana/reviews/program-review-2026-12-02.md`, `solana/programs/veiled_venue/REPORT.md`, `app/PORT-REPORT.md`,
+and `git diff --name-status pre-solana-hackathon..solana`. "29 relayed private actions (15 on pm-AMM)" counts BUY 9,
+SELL 5 and REDEEM 1 on pm-AMM, from `/v1/tree` on 2 Dec about 22:30 UTC. Recount on the day.
+
+**Traction, stated honestly.** Spark's biggest weight is "real, on-chain results". Every action so far is ours. Before
+submitting, replace the TODO with one line, and never round up:
+- wallets = distinct `depositor` in `Deposited` events on `DUq696…`, **minus the team's wallets**;
+- private trades = `/v1/tree` leaves by action, one per signature (actions 1–3 on pm-AMM, 5–8 venue, 12 turbo, 14
+  parlay);
+- volume and fees on pm-AMM = the pool's swaps on pm-AMM markets.
 
 ---
 
@@ -110,13 +97,13 @@ line: `- Devnet testers: TODO(devnet): N wallets, N private trades, N mUSDC volu
 
 | Field | Value |
 |---|---|
-| GitHub Repository | `https://github.com/mdlog/veiled-markets-solana` (the default branch is `solana`). **The repo is PRIVATE today** (checked with `gh repo view` on 2 Dec). Spark requires "a public repo"; see the checklist. |
-| Demo URL | TODO(devnet): public demo URL. The devnet service runs only on `127.0.0.1:18790` today (`docs/solana/DEVNET.md`). Serve `web/dist` and the API on one origin with `scripts/deploy/serve-web.mjs` behind the Cloudflare Tunnel. Then check in a fresh browser that the yellow DEMO banner is gone, because `auto` mode switches to the real engine once `/v1/config` reports the program deployed and the relayer on. |
-| Pitch Video URL | TODO(video): pitch video URL (YouTube or Loom; script in `PITCH_VIDEO.md`, ≤ 3:00) |
+| GitHub Repository | `https://github.com/mdlog/veiled-markets-solana` (default branch `solana`) |
+| Demo URL | `https://veiled.mdloglabs.org` (devnet) |
+| Pitch Video URL | TODO(video): pitch video URL (script in `PITCH_VIDEO.md`, ≤ 3:00) |
 | Technical Video URL | TODO(video): technical video URL (script in `TECH_VIDEO.md`, ≤ 5:00) |
 
-The rules set no video length. The 3- and 5-minute limits match what all five winners of the platform's previous event
-(Stocklana) submitted (`docs/solana/research/01-judges-organizer.md` §4).
+The rules set no video length. The 3- and 5-minute limits match what the winners of the platform's previous event
+submitted (`docs/solana/research/01-judges-organizer.md` §4).
 
 ---
 
@@ -124,86 +111,60 @@ The rules set no video length. The 3- and 5-minute limits match what all five wi
 
 | Field | Value |
 |---|---|
-| Team | Invite each teammate by platform username. They must be registered in this hackathon. Prizes go to the **team lead's linked wallet**. |
-| How can judges reach you? (≤ 300 characters, seen only by judges, admins and the team) | Use the **same email you signed up to Helius with**, because the Helius bounty finds your account by it. Template: `Email: TODO(user): Helius signup email · Telegram: TODO(user): handle · replies within 12 h (UTC+8)` |
+| Team | Invite each teammate by platform username; they must be registered for this hackathon. Prizes go to the team lead's linked wallet (RULES) |
+| How can judges reach you? (≤ 300 characters; only judges, admins and the team see it) | TODO(user) |
+| Linked Solana wallet ("Link a Solana wallet to submit projects and receive prizes") | TODO(user) |
 
 ---
 
 ## Step 4: Bounty Tracks (at most 3)
 
-### Pick 1: "Best use of the pm-AMM by PREDICT" (Spark): $1,000 investment, plus support to raise up to $25,000 on Backable
+### Main track (Solana Foundation)
 
-- **Eligibility.** The bounty says "The pm-AMM must be a core part of the product, not a side feature or a mock". Veiled has
-  no other venue: every private BUY, SELL and REDEEM is a CPI into pm-AMM from the pool's PDA, and curated markets are
-  created, funded and resolved through pm-AMM CPIs. On devnet this is shown by the relayer-signed BUY and SELL on a
-  Veiled-curated pm-AMM market (`docs/solana/DEVNET.md`). The second condition, "Working code with a public repo and a short
-  demo", is **not met yet**: the repo is private, and there is no public demo URL or video.
-- **How we score on its criteria.**
+Judged on one question: "could this be a real product that people will actually use?" The Full Description above
+says what is new, as the rules ask of projects that extend an existing one.
 
-| Criterion | Our case | Honest weakness |
-|---|---|---|
-| Traction (biggest weight) | The team's devnet smoke test only: 1 wallet, 3 relayed actions, 0.07 mUSDC of creator fees. TODO(devnet): tester numbers, if any. | Devnet only (legal limit for the team; see `JUDGE_QA.md` Q10). No users. Expect a low score here. |
-| Why the pm-AMM | Atomic PDA trading inside the proof-checking instruction, a quote from public state so `min_output` can be bound, SELL before expiry, SPL outcome tokens, one claim per market | We did not benchmark an LMSR or an order book. The argument is design fit, not a measurement. |
-| Narrative | "Public markets, private positions", the Solana Foundation's own Privacy Rings thesis applied to prediction markets | Insider-trading optics: we answer them with compliance controls (Q2) |
-| Depth of integration | Five pm-AMM instructions by CPI, the buy cap read from the pm-AMM vault, Radar and quotes on `@pm-amm/sdk` math | — |
-| Product today | Localnet e2e of the full flow. A devnet round trip on the deployed program. The web app on live devnet pm-AMM data. | The app is not publicly hosted, so judges can't click through it yet |
-| Standalone potential | A private account for any pm-AMM market, with v2 perps on the same account | Mainnet is gated on the ceremony, an audit and a legal review |
+### Bounty: "Best use of the pm-AMM" (Spark): a $1,000 investment, plus support to raise up to $25,000 on Backable
 
-### Pick 2: "Free Helius RPC for All Hackathon Participants" (Helius): 1 month of the Helius Developer plan
+- **Eligibility.** "The pm-AMM must be a core part of the product, not a side feature or a mock."
+  - Every private trade on public liquidity is a CPI into pm-AMM from the pool's PDA: BUY, SELL and REDEEM.
+  - Veiled's curated markets are created, funded and resolved through pm-AMM CPIs.
+  - The app runs on pm-AMM today (`FEATURES.pmamm` is its only flag that is on).
+  - The second condition, "Working code with a public repo and a short demo", is met by the GitHub link, the live
+    demo and the videos once they are up (TODO(video)).
+- **How we score on its criteria.** See `RUBRIC.md`.
 
-- **Why.** The bounty judges nothing: it upgrades the account whose email appears in "How can judges reach you?". We need
-  it. The devnet bootstrap on 2 Dec ran on the public RPC and hit "429 Connection rate limits exceeded" while indexing the
-  315 live markets (`docs/solana/DEVNET.md`). Setting `HELIUS_RPC_URL` before `run-service.sh` switches the service to
-  Helius, and the scripts never echo that URL. `docs/solana/ARCHITECTURE.md` §8 already names Helius devnet. Helius also
-  builds Privacy Rings, the exit rail on our roadmap; that integration is **not built**, so do not claim it.
-- **Requirement.** Sign up at dashboard.helius.dev first, with the email you will put in the contact field.
+### Optional: the free RPC bounties (Helius, OrbitFlare)
 
-### Slot 3: leave it empty
-
-The only other bounty listed is "OrbitFlare Free RPC". It also judges nothing, and it asks to be mentioned only "if we helped".
-Select it only if you claim it through OrbitFlare's Discord and actually run the services on it. Otherwise leave the
-slot empty, because a track we did not use adds nothing.
+They judge nothing; each upgrades an account. Helius finds the account by the email in the contact field. Select one
+only if the user signs up and the devnet services then run on it: set `HELIUS_RPC_URL` and restart with
+`scripts/devnet/run-service.sh`. Mention it in the description only once that is true. TODO(user): decide.
 
 ---
 
-## Step 5: Review & Submit: checklist of steps only the user can do
+## Step 5: Review & Submit (only the user can do these)
 
-- [ ] **Make the repository public.** `mdlog/veiled-markets-solana` is private today. Before you flip it:
-  - Run a full-history secret scan, for example `gitleaks detect`. Our quick pattern scan of history on 2 Dec found only test
-    placeholders (`sk-ant-test`, `api-key=SECRET123`, a test signature). `.env` was never committed, and
-    `frontend/.env.production` holds only two public URLs.
-  - The NEAR-era `near-upstream` remote is fetch-only and not affected.
-- [ ] **Commit** what this packaging left in the working tree. The rename `README.md → docs/near/README-near.md` is **staged**. The
-  new `README.md` and `docs/solana/submission/*` are untracked, and nothing was committed. Note that another
-  workstream committing in the meantime would include the staged rename.
-- [ ] **Link a Solana wallet** to the profile ("Link a Solana wallet to submit projects and receive prizes"). Prizes are
-  paid to the team lead's wallet.
 - [ ] Confirm the profile shows **Registered** for this hackathon.
-- [ ] **Sign up to Helius** with the email you will use in the contact field.
-- [ ] Fill **How can judges reach you?** (≤ 300 characters).
-- [ ] **Invite teammates** (they must be registered) and set the team lead.
-- [ ] Upload the **pitch video** (≤ 3:00) and the **technical video** (≤ 5:00), and paste both URLs.
-- [ ] Paste the **Demo URL** once the app is publicly hosted against the devnet service. Open it in a fresh browser to make sure the banner does not say "Demo".
+- [ ] **Link a Solana wallet** to the profile. TODO(user)
+- [ ] Fill **How can judges reach you?** TODO(user)
+- [ ] **Invite teammates** and set the team lead.
+- [ ] Upload the **pitch video** (≤ 3:00) and the **technical video** (≤ 5:00), and paste both URLs. TODO(video)
+- [ ] Open the GitHub link and the demo in a logged-out browser and check that both load.
 - [ ] Replace every placeholder: `grep -rn 'TODO(' README.md docs/solana/submission/`.
-- [ ] Team, not user-only: commit `docs/solana/DEVNET.md`, and **commit `scripts/devnet/`**. That folder is hidden by
-  `/scripts/*` in `.git/info/exclude`, so it is not in the repo today, and DEVNET.md's "How to run it again" points at
-  files judges cannot see. Use `git add -f scripts/devnet`, but never its `node_modules/` or any key path.
-- [ ] Select the bounty tracks (Spark, Helius).
-- [ ] **Submit early.** Helius asks for early submission, and edits stay open until **8 Dec 21:00 UTC (9 Dec 05:00 WITA)**.
-  Re-check the deadline on the event page on the day.
+- [ ] Select the bounty track(s).
+- [ ] Submit early. Edits stay open until **8 Dec 21:00 UTC**; re-check the deadline on the event page on the day.
 
 ### Formal requirements, checked against `docs/solana/RULES_2026-12-02.md`
 
 | Requirement | Status |
 |---|---|
 | Register, then Submit Project before the deadline | ☐ user |
-| At least one link (GitHub, demo or video) | ☑ GitHub, once the repo is public; demo and videos TODO |
-| Contact for judges | ☐ user |
-| Linked Solana wallet | ☐ user |
-| One submission per team | ☑ one submission, up to 3 tracks |
-| "Building on an existing project? Say in your description what you added" | ☑ "What we built during the hackathon" (Full Description) and the README section, both measured against `pre-solana-hackathon` |
-| "Only work built during the hackathon is judged" | ☑ the first commit after the tag is 2 Dec 01:34 UTC, after the 1 Dec 13:30 UTC launch, and all 360 files are additions |
+| At least one link (GitHub, demo or video) | ☑ GitHub and demo; videos TODO(video) |
+| Contact for judges | ☐ TODO(user) |
+| Linked Solana wallet | ☐ TODO(user) |
+| One submission per team | ☑ |
+| "Building on an existing project? Say in your description what you added" | ☑ "What we built during the hackathon" (Full Description) and the README section, measured against `pre-solana-hackathon` |
+| "The work you submit was built during the hackathon" | ☑ the first commit after the tag is `98e1e48` (2 Dec 01:34 UTC), after the 1 Dec 13:30 UTC launch. The one pre-hackathon part, the UI, is disclosed as copied (`08192e9`) |
 | "Open-source components are fine if you say so" | ☑ README, "Open-source components" |
-| Spark: pm-AMM core, not a mock | ☑ in code; ☑ relayer-signed BUY/SELL on a curated pm-AMM market on devnet (`DEVNET.md`) |
-| Spark: public repo and short demo | ☐ repo public; ☐ demo |
-| Helius: contact email = Helius signup email | ☐ user |
+| Spark: pm-AMM core, not a mock | ☑ relayer-signed BUY, SELL and REDEEM on pm-AMM markets on devnet (README, What works today) |
+| Spark: public repo and short demo | ☑ links above; ☐ videos |
