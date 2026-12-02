@@ -5,7 +5,7 @@
 import { BorshCoder, type Idl } from '@anchor-lang/core';
 import { PublicKey } from '@solana/web3.js';
 import {
-  assetIdFromHash, parlayGlobalsPda, parlayTicketPda, turboFeedPda, turboRoundPda, VENUE_IDL, venueCommitteePda, venueConfigPda,
+  assetIdFromHash, parlayGlobalsPda, parlayTicketPda, turboFeedPda, turboRoundPda, VENUE_IDL, venueCommitteePda, venueConfigPda, venueVotePda,
   venueMarketPda, venueVaultPda, type VenueReserves,
 } from '../sdk.js';
 import { hex } from '../util/bytes.js';
@@ -419,6 +419,11 @@ export class VenueProgram {
   /** `["committee"]`. */
   get committeePda(): PublicKey {
     return venueCommitteePda(this.programId);
+  }
+
+  /** `["vote", market, voter]`: a voter's bond on one market (closed when the bond is claimed). */
+  votePda(market: PublicKey, voter: PublicKey): PublicKey {
+    return venueVotePda(market, voter, this.programId);
   }
 
   /** The id a metadata hash gives a market (`derive_market_id`: low 63 bits, big-endian). */

@@ -34,9 +34,12 @@ import type {
   VenueMetadata,
   VenueMetadataPostResponse,
   VenueMetadataResponse,
+  VenuePhase,
   VenueQuoteAction,
   VenueQuoteResponse,
   VenueStatus,
+  VenueTradesResponse,
+  VenueVoterResponse,
   VenueVotesResponse,
   WalletBalancesResponse,
 } from './types.js';
@@ -253,7 +256,7 @@ export class VeiledApi {
   // ---- venue (NEAR-PORT §2.2) ----
 
   /** Venue markets; `q` searches the question, description and outcome labels. */
-  venueMarkets(f: { status?: VenueStatus; category?: number; listed?: boolean; q?: string; offset?: number; limit?: number } = {}): Promise<VenueMarketsResponse> {
+  venueMarkets(f: { status?: VenueStatus; phase?: VenuePhase; category?: number; listed?: boolean; q?: string; offset?: number; limit?: number } = {}): Promise<VenueMarketsResponse> {
     return this.request('GET', '/v1/venue/markets', f);
   }
 
@@ -265,6 +268,16 @@ export class VeiledApi {
   /** Outcome prices after each indexed trade or LP change (oldest first, the newest `limit`). */
   venueHistory(idOrAddress: string | bigint, f: { limit?: number; fromSlot?: number } = {}): Promise<VenueHistoryResponse> {
     return this.request('GET', `/v1/venue/markets/${encodeURIComponent(idOrAddress.toString())}/history`, { limit: f.limit, from_slot: f.fromSlot });
+  }
+
+  /** A market's trades and LP changes, newest first; `before` is the previous page's `next`. */
+  venueTrades(idOrAddress: string | bigint, f: { limit?: number; before?: string } = {}): Promise<VenueTradesResponse> {
+    return this.request('GET', `/v1/venue/markets/${encodeURIComponent(idOrAddress.toString())}/trades`, { limit: f.limit, before: f.before });
+  }
+
+  /** A wallet's votes, disputes and committee votes, each bond with what it can do now. */
+  venueVoter(voter: string, f: { limit?: number } = {}): Promise<VenueVoterResponse> {
+    return this.request('GET', '/v1/venue/votes', { voter, limit: f.limit });
   }
 
   /** Turbo rounds, newest first (per-side aggregates only). */

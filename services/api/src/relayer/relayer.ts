@@ -349,7 +349,7 @@ export class RelayService {
     if (!venue) throw unavailable('venue_disabled', 'the venue is not enabled on this server');
     const action = VENUE_ACTION_CODES[q.action];
     const now = this.nowSec();
-    const [cfg, vcfg] = await Promise.all([this.opts.state.getConfig().catch(() => null), venue.state.getConfig().catch(() => null)]);
+    const [cfg, vcfg] = await Promise.all([this.opts.state.getConfig().catch(() => null), venue.state.getConfig(true).catch(() => null)]);
     const create = action === VENUE_ACTION.MKT_CREATE;
     const rent = create ? await venue.state.marketRentLamports() : 0;
     const fq = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg?.minFee, cuLimit: cuLimitFor(action, this.opts.fees.cuLimit), marketRentLamports: rent });
@@ -446,7 +446,7 @@ export class RelayService {
     if (!q.market) throw badRequest('market_required', 'market (the TurboRound account) is required');
     if (q.side !== 1 && q.side !== 2) throw badRequest('bad_side', 'side must be 1 (UP) or 2 (DOWN)');
     const now = this.nowSec();
-    const [cfg, vcfg] = await Promise.all([this.opts.state.getConfig().catch(() => null), venue.state.getConfig().catch(() => null)]);
+    const [cfg, vcfg] = await Promise.all([this.opts.state.getConfig().catch(() => null), venue.state.getConfig(true).catch(() => null)]);
     if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
     const cuLimit = cuLimitFor(action, this.opts.fees.cuLimit);
     const fq = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg?.minFee, cuLimit });
@@ -529,7 +529,7 @@ export class RelayService {
     const action = VENUE_ACTION_CODES[q.action];
     const buy = action === VENUE_ACTION.PARLAY_BUY;
     const now = this.nowSec();
-    const vcfg = await venue.state.getConfig().catch(() => null);
+    const vcfg = await venue.state.getConfig(true).catch(() => null);
     if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
     const r = await this.venueRelayFee(action);
     const fee = r.fee;

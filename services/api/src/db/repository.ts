@@ -209,6 +209,61 @@ export interface VenueTradeRow {
   blockTime: number | null;
 }
 
+/** One row of a market's activity: a MarketTraded (buy, sell) or a LiquidityChanged (lp_add, lp_withdraw). */
+export interface VenueActivityRow {
+  signature: string;
+  ord: number;
+  kind: 'buy' | 'sell' | 'lp_add' | 'lp_withdraw';
+  /** The outcome traded (null for LP). */
+  outcome: number | null;
+  usdc: string;
+  /** Shares bought or sold (null for LP). */
+  shares: string | null;
+  /** LP units minted or burned, and the market's LP total after (null for trades). */
+  lp: string | null;
+  totalLp: string | null;
+  /** Trade fees (null for LP). */
+  fees: { protocol: string; creator: string; lp: string } | null;
+  reserves: string[];
+  slot: number;
+  blockTime: number | null;
+}
+
+/** Where a page of activity starts: rows strictly older than this position (slot, then signature and ord). */
+export interface ActivityCursor {
+  slot: number;
+  signature?: string;
+  ord?: number;
+}
+
+/** A wallet's public resolution actions on one market (`/v1/venue/votes?voter=`). */
+export interface VoterVoteRow extends VenueVoteRow {
+  market: string;
+}
+export interface VoterDisputeRow extends VenueDisputeRow {
+  market: string;
+}
+export interface VoterCommitteeVoteRow {
+  market: string;
+  signature: string;
+  member: string;
+  outcome: number;
+  slot: number;
+  blockTime: number | null;
+}
+export interface VoterBondClaimRow {
+  signature: string;
+  market: string;
+  kind: number;
+  outcome: number;
+  bond: string;
+  slashShare: string;
+  reward: string;
+  paid: string;
+  slot: number;
+  blockTime: number | null;
+}
+
 export interface VenueMetadataRow {
   hash: string;
   marketId: string;
@@ -889,6 +944,115 @@ export class Repository {
       feeProtocol: String(r.fee_protocol),
       feeCreator: String(r.fee_creator),
       feeLp: String(r.fee_lp),
+      slot: n(r.slot),
+      blockTime: nn(r.block_time),
+    }));
+  }
+
+  /**
+   * A market's trades and LP changes, newest first (slot, signature, ord), strictly before `before`. The rows come
+   * from relayed actions: they carry no wallet, and nothing here joins them to one.
+   */
+  async venueActivity(market: string, opts: { limit: number; before?: ActivityCursor }): Promise<VenueActivityRow[]> {
+    const args: unknown[] = [market];
+    let cursor = '';
+    const b = opts.before;
+    if (b) {
+      const slot = `$${args.push(b.slot)}`;
+      if (b.signature === undefined) {
+        cursor = `WHERE slot < ${slot}`;
+      } else {
+        const sig = `$${args.push(b.signature)}`;
+        const ord = `$${args.push(b.ord ?? 0)}`;
+        cursor = `WHERE slot < ${slot} OR (slot = ${slot} AND (signature < ${sig} OR (signature = ${sig} AND ord < ${ord})))`;
+      }
+    }
+    const rows = await this.db.all(
+      `SELECT * FROM (
+        SELECT signature, ord, slot, block_time, 1 AS src, outcome, direction, usdc, shares, reserves, fee_protocol, fee_creator, fee_lp,
+               NULL AS added, NULL AS lp, NULL AS total_lp
+          FROM venue_trades WHERE market = $1
+        UNION ALL
+        SELECT signature, ord, slot, block_time, 2 AS src, NULL, NULL, usdc, NULL, reserves, NULL, NULL, NULL, added, lp, total_lp
+          FROM venue_liquidity WHERE market = $1
+      ) a ${cursor} ORDER BY slot DESC, signature DESC, ord DESC LIMIT $${args.push(opts.limit)}`,
+      args,
+    );
+    return rows.map((r) => {
+      const trade = n(r.src) === 1;
+      const kind: VenueActivityRow['kind'] = trade ? (n(r.direction) === 2 ? 'sell' : 'buy') : n(r.added) === 1 ? 'lp_add' : 'lp_withdraw';
+      return {
+        signature: String(r.signature),
+        ord: n(r.ord),
+        kind,
+        outcome: trade ? n(r.outcome) : null,
+        usdc: String(r.usdc),
+        shares: trade ? String(r.shares) : null,
+        lp: trade ? null : String(r.lp),
+        totalLp: trade ? null : String(r.total_lp),
+        fees: trade ? { protocol: String(r.fee_protocol), creator: String(r.fee_creator), lp: String(r.fee_lp) } : null,
+        reserves: JSON.parse(String(r.reserves)) as string[],
+        slot: n(r.slot),
+        blockTime: nn(r.block_time),
+      };
+    });
+  }
+
+  /** A wallet's votes, newest first (votes are public: each is signed by the voter). */
+  async venueVotesBy(voter: string, limit: number): Promise<VoterVoteRow[]> {
+    const rows = await this.db.all('SELECT * FROM venue_votes WHERE voter = $1 ORDER BY slot DESC, signature DESC, ord DESC LIMIT $2', [voter, limit]);
+    return rows.map((r) => ({
+      market: String(r.market),
+      signature: String(r.signature),
+      voter: String(r.voter),
+      outcome: n(r.outcome),
+      bond: String(r.bond),
+      first: n(r.first) === 1,
+      evidence: String(r.evidence),
+      slot: n(r.slot),
+      blockTime: nn(r.block_time),
+    }));
+  }
+
+  /** A wallet's disputes, newest first. */
+  async venueDisputesBy(disputer: string, limit: number): Promise<VoterDisputeRow[]> {
+    const rows = await this.db.all('SELECT * FROM venue_disputes WHERE disputer = $1 ORDER BY slot DESC, signature DESC, ord DESC LIMIT $2', [disputer, limit]);
+    return rows.map((r) => ({
+      market: String(r.market),
+      signature: String(r.signature),
+      disputer: String(r.disputer),
+      originalOutcome: n(r.original_outcome),
+      proposedOutcome: n(r.proposed_outcome),
+      bond: String(r.bond),
+      disputedAt: n(r.disputed_at),
+      slot: n(r.slot),
+      blockTime: nn(r.block_time),
+    }));
+  }
+
+  /** A committee member's votes, newest first. */
+  async venueCommitteeVotesBy(member: string, limit: number): Promise<VoterCommitteeVoteRow[]> {
+    const rows = await this.db.all('SELECT * FROM venue_committee_votes WHERE member = $1 ORDER BY slot DESC, signature DESC, ord DESC LIMIT $2', [member, limit]);
+    return rows.map((r) => ({ market: String(r.market), signature: String(r.signature), member: String(r.member), outcome: n(r.outcome), slot: n(r.slot), blockTime: nn(r.block_time) }));
+  }
+
+  /** A wallet's bond claims (votes and disputes) on `markets` (at most 400), newest first. */
+  async venueBondClaimsBy(claimant: string, markets: readonly string[], limit: number): Promise<VoterBondClaimRow[]> {
+    const unique = [...new Set(markets)].slice(0, 400);
+    if (unique.length === 0) return [];
+    const rows = await this.db.all(
+      `SELECT * FROM venue_bond_claims WHERE claimant = $1 AND market IN (${inList(unique.length, 2)}) ORDER BY slot DESC, signature DESC, ord DESC LIMIT $${unique.length + 2}`,
+      [claimant, ...unique, limit],
+    );
+    return rows.map((r) => ({
+      signature: String(r.signature),
+      market: String(r.market),
+      kind: n(r.kind),
+      outcome: n(r.outcome),
+      bond: String(r.bond),
+      slashShare: String(r.slash_share),
+      reward: String(r.reward),
+      paid: String(r.paid),
       slot: n(r.slot),
       blockTime: nn(r.block_time),
     }));

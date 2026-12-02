@@ -302,7 +302,7 @@ describe('math.rs equivalence: the shared vectors through the program-order chec
     expect(voteLeader([5n, 5n, 0n, 0n], 2)).toBeNull();
     const cfgv = { minVoters: 3, disputeWindow: 86_400, disputedTimeout: 7 * 86_400 };
     const dec = async (f: MarketFields) => venueProgram.decodeMarket(venueProgram.marketPda(f.id), await encodeMarket(f));
-    expect(advanceMarket(await dec(R404), cfgv, T)).toEqual({ status: VENUE_STATUS.RESOLVED, winner: 2, error: null });
+    expect(advanceMarket(await dec(R404), cfgv, T)).toEqual({ status: VENUE_STATUS.RESOLVED, winner: 2, tier: 0, error: null });
     expect(advanceMarket(await dec(R403), cfgv, T).status).toBe(VENUE_STATUS.CANCELLED);
     // Counted now: votes in, the window over, not finalized.
     const counted = mk({

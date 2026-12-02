@@ -44,6 +44,8 @@ const Env = z.object({
   VENUE_PROGRAM_ID: z.string().trim().default(DEFAULT_VENUE_PROGRAM_ID),
   // How long the venue market list (getProgramAccounts) is cached.
   VENUE_REFRESH_SEC: int(10, 1, 3_600),
+  // Wave 4: how old a venue account read for display may be (0 = always read; quotes and relays always read now).
+  VENUE_ACCOUNT_CACHE_MS: int(3_000, 0, 10_000),
   VK_PATH: optStr,
   CORS_ORIGINS: z.string().default('*'),
   TRUSTED_PROXIES: int(1, 0, 10),
@@ -127,7 +129,7 @@ export interface Config {
   veiledProgramId?: string;
   /** The venue program (NEAR-PORT §2.1); undefined = venue support off. */
   venueProgramId?: string;
-  venue: { refreshSec: number };
+  venue: { refreshSec: number; accountCacheMs: number };
   /** spend_v2 verifying key for the relayer's off-chain proof check (default circuits/build/verification_key.json). */
   vkPath?: string;
   veiledIdlPath?: string;
@@ -245,7 +247,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     usdcMint,
     veiledProgramId: programId,
     venueProgramId,
-    venue: { refreshSec: e.VENUE_REFRESH_SEC },
+    venue: { refreshSec: e.VENUE_REFRESH_SEC, accountCacheMs: e.VENUE_ACCOUNT_CACHE_MS },
     vkPath: e.VK_PATH,
     veiledIdlPath: e.VEILED_IDL_PATH,
     corsOrigins: e.CORS_ORIGINS.trim() === '*' ? '*' : parseList(e.CORS_ORIGINS),

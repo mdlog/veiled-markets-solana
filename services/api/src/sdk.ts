@@ -15,7 +15,7 @@ export { IDL as VEILED_IDL, eventsFromTransaction, type VeiledEvent } from '../.
 // event decoder. One copy of each, shared with wallets.
 export {
   assetIdFromHash, committeePda as venueCommitteePda, marketPda as venueMarketPda, metadataBytes, metadataHash, packCreateTimes, roundId,
-  turboFeedPda, turboRoundPda, unpackCreateTimes, vaultPda as venueVaultPda, venueConfigPda,
+  turboFeedPda, turboRoundPda, unpackCreateTimes, vaultPda as venueVaultPda, venueConfigPda, votePda as venueVotePda,
 } from '../../../packages/sdk/src/venue/ids.js';
 // Turbo's pari-mutuel twin (fee, stake, payout) for quotes.
 export * as turboMath from '../../../packages/sdk/src/venue/turbo.js';

@@ -7,10 +7,12 @@ import { VENUE_STATUS, type VenueConfigInfo, type VenueMarket } from './program.
 const FLAG_COMMITTEE_FINALIZED = 4;
 const TIER_COMMITTEE = 2;
 
-/** What `advance` leaves: the status, the winner (1..n once resolved), and the error it would fail with, if any. */
+/** What `advance` leaves: the status, the winner (1..n once resolved), the escalation tier, and the error it would fail with. */
 export interface Advanced {
   status: number;
   winner: number;
+  /** `escalation_tier` after the pass: 0, or TIER_COMMITTEE (2) once a dispute or a tied vote is with the committee. */
+  tier: number;
   /** `resolve` refuses a winner outside 1..n (`BadOutcome`): the program then fails the whole instruction. */
   error: 'BadOutcome' | null;
 }
@@ -85,5 +87,5 @@ export function advanceMarket(m: VenueMarket, cfg: Pick<VenueConfigInfo, 'minVot
   const windowOpen = m.totalVoters > 0 && now <= m.votingDeadline;
   const undecided = status === VENUE_STATUS.ACTIVE || status === VENUE_STATUS.CLOSED || status === VENUE_STATUS.PENDING_RESOLUTION;
   if (now > m.resolutionDeadline && undecided && !windowOpen) status = VENUE_STATUS.CANCELLED;
-  return { status, winner, error };
+  return { status, winner, tier, error };
 }

@@ -41,6 +41,9 @@ import type {
   VenueMetadataPostResponse,
   VenueMetadataResponse,
   VenueQuoteResponse,
+  VenueSettings,
+  VenueTradesResponse,
+  VenueVoterResponse,
   VenueVotesResponse,
   WalletBalancesResponse,
 } from './sdk.js';
@@ -52,12 +55,12 @@ import type { VeiledState } from './veiled/state.js';
 import { canonicalMetadata, parseHashHex } from './venue/metadata.js';
 import { checkVenueMarket, requireGlobals } from './relayer/venue.js';
 import { VENUE_ALT_KEY } from './relayer/relayer.js';
-import { requiredDisputeBond, requiredVoteBond, VENUE_ACTION, VENUE_STATUS, type VenueProgram } from './venue/program.js';
+import { requiredDisputeBond, requiredVoteBond, VENUE_ACTION, VENUE_STATUS, type VenueConfigInfo, type VenueMarket, type VenueProgram } from './venue/program.js';
 import { checkClaim, checkSlip, legOpen, PARLAY_ERRORS } from './venue/parlay.js';
 import { quoteVenue, VENUE_QUOTE_ACTIONS, VenueQuoteError, withSlippage, type VenueQuoteAction } from './venue/quote.js';
 import type { VenueState } from './venue/state.js';
 import {
-  marketRef, metadataMatches, parlayLegView, parlayPoolView, parlayTicketView, parseSlip, ROUND_STATUS_FILTERS, roundRef, ticketRef,
+  marketRef, metadataMatches, parlayLegView, parseActivityCursor, VENUE_PHASES, venueActivityView, venuePhase, venueSettingsView, voterView, parlayPoolView, parlayTicketView, parseSlip, ROUND_STATUS_FILTERS, roundRef, ticketRef,
   turboFeedView, turboRoundView, VENUE_STATUS_FILTERS, venueChange, venueDetail, venuePricePoint, venueQuoteView, venueResolution,
   venueSummary,
 } from './venue/view.js';
@@ -313,6 +316,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const relayer = deps.relayer;
     const usdcMint = onchain?.usdcMint ?? cfg.usdcMint;
     const tvl = onchain && deps.state ? await deps.state.getPoolBalance().catch(() => null) : null;
+    const venueCfg = deps.venue ? await deps.venue.state.getConfig().catch(() => null) : null;
     return {
       cluster: cfg.cluster,
       cluster_code: cfg.clusterCode,
@@ -362,9 +366,22 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       venue_config: deps.venue?.program.configPda.toBase58() ?? null,
       venue_vault: deps.venue?.program.vaultPda.toBase58() ?? null,
       venue_alt: deps.venue ? ((await repo.getMarketAlt(VENUE_ALT_KEY).catch(() => null))?.alt ?? null) : null,
-      venue_deployed: deps.venue ? !!(await deps.venue.state.getConfig().catch(() => null)) : false,
+      venue_deployed: !!venueCfg,
+      venue: venueCfg ? await venueSettings(venueCfg) : null,
     };
   });
+
+  /** `/v1/config` `venue`: VenueConfig with the committee, the parlay pool and the feed count (all display reads). */
+  async function venueSettings(vcfg: VenueConfigInfo): Promise<VenueSettings | null> {
+    const v = deps.venue;
+    if (!v) return null;
+    const [committee, globals, feeds] = await Promise.all([
+      v.state.getCommittee().catch(() => null),
+      v.state.getParlayGlobals().then((g) => (g.read.kind === 'globals' ? g.read.globals : null)).catch(() => null),
+      v.state.getFeeds().then((f) => f.length).catch(() => 0),
+    ]);
+    return venueSettingsView(vcfg, committee, globals, feeds);
+  }
 
   // ---- screening (A1/A3) ----
 
@@ -579,23 +596,28 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (p.status !== undefined && !VENUE_STATUS_FILTERS.has(p.status)) {
       throw badRequest('bad_input', `status must be one of ${[...VENUE_STATUS_FILTERS].join(', ')}`);
     }
+    if (p.phase !== undefined && !(VENUE_PHASES as readonly string[]).includes(p.phase)) {
+      throw badRequest('bad_input', `phase must be one of ${VENUE_PHASES.join(', ')}`);
+    }
     const category = p.category === undefined || p.category === '' ? undefined : intParam(p.category, 'category', 0, 0, 255);
     if (p.listed !== undefined && p.listed !== 'true' && p.listed !== 'false') throw badRequest('bad_input', 'listed must be true or false');
     const text = p.q === undefined || p.q.trim() === '' ? undefined : p.q.trim().toLowerCase().slice(0, 64);
     const offset = intParam(p.offset, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
     const limit = intParam(p.limit, 'limit', 50, 1, 200);
+    const cfgRead = v.state.getConfig().catch(() => null);
     const live = [...(await v.state.getMarkets()).values()];
     const now = Math.floor(Date.now() / 1000);
     const [meta, idx, stats, vcfg] = await Promise.all([
       repo.venueMetadataFor(live.map((m) => m.metadataHash)),
       repo.venueStates(live.map((m) => m.address)),
       repo.venueTradeStatsFor(live.map((m) => m.address)),
-      v.state.getConfig().catch(() => null),
+      cfgRead,
     ]);
     let all = live
       .map((m) => venueSummary(m, meta.get(m.metadataHash), stats.get(m.address)?.volume, { cfg: vcfg, idx: idx.get(m.address), now }))
       .sort((a, b) => b.created_at - a.created_at || (BigInt(b.market_id) > BigInt(a.market_id) ? 1 : -1));
     if (p.status) all = all.filter((m) => m.status === p.status);
+    if (p.phase) all = all.filter((m) => m.phase === p.phase);
     if (category !== undefined) all = all.filter((m) => m.metadata?.category === category);
     if (p.listed) all = all.filter((m) => m.listed === (p.listed === 'true'));
     if (text) all = all.filter((m) => metadataMatches(m.metadata, text));
@@ -605,12 +627,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.get('/v1/venue/markets/:id', async (req): Promise<VenueMarketDetailResponse> => {
     const v = venueOf();
     const address = marketRef((req.params as { id: string }).id, v.program, 'id');
-    const read = await v.state.readMarket(address);
+    // VenueConfig is asked for with the market, so both go out in one batched read.
+    const cfgRead = v.state.getConfig().catch(() => null);
+    const read = await v.state.readMarket(address, 'view');
     if (read.kind === 'missing') throw notFound('market_not_found', 'no venue market at this address');
     if (read.kind === 'foreign') throw notFound('not_a_venue_market', `this account is not a venue market (${read.reason})`);
     const m = read.market;
     const [cfgv, meta, trades, idx, stats] = await Promise.all([
-      v.state.getConfig().catch(() => null),
+      cfgRead,
       repo.getVenueMetadata(m.metadataHash),
       repo.venueTrades(m.address, 20),
       repo.venueStates([m.address]),
@@ -622,7 +646,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   /** A live venue market by path id (PDA or decimal id), or 404 with the existing codes. */
   const liveMarket = async (v: NonNullable<AppDeps['venue']>, id: string) => {
-    const read = await v.state.readMarket(marketRef(id, v.program, 'id'));
+    const read = await v.state.readMarket(marketRef(id, v.program, 'id'), 'view');
     if (read.kind === 'missing') throw notFound('market_not_found', 'no venue market at this address');
     if (read.kind === 'foreign') throw notFound('not_a_venue_market', `this account is not a venue market (${read.reason})`);
     return read.market;
@@ -632,11 +656,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // the index for who voted (votes are public: each is signed by the voter's wallet).
   app.get('/v1/venue/markets/:id/votes', async (req): Promise<VenueVotesResponse> => {
     const v = venueOf();
+    // VenueConfig and the committee are asked for with the market: one batched read.
+    const cfgRead = v.state.getConfig().catch(() => null);
+    const committeeRead = v.state.getCommittee().catch(() => null);
     const m = await liveMarket(v, (req.params as { id: string }).id);
     const now = Math.floor(Date.now() / 1000);
     const [vcfg, live, indexedSet, idx, votes, disputes, cvotes, changes, claims] = await Promise.all([
-      v.state.getConfig().catch(() => null),
-      v.state.getCommittee().catch(() => null),
+      cfgRead,
+      committeeRead,
       repo.latestCommitteeSet(),
       repo.venueStates([m.address]),
       repo.venueVotes(m.address, 255),
@@ -648,20 +675,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const res = venueResolution(m, vcfg, idx.get(m.address), now);
     // The committee account is authoritative; the last indexed CommitteeSet stands in when it cannot be read.
     const committee = live ?? indexedSet;
-    // The program's stage rules (votes.rs) on the account as last written.
-    const voteStage =
-      m.status === VENUE_STATUS.CLOSED ||
-      (m.status === VENUE_STATUS.ACTIVE && now >= m.closeTs) ||
-      (m.status === VENUE_STATUS.PENDING_RESOLUTION && (now <= m.votingDeadline || (vcfg !== null && m.totalVoters < vcfg.minVoters)));
-    const voteOpen = !!vcfg && voteStage && now <= m.resolutionDeadline && m.totalVoters < 255;
+    // The program's stage rules (votes.rs), after it moves the market with the clock (`settle` runs first): a vote in
+    // the closed or voting phase before the resolution deadline; a dispute in the dispute window.
+    const phase = venuePhase(m, vcfg, now);
+    const voteOpen = !!vcfg && (phase === 'closed' || phase === 'voting') && now <= m.resolutionDeadline && m.totalVoters < 255;
     const disputeBond = vcfg ? requiredDisputeBond(m, vcfg) : null;
-    const disputeOpen = m.status === VENUE_STATUS.PENDING_FINALIZATION && !m.disputer && now <= m.disputeDeadline && (disputeBond ?? 0n) > 0n;
+    const disputeOpen = phase === 'dispute_window' && !m.disputer && now <= m.disputeDeadline && (disputeBond ?? 0n) > 0n;
     const d = disputes[disputes.length - 1];
     return {
       market: m.address,
       market_id: m.id.toString(),
       n: m.n,
       resolution: res,
+      phase,
       required_vote_bond: vcfg ? requiredVoteBond(m, vcfg).toString() : null,
       required_dispute_bond: disputeBond === null ? null : disputeBond.toString(),
       vote_open: voteOpen,
@@ -686,6 +712,61 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   // The chart: outcome prices after the creation and after every indexed trade or LP change.
+  // A market's trades and LP changes, newest first. Every one was relayed: the rows name no wallet, and the route
+  // never joins them to anything that does.
+  app.get('/v1/venue/markets/:id/trades', async (req): Promise<VenueTradesResponse> => {
+    const v = venueOf();
+    const address = marketRef((req.params as { id: string }).id, v.program, 'id');
+    const p = q(req);
+    const limit = intParam(p.limit, 'limit', 50, 1, 200);
+    const before = parseActivityCursor(p.before);
+    const market = address.toBase58();
+    if (!(await repo.venueStates([market])).has(market)) {
+      // Not indexed (yet): the market must still exist to answer an empty page.
+      const read = await v.state.readMarket(address, 'view');
+      if (read.kind === 'missing') throw notFound('market_not_found', 'no venue market at this address');
+      if (read.kind === 'foreign') throw notFound('not_a_venue_market', `this account is not a venue market (${read.reason})`);
+    }
+    const rows = await repo.venueActivity(market, { limit, before });
+    const last = rows.length === limit ? rows[rows.length - 1] : undefined;
+    return { market, trades: rows.map(venueActivityView), next: last ? `${last.slot}:${last.signature}:${last.ord}` : null };
+  });
+
+  // A wallet's votes, disputes and committee votes: public, wallet-signed resolution actions (nothing about trades,
+  // LP, turbo bets or parlays, which are relayed and carry no wallet).
+  app.get('/v1/venue/votes', async (req): Promise<VenueVoterResponse> => {
+    const v = venueOf();
+    const p = q(req);
+    const voter = pubkeyParam(p.voter, 'voter');
+    const limit = intParam(p.limit, 'limit', 50, 1, 200);
+    const now = Math.floor(Date.now() / 1000);
+    const [votes, disputes, committee] = await Promise.all([
+      repo.venueVotesBy(voter, limit),
+      repo.venueDisputesBy(voter, limit),
+      repo.venueCommitteeVotesBy(voter, limit),
+    ]);
+    const markets = [...new Set([...votes, ...disputes, ...committee].map((r) => r.market))];
+    const voterKey = new PublicKey(voter);
+    const votePdas = votes.map((r) => v.program.votePda(new PublicKey(r.market), voterKey));
+    // Display reads, batched: VenueConfig (to move each market with the clock), every market, every Vote PDA.
+    const [vcfg, reads, pdas, claims] = await Promise.all([
+      v.state.getConfig().catch(() => null),
+      v.state.viewMarkets(markets.map((m) => new PublicKey(m))),
+      v.state.viewAccounts(votePdas),
+      repo.venueBondClaimsBy(voter, markets, 2 * limit),
+    ]);
+    const byMarket = new Map<string, VenueMarket | null>(markets.map((m, i) => {
+      const r = reads[i];
+      return [m, r && r.kind === 'market' ? r.market : null];
+    }));
+    // The Vote PDA is closed when its bond is claimed (an account of another owner there is not a vote: unknown).
+    const votePdaOpen = new Map<string, boolean | null>(votes.map((r, i) => {
+      const info = pdas[i] ?? null;
+      return [r.market, info === null ? false : info.owner.equals(v.program.programId) ? true : null];
+    }));
+    return voterView(voter, { votes, disputes, committee, claims }, { markets: byMarket, votePdaOpen }, vcfg, now);
+  });
+
   app.get('/v1/venue/markets/:id/history', async (req): Promise<VenueHistoryResponse> => {
     const v = venueOf();
     const address = marketRef((req.params as { id: string }).id, v.program, 'id');
@@ -695,7 +776,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     let n: number | null = idx?.n ?? null;
     if (n === null) {
       // Not indexed (yet): the market must still exist to answer an empty history.
-      const read = await v.state.readMarket(address);
+      const read = await v.state.readMarket(address, 'view');
       if (read.kind === 'missing') throw notFound('market_not_found', 'no venue market at this address');
       if (read.kind === 'foreign') throw notFound('not_a_venue_market', `this account is not a venue market (${read.reason})`);
       n = read.market.n;
@@ -735,7 +816,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.get('/v1/venue/rounds/:id', async (req): Promise<TurboRound> => {
     const v = venueOf();
     const address = roundRef((req.params as { id: string }).id, v.program);
-    const [read, idx] = await Promise.all([v.state.readRound(address), repo.venueRound(address.toBase58())]);
+    const [read, idx] = await Promise.all([v.state.readRound(address, 'view'), repo.venueRound(address.toBase58())]);
     if (read.kind === 'foreign') throw notFound('not_a_turbo_round', `this account is not a turbo round (${read.reason})`);
     const live = read.kind === 'round' ? read.round : null;
     if (!live && !idx) throw notFound('round_not_found', 'no turbo round at this address (on chain or indexed)');
@@ -790,10 +871,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const minPayout = p.min_payout === undefined || p.min_payout === '' ? 0n : decodeU64('min_payout', p.min_payout);
     const slippageBps = intParam(p.slippage_bps, 'slippage_bps', 100, 0, 5_000);
     const now = Math.floor(Date.now() / 1000);
-    const vcfg = await v.state.getConfig();
+    // Read now, never cached: VenueConfig, then the pool and every leg in one call at one slot (K-1 prices the legs on
+    // that slot's snapshot). Both go out in the same batch.
+    const [vcfg, read] = await Promise.all([v.state.getConfig(true), v.state.readSlip(slip.map((l) => v.program.marketPda(l.marketId)))]);
     if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
-    // The pool and every leg in one read, at one slot: K-1 prices the legs on that slot's snapshot.
-    const read = await v.state.readSlip(slip.map((l) => v.program.marketPda(l.marketId)));
     const g = requireGlobals(read.globals);
     const legs = slip.map((l, i) => {
       const r = read.legs[i]!;
@@ -841,14 +922,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.get('/v1/venue/parlay/tickets/:address', async (req): Promise<ParlayTicketResponse> => {
     const v = venueOf();
     const address = ticketRef((req.params as { address: string }).address, v.program);
-    const read = await v.state.readTicket(address);
+    const read = await v.state.readTicket(address, 'view');
     if (read.kind === 'missing') throw notFound('ticket_not_found', 'no parlay ticket at this address (a finished ticket may be closed)');
     if (read.kind === 'foreign') throw notFound('not_a_parlay_ticket', `this account is not a parlay ticket (${read.reason})`);
     const t = read.ticket;
     const vcfg = await v.state.getConfig();
     if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
     // Every leg settled on read with the venue's state machine, as a claim settles it on use.
-    const legs = await v.state.readSlip(t.legs.map((l) => v.program.marketPda(l.marketId)));
+    const legs = await v.state.readSlip(t.legs.map((l) => v.program.marketPda(l.marketId)), null, 'view');
     const now = Math.floor(Date.now() / 1000);
     const c = checkClaim(t, legs.legs.map((r) => (r.kind === 'market' ? r.market : null)), vcfg, now);
     return parlayTicketView(t, c, v.program, now);
@@ -875,10 +956,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (amount === 0n) throw badRequest('bad_amount', 'amount must be > 0');
     const outcome = p.outcome === undefined || p.outcome === '' ? null : intParam(p.outcome, 'outcome', 0, 0, 255);
     const slippageBps = intParam(p.slippage_bps, 'slippage_bps', 100, 0, 5_000);
-    const vcfg = await v.state.getConfig();
+    // Quotes read VenueConfig and the Market now (never the cache, never the indexer), in one batch.
+    const [vcfg, read] = await Promise.all([v.state.getConfig(true), v.state.readMarket(address)]);
     if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
-    // Quotes read the live Market account (never the indexer).
-    const read = await v.state.readMarket(address);
     if (read.kind === 'missing') throw notFound('market_not_found', 'no venue market at this address');
     if (read.kind === 'foreign') throw notFound('not_a_venue_market', `this account is not a venue market (${read.reason})`);
     try {

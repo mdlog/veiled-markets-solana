@@ -67,6 +67,62 @@ export interface ConfigResponse {
   venue_alt?: string | null;
   /** True once VenueConfig exists on chain. */
   venue_deployed?: boolean;
+  /** The venue's settings, read from VenueConfig (cached); null before it is initialized or when the venue is off. */
+  venue?: VenueSettings | null;
+}
+
+/** `/v1/config` `venue`: what the app shows about how venue markets trade and resolve. */
+export interface VenueSettings {
+  /** Trade fees, bps of the USDC traded. */
+  fees: { protocol_bps: number; creator_bps: number; lp_bps: number };
+  /** Smallest trade and smallest initial liquidity, micro-USDC. */
+  min_trade: string;
+  min_liquidity: string;
+  /** Largest buy, bps of the market's reserves. */
+  max_buy_bps: number;
+  /**
+   * MKT_CREATE bounds, seconds: close_ts − now in [min_delay_sec, max_delay_sec]; resolution deadline − close_ts in
+   * [min_resolution_delay_sec (2 × vote window + dispute window), max_resolution_delay_sec].
+   */
+  close_time: { min_delay_sec: number; max_delay_sec: number; min_resolution_delay_sec: number; max_resolution_delay_sec: number };
+  resolution: {
+    /** The flat vote bond, micro-USDC; a vote bonds max(vote_bond, ceil(collateral × bond_floor_bps / 10 000)). */
+    vote_bond: string;
+    bond_floor_bps: number;
+    /** A dispute bonds this × the market's total bonded. */
+    dispute_bond_multiplier: number;
+    /**
+     * Seconds: the vote window (from the first vote) and the dispute window (after the count). `committee_window_sec`
+     * is `disputed_timeout`: how long a dispute waits before it goes to the committee, and then the committee's time
+     * to decide before the market is cancelled.
+     */
+    vote_window_sec: number;
+    dispute_window_sec: number;
+    committee_window_sec: number;
+    /** Votes needed for a count. */
+    min_voters: number;
+    /** Share of the losing bonds the resolver gets, bps. */
+    resolver_reward_bps: number;
+    /** Seconds after a resolution in which only winners claim (refunds wait). */
+    winner_claim_priority_sec: number;
+  };
+  /** The resolution committee (the Committee account), null before one is set. */
+  committee: { size: number; quorum: number } | null;
+  /** `VenueConfig.paused` and its bits. Exits (redeem, refund, LP withdraw, claims) are never paused. */
+  paused: { bits: number; trading: boolean; create: boolean; lp_add: boolean; turbo: boolean; parlay: boolean };
+  /** The parlay pool's switch and limits, null before `init_parlay`. */
+  parlay: {
+    enabled: boolean;
+    min_stake: string;
+    max_payout: string;
+    fee_bps: number;
+    default_leg_cap_bps: number;
+    max_combined_odds_bps: string;
+    min_legs: number;
+    max_legs: number;
+  } | null;
+  /** How many TurboFeed accounts exist (enabled or not). */
+  turbo_feeds: number;
 }
 
 // ---- GET /v1/screen?address= ----
@@ -223,6 +279,15 @@ export interface QuoteResponse {
 export type VenueStatus = 'active' | 'closed' | 'resolved' | 'cancelled' | 'pending_resolution' | 'pending_finalization' | 'disputed';
 
 /**
+ * Where a venue market is now: its stored status moved with the clock as the program's state machine would move it
+ * on the next call (`advance`). trading: open for trades. closed: trading over, awaiting the first vote. voting: a
+ * vote window (or one reopened short of the quorum). dispute_window: the vote is counted and may be disputed.
+ * disputed: a dispute (or a tied vote) not yet with the committee. committee: with the committee. resolved,
+ * cancelled: final.
+ */
+export type VenuePhase = 'trading' | 'closed' | 'voting' | 'dispute_window' | 'disputed' | 'committee' | 'resolved' | 'cancelled';
+
+/**
  * A venue market's metadata (POST /v1/venue/metadata). The market id is the low 63 bits of sha256 of its canonical
  * JSON (SDK `metadataBytes`: keys sorted, no whitespace, UTF-8), so a client computes the same hash with
  * `metadataHash(doc)` before posting. Strings are trimmed and carry no control characters (`\n` allowed in
@@ -297,6 +362,8 @@ export interface VenueMarketSummary {
   volume: string;
   /** The resolution state (votes, dispute, committee). Sent by this server version; absent from an older one. */
   resolution?: VenueResolution;
+  /** Where the market is now (the stored status moved with the clock). Sent by this server version. */
+  phase?: VenuePhase;
 }
 
 /**
@@ -424,7 +491,9 @@ export interface VenueVotesResponse {
   required_vote_bond: string | null;
   /** The bond a dispute costs now: dispute_bond_multiplier × total_bonded, micro-USDC. */
   required_dispute_bond: string | null;
-  /** A vote is accepted now, on the account as last written (the program first moves it with the clock). */
+  /** Where the market is now (`phase` of the market list). */
+  phase?: VenuePhase;
+  /** A vote is accepted now (phase closed or voting, before the resolution deadline, fewer than 255 voters). */
   vote_open: boolean;
   dispute_open: boolean;
   min_voters: number | null;
@@ -443,6 +512,93 @@ export interface VenueVotesResponse {
   bond_claims: { claimant: string; kind: number; outcome: number; bond: string; paid: string; signature: string; slot: number }[];
   /** The market's state changes in chain order. */
   timeline: VenueMarketChange[];
+}
+
+// ---- GET /v1/venue/markets/:id/trades ----
+/**
+ * One trade or LP change on a venue market. The actions are relayed, so a row names no wallet; the signature's fee
+ * payer is the relayer.
+ */
+export interface VenueActivity {
+  kind: 'buy' | 'sell' | 'lp_add' | 'lp_withdraw';
+  /** The outcome traded; null for LP. */
+  outcome: number | null;
+  /** Buy: USDC in; sell: USDC released before fees; LP: USDC added or withdrawn. Micro-USDC. */
+  usdc: string;
+  /** Shares bought or sold; null for LP. */
+  shares: string | null;
+  /** LP units minted or burned, and the market's LP total after; null for trades. */
+  lp: string | null;
+  total_lp: string | null;
+  /** Trade fees; null for LP. */
+  fees: { protocol: string; creator: string; lp: string } | null;
+  /** Reserves per outcome after the row. */
+  reserves_after: string[];
+  signature: string;
+  slot: number;
+  block_time: number | null;
+}
+
+export interface VenueTradesResponse {
+  market: string;
+  /** Newest first. */
+  trades: VenueActivity[];
+  /** Pass as `before` for the next (older) page; null on the last page. */
+  next: string | null;
+}
+
+// ---- GET /v1/venue/votes?voter= ----
+/**
+ * What a bond can do now, on the market moved with the clock: locked (not final yet), claimable (a claim pays it back,
+ * with its share when it won), claimed, slashed (it backed the losing side; a vote's claim then only returns the
+ * Vote account's rent). Null for committee votes (no bond).
+ */
+export type VenueBondState = 'locked' | 'claimable' | 'claimed' | 'slashed' | 'unknown';
+
+export interface VenueVoterMarket {
+  market: string;
+  market_id: string | null;
+  phase: VenuePhase | null;
+  winner: number | null;
+}
+
+export interface VenueVoterVote extends VenueVoterMarket {
+  outcome: number;
+  bond: string;
+  first: boolean;
+  evidence: string;
+  /** The bond's state now; `paid` once claimed (from the indexed BondClaimed). */
+  claim: { state: VenueBondState; paid: string | null; signature: string | null };
+  signature: string;
+  slot: number;
+  block_time: number | null;
+}
+
+export interface VenueVoterDispute extends VenueVoterMarket {
+  original_outcome: number;
+  proposed_outcome: number;
+  bond: string;
+  disputed_at: number;
+  claim: { state: VenueBondState; paid: string | null; signature: string | null };
+  signature: string;
+  slot: number;
+  block_time: number | null;
+}
+
+export interface VenueVoterCommitteeVote extends VenueVoterMarket {
+  outcome: number;
+  signature: string;
+  slot: number;
+  block_time: number | null;
+}
+
+export interface VenueVoterResponse {
+  voter: string;
+  /** Newest first, at most `limit` of each. */
+  votes: VenueVoterVote[];
+  disputes: VenueVoterDispute[];
+  committee_votes: VenueVoterCommitteeVote[];
+  read_at: number;
 }
 
 // ---- GET /v1/venue/markets/:id/history ----
