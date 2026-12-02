@@ -42,7 +42,15 @@ import {
 } from './engine'
 import type { VaultKeys } from './keys'
 import { proveSpend, type Prover } from './prover'
-import { checkDeposit, confirmSignature, depositTransaction, latestBlockhash } from './deposit-tx'
+import {
+  checkDeposit,
+  checkWalletFunds,
+  confirmSignature,
+  depositTransaction,
+  latestBlockhash,
+  simulateDeposit,
+  walletFunds,
+} from './deposit-tx'
 import { buildTree, proveAndRelay } from './sdk-compat'
 
 const SYSTEM_PROGRAM = '11111111111111111111111111111111'
@@ -138,6 +146,8 @@ export class SdkEngine implements PrivateEngine {
   async deposit(a: { keys: VaultKeys; wallet: string; amount: bigint }, on: OnStep): Promise<ActionResult> {
     const cfg = await this.gateway.config()
     checkDeposit(cfg, a.amount)
+    // The wallet's public USDC and SOL, before anything is built or signed.
+    checkWalletFunds(await walletFunds(this.rpcUrl, a.wallet, cfg.usdcMint), a.amount, cfg.cluster)
     on({ step: 'screen' })
     const [attestation, root, recentBlockhash] = await Promise.all([
       this.gateway.screen(a.wallet),
@@ -160,6 +170,8 @@ export class SdkEngine implements PrivateEngine {
       ...(cfg.screeningSigner ? { screeningSigner: cfg.screeningSigner } : {}),
       recentBlockhash,
     })
+    // A failure the program would answer is named here, so the wallet never shows a generic "reverted".
+    await simulateDeposit(this.rpcUrl, tx, cfg.cluster)
     on({ step: 'sign', detail: 'Your wallet signs this one transaction. Deposits are public: wallet and amount.' })
     const signature = await this.sendTx(tx)
     on({ step: 'confirm' })

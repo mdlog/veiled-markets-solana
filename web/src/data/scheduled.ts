@@ -6,6 +6,8 @@
 import { formatDate, formatUsdc, relativeTime, shortAddress } from '@/lib/format'
 import { fromBase64 } from '@/lib/hex'
 import { rpc } from './rpc/pmamm'
+// Static: Rollup can hand a dynamic import of this module a namespace without its exports.
+import { loadProgram } from '@/lib/buffer-global'
 import type { ScheduledChange } from './types'
 
 /** The fields of the SDK's decodeConfig result this reads (Config.pending_eta and Config.pending). */
@@ -33,7 +35,7 @@ export async function readScheduledChange(rpcUrl: string, configAccount: string)
     { encoding: 'base64', commitment: 'confirmed' },
   ])
   if (!r.value) return null
-  const { decodeConfig } = await import('@veiled/sdk/program/index')
+  const { decodeConfig } = await loadProgram()
   return scheduledFromConfig(decodeConfig(fromBase64(r.value.data[0])))
 }
 

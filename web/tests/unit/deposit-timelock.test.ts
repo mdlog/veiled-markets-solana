@@ -46,8 +46,9 @@ const base = {
 describe('deposit transaction', () => {
   it('puts the 89-byte screening attestation right before deposit, into the active tree', async () => {
     const tx = await depositTransaction({ ...base, activeTree: 3, attestation: attestation() })
-    expect(tx.instructions).toHaveLength(2)
-    const [ed, dep] = tx.instructions
+    expect(tx.instructions).toHaveLength(3)
+    const [budget, ed, dep] = tx.instructions
+    expect(budget!.programId.toBase58()).toBe('ComputeBudget111111111111111111111111111111')
     expect(ed!.programId.toBase58()).toBe(ED25519_PROGRAM_ID)
     const msg = screenMessage(alice.pubkey.base58, BigInt(NOW + 300), 1, cfg.programId)
     expect(msg.length).toBe(89)
@@ -85,9 +86,15 @@ describe('SDK engine deposit', () => {
       const { id, method } = JSON.parse(init.body) as { id: number; method: string }
       rpcCalls.push(method)
       const result =
-        method === 'getLatestBlockhash'
-          ? { context: { slot: 1 }, value: { blockhash: base.recentBlockhash, lastValidBlockHeight: 100 } }
-          : { context: { slot: 2 }, value: [{ err: null, confirmationStatus: 'confirmed' }] }
+        method === 'getAccountInfo'
+          ? { context: { slot: 1 }, value: { data: { parsed: { info: { mint: cfg.usdcMint, tokenAmount: { amount: '9000000' } } } } } }
+          : method === 'getBalance'
+            ? { context: { slot: 1 }, value: 5_000_000 }
+            : method === 'simulateTransaction'
+              ? { context: { slot: 1 }, value: { err: null, logs: [] } }
+              : method === 'getLatestBlockhash'
+                ? { context: { slot: 1 }, value: { blockhash: base.recentBlockhash, lastValidBlockHeight: 100 } }
+                : { context: { slot: 2 }, value: [{ err: null, confirmationStatus: 'confirmed' }] }
       return new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), { headers: { 'content-type': 'application/json' } })
     })
     const now = Math.floor(Date.now() / 1000)
@@ -107,9 +114,11 @@ describe('SDK engine deposit', () => {
     const r = await engine.deposit({ keys, wallet: alice.pubkey.base58, amount: 5n * USDC }, (e) => steps.push(e.step))
     expect(r).toMatchObject({ signature: 'sig-1', signer: alice.pubkey.base58, simulated: false })
     expect(steps).toEqual(['screen', 'sign', 'confirm'])
-    expect(rpcCalls).toEqual(['getLatestBlockhash', 'getSignatureStatuses'])
+    // The wallet's funds are read and the deposit simulated before the wallet is asked to sign.
+    expect(rpcCalls.slice(0, 2).sort()).toEqual(['getAccountInfo', 'getBalance'])
+    expect(rpcCalls.slice(2)).toEqual(['getLatestBlockhash', 'simulateTransaction', 'getSignatureStatuses'])
     expect(sent).toHaveLength(1)
-    const [ed, dep] = sent[0]!.instructions
+    const [, ed, dep] = sent[0]!.instructions
     expect(ed!.programId.toBase58()).toBe(ED25519_PROGRAM_ID)
     expect(dep!.keys.map((k) => k.pubkey.toBase58())).toContain(treePda(2, cfg.programId).toBase58())
   })

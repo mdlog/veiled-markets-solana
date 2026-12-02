@@ -32,3 +32,12 @@ export function formatSol(lamports: number): string {
   const digits = sol >= 0.001 || sol === 0 ? 4 : 6
   return `${sol.toFixed(digits)} SOL`
 }
+
+/**
+ * How one action's relayer fee splits, once capped (F-01). The relayer's network costs (rent and transaction fees,
+ * paid in SOL) can exceed the capped fee on devnet's cheap markets; the part above the cap is not charged.
+ */
+export function feeParts(networkCost: number, fee: number): { charged: number; margin: number; uncharged: number } {
+  const charged = Math.min(Math.max(networkCost, 0), fee)
+  return { charged, margin: fee - charged, uncharged: Math.max(networkCost - fee, 0) }
+}

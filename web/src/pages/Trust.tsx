@@ -124,12 +124,12 @@ function useScheduledChange() {
     staleTime: 30_000,
     refetchInterval: 60_000,
   })
-  if (mode === 'mock') return { change: cfg?.scheduledChange ?? null, known: !!cfg }
-  return { change: onChain.data ?? null, known: onChain.isSuccess }
+  if (mode === 'mock') return { change: cfg?.scheduledChange ?? null, known: !!cfg, failed: false, account }
+  return { change: onChain.data ?? null, known: onChain.isSuccess, failed: onChain.isError && onChain.data === undefined, account }
 }
 
 function ScheduledChangeRow({ timelock, minFee, maxFee }: { timelock: string; minFee: number; maxFee: number }) {
-  const { change, known } = useScheduledChange()
+  const { change, known, failed, account } = useScheduledChange()
   return (
     <div className="mt-6 border-t border-line pt-4 text-body-sm" data-testid="scheduled-change">
       {change ? (
@@ -139,7 +139,13 @@ function ScheduledChangeRow({ timelock, minFee, maxFee }: { timelock: string; mi
         </p>
       ) : (
         <p className="text-muted">
-          {known ? 'No change scheduled.' : 'Reading scheduled changes…'} A change to the fee bounds, the screening key or the
+          {known ? 'No change scheduled.' : failed ? (
+            <>
+              The RPC did not answer, so scheduled changes could not be read just now
+              {account ? <> (they are in the Config account <Address value={account} copy={false} />)</> : null}.
+            </>
+          ) : 'Reading scheduled changes…'}{' '}
+          A change to the fee bounds, the screening key or the
           attestation lifetime is published on chain and shown here {timelock === 'Immediate (localnet)' ? 'before it applies' : `${timelock} before it can apply`}.
         </p>
       )}

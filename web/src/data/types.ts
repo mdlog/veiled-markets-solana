@@ -358,6 +358,10 @@ export type DataErrorCode =
   | 'proof-failed'
   | 'wallet-declined'
   | 'wallet-missing-feature'
+  | 'wallet-no-usdc'
+  | 'wallet-low-usdc'
+  | 'wallet-no-sol'
+  | 'deposit-refused'
   | 'unknown'
 
 export class DataError extends Error {

@@ -5,7 +5,7 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { KIND, USDC_ASSET } from '@veiled/sdk/constants'
-import { formatSol } from '@/data/fees'
+import { feeParts, formatSol } from '@/data/fees'
 import { useQuote } from '@/data/hooks'
 import { boundFee, DEFAULT_MAX_BUY_BPS, maxPrivateBuy, openForPrivateBuy, UNLISTED_LABEL, UNLISTED_WHY } from '@/data/listing'
 import { mockChain } from '@/data/mock/chain'
@@ -207,8 +207,13 @@ export function TradePanel({ market, className }: { market: Market; className?: 
     ]
     if (q.networkTxLamports !== undefined) rows.push({ k: 'Transaction fees', v: formatSol(q.networkTxLamports), sub: true })
     if (q.networkFee !== undefined) {
-      rows.push({ k: 'Network costs, charged in USDC', v: formatUsdc(network), sub: true })
-      rows.push({ k: 'Relayer margin', v: formatUsdc(Math.max(q.relayerFee - network, 0)), sub: true })
+      // The sub-rows add up to the fee actually bound into the proof (capped), not to the relayer's quote.
+      const part = feeParts(network, fee)
+      rows.push({ k: 'Network costs, charged in USDC', v: formatUsdc(part.charged), sub: true })
+      if (part.uncharged > 0) {
+        rows.push({ k: 'Network costs above the cap, not charged', v: formatUsdc(part.uncharged), sub: true, hint: 'The fee cap protects you; the relayer absorbs the rest.' })
+      }
+      rows.push({ k: 'Relayer margin', v: formatUsdc(part.margin), sub: true })
     }
     return rows
   }, [q, fee, maxFee, actions])

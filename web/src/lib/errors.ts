@@ -57,6 +57,10 @@ const NEXT: Record<DataErrorCode, { title: string; next: string }> = {
     title: 'This wallet cannot do this.',
     next: 'Use Phantom, Solflare, Backpack or MetaMask.',
   },
+  'wallet-no-usdc': { title: 'Your wallet holds no USDC.', next: 'Add USDC to this wallet first. Nothing was signed.' },
+  'wallet-low-usdc': { title: 'Your wallet holds less USDC than this deposit.', next: 'Deposit a smaller amount. Nothing was signed.' },
+  'wallet-no-sol': { title: 'Your wallet needs a little SOL for the network fee.', next: 'About 0.002 SOL is enough. Nothing was signed.' },
+  'deposit-refused': { title: 'The program would refuse this deposit.', next: 'Nothing was signed.' },
   unknown: { title: 'Something went wrong.', next: 'Try again. If it keeps failing, reload the page.' },
 }
 

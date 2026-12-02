@@ -68,6 +68,8 @@ export interface HistoryEntry {
   market?: string | null
   leafIndex: number
   tree: number
+  /** The transaction that wrote the leaves, when the source says. */
+  signature?: string
 }
 
 export interface PrivateSnapshot {
@@ -221,6 +223,7 @@ export function scanNotes(
       const entry: HistoryEntry = {
         id: `${tree}:${left.index}`,
         t: left.t ?? 0,
+        ...(left.signature ? { signature: left.signature } : {}),
         kind,
         usdc:
           kind === 'deposit'

@@ -1,5 +1,7 @@
+import { useQuery } from '@tanstack/react-query'
 import { Lock } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
+import { config as appConfig } from '@/config'
 import { KIND, USDC_ASSET } from '@veiled/sdk/constants'
 import { ACTION_RENT_LAMPORTS, formatSol } from '@/data/fees'
 import { boundFee, MAX_FEE_CEILING } from '@/data/listing'
@@ -7,7 +9,7 @@ import { selectInputs } from '@/private/selection'
 import { explainError, type Explained } from '@/lib/errors'
 import { formatUsdc, fromMicro, parseAmount } from '@/lib/format'
 import type { ActionResult } from '@/private/engine'
-import { usePrivateConfig } from '@/private/mode'
+import { usePrivateConfig, usePrivateMode } from '@/private/mode'
 import { useVault } from '@/private/vault'
 import { Address } from './Address'
 import { Dialog } from './Dialog'
@@ -68,6 +70,36 @@ export function DepositDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const under = cfg && amount !== null && amount > 0 && amount < cfg.minDeposit
   const busy = run.state.status === 'running'
 
+  // Live pool: the wallet's public USDC, read before anything is signed (the demo pool simulates the wallet).
+  const live = usePrivateMode() === 'sdk'
+  const wallet = vault.wallet
+  const cluster = cfg?.cluster ?? appConfig.cluster
+  const token = cluster === 'devnet' || cluster === 'localnet' ? 'mUSDC' : 'USDC'
+  const funds = useQuery({
+    queryKey: ['wallet-funds', wallet, cfg?.usdcMint],
+    queryFn: () => import('@/private/deposit-tx').then((m) => m.walletFunds(appConfig.rpcUrl, wallet ?? '', cfg?.usdcMint ?? '')),
+    enabled: open && live && !!wallet && !!cfg?.usdcMint,
+    staleTime: 10_000,
+    retry: 3,
+  })
+  const held = funds.data ? (funds.data.usdcExists ? funds.data.usdc : 0n) : null
+  const short = held !== null && amount !== null && amount > 0 && held < BigInt(amount)
+  const [faucet, setFaucet] = useState<'idle' | 'busy' | 'done' | 'blocked' | string>('idle')
+  const getTestUsdc = async () => {
+    if (!wallet) return
+    setFaucet('busy')
+    try {
+      const m = await import('@/private/deposit-tx')
+      const r = await m.requestTestUsdc(wallet)
+      await m.confirmSignature(appConfig.rpcUrl, r.signature)
+      await funds.refetch()
+      setFaucet('done')
+    } catch (e) {
+      // A browser that cannot reach the faucet (network or CORS) gets a link to the pm-AMM app instead.
+      setFaucet(e instanceof TypeError ? 'blocked' : explainError(e).title)
+    }
+  }
+
   const submit = async () => {
     if (!amount) return
     setError(null)
@@ -107,6 +139,38 @@ export function DepositDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         <AmountField id={id} value={input} onChange={setInput} unit="USDC" hint={cfg && <span className="font-mono text-caption text-muted">{formatUsdc(cfg.minDeposit, { unit: false })} to {formatUsdc(cfg.maxDeposit)}</span>} />
         {over && <p className="text-caption text-no">One deposit can be at most {formatUsdc(cfg.maxDeposit)}.</p>}
         {under && <p className="text-caption text-no">One deposit must be at least {formatUsdc(cfg.minDeposit)}.</p>}
+        {live && wallet && (
+          <div className="space-y-1.5" data-testid="wallet-usdc">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
+              <span className="text-muted">
+                In your wallet (public):{' '}
+                <span className="font-mono text-ivory">
+                  {held !== null ? `${formatUsdc(held, { unit: false })} ${token}` : funds.isError ? 'could not read' : '…'}
+                </span>
+              </span>
+              {cluster === 'devnet' && (
+                <Button size="sm" variant="secondary" disabled={faucet === 'busy'} onClick={() => void getTestUsdc()}>
+                  {faucet === 'busy' ? 'Asking the faucet…' : 'Get test mUSDC'}
+                </Button>
+              )}
+            </div>
+            {faucet === 'done' && <p className="text-caption text-yes">The pm-AMM devnet faucet sent test mUSDC to this wallet.</p>}
+            {faucet === 'blocked' && (
+              <p className="text-caption text-muted">
+                This browser could not reach the faucet. Get test mUSDC in the{' '}
+                <a className="text-day underline underline-offset-2" href="https://pm-amm-devnet.vercel.app" target="_blank" rel="noreferrer">pm-AMM devnet app</a>, then come back.
+              </p>
+            )}
+            {faucet !== 'idle' && faucet !== 'busy' && faucet !== 'done' && faucet !== 'blocked' && <p className="text-caption text-no">{faucet}</p>}
+            {funds.data && funds.data.lamports < 10_000 && (
+              <p className="text-caption text-no">This wallet has no {cluster === 'devnet' ? 'devnet ' : ''}SOL for the network fee; about 0.002 SOL is enough.</p>
+            )}
+            {held === 0n && <p className="text-caption text-no">Your wallet holds 0 {token}{cluster === 'devnet' ? ' on devnet' : ''}. Nothing can be deposited yet.</p>}
+            {short && held !== 0n && (
+              <p className="text-caption text-no">Your wallet holds {formatUsdc(held ?? 0n, { unit: false })} {token}; this deposit needs {formatUsdc(amount ?? 0, { unit: false })}.</p>
+            )}
+          </div>
+        )}
         <TwoSides
           chain={<>Your wallet deposited {amount ? formatUsdc(amount) : 'this amount'} into the Veiled pool. Deposits are public.</>}
           mine={<>A private note for {amount ? formatUsdc(amount) : 'the amount'}, readable only with your keys.</>}
@@ -114,7 +178,7 @@ export function DepositDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         <p className="text-caption text-muted">
           Your wallet is screened first, then signs one deposit transaction. Only this wallet can ever withdraw this money.
         </p>
-        <Button variant="primary" size="lg" className="w-full" disabled={!amount || !!over || !!under || busy || cfg?.depositsPaused} onClick={() => void submit()}>
+        <Button variant="primary" size="lg" className="w-full" disabled={!amount || !!over || !!under || short || busy || cfg?.depositsPaused} onClick={() => void submit()}>
           {busy ? 'Working…' : 'Deposit'}
         </Button>
         {run.state.status !== 'idle' && <ProofProgress steps={DEPOSIT_STEPS} state={run.state} />}

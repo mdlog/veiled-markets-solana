@@ -14,6 +14,7 @@ import type { HistoryEntry, OwnedNote, PositionView } from '@/private/engine'
 import { useVault } from '@/private/vault'
 import { UnlockGate } from '@/components/UnlockGate'
 import { Address } from '@/components/Address'
+import { explorerTx } from '@/lib/explorer'
 
 function download(name: string, data: unknown) {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
@@ -183,8 +184,22 @@ function Disclosure({ notes, multiTree }: { notes: OwnedNote[]; multiTree: boole
   )
 }
 
-function PublicFootprint({ wallet }: { wallet: string }) {
-  const { data, isLoading } = useRadarWallet(wallet)
+/**
+ * The wallet's public footprint: its deposits and withdrawals. The API's dossier lists pool events where it has them;
+ * otherwise the same events come from this wallet's own notes (a deposit and a withdrawal are public on chain anyway,
+ * with the wallet's address).
+ */
+function PublicFootprint({ wallet, history }: { wallet: string; history: HistoryEntry[] }) {
+  const { data: dossier, isLoading } = useRadarWallet(wallet)
+  const own = useMemo(
+    () =>
+      history
+        // A withdrawal's amount is known only when the indexer lists the pair's nullifiers.
+        .filter((h) => h.kind === 'deposit' || (h.kind === 'withdraw' && h.usdc > 0n))
+        .map((h) => ({ kind: h.kind === 'deposit' ? ('deposit' as const) : ('withdraw' as const), amount: Number(h.usdc), t: h.t, signature: h.signature ?? h.id })),
+    [history],
+  )
+  const data = dossier && dossier.poolEvents.length === 0 && own.length > 0 ? { ...dossier, poolEvents: own } : dossier
   return (
     <RecordPanel title="What the chain shows about this wallet">
       {isLoading ? (
@@ -195,8 +210,16 @@ function PublicFootprint({ wallet }: { wallet: string }) {
         <ul className="divide-y divide-line/60 font-mono text-ledger">
           {data.poolEvents.slice(0, 8).map((e) => (
             <li key={e.signature} className="flex justify-between gap-3 py-2">
-              <span className="text-ivory">{e.kind === 'deposit' ? 'Deposited' : 'Received'} {formatUsdc(e.amount)}</span>
-              <span className="text-muted">{relativeTime(e.t)}</span>
+              <span className="text-ivory">
+                {e.kind === 'deposit' ? 'Deposited' : own.some((o) => o.signature === e.signature) ? 'Withdrew (relayer fee included)' : 'Received'} {formatUsdc(e.amount)}
+              </span>
+              {e.t > 0 ? (
+                <span className="text-muted">{relativeTime(e.t)}</span>
+              ) : (
+                <a className="text-muted underline-offset-2 hover:underline" href={explorerTx(e.signature)} target="_blank" rel="noreferrer">
+                  {e.signature.slice(0, 8)}…
+                </a>
+              )}
             </li>
           ))}
         </ul>
@@ -285,7 +308,7 @@ export default function Portfolio() {
                 </p>
               )}
             </HandPanel>
-            {vault.wallet && <PublicFootprint wallet={vault.wallet} />}
+            {vault.wallet && <PublicFootprint wallet={vault.wallet} history={vault.snapshot?.history ?? []} />}
           </div>
           {vault.error && (
             <Notice tone="error" title={vault.error.title} action={<Button size="sm" onClick={() => void vault.refresh()}>Retry</Button>}>
