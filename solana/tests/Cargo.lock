@@ -4642,7 +4642,12 @@ dependencies = [
  "solana-bn254",
  "solana-poseidon 5.0.1",
  "solana-sha256-hasher",
+ "veiled-venue",
 ]
+
+[[package]]
+name = "veiled-fpmm"
+version = "0.1.0"
 
 [[package]]
 name = "veiled-tests"
@@ -4671,6 +4676,17 @@ dependencies = [
  "solana-transaction",
  "solana-transaction-error",
  "veiled",
+ "veiled-fpmm",
+ "veiled-venue",
+]
+
+[[package]]
+name = "veiled-venue"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "solana-sha256-hasher",
+ "veiled-fpmm",
 ]
 
 [[package]]

@@ -36,8 +36,19 @@ pub use veiled::errors::VeiledError;
 pub use veiled::events;
 pub use veiled::state::{Config, Depositor, MarketRecord, Tree};
 pub use veiled::TransactArgs;
+pub use veiled::constants::is_venue_action;
+pub use veiled_venue as venue;
+pub use venue::errors::VenueError;
+pub use venue::state::{Market as VenueMarket, VenueConfig};
+pub use sha2::{
+    digest::Digest as _,
+    Sha256,
+};
 
 pub const VEILED: Pubkey = veiled::ID;
+pub const VENUE: Pubkey = venue::ID;
+pub const VENUE_CONFIG: Pubkey = venue::VENUE_ADDRESS;
+pub const VENUE_VAULT: Pubkey = venue::VAULT_ADDRESS;
 pub const PM_AMM: Pubkey = veiled::pm_amm::ID;
 pub const SYSTEM: Pubkey = anchor_lang::system_program::ID;
 pub const LOADER_V3: Pubkey = Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
@@ -76,6 +87,12 @@ fn programs_dir() -> PathBuf {
 
 fn veiled_so() -> PathBuf {
     std::env::var_os("VEILED_SO").map(PathBuf::from).unwrap_or_else(|| repo_root().join("solana/target/deploy/veiled.so"))
+}
+
+fn venue_so() -> PathBuf {
+    std::env::var_os("VENUE_SO")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo_root().join("solana/target/deploy/veiled_venue.so"))
 }
 
 fn read(p: PathBuf) -> Vec<u8> {
@@ -326,6 +343,11 @@ impl Failed {
 pub type Res = Result<Sent, Failed>;
 
 pub fn code_of(e: VeiledError) -> u32 {
+    anchor_lang::error::ERROR_CODE_OFFSET + e as u32
+}
+
+/// The same for the venue program's errors.
+pub fn venue_code_of(e: VenueError) -> u32 {
     anchor_lang::error::ERROR_CODE_OFFSET + e as u32
 }
 
@@ -599,11 +621,25 @@ pub struct Spend {
     pub valid_until: Option<i64>,
     /// WITHDRAW recipient. Default: the wallet itself.
     pub recipient: Option<Pubkey>,
+    /// MKT_CREATE: the metadata hash of the market being created (its id is derived from it).
+    pub create_hash: Option<[u8; 32]>,
 }
 
 impl Spend {
     pub fn new(wallet: usize, notes: Vec<usize>, action: u8, side: u8, market: Option<usize>, out_amount: u64) -> Self {
-        Spend { wallet, notes, action, side, market, out_amount, fee: MIN_FEE, min_output: 0, valid_until: None, recipient: None }
+        Spend {
+            wallet,
+            notes,
+            action,
+            side,
+            market,
+            out_amount,
+            fee: MIN_FEE,
+            min_output: 0,
+            valid_until: None,
+            recipient: None,
+            create_hash: None,
+        }
     }
 }
 
@@ -621,6 +657,15 @@ pub struct Prepared {
     pub change_blinding: [u8; 32],
     pub mint_blinding: [u8; 32],
     pub fee_recipient: Pubkey,
+    // ---- venue actions ----
+    pub venue_market: Option<Pubkey>,
+    pub venue_program: Option<Pubkey>,
+    pub venue_config: Option<Pubkey>,
+    pub venue_vault: Option<Pubkey>,
+    /// The minted note's class (default: derived from the action as the program does).
+    pub out_class: Option<(u64, u64, u64)>,
+    /// Negative tests: pass Treasury USDC as the venue's `caller_usdc`.
+    pub caller_usdc_is_treasury: bool,
 }
 
 impl Env {
@@ -643,6 +688,17 @@ impl Env {
         pd.extend_from_slice(&elf);
         let lamports = svm.minimum_balance_for_rent_exemption(pd.len());
         svm.set_account(programdata, Account { lamports, data: pd, owner: LOADER_V3, executable: false, rent_epoch: 0 }).unwrap();
+        // The venue program, also upgradeable with `admin` as its upgrade authority (its `initialize` checks it).
+        let velf = read(venue_so());
+        svm.add_program(VENUE, &velf).unwrap();
+        let vprogramdata = pda(&[VENUE.as_ref()], &LOADER_V3);
+        let mut vpd = vec![3u8, 0, 0, 0];
+        vpd.extend_from_slice(&0u64.to_le_bytes());
+        vpd.push(1);
+        vpd.extend_from_slice(admin.pubkey().as_ref());
+        vpd.extend_from_slice(&velf);
+        let lamports = svm.minimum_balance_for_rent_exemption(vpd.len());
+        svm.set_account(vprogramdata, Account { lamports, data: vpd, owner: LOADER_V3, executable: false, rent_epoch: 0 }).unwrap();
 
         let mut env = Env {
             svm,
@@ -1397,8 +1453,12 @@ impl Env {
     }
 
     pub fn prepare_to(&self, s: &Spend, fee_recipient: Pubkey) -> Prepared {
-        let w = &self.wallets[s.wallet];
         let class = self.spend_class(s.action, s.side, s.market);
+        self.prepare_with(s, class, s.market.map(|m| self.markets[m].key), fee_recipient)
+    }
+
+    fn prepare_with(&self, s: &Spend, class: (u64, u64, u64), ext_market: Option<Pubkey>, fee_recipient: Pubkey) -> Prepared {
+        let w = &self.wallets[s.wallet];
         let withdraw = s.action == ACTION_WITHDRAW;
         let mut inputs = [Input::dummy(), Input::dummy()];
         // Both notes must be in one tree (one root); with no real note the proof is against the active tree.
@@ -1408,7 +1468,14 @@ impl Env {
             assert_eq!(note.tree, tree_id, "spent notes must share a tree");
             inputs[i] = Input { amount: note.amount, blinding: note.blinding, index: Some(note.index) };
         }
-        let recipient = if withdraw { Some(s.recipient.unwrap_or(w.key())) } else { None };
+        // MKT_CREATE carries its metadata hash in `recipient` (bound by ext_data_hash, F2).
+        let recipient = if withdraw {
+            Some(s.recipient.unwrap_or(w.key()))
+        } else if s.action == ACTION_MKT_CREATE {
+            s.create_hash.map(Pubkey::new_from_array)
+        } else {
+            None
+        };
         let valid_until = s.valid_until.unwrap_or(self.now() + 600);
         let (change_blinding, mint_blinding) = (random_field(), random_field());
         let new_memo = if withdraw { vec![] } else { random_bytes(MEMO_BYTES) };
@@ -1416,7 +1483,7 @@ impl Env {
             cluster: self.cluster,
             action: s.action,
             side: s.side,
-            market: s.market.map(|m| self.markets[m].key),
+            market: ext_market,
             min_output: s.min_output,
             fee: s.fee,
             fee_recipient,
@@ -1456,10 +1523,174 @@ impl Env {
             change_blinding,
             mint_blinding,
             fee_recipient,
+            venue_market: None,
+            venue_program: None,
+            venue_config: None,
+            venue_vault: None,
+            out_class: None,
+            caller_usdc_is_treasury: false,
         }
     }
 
-    /// The `transact` account list (Anchor order; absent optionals = program ID).
+    /// Proves a venue action (5-11) against note `n`: the spent class is derived from the action and the venue
+    /// market id, as the program does. `min_output` is 0 and the fee the default. (`market` is no longer read:
+    /// the ext binds `venue_market`, the account `transact` passes; it stays in the signature so call sites read
+    /// as what they are about.)
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_venue(
+        &self,
+        n: usize,
+        action: u8,
+        side: u8,
+        out_amount: u64,
+        min_output: u64,
+        _market: Pubkey,
+        venue_market: Option<Pubkey>,
+        venue_program: Option<Pubkey>,
+        venue_config: Option<Pubkey>,
+        venue_vault: Option<Pubkey>,
+    ) -> Prepared {
+        let mut s = Spend::new(self.notes[n].wallet, vec![n], action, side, None, out_amount);
+        s.min_output = min_output;
+        let mut p = self.prepare_venue_spend(&s, venue_market, venue_program, venue_config, venue_vault);
+        p.out_class = Some(self.venue_out_class(action, side, venue_market.unwrap()));
+        p
+    }
+
+    /// A venue action proven with a *wrong* spent class (a negative test): the program must refuse it.
+    pub fn prepare_venue_with_class(
+        &self,
+        n: usize,
+        action: u8,
+        side: u8,
+        out_amount: u64,
+        id: u64,
+        class: (u64, u64, u64),
+    ) -> Prepared {
+        let market = venue_market_pda(id);
+        let s = Spend::new(self.notes[n].wallet, vec![n], action, side, None, out_amount);
+        let mut p = self.prepare_with(&s, class, Some(market), TREASURY_ADDRESS);
+        p.class = class;
+        p.venue_market = Some(market);
+        p.venue_program = Some(VENUE);
+        p.venue_config = Some(VENUE_CONFIG);
+        p.venue_vault = Some(VENUE_VAULT);
+        p.out_class = Some(self.venue_out_class(action, side, market));
+        p
+    }
+
+    /// Like `prepare_venue` but for a fresh market (MKT_CREATE): the market does not exist yet, so `liquidity`
+    /// is what the caller sends (the pool's fee leaves it) and the minted class is the new market's LP note.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_venue_create(
+        &self,
+        n: usize,
+        n_outcomes: u8,
+        liquidity: u64,
+        metadata_hash: [u8; 32],
+        _market: Pubkey,
+        venue_market: Option<Pubkey>,
+        venue_program: Option<Pubkey>,
+        venue_config: Option<Pubkey>,
+        venue_vault: Option<Pubkey>,
+    ) -> Prepared {
+        let close_ts = self.now() + 7 * 86_400;
+        self.prepare_venue_create_at(n, n_outcomes, liquidity, metadata_hash, close_ts, close_ts + 86_400, venue_market, venue_program, venue_config, venue_vault)
+    }
+
+    /// `prepare_venue_create` with explicit proven close time and resolution deadline (F2 edge tests).
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_venue_create_at(
+        &self,
+        n: usize,
+        n_outcomes: u8,
+        liquidity: u64,
+        metadata_hash: [u8; 32],
+        close_ts: i64,
+        resolution_deadline: i64,
+        venue_market: Option<Pubkey>,
+        venue_program: Option<Pubkey>,
+        venue_config: Option<Pubkey>,
+        venue_vault: Option<Pubkey>,
+    ) -> Prepared {
+        let id = venue_id(&metadata_hash);
+        // Not `Spend::new`: its ext would leave the market at zero, but a venue action always binds the market
+        // account (prepare_venue_spend passes `market` as the ext market).
+        let s = Spend {
+            wallet: self.notes[n].wallet,
+            notes: vec![n],
+            action: ACTION_MKT_CREATE,
+            side: n_outcomes,
+            market: None,
+            // The pool's fee is not market liquidity: the market gets the rest of what the caller sends.
+            out_amount: liquidity.saturating_sub(MIN_FEE),
+            fee: MIN_FEE,
+            // F2: `min_output` packs `(close_ts u32) << 32 | (resolution_deadline u32)`, both bound by the proof.
+            min_output: venue_create_min_output(close_ts, resolution_deadline),
+            valid_until: None,
+            recipient: None,
+            create_hash: Some(metadata_hash),
+        };
+        let mut p = self.prepare_venue_spend(&s, venue_market, venue_program, venue_config, venue_vault);
+        p.out_class = Some((KIND_VENUE_LP, id, 0));
+        p
+    }
+
+    /// The spent class of a venue action, as `veiled` derives it (V1/V2): from the action and the venue market's id.
+    pub fn venue_spend_class(&self, action: u8, side: u8, venue_market: Pubkey) -> (u64, u64, u64) {
+        let id = self.venue_market_id(venue_market);
+        match action {
+            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_BALANCE, USDC_ASSET, 0),
+            ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => (KIND_VENUE_SHARES, id, side as u64),
+            _ => (KIND_VENUE_LP, id, 0),
+        }
+    }
+
+    /// The minted class the program books (V2), for the harness's note ledger.
+    pub fn venue_out_class(&self, action: u8, side: u8, venue_market: Pubkey) -> (u64, u64, u64) {
+        let id = self.venue_market_id(venue_market);
+        match action {
+            ACTION_MKT_BUY => (KIND_VENUE_SHARES, id, side as u64),
+            ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_VENUE_LP, id, 0),
+            _ => (KIND_BALANCE, USDC_ASSET, 0),
+        }
+    }
+
+    /// A venue market's id, read from its account (`Market` starts with `id: u64` after the discriminator).
+    pub fn venue_market_id(&self, market: Pubkey) -> u64 {
+        let a = self.svm.get_account(&market).expect("venue market");
+        u64::from_le_bytes(a.data[8..16].try_into().unwrap())
+    }
+
+    fn prepare_venue_spend(
+        &self,
+        s: &Spend,
+        venue_market: Option<Pubkey>,
+        venue_program: Option<Pubkey>,
+        venue_config: Option<Pubkey>,
+        venue_vault: Option<Pubkey>,
+    ) -> Prepared {
+        // The market of a MKT_CREATE does not exist yet: its id is the one its metadata hash derives (the venue
+        // checks that the account is that PDA).
+        let id = match (s.action, &s.create_hash) {
+            (ACTION_MKT_CREATE, Some(h)) => venue_id(h),
+            _ => self.venue_market_id(venue_market.unwrap()),
+        };
+        let class = match s.action {
+            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_BALANCE, USDC_ASSET, 0),
+            ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => (KIND_VENUE_SHARES, id, s.side as u64),
+            _ => (KIND_VENUE_LP, id, 0),
+        };
+        // The ext binds the venue account: the one account `transact` passes to the venue as `market`.
+        let ext_market = venue_market.expect("a venue action's market account");
+        let mut p = self.prepare_with(s, class, Some(ext_market), TREASURY_ADDRESS);
+        p.class = class;
+        p.venue_market = venue_market;
+        p.venue_program = venue_program;
+        p.venue_config = venue_config;
+        p.venue_vault = venue_vault;
+        p
+    }
     pub fn transact_accounts(&self, p: &Prepared) -> veiled::accounts::Transact {
         let m = p.market.map(|m| &self.markets[m]);
         let withdraw = p.args.action == ACTION_WITHDRAW;
@@ -1471,7 +1702,8 @@ impl Env {
             nullifier1: nullifier_pda(&p.nf1),
             nullifier2: nullifier_pda(&p.nf2),
             authority: AUTHORITY_ADDRESS,
-            pool_usdc: POOL_USDC_ADDRESS,
+            // Negative tests point the venue's payout at an account the pool does not own.
+            pool_usdc: if p.caller_usdc_is_treasury { TREASURY_ADDRESS } else { POOL_USDC_ADDRESS },
             treasury_usdc: p.fee_recipient,
             token_program: TOKEN_PROGRAM_ID,
             system_program: SYSTEM,
@@ -1488,6 +1720,10 @@ impl Env {
             creator_usdc: m.map(|m| m.creator_usdc),
             recipient_usdc: withdraw.then(|| ata(&p.args.recipient, &self.usdc)),
             instructions: withdraw.then_some(INSTRUCTIONS_SYSVAR_ID),
+            venue_market: p.venue_market,
+            venue_program: p.venue_program,
+            venue_config: p.venue_config,
+            venue_vault: p.venue_vault,
             event_authority: EVENT_AUTHORITY,
             program: VEILED,
         }
@@ -1526,6 +1762,16 @@ impl Env {
     pub fn submit(&mut self, p: &Prepared) -> Res {
         let ixs = self.transact_ixs(p);
         self.submit_ixs(p, &ixs)
+    }
+
+    /// Sends `p` and books it only if it succeeded (for a call that may fail: `submit` would book a failure as
+    /// if it had happened).
+    pub fn try_submit(&mut self, p: &Prepared) -> Res {
+        let ixs = self.transact_ixs(p);
+        let r = self.relayer.insecure_clone();
+        let sent = self.send(&ixs, &[&r])?;
+        self.book(p, &sent);
+        Ok(sent)
     }
 
     /// Prove + submit.
@@ -1568,6 +1814,8 @@ impl Env {
         } else {
             let (kind, asset, sub) = if action == ACTION_BUY {
                 (KIND_SHARES, self.markets[p.market.unwrap()].id, p.args.side as u64)
+            } else if is_venue_action(action) {
+                p.out_class.expect("a venue action's minted class")
             } else {
                 (KIND_BALANCE, USDC_ASSET, 0)
             };
@@ -1608,6 +1856,18 @@ impl Env {
     pub fn check_invariants(&self) {
         let usdc_notes: u64 = self.notes.iter().filter(|n| !n.spent && n.kind == KIND_BALANCE).map(|n| n.amount).sum();
         let mut owed_after_settlement = 0u64;
+        // Venue notes: every unspent share or LP note is backed by its market's collateral (a redeem, refund or
+        // LP exit pays at most what the market holds; the venue's own solvency test checks the exact books).
+        for n in self.notes.iter().filter(|n| !n.spent && n.kind == KIND_VENUE_SHARES) {
+            let m = self.venue_market(n.asset);
+            assert!(
+                m.market_credits >= n.amount || m.is_cancelled(),
+                "venue market {}: credits {} < share note {}",
+                n.asset,
+                m.market_credits,
+                n.amount
+            );
+        }
         for m in &self.markets {
             if !self.exists(&m.record) {
                 continue;
@@ -1641,6 +1901,193 @@ impl Env {
         for n in self.notes.iter() {
             assert_eq!(self.trees[n.tree as usize][n.index as usize], n.commitment);
         }
+    }
+}
+
+// ------------------------------------------------------------------ the venue
+
+/// The default `InitializeParams` of the venue tests (caller authority = `authority`).
+pub fn venue_params(authority: Pubkey, guardian: Pubkey) -> venue::InitializeParams {
+    venue::InitializeParams {
+        cluster: CLUSTER_LOCALNET,
+        guardian,
+        trading_closer: Pubkey::new_unique(),
+        caller_authority: authority,
+        protocol_fee_bps: 50,
+        creator_fee_bps: 50,
+        lp_fee_bps: 100,
+        min_trade: 1_000,
+        min_liquidity: 10 * USDC,
+        max_buy_bps: 2_000,
+        vote_window: 900,
+        dispute_window: 900,
+        disputed_timeout: 86_400,
+        vote_bond: USDC,
+        min_voters: 3,
+        dispute_bond_multiplier: 3,
+        committee_quorum: 2,
+        resolver_reward_bps: 5_000,
+        winner_claim_priority: 0,
+    }
+}
+
+pub fn venue_market_pda(id: u64) -> Pubkey {
+    pda(&[venue::MARKET_SEED, &id.to_le_bytes()], &VENUE)
+}
+
+/// The market id a metadata hash derives.
+pub fn venue_id(metadata_hash: &[u8; 32]) -> u64 {
+    venue::derive_market_id(metadata_hash)
+}
+
+/// F2 packing of MKT_CREATE's proven times into `min_output`: `(close_ts u32) << 32 | (deadline u32)`.
+pub fn venue_create_min_output(close_ts: i64, resolution_deadline: i64) -> u64 {
+    ((close_ts as u32 as u64) << 32) | (resolution_deadline as u32 as u64)
+}
+
+impl Env {
+    /// Initializes the venue (admin = `admin`, caller authority = `authority`), creating the vault.
+    pub fn venue_initialize(&mut self, authority: Pubkey) -> Res {
+        let p = venue_params(authority, self.guardian.pubkey());
+        let admin = self.admin.insecure_clone();
+        let ix = Instruction {
+            program_id: VENUE,
+            accounts: venue::accounts::Initialize {
+                admin: admin.pubkey(),
+                config: VENUE_CONFIG,
+                vault: VENUE_VAULT,
+                usdc_mint: self.usdc,
+                program: VENUE,
+                program_data: pda(&[VENUE.as_ref()], &LOADER_V3),
+                token_program: TOKEN_PROGRAM_ID,
+                system_program: SYSTEM,
+            }
+            .to_account_metas(None),
+            data: venue::instruction::Initialize { params: p }.data(),
+        };
+        self.send(&[ix], &[&admin])
+    }
+
+    pub fn venue_config(&self) -> VenueConfig {
+        let a = self.svm.get_account(&VENUE_CONFIG).expect("venue config");
+        VenueConfig::try_deserialize(&mut a.data.as_slice()).unwrap()
+    }
+
+    /// Test-only: rewrites `VenueConfig.cluster` (the verifying-key gate is `veiled`'s, so this is the only way to
+    /// exercise the devnet / mainnet timelocks).
+    pub fn venue_force_cluster(&mut self, cluster: u8) {
+        let mut a = self.svm.get_account(&VENUE_CONFIG).expect("venue config");
+        a.data[9] = cluster; // discriminator (8) + version (1)
+        self.svm.set_account(VENUE_CONFIG, a).unwrap();
+        assert_eq!(self.venue_config().cluster, cluster);
+    }
+
+    pub fn venue_market(&self, id: u64) -> VenueMarket {
+        let key = venue_market_pda(id);
+        let a = self.svm.get_account(&key).unwrap_or_else(|| panic!("venue market {id} at {key} was not created"));
+        VenueMarket::try_deserialize(&mut a.data.as_slice()).unwrap()
+    }
+
+    /// True if the venue market account exists.
+    pub fn venue_market_exists(&self, id: u64) -> bool {
+        self.exists(&venue_market_pda(id))
+    }
+
+    /// `execute` as `veiled` sends it: `caller` (the caller authority) and `payer` both sign.
+    pub fn execute_ix(&self, caller: &Pubkey, payer: &Pubkey, caller_usdc: Pubkey, market: Pubkey, call: venue::VenueCall) -> Instruction {
+        Instruction {
+            program_id: VENUE,
+            accounts: venue::accounts::Execute {
+                caller: *caller,
+                payer: *payer,
+                config: VENUE_CONFIG,
+                vault: VENUE_VAULT,
+                market,
+                caller_usdc,
+                fee_to: TREASURY_ADDRESS,
+                token_program: TOKEN_PROGRAM_ID,
+                system_program: SYSTEM,
+            }
+            .to_account_metas(None),
+            data: venue::instruction::Execute { call }.data(),
+        }
+    }
+
+    /// Sends `execute` signed by `caller` (a USDC account `caller_usdc`) and the relayer (the rent payer).
+    pub fn execute(&mut self, caller: &Keypair, caller_usdc: Pubkey, market: Pubkey, call: venue::VenueCall) -> Res {
+        let ix = self.execute_ix(&caller.pubkey(), &self.relayer.pubkey(), caller_usdc, market, call);
+        let c = caller.insecure_clone();
+        let r = self.relayer.insecure_clone();
+        self.send(&[ix], &[&c, &r])
+    }
+
+    /// A fresh signer with `usdc` USDC in its own token account: returns (keypair, token account).
+    pub fn venue_caller(&mut self, usdc: u64) -> (Keypair, Pubkey) {
+        let kp = Keypair::new();
+        self.svm.airdrop(&kp.pubkey(), 100_000_000_000).unwrap();
+        let ta = Pubkey::new_unique();
+        let mint = self.usdc;
+        self.token_account_of(ta, &mint, &kp.pubkey(), usdc);
+        (kp, ta)
+    }
+
+    /// MKT_CREATE through `execute`: creates market `id` with `liquidity`, returns the sent result.
+    pub fn venue_create(
+        &mut self,
+        caller: &Keypair,
+        caller_usdc: Pubkey,
+        n: u8,
+        liquidity: u64,
+        metadata_hash: [u8; 32],
+        close_in: i64,
+    ) -> Res {
+        let id = venue_id(&metadata_hash);
+        let close_ts = self.now() + close_in;
+        let resolution_deadline = close_ts + 3_600;
+        let mut extra = vec![n];
+        extra.extend_from_slice(&close_ts.to_le_bytes());
+        extra.extend_from_slice(&resolution_deadline.to_le_bytes());
+        extra.extend_from_slice(&metadata_hash);
+        let call = venue::VenueCall { action: ACTION_MKT_CREATE, amount_in: liquidity, side: n, min_output: 0, extra };
+        self.execute(caller, caller_usdc, venue_market_pda(id), call)
+    }
+
+    /// MKT_CREATE through `execute` with explicit close time and resolution deadline (F2 bound tests).
+    pub fn venue_create_times(
+        &mut self,
+        caller: &Keypair,
+        caller_usdc: Pubkey,
+        n: u8,
+        liquidity: u64,
+        metadata_hash: [u8; 32],
+        close_ts: i64,
+        resolution_deadline: i64,
+    ) -> Res {
+        let id = venue_id(&metadata_hash);
+        let mut extra = vec![n];
+        extra.extend_from_slice(&close_ts.to_le_bytes());
+        extra.extend_from_slice(&resolution_deadline.to_le_bytes());
+        extra.extend_from_slice(&metadata_hash);
+        let call = venue::VenueCall { action: ACTION_MKT_CREATE, amount_in: liquidity, side: n, min_output: 0, extra };
+        self.execute(caller, caller_usdc, venue_market_pda(id), call)
+    }
+
+    /// Vault balance.
+    pub fn vault(&self) -> u64 {
+        self.balance(&VENUE_VAULT)
+    }
+
+    /// The venue's solvency invariant: every market's books plus nothing hidden equals the vault.
+    /// `Σ market_credits + Σ protocol fees still in the books == vault balance`.
+    pub fn check_venue_solvent(&self, markets: &[u64]) {
+        let mut sum = 0u128;
+        for &id in markets {
+            let m = self.venue_market(id);
+            assert_eq!(m.refunds_owed, m.outcome_collateral.iter().map(|&v| v as u64).sum::<u64>(), "market {id}: refunds_owed is the ledger's total");
+            sum += m.market_credits as u128;
+            sum += m.protocol_fees as u128;
+        }
+        assert_eq!(sum, self.vault() as u128, "Σ market collateral + fee pots != vault");
     }
 }
 

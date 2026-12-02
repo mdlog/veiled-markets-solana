@@ -12,6 +12,7 @@ use crate::instructions::market::settle_pool;
 use crate::pm_amm::program::PmAmm;
 use crate::pmamm::{read_market, swap, swap_direction, MarketCpi};
 use crate::state::{Config, MarketRecord, Nullifier, Tree};
+use crate::venue;
 use crate::token::create_pda_account;
 use crate::token::{read_token_account, transfer};
 use anchor_lang::Discriminator;
@@ -119,6 +120,20 @@ pub struct Transact<'info> {
     /// CHECK: the instructions sysvar (screening attestation for the recipient).
     #[account(address = INSTRUCTIONS_SYSVAR_ID)]
     pub instructions: Option<UncheckedAccount<'info>>,
+
+    // ---- venue actions 5-11 (veiled_venue::execute) ----
+    /// CHECK: the venue market the action is about (or the new market for MKT_CREATE). V1: its owner must be the
+    /// venue program. Writable because the program marks it `mut` in the CPI (create writes it).
+    #[account(mut)]
+    pub venue_market: Option<UncheckedAccount<'info>>,
+    pub venue_program: Option<UncheckedAccount<'info>>,
+    /// CHECK: VenueConfig, owned by the venue. Writable: the venue PDA is the CPI's signer and pays a new
+    /// market's rent.
+    #[account(mut)]
+    pub venue_config: Option<UncheckedAccount<'info>>,
+    /// CHECK: the venue's USDC vault, owned by the venue.
+    #[account(mut)]
+    pub venue_vault: Option<UncheckedAccount<'info>>,
 }
 
 /// The market accounts of a BUY/SELL/REDEEM, validated against the record and the config.
@@ -196,7 +211,7 @@ fn precheck(a: &Transact, nf1: &[u8; 32], nf2: &[u8; 32], x: &TransactArgs, now:
     // Amount rule (§12): BUY / REDEEM / WITHDRAW pay the fee out of out_amount (USDC or 1:1 winning shares), so
     // out_amount > fee. SELL's out_amount is shares, not USDC: it must be > 0 here and the USDC proceeds must exceed
     // the fee after the swap. Either way a real input note is spent (two dummy inputs have amount 0).
-    if x.action == ACTION_SELL {
+    if x.action == ACTION_SELL || (is_venue_action(x.action) && !venue_spends_usdc(x.action)) {
         require!(x.out_amount > 0, VeiledError::AmountTooSmall);
     } else {
         require!(x.out_amount > x.fee, VeiledError::AmountTooSmall);
@@ -216,6 +231,40 @@ fn precheck(a: &Transact, nf1: &[u8; 32], nf2: &[u8; 32], x: &TransactArgs, now:
             require!(x.side == 0, VeiledError::BadSide);
             require!(x.reveal_origin == 1, VeiledError::BadReveal);
             require!(x.recipient != Pubkey::default(), VeiledError::BadRecipient);
+        }
+        act if is_venue_action(act) => {
+            // The minted note stays origin-bound (B1) and its owner field must be a real blinding (R-1/R-2).
+            require!(x.reveal_origin == 0 && x.origin_out == [0u8; 32], VeiledError::BadReveal);
+            // `ext_data_hash` binds `recipient`, `side` and `min_output`, so MKT_CREATE carries its parameters in
+            // them (F2): `recipient` is the non-zero metadata hash, `side` is n and `min_output` packs the close
+            // time and resolution deadline. Only MKT_CREATE may have a non-default recipient among 5-11.
+            if act == ACTION_MKT_CREATE {
+                require!(x.recipient != Pubkey::default(), VeiledError::BadRecipient);
+            } else {
+                require!(x.recipient == Pubkey::default(), VeiledError::BadRecipient);
+            }
+            require!(x.mint_owner_blind != [0u8; 32], VeiledError::ZeroMintBlind);
+            // The side is an outcome (1-4) for the market actions, and the outcome count for MKT_CREATE (the venue
+            // checks it is 2-4); the LP actions carry 0.
+            match act {
+                ACTION_MKT_BUY | ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => {
+                    require!((1..=4).contains(&x.side), VeiledError::BadSide)
+                }
+                ACTION_MKT_CREATE => require!((2..=4).contains(&x.side), VeiledError::BadOutcomeCount),
+                _ => require!(x.side == 0, VeiledError::BadSide),
+            }
+            // V1: the venue account is a market of the venue program, and the program account is the venue.
+            let vm = &a.venue_market.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?;
+            let vp = &a.venue_program.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?;
+            // MKT_CREATE's market does not exist yet (an empty, system-owned account the venue creates); every
+            // other action's must be a venue account.
+            let owner = *vm.to_account_info().owner;
+            let fresh = act == ACTION_MKT_CREATE
+                && owner == anchor_lang::system_program::ID
+                && vm.to_account_info().data_is_empty();
+            require!(owner == VENUE_PROGRAM_ID || fresh, VeiledError::BadVenueAccount);
+            require_keys_eq!(vp.key(), VENUE_PROGRAM_ID, VeiledError::BadVenueProgram);
+            require!(a.venue_config.is_some() && a.venue_vault.is_some(), VeiledError::MissingMarketAccounts);
         }
         _ => return err!(VeiledError::BadAction),
     }
@@ -256,6 +305,29 @@ pub fn handle_transact<'info>(
         require!(t.owner == x.recipient && t.mint == cfg.usdc_mint, VeiledError::BadTokenAccount);
         market_key = Pubkey::default();
         (KIND_BALANCE, USDC_ASSET, 0u64)
+    } else if is_venue_action(x.action) {
+        // V1: from the action plus the venue account, never from args. V2: the asset is the market's id (for
+        // MKT_CREATE, the id its metadata hash derives: the market does not exist yet, and the venue checks the
+        // account is that id's PDA and binds the hash).
+        let vm = a.venue_market.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?;
+        let market_id = if x.action == ACTION_MKT_CREATE {
+            // The account does not exist yet: its id comes from the metadata hash in `recipient` (bound by
+            // `ext_data_hash`); the venue re-derives it, checks the PDA and binds the hash.
+            let metadata_hash = x.recipient.to_bytes();
+            let id = market_id_from_hash(&metadata_hash);
+            require_keys_eq!(vm.key(), venue::venue_market_address(id), VeiledError::BadVenueAccount);
+            id
+        } else {
+            venue::market_id_of(&vm.to_account_info())?
+        };
+        market_key = vm.key();
+        // The spent note's class: a USDC note (kind 1, asset 1) for the actions that put USDC in, else the
+        // venue share or LP note of this market.
+        match x.action {
+            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_BALANCE, USDC_ASSET, 0u64),
+            ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => (KIND_VENUE_SHARES, market_id, x.side as u64),
+            _ => (KIND_VENUE_LP, market_id, 0u64),
+        }
     } else {
         let record = a.record.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?;
         let m = market_accounts(a, record)?;
@@ -381,6 +453,10 @@ fn execute<'info>(a: &mut Transact<'info>, x: &TransactArgs) -> Result<Outcome> 
         transfer(&tp, &pool_usdc, &fee_to, &authority, x.fee, &[AUTHORITY_SIGNER])?;
         return Ok(Outcome { right: [0u8; 32], minted: 0, settled: None, withdrawn: Some((x.recipient, amount)) });
     }
+    if is_venue_action(x.action) {
+        let relayer = a.relayer.to_account_info();
+        return venue_action(a, x, &authority, &relayer, &pool_usdc, &tp, &fee_to);
+    }
 
     let mut record = a.record.take().ok_or(error!(VeiledError::MissingMarketAccounts))?;
     let m = market_accounts(a, &record)?;
@@ -432,4 +508,125 @@ fn execute<'info>(a: &mut Transact<'info>, x: &TransactArgs) -> Result<Outcome> 
     a.record = Some(record);
     let c = commitment(out_kind, out_asset, out_sub, minted, &x.mint_owner_blind)?;
     Ok(Outcome { right: c, minted, settled, withdrawn: None })
+}
+
+/// Actions 5–11: CPI into `veiled_venue`, then book only what the pool's own measurement shows.
+///
+/// - V4: a USDC-spending action moves exactly `out_amount − fee` from Pool USDC to the venue vault (the fee goes
+///   to Treasury); any other action leaves Pool USDC untouched before the venue pays.
+/// - V3: a kind-1 note mints only the measured pool increase minus the fee.
+/// - V2: any other minted note takes its amount from the venue's return data (checked, V6).
+#[inline(never)]
+fn venue_action<'info>(
+    a: &mut Transact<'info>,
+    x: &TransactArgs,
+    authority: &AccountInfo<'info>,
+    relayer: &AccountInfo<'info>,
+    pool_usdc: &AccountInfo<'info>,
+    tp: &AccountInfo<'info>,
+    fee_to: &AccountInfo<'info>,
+) -> Result<Outcome> {
+    let vm = a.venue_market.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?.to_account_info();
+    let vp = a.venue_program.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?.to_account_info();
+    let vc = a.venue_config.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?.to_account_info();
+    // V1: the vault is the venue's own token account (owner = venue PDA), for the pool's USDC mint.
+    let vv = a.venue_vault.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?.to_account_info();
+    let vt = read_token_account(&vv)?;
+    require!(vt.owner == venue::venue_address() && vt.mint == a.config.usdc_mint, VeiledError::BadVenueAccount);
+    let system = a.system_program.to_account_info();
+
+    let pool_before = read_token_account(pool_usdc)?.amount;
+    let vault_before = read_token_account(&vv)?.amount;
+    let spends = venue_spends_usdc(x.action);
+    // F4: the relayer fee is taken from USDC only. For USDC-spending actions it comes off `out_amount` before
+    // the venue; for share/LP actions the full `out_amount` of shares/units goes to the venue and the USDC fee
+    // comes out of the measured proceeds below (as the pm-AMM SELL does).
+    let amount_in = if spends {
+        x.out_amount.checked_sub(x.fee).ok_or(error!(VeiledError::AmountTooSmall))?
+    } else {
+        x.out_amount
+    };
+    let to_venue = amount_in;
+    if spends {
+        // V4: the pool pays out_amount in all: the fee to Treasury (F-01) and the rest to the venue vault. The
+        // venue then books the trade and pays the fee it kept on to Treasury (`fee` in its call).
+        transfer(tp, pool_usdc, fee_to, authority, x.fee, &[AUTHORITY_SIGNER])?;
+        transfer(tp, pool_usdc, &vv, authority, to_venue, &[AUTHORITY_SIGNER])?;
+    }
+
+    let accs = venue::VenueAccs {
+        authority,
+        payer: relayer,
+        venue_account: &vm,
+        venue_program: &vp,
+        venue_config: &vc,
+        venue_vault: &vv,
+        market: &vm,
+        pool_usdc,
+        fee_to,
+        token_program: tp,
+        system_program: &system,
+    };
+    let (extra, venue_min_output) = if x.action == ACTION_MKT_CREATE {
+        // F2: the create parameters were bound by the proof through `ext_data_hash`: `recipient` is the
+        // metadata hash, `side` is n, and `min_output` packs `(close_ts u32) << 32 | (resolution_deadline u32)`
+        // (Unix seconds). Unpack them into the venue's `extra`; the venue validates the bounds and re-derives
+        // the market id/PDA from the hash. The venue gets `min_output = 0`: LP units out are deterministic.
+        let close_ts = (x.min_output >> 32) as u32 as i64;
+        let resolution_deadline = (x.min_output & 0xffff_ffff) as u32 as i64;
+        let mut e = vec![x.side];
+        e.extend_from_slice(&close_ts.to_le_bytes());
+        e.extend_from_slice(&resolution_deadline.to_le_bytes());
+        e.extend_from_slice(&x.recipient.to_bytes());
+        (e, 0)
+    } else {
+        (vec![], x.min_output)
+    };
+    let call = venue::VenueCall { action: x.action, amount_in, side: x.side, min_output: venue_min_output, extra };
+    let res = venue::cpi_execute(&accs, &call)?;
+
+    let pool_after = read_token_account(pool_usdc)?.amount;
+    let vault_after = read_token_account(&vv)?.amount;
+    if spends {
+        // V4: the pool paid out_amount in all: the fee to Treasury (sent above) and to_venue to the vault.
+        require_eqs(pool_before.checked_sub(pool_after), Some(x.out_amount), VeiledError::VenueMismatch)?;
+        require_eqs(vault_after.checked_sub(vault_before), Some(to_venue), VeiledError::VenueMismatch)?;
+    } else {
+        // V4: the pool received exactly what the venue says it paid, and the vault lost the same.
+        require_eqs(pool_after.checked_sub(pool_before), Some(res.usdc_out), VeiledError::VenueMismatch)?;
+        require_eqs(vault_before.checked_sub(vault_after), Some(res.usdc_out), VeiledError::VenueMismatch)?;
+        transfer(tp, pool_usdc, fee_to, authority, x.fee, &[AUTHORITY_SIGNER])?;
+    }
+
+    let (out_kind, out_sub) = match x.action {
+        ACTION_MKT_BUY => (KIND_VENUE_SHARES, x.side as u64),
+        ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_VENUE_LP, 0),
+        _ => (KIND_BALANCE, 0),
+    };
+    let minted = if out_kind == KIND_BALANCE {
+        // V3: the measured increase of Pool USDC, minus the fee — and the proceeds must exceed the fee, so a
+        // payout never mints a zero (or fee-short) USDC note.
+        let increase = pool_after.checked_sub(pool_before).ok_or(error!(VeiledError::VenueMismatch))?;
+        require!(increase > x.fee, VeiledError::AmountTooSmall);
+        increase.checked_sub(x.fee).ok_or(error!(VeiledError::AmountTooSmall))?
+    } else {
+        res.minted
+    };
+    let asset = if out_kind == KIND_BALANCE { USDC_ASSET } else { venue::market_id_of(&vm)? };
+    let c = commitment(out_kind, asset, out_sub, minted, &x.mint_owner_blind)?;
+    Ok(Outcome { right: c, minted, settled: None, withdrawn: None })
+}
+
+fn require_eqs<T: PartialEq + core::fmt::Debug>(got: Option<T>, want: Option<T>, e: VeiledError) -> Result<()> {
+    if got != want {
+        return Err(error!(e));
+    }
+    Ok(())
+}
+
+/// A market id from its metadata hash: the low 63 bits of the 256-bit big-endian integer `metadata_hash`,
+/// i.e. `u64::from_be_bytes(metadata_hash[24..32]) & (2^63 - 1)` — the SDK rule, with no second hash. The id
+/// must be known before the market exists, for MKT_CREATE.
+fn market_id_from_hash(metadata_hash: &[u8; 32]) -> u64 {
+    u64::from_be_bytes(metadata_hash[24..32].try_into().unwrap_or([0; 8])) & ((1u64 << 63) - 1)
 }

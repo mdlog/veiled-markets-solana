@@ -7,9 +7,11 @@ skip-lint = false
 
 [programs.localnet]
 veiled = "DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i"
+veiled_venue = "8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos"
 
 [programs.devnet]
 veiled = "DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i"
+veiled_venue = "8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos"
 
 [provider]
 cluster = "devnet"

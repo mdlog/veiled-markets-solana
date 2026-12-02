@@ -2015,11 +2015,21 @@ dependencies = [
  "solana-bn254",
  "solana-poseidon",
  "solana-sha256-hasher",
+ "veiled-venue",
 ]
 
 [[package]]
 name = "veiled-fpmm"
 version = "0.1.0"
+
+[[package]]
+name = "veiled-venue"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "solana-sha256-hasher",
+ "veiled-fpmm",
+]
 
 [[package]]
 name = "version_check"

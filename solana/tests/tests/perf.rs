@@ -160,6 +160,60 @@ fn buy_compute_units_worst_case_sweep() {
 }
 
 #[test]
+fn venue_actions_fit_one_packet_with_alts() {
+    let mut env = Env::new();
+    ok(env.venue_initialize(AUTHORITY_ADDRESS));
+    let alice = env.new_wallet(10_000 * USDC);
+    env.deposit(alice, 1_000 * USDC).unwrap();
+    let creator = env.new_wallet(10_000 * USDC);
+    let create_note = env.deposit(creator, 1_000 * USDC).unwrap();
+
+    let mut hash = [0u8; 32];
+    hash.copy_from_slice(&Sha256::digest(b"perf-venue-market"));
+    let id = venue_id(&hash);
+    let m = venue_market_pda(id);
+    let global = global_alt_addresses(&env);
+    let tables = vec![env.create_alt(&global), env.create_alt(&[VENUE, VENUE_CONFIG, VENUE_VAULT, m])];
+    let mut rows = vec![];
+
+    // MKT_CREATE (11).
+    let p = env.prepare_venue_create(create_note, 2, 100 * USDC, hash, m, Some(m), Some(VENUE), Some(VENUE_CONFIG), Some(VENUE_VAULT));
+    let s = send_v0(&mut env, &p, &tables);
+    rows.push(("MKT_CREATE", s.cu[0], s.size));
+
+    // MKT_BUY (5).
+    let n = *env.unspent(alice, (KIND_BALANCE, USDC_ASSET, 0)).last().unwrap();
+    let p = env.prepare_venue(n, ACTION_MKT_BUY, 1, 10 * USDC, 0, m, Some(m), Some(VENUE), Some(VENUE_CONFIG), Some(VENUE_VAULT));
+    let s = send_v0(&mut env, &p, &tables);
+    rows.push(("MKT_BUY", s.cu[0], s.size));
+
+    // MKT_SELL (6): the CU risk (bisection sell through the venue CPI).
+    let sh = *env.unspent(alice, (KIND_VENUE_SHARES, id, 1)).last().unwrap();
+    let half = env.notes[sh].amount / 2;
+    let p = env.prepare_venue(sh, ACTION_MKT_SELL, 1, half, 0, m, Some(m), Some(VENUE), Some(VENUE_CONFIG), Some(VENUE_VAULT));
+    let s = send_v0(&mut env, &p, &tables);
+    rows.push(("MKT_SELL", s.cu[0], s.size));
+
+    // LP_ADD (9), from alice's largest USDC note (the last one is the SELL's small proceeds).
+    let n = env
+        .unspent(alice, (KIND_BALANCE, USDC_ASSET, 0))
+        .into_iter()
+        .max_by_key(|&i| env.notes[i].amount)
+        .unwrap();
+    let p = env.prepare_venue(n, ACTION_LP_ADD, 0, 20 * USDC, 0, m, Some(m), Some(VENUE), Some(VENUE_CONFIG), Some(VENUE_VAULT));
+    let s = send_v0(&mut env, &p, &tables);
+    rows.push(("LP_ADD", s.cu[0], s.size));
+
+    println!("| venue action | CU (veiled, incl. CPIs) | v0 + 2 ALT size (B) |");
+    for (a, cu, size) in &rows {
+        println!("| {a} | {cu} | {size} |");
+        assert!(*size <= PACKET, "{a}: {size} B > {PACKET}");
+        assert!(*cu <= CU_LIMIT as u64, "{a}: {cu} CU > relayer limit {CU_LIMIT}");
+    }
+    env.check_invariants();
+}
+
+#[test]
 fn other_instruction_costs() {
     let mut env = Env::boot();
     let p = env.default_params();
