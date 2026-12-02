@@ -205,8 +205,20 @@ describe('planTransact', () => {
     expect(() => planTransact({ ...base, recipient: fx.wallets.bob.pubkey.base58 })).toThrow(/origin/);
     expect(() => planTransact({ ...base, fee: 1_000_000n })).toThrow(/exceed the fee/);
     expect(() =>
-      planTransact({ ...base, action: ACTION.SELL, side: 1, market: hexToBytes(fx.placeholders.market.hex), marketId: 7n }),
+      planTransact({ ...base, action: ACTION.SELL, side: 1, market: hexToBytes(fx.placeholders.market.hex), marketId: 7n, minOutput: 200_000n }),
     ).toThrow(/is not a 2:7:1 note/);
+  });
+
+  it('applies the SELL amount rule: shares > 0 and minimum proceeds above the fee (§12)', () => {
+    const usdc = selectNotes(notes, { kind: 1, asset: 1n, sub: 0 }, 1_000_000n)!;
+    const sell = {
+      ...common, notes: usdc, action: ACTION.SELL, side: 1, market: hexToBytes(fx.placeholders.market.hex), marketId: 7n,
+      outAmount: 1_000_000n, fee: 100_000n, minOutput: 200_000n, recipient: null,
+    };
+    expect(() => planTransact({ ...sell, outAmount: 0n })).toThrow(/must be positive/);
+    expect(() => planTransact({ ...sell, minOutput: 100_000n })).toThrow(/minimum proceeds/);
+    // Shares at or below the fee are allowed for SELL (different units); the class check fires next.
+    expect(() => planTransact({ ...sell, outAmount: 50_000n })).toThrow(/is not a 2:7:1 note/);
   });
 });
 

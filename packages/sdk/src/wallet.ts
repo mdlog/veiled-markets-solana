@@ -268,8 +268,16 @@ export function planTransact(req: TransactRequest): TransactPlan {
   if (![ACTION.BUY, ACTION.SELL, ACTION.REDEEM, ACTION.WITHDRAW].includes(action as 1 | 2 | 3 | 4)) throw new Error(`unknown action ${action}`);
   if (withdraw ? req.side !== 0 : req.side !== 1 && req.side !== 2) throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
   if (!withdraw && (req.marketId === null || req.marketId < 0n || req.marketId > U64_MAX)) throw new Error('marketId (u64) required');
-  // The program requires out_amount > fee for every action (which also rules out a spend of two dummies).
-  if (req.fee < 0n || req.outAmount <= req.fee) throw new Error('outAmount must exceed the fee');
+  // Amount rule (ARCHITECTURE §12). BUY/REDEEM/WITHDRAW: out_amount > fee (same unit). SELL: out_amount > 0 (shares)
+  // and the proceeds must exceed the fee; the program checks the real proceeds, here min_output > fee guards it.
+  // Either way at least one real input is spent, which binds pk and origin (circuits/NOTES.md #1).
+  if (req.fee < 0n) throw new Error('fee must not be negative');
+  if (action === ACTION.SELL) {
+    if (req.outAmount <= 0n) throw new Error('outAmount must be positive');
+    if (req.minOutput <= req.fee) throw new Error('minOutput (minimum proceeds) must exceed the fee');
+  } else if (req.outAmount <= req.fee) {
+    throw new Error('outAmount must exceed the fee');
+  }
   const marketId = req.marketId ?? 0n;
   const spends: NoteClass =
     action === ACTION.BUY || withdraw
