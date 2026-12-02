@@ -28,7 +28,7 @@ export function OddsChart({
   reserves,
   prices,
   totalBets,
-  tokenSymbol = 'NEAR',
+  tokenSymbol = 'USDC',
   className,
 }: OddsChartProps) {
   const totalPool = reserves.reduce((sum, r) => sum + r, 0n)

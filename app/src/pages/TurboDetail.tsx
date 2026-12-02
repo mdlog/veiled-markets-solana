@@ -12,6 +12,7 @@
 //   - Sidebar: recent results
 // ============================================================================
 
+import { explorerAddress } from '@/lib/solana/explorer'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
@@ -26,8 +27,8 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { getTransactionUrl } from '@/lib/config'
-import { TURBO_ORACLE_URL } from '@/lib/near/config'
-import { VEILED_CONTRACT as NEAR_CONTRACT_ID } from '@/lib/near/config'
+import { TURBO_ORACLE_URL } from '@/lib/solana/config'
+import { VEILED_CONTRACT as NEAR_CONTRACT_ID } from '@/lib/solana/config'
 import { useTurboPriceSource } from '@/hooks/useTurboPriceSource'
 
 interface ResolvedEntry {
@@ -120,7 +121,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
   // logic. Polls every 10s — enough to catch market chain transitions.
   useEffect(() => {
     let cancelled = false
-    const ORACLE_URL = (import.meta as any).env?.VITE_TURBO_ORACLE_URL || 'http://localhost:4090'
+    const ORACLE_URL = TURBO_ORACLE_URL
     const fetchMarket = async () => {
       try {
         const res = await fetch(`${ORACLE_URL}/chain/symbol?symbol=${symbol}`)
@@ -882,7 +883,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-surface-500">Contract</span>
                       <a
-                        href={`https://testnet.nearblocks.io/address/${NEAR_CONTRACT_ID}`}
+                        href={explorerAddress(NEAR_CONTRACT_ID)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1 font-mono"

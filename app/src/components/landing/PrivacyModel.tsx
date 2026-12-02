@@ -1,15 +1,17 @@
 import { Eye, EyeOff, Info } from 'lucide-react'
 import { Container, Reveal, Rule, SectionHeading, Stagger, StaggerItem, VeilDraw } from './shared'
+import { FEATURES } from '@/lib/solana/config'
 
 const PUBLIC_ITEMS = [
-  'Deposits and withdrawals, with account and amount',
+  'Deposits and withdrawals, with wallet and amount',
   'Market prices and pool sizes',
-  'Each trade’s market, outcome and amount',
-  'Resolution votes and bonds',
+  'Each trade’s market, outcome and amount, with the Veiled pool as trader',
+  // Resolution votes are a venue feature (FEATURES.resolution); a pm-AMM market's resolution is its authority's transaction.
+  FEATURES.resolution ? 'Resolution votes and bonds' : 'How each market resolved, and who resolved it',
 ]
 
 const PRIVATE_ITEMS = [
-  'Which account holds which position',
+  'Which wallet holds which position',
   'Your balance inside the private pool',
   'Who placed each trade',
   'Your trading history',
@@ -30,7 +32,7 @@ export function PrivacyModel() {
               <br className="hidden sm:block" /> <em className="text-brand-300">Private</em> where it counts.
             </>
           }
-          lead="A market needs public prices to work. It does not need to know who you are. This is exactly what NEAR can see, and what only your browser can read."
+          lead="A market needs public prices to work. It does not need to know who you are. This is exactly what Solana can see, and what only your browser can read."
         />
 
         <div className="mt-14 grid gap-5 md:grid-cols-2">
@@ -40,7 +42,7 @@ export function PrivacyModel() {
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.05] text-[#c4c8d0]">
                   <Eye className="h-[18px] w-[18px]" aria-hidden />
                 </span>
-                <h3 className="text-[18px] font-semibold text-[#f3efe6]">Anyone on NEAR can see</h3>
+                <h3 className="text-[18px] font-semibold text-[#f3efe6]">Anyone on Solana can see</h3>
               </div>
               <Stagger as="ul" gap={0.08} delay={0.25} className="mt-6 divide-y divide-white/[0.06]">
                 {PUBLIC_ITEMS.map((item) => (
@@ -82,8 +84,8 @@ export function PrivacyModel() {
             <Info className="mt-0.5 h-[18px] w-[18px] shrink-0 text-brand-300" aria-hidden />
             <p>
               <span className="font-semibold text-[#f3efe6]">Deposit before you trade.</span> If your private balance is
-              too small, the app tops it up from your wallet in the same moment as the trade, and that timing can link the
-              trade to you.
+              too small, the trade stops and asks you to deposit first. A deposit made right before a trade is public, and that
+              timing can link the trade to you.
             </p>
           </div>
         </Reveal>

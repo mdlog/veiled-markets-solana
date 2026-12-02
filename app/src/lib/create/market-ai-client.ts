@@ -1,7 +1,7 @@
 // The create page's calls to the AI resolver service (backend/src/market-ai-http.ts). A failed check is an answer;
 // a service that cannot answer is CheckServiceUnavailable, whose message the page shows as is while Next stays locked.
 // AI drafting and review (backend/src/market-ai.ts) fail as AiUnavailable, and the page then offers the other ways.
-import { AI_RESOLVER_URL } from '../near/config';
+import { AI_RESOLVER_URL } from '../solana/config';
 
 export type CheckProblem = 'not_a_url' | 'private_address' | 'fetch_failed' | 'http_error' | 'too_little_text' | 'unexpected_shape';
 

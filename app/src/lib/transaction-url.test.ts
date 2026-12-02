@@ -1,18 +1,16 @@
-// Explorer links for a NEAR transaction must use NearBlocks' /txns/<hash> page. Two links still built the Aleo
-// explorer's /transaction/<id> path (2026-11-14): the create page's "View on Explorer" (aleo-client's
-// getTransactionUrl) and the market page's "Verify On-Chain".
+// Explorer links for a transaction must open Solana Explorer on this cluster, not a bare or another chain's page.
+//
+// NEAR-origin: the same test checked NearBlocks' /txns/<hash> page.
 import { describe, expect, it } from 'vitest';
-import { getTransactionUrl as aleoClientTxUrl } from './aleo-client';
-import { config, getTransactionUrl } from './config';
-import { txUrl } from './near/config';
+import { getTransactionUrl as registryTxUrl } from './solana/market-registry-client';
+import { txUrl } from './solana/config';
 
-const HASH = 'EZuSbZFMJViAwV7eUDBeYbwoDozY1cBb6teu3nMFC8dh';
+const SIGNATURE = '5h7XKMQn3MfY9UqXvb2KE5tqv7yT4cX4mWEZqvDaKcJnGxqBqTNbQG8uVwvRJxH4ZgN1Ywb6cfYUQtqPsjb4HtPr';
 
 describe('transaction explorer links', () => {
-  it('every helper links a NEAR transaction to its NearBlocks /txns/ page', () => {
-    for (const url of [aleoClientTxUrl(HASH), getTransactionUrl(HASH), txUrl(HASH)]) {
-      expect(url).toBe(`${config.explorerUrl}/txns/${HASH}`);
-      expect(url).not.toContain('/transaction/');
+  it('every helper links a transaction to Solana Explorer on devnet', () => {
+    for (const url of [registryTxUrl(SIGNATURE), txUrl(SIGNATURE)]) {
+      expect(url).toBe(`https://explorer.solana.com/tx/${SIGNATURE}?cluster=devnet`);
     }
   });
 });

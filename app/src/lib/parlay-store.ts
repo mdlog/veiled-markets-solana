@@ -7,7 +7,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { devLog, devWarn } from './logger'
-import { TOKEN_KEY } from './near/config'
+import { TOKEN_KEY } from './solana/config'
 import type { Market } from './store'
 import {
   isSupabaseAvailable, fetchParlays as sbFetchParlays,
@@ -363,7 +363,7 @@ export const useParlayStore = create<ParlayState>()(
 
       syncParlaysFromChain: async (address: string) => {
         try {
-          const { ownedParlays, parlayStatusName } = await import('./near/parlay')
+          const { ownedParlays, parlayStatusName } = await import('./solana/parlay')
           const owned = await ownedParlays()
           if (owned.length === 0) return
           const byId = new Map(get().parlays.map(p => [p.onChainParlayId ?? p.id, p]))

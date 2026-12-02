@@ -8,21 +8,21 @@ const STEPS = [
     n: '01',
     icon: ArrowDownToLine,
     title: 'Deposit',
-    text: 'Move NEAR or testnet USDC from your wallet into your private balance.',
+    text: 'Move USDC (mUSDC on devnet) from your wallet into your private balance. The deposit is screened first.',
     tone: 'public' as const,
   },
   {
     n: '02',
     icon: Fingerprint,
     title: 'Trade',
-    text: 'Your browser proves you own enough notes with a zero-knowledge proof. A relayer submits it, so your account never signs the trade.',
+    text: 'Your browser proves you own enough notes with a zero-knowledge proof. A relayer submits it, so your wallet never signs the trade.',
     tone: 'private' as const,
   },
   {
     n: '03',
     icon: ArrowUpFromLine,
     title: 'Withdraw',
-    text: 'Send your balance or your winnings to any NEAR account, whenever you choose.',
+    text: 'Send your balance or your winnings back to the wallet that deposited, whenever you choose.',
     tone: 'public' as const,
   },
 ]
@@ -38,7 +38,7 @@ export function Steps() {
           index="03"
           eyebrow="How it works"
           title="Ordinary transfers in and out. Private trading in between."
-          lead="Deposits and withdrawals are normal NEAR transactions. Everything you do between them runs through the note pool."
+          lead="Deposits and withdrawals are normal Solana transactions. Everything you do between them runs through the note pool."
         />
 
         <div className="relative mt-14">

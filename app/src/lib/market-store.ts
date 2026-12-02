@@ -1,7 +1,7 @@
 // ============================================================================
 // REAL BLOCKCHAIN MARKET STORE
 // ============================================================================
-// This store fetches real market data from the deployed veiled_markets_v37.aleo contract
+// This store fetches the pm-AMM markets on Solana devnet from the services API (lib/solana/market-source)
 // Markets created via "Create Market" modal will appear here automatically
 // ============================================================================
 
@@ -25,7 +25,7 @@ import {
     type MarketData,
     type AMMPoolData,
     type MarketResolutionData,
-} from './aleo-client'
+} from './solana/market-source'
 import { calculateAllPrices, type AMMReserves } from './amm'
 import { config } from './config'
 import { devLog, devWarn } from './logger'
@@ -185,6 +185,15 @@ async function transformMarketData(
         remainingCredits: marketCredits,
         thumbnailUrl: registryThumbnail || undefined,
         parlayLeg: market.parlay_leg,
+        address: market.address ?? market.id,
+        listed: market.listed,
+        curated: market.curated,
+        registered: market.registered,
+        tradable: market.tradable,
+        price: market.priceYes,
+        startTs: market.startTs,
+        endTs: market.endTs,
+        maxBuy: market.buyCap != null ? Number(market.buyCap) : undefined,
     }
 }
 

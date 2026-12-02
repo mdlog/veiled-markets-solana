@@ -10,18 +10,18 @@ const signature = (id: string) => {
 
 describe('accountAvatar', () => {
   it('draws the same picture for the same account every time', () => {
-    expect(accountAvatar('alice.testnet')).toEqual(accountAvatar('alice.testnet'));
-    expect(signature(' Alice.Testnet ')).toBe(signature('alice.testnet'));
+    expect(accountAvatar('DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i')).toEqual(accountAvatar('DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i'));
+    expect(signature(' DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i ')).toBe(signature('DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i'));
   });
 
   it('draws a different picture for each of many accounts', () => {
-    const ids = Array.from({ length: 400 }, (_, i) => `trader${i}.testnet`);
-    ids.push('alice.testnet', 'alice1.testnet', 'alicf.testnet', 'bob.testnet', 'hardfrog6019.testnet');
+    const ids = Array.from({ length: 400 }, (_, i) => `trader${i}11111111111111111111111111111111`);
+    ids.push('DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i', 'GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y', '3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ', 'WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd', 'Fb5wScKZAejJq25W6miCmfwg1cfhgnRyrtBYiw5s97bW');
     expect(new Set(ids.map(signature)).size).toBe(ids.length);
   });
 
   it('is a 5 by 5 grid mirrored left to right', () => {
-    for (const id of ['alice.testnet', 'bob.testnet', 'veiled-markets.testnet']) {
+    for (const id of ['DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i', 'GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y', '3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ']) {
       const { cells } = accountAvatar(id);
       expect(cells).toHaveLength(5);
       for (const row of cells) {
@@ -34,14 +34,14 @@ describe('accountAvatar', () => {
 
   it('is never an empty or a solid square', () => {
     for (let i = 0; i < 2000; i++) {
-      const filled = accountAvatar(`account-${i}.testnet`).cells.flat().filter(Boolean).length;
+      const filled = accountAvatar(`account-${i}11111111111111111111111111111111`).cells.flat().filter(Boolean).length;
       expect(filled).toBeGreaterThanOrEqual(6);
       expect(filled).toBeLessThanOrEqual(19);
     }
   });
 
   it('picks a hue on the colour wheel', () => {
-    const { hue } = accountAvatar('alice.testnet');
+    const { hue } = accountAvatar('DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i');
     expect(Number.isInteger(hue)).toBe(true);
     expect(hue).toBeGreaterThanOrEqual(0);
     expect(hue).toBeLessThan(360);

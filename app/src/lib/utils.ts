@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
-import { TOKEN_SYMBOL, tokenLabel } from './near/config'
+import { TOKEN_SYMBOL, tokenLabel } from './solana/config'
 
 /**
  * Merge Tailwind CSS classes with clsx
@@ -204,11 +204,11 @@ export function safeHostname(url: string): string | null {
 }
 
 /**
- * Validate Aleo address format (aleo1... followed by 58 alphanumeric chars)
+ * Validate a Solana address format (base58, 32 to 44 characters)
  */
 export function isValidAleoAddress(addr: string | undefined | null): boolean {
   if (!addr) return false
-  return /^aleo1[a-z0-9]{58}$/.test(addr)
+  return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)
 }
 
 /**

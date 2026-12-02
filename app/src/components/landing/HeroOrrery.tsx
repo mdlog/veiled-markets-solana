@@ -5,7 +5,8 @@ import { ArrowRight } from 'lucide-react'
 import { cn, getCategoryName, getTokenSymbol } from '@/lib/utils'
 import { getMarketOutcomeSummaries, type MarketOutcomeSummary } from '@/lib/market-outcomes'
 import { useLiveCountdown } from '@/hooks/useGlobalTicker'
-import { useMarketPath } from '@/lib/near/market-tx'
+import { useMarketPath } from '@/lib/solana/market-tx'
+import { FEATURES } from '@/lib/solana/config'
 import type { Market } from '@/lib/store'
 import { EASE } from './shared'
 import { formatPct } from './data'
@@ -490,6 +491,21 @@ function TurboPlaque({ loading }: { loading: boolean }) {
         <div className="h-2.5 w-24 rounded bg-white/[0.07]" />
         <div className="h-5 w-4/5 rounded bg-white/[0.07]" />
         <div className="h-2.5 w-2/5 rounded bg-white/[0.05]" />
+      </div>
+    )
+  }
+  // Turbo rounds are a venue feature (FEATURES.turbo): without them, the plaque says no market is open and points to
+  // the public record of the ones that were.
+  if (!FEATURES.turbo) {
+    return (
+      <div className={plaque}>
+        <p className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-brand-300">pm-AMM</p>
+        <p className="mt-2.5 font-display text-[19px] leading-[1.3] text-[#f3efe6] sm:text-[20px]">
+          No market is open right now.
+        </p>
+        <Link to="/radar" className="mt-3 inline-flex items-center gap-1.5 text-[14px] text-brand-300 hover:text-brand-200">
+          See past trades on Radar <ArrowRight className="h-4 w-4" aria-hidden />
+        </Link>
       </div>
     )
   }

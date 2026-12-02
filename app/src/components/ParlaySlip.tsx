@@ -22,8 +22,8 @@ import {
   type ParlayStakeLimits,
 } from '@/lib/parlay-helpers'
 import { cn, getTokenSymbol } from '@/lib/utils'
-import { ENABLED_TOKEN_KEYS } from '@/lib/near/config'
-import { ContractRefusal } from '@/lib/near/relayer'
+import { ENABLED_TOKEN_KEYS } from '@/lib/solana/config'
+import { ContractRefusal } from '@/lib/solana/relayer'
 import { ParlayConfirmModal } from './ParlayConfirmModal'
 
 const TOKEN_OPTIONS: ParlayTokenType[] = [...ENABLED_TOKEN_KEYS]

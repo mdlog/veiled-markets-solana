@@ -17,14 +17,14 @@ import {
     quoteContractSell,
     type ContractFeeConfig,
     type ContractMathReserves,
-} from '@sdk/contract-math'
+} from '../vendor/near-sdk/contract-math'
 import {
     CREATOR_FEE_BPS as SDK_CREATOR_FEE_BPS,
     FEE_DENOMINATOR as SDK_FEE_DENOMINATOR,
     LP_FEE_BPS as SDK_LP_FEE_BPS,
     PROTOCOL_FEE_BPS as SDK_PROTOCOL_FEE_BPS,
     TOTAL_FEE_BPS as SDK_TOTAL_FEE_BPS,
-} from '@sdk/types'
+} from '../vendor/near-sdk/types'
 
 const SHARE_PRICE_SCALE = 1_000_000 // $1.00 in microcredits
 

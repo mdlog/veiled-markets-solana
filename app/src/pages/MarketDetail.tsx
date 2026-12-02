@@ -1,3 +1,4 @@
+import { explorerAddress, explorerTx } from '@/lib/solana/explorer'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -35,27 +36,21 @@ import { useAleoTransaction } from '@/hooks/useAleoTransaction'
 import { useMarketGovernanceConfig } from '@/hooks/useMarketGovernanceConfig'
 import { useRealMarketsStore } from '@/lib/market-store'
 import {
-  buildBuySharesInputs,
-  buildSellSharesInputs,
-  buildMerkleProofsForAddress,
   getCurrentBlockHeight,
   getMarketResolution,
-  getMarketFees,
-  getMarketDispute,
-  getMarketGovernanceConfig,
   getProgramIdForMarket,
   getProgramIdForToken,
-  diagnoseTransaction,
   MARKET_STATUS,
   type MarketResolutionData,
-  type MarketFeesData,
-  type DisputeDataResult,
-} from '@/lib/aleo-client'
+} from '@/lib/solana/market-client'
+import { getMarketFees, getMarketDispute, diagnoseTransaction, type MarketFeesData, type DisputeDataResult } from '@/lib/solana/market-extras'
+import { getMarketGovernanceConfig } from '@/lib/solana/governance-client'
+import { buildBuySharesInputs, buildSellSharesInputs, buildMerkleProofsForAddress } from '@/lib/solana/share-inputs'
 import { parlayLegBlocker, useParlayStore } from '@/lib/parlay-store'
 import { OddsChart } from '@/components/OddsChart'
 import { CryptoPriceChart } from '@/components/CryptoPriceChart'
-// fetchCreditsRecord dynamically imported where needed for buy_shares_private
-import type { ParsedOutcomeShare } from '@/lib/credits-record'
+// The private balance is read by the vault seam (lib/solana/private.ts); no record reader is needed on Solana.
+import type { ParsedOutcomeShare } from '@/lib/solana/share-records'
 import {
   calculateBuySharesOut,
   calculateBuyPriceImpact,
@@ -87,10 +82,10 @@ import { devWarn } from '../lib/logger'
 import { getTurboSymbolFromMarketId } from '@/lib/turbo-client'
 import { TurboDetail } from './TurboDetail'
 import type { TurboSymbol } from '@/components/TurboMarketPanel'
-import { FEATURES, isChainTxId, isNearTxHash, txUrl as nearTxUrl, VEILED_CONTRACT as NEAR_CONTRACT_ID } from '@/lib/near/config'
-import { marketPath, useMarketPath, useMarketTx } from '@/lib/near/market-tx'
-import { nearId, routeMarketId } from '@/lib/near/ids'
-import { formatDeadline } from '@/lib/near/market-time'
+import { FEATURES, isChainTxId, txUrl as nearTxUrl, VEILED_CONTRACT as NEAR_CONTRACT_ID } from '@/lib/solana/config'
+import { marketPath, useMarketPath, useMarketTx } from '@/lib/solana/market-tx'
+import { nearId, routeMarketId } from '@/lib/solana/ids'
+import { formatDeadline } from '@/lib/solana/market-time'
 
 const nearIdOrSelf = (id: string) => {
   try { return nearId(id) } catch { return id }
@@ -275,25 +270,15 @@ export function MarketDetail() {
   // The route param is the market's creating transaction hash (/market/<hash>) or, for older links, its id ("933" or
   // "933field"); an id is looked up in the UI spelling, so it opens without the market → hash index.
   const { marketId: routeParam } = useParams<{ marketId: string }>()
-  const routeIsTx = isNearTxHash(routeParam)
-  const [marketId, setMarketId] = useState<string | undefined>(() => (routeParam && !isNearTxHash(routeParam) ? routeMarketId(routeParam) : undefined))
+  // A market's page URL is its address (or a venue id): on Solana there is no transaction-hash addressing to resolve.
+  const routeIsTx = false
+  const [marketId, setMarketId] = useState<string | undefined>(() => (routeParam ? routeMarketId(routeParam) : undefined))
   const [routeNotFound, setRouteNotFound] = useState(false)
   const marketTxById = useMarketTx((s) => s.byId)
   useEffect(() => {
     setRouteNotFound(false)
     if (!routeParam) return
-    if (!isNearTxHash(routeParam)) {
-      setMarketId(routeMarketId(routeParam))
-      return
-    }
-    let cancelled = false
-    setMarketId(undefined)
-    useMarketTx.getState().resolve(routeParam).then((id) => {
-      if (cancelled) return
-      if (id) setMarketId(id)
-      else setRouteNotFound(true)
-    })
-    return () => { cancelled = true }
+    setMarketId(routeMarketId(routeParam))
   }, [routeParam])
   const { wallet } = useWalletStore()
   const { addPendingBet, confirmPendingBet, removePendingBet } = useBetsStore()
@@ -705,9 +690,9 @@ export function MarketDetail() {
     setIsFetchingRecords(true)
     setFetchRecordError(null)
     try {
-      const { fetchOutcomeShareRecords } = await import('@/lib/credits-record')
+      const { fetchOutcomeShareRecords } = await import('@/lib/solana/share-records')
       // Use correct program ID based on market token type
-      const tokenType = market?.tokenType || 'NEAR'
+      const tokenType = market?.tokenType || 'USDCX'
       const programId = getProgramIdForToken(tokenType as 'NEAR' | 'USDCX' | 'USAD')
       const records = await fetchOutcomeShareRecords(programId, market?.id)
       setWalletShareRecords(records)
@@ -898,24 +883,6 @@ export function MarketDetail() {
       {
         // expectedShares = minShares (conservative) so record quantity <= actual shares_out
         const expectedShares = tradePreview.minShares
-        let creditsRecord: string | undefined
-
-        if (tokenType === 'NEAR') {
-          // NEAR: buy_shares_private needs credits record
-          const { fetchCreditsRecord, reserveCreditsRecord, releaseCreditsRecord } = await import('@/lib/credits-record')
-          const totalNeeded = Number(buyAmountMicro)
-          const record = await fetchCreditsRecord(totalNeeded, wallet.address)
-          if (!record) {
-            throw new Error(
-              `Could not find a Credits record with at least ${(totalNeeded / 1_000_000).toFixed(2)} NEAR. ` +
-              `Private betting requires an unspent Credits record.`
-            )
-          }
-          reserveCreditsRecord(record)
-          releaseSelectedRecord = () => releaseCreditsRecord(record)
-          creditsRecord = record
-        }
-
         const result = buildBuySharesInputs(
           market.id,
           selectedOutcome,
@@ -923,7 +890,6 @@ export function MarketDetail() {
           expectedShares,
           tradePreview.minShares,
           tokenType as 'NEAR' | 'USDCX' | 'USAD',
-          creditsRecord,
         )
         functionName = result.functionName
         inputs = result.inputs
@@ -1075,9 +1041,9 @@ export function MarketDetail() {
     { id: 'activity' as const, label: 'Activity', icon: Zap },
     { id: 'discussion' as const, label: 'Discussion', icon: MessageSquare },
     { id: 'rules' as const, label: 'Rules', icon: FileText },
-    ...(showLiquidity ? [{ id: 'liquidity' as const, label: canTrade ? 'Liquidity' : 'Withdraw LP', icon: Droplets }] : []),
-    ...(showResolve ? [{ id: 'resolve' as const, label: 'Resolve', icon: CheckCircle2 }] : []),
-    ...(showCreatorFees ? [{ id: 'fees' as const, label: 'Creator Fees', icon: Coins }] : []),
+    ...(showLiquidity && FEATURES.liquidity ? [{ id: 'liquidity' as const, label: canTrade ? 'Liquidity' : 'Withdraw LP', icon: Droplets }] : []),
+    ...(showResolve && FEATURES.resolution ? [{ id: 'resolve' as const, label: 'Resolve', icon: CheckCircle2 }] : []),
+    ...(showCreatorFees && FEATURES.resolution ? [{ id: 'fees' as const, label: 'Creator Fees', icon: Coins }] : []),
   ]
   // A tab that is no longer offered (the wallet that owns the creator fees disconnected) falls back to the chart.
   const shownTab = contentTabs.some((tab) => tab.id === contentTab) ? contentTab : 'chart'
@@ -1469,7 +1435,7 @@ export function MarketDetail() {
                           </div>
                           <div className="flex items-center justify-between text-sm">
                             <span className="text-surface-400">Contract</span>
-                            <a href={`https://testnet.nearblocks.io/address/${NEAR_CONTRACT_ID}`} target="_blank" rel="noopener noreferrer"
+                            <a href={explorerAddress(NEAR_CONTRACT_ID)} target="_blank" rel="noopener noreferrer"
                               className="text-brand-400 hover:text-brand-300 flex items-center gap-1 text-xs">
                               {NEAR_CONTRACT_ID} <ExternalLink className="w-3 h-3" />
                             </a>
@@ -1601,7 +1567,7 @@ export function MarketDetail() {
                     {isChainTxId(txId) ? (
                       <>
                         <a
-                          href={`https://testnet.nearblocks.io/txns/${txId}`}
+                          href={explorerTx(txId)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-2 text-brand-400 hover:text-brand-300 mb-2"
@@ -1987,7 +1953,7 @@ export function MarketDetail() {
                               <textarea
                                 value={sellShareRecord}
                                 onChange={(e) => setSellShareRecord(e.target.value)}
-                                placeholder={`{\n  owner: aleo1...,\n  outcome: 1u8,\n  quantity: 1000000u128,\n  ...\n}`}
+                                placeholder={`{\n  owner: Solana address,\n  outcome: 1u8,\n  quantity: 1000000u128,\n  ...\n}`}
                                 className="input-field w-full h-24 text-xs font-mono resize-none"
                               />
                             </motion.div>
@@ -2226,7 +2192,7 @@ export function MarketDetail() {
                         </p>
                         {isChainTxId(sellTxId) && (
                           <a
-                            href={`https://testnet.nearblocks.io/txns/${sellTxId}`}
+                            href={explorerTx(sellTxId)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-2 text-brand-400 hover:text-brand-300 mb-4"
@@ -2293,7 +2259,7 @@ export function MarketDetail() {
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-surface-500">Creator</span>
                     {market.creator ? (
-                      <a href={`https://testnet.nearblocks.io/address/${market.creator}`} target="_blank" rel="noopener noreferrer"
+                      <a href={explorerAddress(market.creator ?? '')} target="_blank" rel="noopener noreferrer"
                         className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1">
                         {market.creator.length > 24 ? `${market.creator.slice(0, 8)}...${market.creator.slice(-4)}` : market.creator} <ExternalLink className="w-3 h-3" />
                       </a>
@@ -2311,7 +2277,7 @@ export function MarketDetail() {
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-surface-500">Contract</span>
-                    <a href={`https://testnet.nearblocks.io/address/${NEAR_CONTRACT_ID}`} target="_blank" rel="noopener noreferrer"
+                    <a href={explorerAddress(NEAR_CONTRACT_ID)} target="_blank" rel="noopener noreferrer"
                       className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1">
                       {NEAR_CONTRACT_ID} <ExternalLink className="w-3 h-3" />
                     </a>

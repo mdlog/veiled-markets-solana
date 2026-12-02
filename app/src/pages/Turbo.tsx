@@ -14,7 +14,7 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import { TurboMarketPanel, type TurboSymbol } from '@/components/TurboMarketPanel'
-import { TURBO_ORACLE_URL } from '@/lib/near/config'
+import { TURBO_ORACLE_URL } from '@/lib/solana/config'
 import { useTurboPriceSource } from '@/hooks/useTurboPriceSource'
 
 interface TurboMarketRow {
