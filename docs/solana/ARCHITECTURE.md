@@ -30,6 +30,7 @@ Node 22, circom 2.1.x + snarkjs 0.7.5, circomlib 2.0.5. Cluster for v1: **devnet
 
 | Name | Value |
 |---|---|
+| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (keypair outside the repo, `build-cache/veiled-solana/keys/`) |
 | pm-AMM program (devnet + mainnet) | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
 | Devnet collateral (mUSDC, 6 dp) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
 | pm-AMM DAO fee owner | `4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph` (devnet ATA for mUSDC `8b3zL2mX…m7Dp`, see spike README) |
@@ -154,9 +155,9 @@ Listed check: BUY requires `listed`; SELL/REDEEM/WITHDRAW never blocked. Market 
 after `end_ts` (pm-AMM would revert).
 
 Accounting invariant (tested): Pool USDC balance ≥ USDC backing of all unspent kind-1 notes; Pool YES/NO balances ≥
-unspent kind-2 notes of that market and side (until settlement). Creator fees of curated markets (signer ==
-market.authority means pm-AMM leaves the creator half with the signer) must be swept to Treasury in the same
-instruction so Pool USDC holds only note backing.
+unspent kind-2 notes of that market and side (until settlement). Creator fees of curated markets go straight to
+Treasury: `transact` passes `creator_usdc = Treasury USDC` (owned by the Authority PDA) for curated markets, so
+pm-AMM pays the creator half there inside the same CPI and Pool USDC holds only note backing.
 
 ### 5.4 Events
 
@@ -256,3 +257,8 @@ api:      client for §8
 ## 12. Change log
 
 - 2026-12-02: v1 locked (coordinator).
+- 2026-12-02: program ID fixed (§2). Curated-market creator fees: `creator_usdc = Treasury USDC` instead of a sweep
+  (§5.3, proposed by B). Setup level travels with the vk: `verification_key.json` field `"veiled_setup"` and a `SETUP_LEVEL` const in
+  the generated `vk.rs`: `local-insecure` (test-only mirror, known toxic waste) → localnet only;
+  `single-contributor` (A's dev zkey) → localnet + devnet, UI shows the warning; `ceremony` → any cluster.
+  `initialize` checks it against `cluster`.
