@@ -1,0 +1,7 @@
+# The root .gitignore ignores every build/ directory; the circuit artifacts here are consumed by the program,
+# SDK, services and web, so they are committed. Intermediates (r1cs, sym, initial zkey, ptau) live in
+# $CIRCUITS_CACHE outside the repo.
+!build/
+node_modules
+vkgen/target
+ceremony/work/

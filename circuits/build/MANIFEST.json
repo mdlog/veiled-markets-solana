@@ -1,0 +1,30 @@
+{
+  "circuit": "circuits/spend_v2.circom",
+  "compiler": "circom 2.2.3 --O2 (circomlib 2.0.5)",
+  "constraints": 13777,
+  "publicInputs": 12,
+  "privateInputs": 88,
+  "wires": 13826,
+  "nPublicInVk": 12,
+  "circuitHash": "b7c3422cf42320449dee8c9fbf2523edd0f0acbc63f56a8024d7edb94f0e4ed4bd4c9c11adfef38eb00782e527f384086b16e0f2b951c912815e9c37da23f0bd",
+  "setup": "single-contributor",
+  "setupNote": "DEV key: one phase-2 contribution from discarded OS randomness. Devnet and tests only; the multi-party ceremony (circuits/ceremony) replaces it at the same path.",
+  "ptau": {
+    "file": "ppot_0080_15.ptau",
+    "sha256": "4a8eb5a754ed4710d6ad603c2e1a89c72325a448e4474f8694d2c71c7c272f3d",
+    "source": "https://pse-trusted-setup-ppot.s3.eu-central-1.amazonaws.com/pot28_0080/ppot_0080_15.ptau"
+  },
+  "contributions": [
+    {
+      "index": 1,
+      "name": "veiled-v2 DEV single-contributor key (not a ceremony)",
+      "hash": "56b818d4ea38cf2d6cdfa61a4de88420fbd5875883d145747a1d9b7f1f7b56eb90b70b287f19411bfbffa65ee0174de7468ddcda6af03e63c3dae61eb3891109"
+    }
+  ],
+  "sha256": {
+    "spend_v2.wasm": "4d7a4c140f72193ba40a273783c5e73d5a6eb7fdb13237b6dfcee043383c6ddd",
+    "spend_v2_final.zkey": "1b8dbae68e4c22f6bd74267a1c22d3cac23838ff52e227c9fe0d6e2cba60c219",
+    "verification_key.json": "366bf41801c3252d891c93585afceb05f1723523802bde2435ab33cbcc57fdf4",
+    "vk.rs": "37d6f5cfead07f46b587f9a57dd1f69e3465261816ee50b4e78afb7c31bb155e"
+  }
+}
