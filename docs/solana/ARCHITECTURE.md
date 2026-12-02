@@ -267,3 +267,19 @@ api:      client for §8
   a commitment needs pk + origin; spent status needs sk). `wallet.planTransact` returns circuit inputs + a camelCase
   `TransactArgs` draft (32-byte BE `Uint8Array`, u64/i64 as `bigint`, recipient all-zero unless WITHDRAW) for
   `program.ix.transact`.
+- 2026-12-02 (from C's NOTES, decided by coordinator):
+  - Events via `emit_cpi!` (self-CPI, not log lines) for `Deposited`, `Leaves`, `Withdrawn`, `Settled`, so a 10 KB log
+    truncation can never hide a leaf. `Leaves` and `Withdrawn` also carry `nf1`, `nf2`.
+  - Amount rule: BUY, REDEEM, WITHDRAW require `out_amount > fee` (same unit); SELL requires `out_amount > 0` and
+    `proceeds > fee`. Either way at least one real input is spent (circuits/NOTES.md #1).
+  - Nullifier rent (2 × ~0.00095 SOL per action, not recovered) is real cost: the relayer quotes it, the UI shows the
+    fee split (network rent vs relayer). Devnet floors only. Mainnet roadmap: compressed nullifier set (indexed Merkle
+    tree or Light compressed accounts). Nullifier creation must succeed even if someone pre-funds the PDA address
+    (Anchor `init` allocate/assign path) — otherwise a revealed nullifier could be griefed into a dead note.
+  - `register_market` is paid by the relayer, never by a user wallet (a user-paid registration links that wallet to
+    the market): `POST /v1/markets/:market/register` (rate-limited, pm-AMM binary market with our collateral mint,
+    not resolved, not expired). Curated markets are registered at creation.
+  - `/v1/screen` response: `{address, expires_at, signature (hex), signer, cluster, message (hex, the 57 signed
+    bytes)}`, TTL ≤ on-chain `attestation_max_ttl` − 30 s. Additive endpoints: `GET /v1/nullifiers`,
+    `POST /v1/admin/relayer/pause` (Bearer), `/v1/quote` also takes `slippage_bps`, `recipient`. `/v1/config` exposes
+    `fee_account` (must equal the fee recipient bound in proofs).
