@@ -1,0 +1,145 @@
+/**
+ * Wallet state outside React's tree, so the page shell renders before the wallet adapter (and @solana/web3.js)
+ * loads. The lazily loaded bridge (./bridge.tsx) writes here; components read through `useWallet()`.
+ */
+import { useSyncExternalStore } from 'react'
+import { DataError } from '@/data/types'
+
+export type WalletReadyState = 'Installed' | 'NotDetected' | 'Loadable' | 'Unsupported'
+
+export interface WalletInfo {
+  name: string
+  icon: string
+  readyState: WalletReadyState
+  url: string
+}
+
+export interface WalletState {
+  /** the adapter has loaded and reported the wallets in this browser */
+  ready: boolean
+  wallets: WalletInfo[]
+  selected: string | null
+  publicKey: string | null
+  connecting: boolean
+  canSignMessage: boolean
+  error: string | null
+}
+
+export interface WalletActions {
+  select(name: string | null): void
+  connect(): Promise<void>
+  disconnect(): Promise<void>
+  signMessage(message: Uint8Array): Promise<Uint8Array>
+}
+
+let state: WalletState = {
+  ready: false,
+  wallets: [],
+  selected: null,
+  publicKey: null,
+  connecting: false,
+  canSignMessage: false,
+  error: null,
+}
+const listeners = new Set<() => void>()
+let actions: WalletActions | null = null
+let loadRequested = false
+const loadListeners = new Set<() => void>()
+
+export const walletStore = {
+  get: () => state,
+  subscribe(fn: () => void) {
+    listeners.add(fn)
+    return () => listeners.delete(fn)
+  },
+  set(patch: Partial<WalletState>) {
+    const next = { ...state, ...patch }
+    if (Object.entries(patch).every(([k, v]) => state[k as keyof WalletState] === v)) return
+    state = next
+    listeners.forEach((l) => l())
+  },
+  registerActions(a: WalletActions | null) {
+    actions = a
+  },
+  /** Ask the shell to mount the bridge now (a click on Connect does not wait for idle time). */
+  requestLoad() {
+    if (loadRequested) return
+    loadRequested = true
+    loadListeners.forEach((l) => l())
+  },
+  onLoadRequest(fn: () => void) {
+    loadListeners.add(fn)
+    if (loadRequested) fn()
+    return () => loadListeners.delete(fn)
+  },
+}
+
+function waitFor(pred: (s: WalletState) => boolean, ms: number): Promise<WalletState> {
+  return new Promise((resolve, reject) => {
+    if (pred(state)) return resolve(state)
+    const timer = setTimeout(() => {
+      off()
+      reject(new DataError('wallet-declined', 'The wallet did not respond.', 'Open your wallet and try again.'))
+    }, ms)
+    const off = walletStore.subscribe(() => {
+      if (pred(state)) {
+        clearTimeout(timer)
+        off()
+        resolve(state)
+      }
+    })
+  })
+}
+
+async function ready(): Promise<WalletActions> {
+  walletStore.requestLoad()
+  if (!actions) await waitFor((s) => s.ready, 15_000)
+  if (!actions) throw new DataError('unknown', 'The wallet connector did not load.', 'Reload the page.')
+  return actions
+}
+
+/** Select a wallet and connect; resolves with the public key, rejects if the user declines. */
+export async function connectWallet(name: string): Promise<string> {
+  const a = await ready()
+  walletStore.set({ error: null })
+  if (state.selected !== name) a.select(name)
+  else await a.connect()
+  const s = await waitFor((x) => !!x.publicKey || (!!x.error && !x.connecting), 120_000)
+  if (!s.publicKey) throw new DataError('wallet-declined', s.error ?? 'The wallet did not connect.', 'Try again.')
+  return s.publicKey
+}
+
+export async function disconnectWallet() {
+  const a = await ready()
+  await a.disconnect()
+}
+
+export async function signMessage(message: Uint8Array): Promise<Uint8Array> {
+  const a = await ready()
+  if (!state.publicKey) throw new DataError('wallet-declined', 'Connect a wallet first.')
+  if (!state.canSignMessage) {
+    throw new DataError(
+      'wallet-missing-feature',
+      'This wallet cannot sign messages, which Veiled needs to unlock your balance.',
+      'Use Phantom, Solflare, Backpack or MetaMask.',
+    )
+  }
+  try {
+    return await a.signMessage(message)
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    throw new DataError('wallet-declined', 'You declined the signature, so nothing was unlocked.', msg)
+  }
+}
+
+export function useWallet(): WalletState {
+  return useSyncExternalStore(walletStore.subscribe, walletStore.get, walletStore.get)
+}
+
+/** Wallets the dialog always offers, with install links when they are not in this browser. */
+export const KNOWN_WALLETS: { name: string; url: string }[] = [
+  { name: 'Phantom', url: 'https://phantom.com/download' },
+  { name: 'Solflare', url: 'https://solflare.com/download' },
+  { name: 'Backpack', url: 'https://backpack.app/download' },
+  { name: 'MetaMask', url: 'https://metamask.io/download' },
+]

@@ -1,0 +1,236 @@
+@import './tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    background: rgb(var(--ink-0));
+    color: rgb(var(--text));
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    @apply font-sans text-body;
+    min-height: 100dvh;
+  }
+  ::selection {
+    background: rgb(var(--lamp) / 0.32);
+    color: rgb(var(--ivory));
+  }
+  :focus-visible {
+    outline: 2px solid rgb(var(--lamp));
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+  h1, h2, h3, h4 {
+    color: rgb(var(--ivory));
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  /* --- The hand: the veil ------------------------------------------------------------------------------------ */
+
+  /* Hatched gold bar standing in for what never reaches the chain (or what is locked). */
+  .veil {
+    display: inline-block;
+    position: relative;
+    border-radius: 3px;
+    vertical-align: middle;
+    background:
+      repeating-linear-gradient(-45deg, rgb(var(--lamp) / 0.2) 0 2px, transparent 2px 6px),
+      linear-gradient(90deg, rgb(var(--veil-deep)), rgb(74 61 24) 50%, rgb(var(--veil-deep)));
+    box-shadow: inset 0 0 0 1px rgb(var(--lamp) / 0.3);
+  }
+  .veil-shimmer {
+    background-size: auto, 220% 100%;
+    animation: veil-shimmer 4s var(--ease-veil) infinite;
+  }
+  @keyframes veil-shimmer {
+    0% { background-position: 0 0, 110% 0; }
+    100% { background-position: 0 0, -110% 0; }
+  }
+
+  /* Veil draw / lift: a hatched cover that sweeps across a value once. */
+  .veil-cover {
+    position: absolute;
+    inset: 0;
+    border-radius: 3px;
+    background:
+      repeating-linear-gradient(-45deg, rgb(var(--lamp) / 0.22) 0 2px, transparent 2px 6px),
+      linear-gradient(90deg, rgb(var(--veil-deep)), rgb(74 61 24) 50%, rgb(var(--veil-deep)));
+    box-shadow: inset 0 0 0 1px rgb(var(--lamp) / 0.32);
+    transform-origin: right center;
+    animation: veil-lift 900ms var(--ease-veil) forwards;
+  }
+  @keyframes veil-lift {
+    from { transform: scaleX(1); }
+    to { transform: scaleX(0); }
+  }
+  .veil-draw {
+    transform-origin: left center;
+    animation: veil-draw 900ms var(--ease-veil) forwards;
+  }
+  @keyframes veil-draw {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+
+  /* The seam: where the record and the hand meet. */
+  .seam-v {
+    width: 6px;
+    background: repeating-linear-gradient(-45deg, rgb(var(--lamp-dim) / 0.55) 0 1.5px, transparent 1.5px 5px);
+    border-left: 1px solid rgb(var(--lamp) / 0.25);
+    border-right: 1px solid rgb(var(--lamp) / 0.25);
+  }
+  .seam-h {
+    height: 6px;
+    background: repeating-linear-gradient(-45deg, rgb(var(--lamp-dim) / 0.55) 0 1.5px, transparent 1.5px 5px);
+    border-top: 1px solid rgb(var(--lamp) / 0.25);
+    border-bottom: 1px solid rgb(var(--lamp) / 0.25);
+  }
+
+  /* --- Frames ------------------------------------------------------------------------------------------------ */
+
+  .panel {
+    background: rgb(var(--ink-1));
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  }
+  /* The record: a daylight edge along the top. */
+  .frame-record {
+    position: relative;
+    background: linear-gradient(180deg, rgb(var(--day) / 0.045), transparent 140px), rgb(var(--ink-1));
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .frame-record::before {
+    content: '';
+    position: absolute;
+    inset: -1px -1px auto -1px;
+    height: 2px;
+    border-radius: 10px 10px 0 0;
+    background: linear-gradient(90deg, rgb(var(--day) / 0.9), rgb(var(--day) / 0.15));
+  }
+  /* The hand: a hatched veil edge along the top. */
+  .frame-hand {
+    position: relative;
+    background: linear-gradient(180deg, rgb(var(--lamp) / 0.05), transparent 160px), rgb(var(--ink-1));
+    border: 1px solid rgb(var(--lamp) / 0.16);
+    border-radius: 10px;
+  }
+  .frame-hand::before {
+    content: '';
+    position: absolute;
+    inset: -1px -1px auto -1px;
+    height: 4px;
+    border-radius: 10px 10px 0 0;
+    background: repeating-linear-gradient(-45deg, rgb(var(--lamp) / 0.85) 0 1.5px, transparent 1.5px 4.5px);
+    opacity: 0.8;
+  }
+
+  /* --- Record effects ---------------------------------------------------------------------------------------- */
+
+  /* Exposure scan: one daylight line passes down a table once when its rows load. */
+  .exposure-scan {
+    position: relative;
+    overflow: hidden;
+  }
+  .exposure-scan::after {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -30%;
+    height: 30%;
+    background: linear-gradient(180deg, transparent, rgb(var(--day) / 0.1) 70%, rgb(var(--day) / 0.35) 99%, transparent);
+    animation: exposure 1400ms var(--ease-enter) 120ms forwards;
+  }
+  @keyframes exposure {
+    to { top: 110%; }
+  }
+
+  .tick-up { animation: tick-up 900ms ease-out; }
+  .tick-down { animation: tick-down 900ms ease-out; }
+  @keyframes tick-up { from { background-color: rgb(var(--yes) / 0.18); } to { background-color: transparent; } }
+  @keyframes tick-down { from { background-color: rgb(var(--no) / 0.18); } to { background-color: transparent; } }
+
+  .skeleton {
+    background: linear-gradient(90deg, rgb(var(--ink-2)), rgb(var(--ink-3)) 50%, rgb(var(--ink-2)));
+    background-size: 200% 100%;
+    animation: skeleton 1.6s linear infinite;
+    border-radius: 4px;
+  }
+  @keyframes skeleton {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+
+  .enter {
+    animation: enter 360ms var(--ease-enter) both;
+  }
+  @keyframes enter {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  /* Landing hero light: one warm pool, nothing else. */
+  .hero-light {
+    pointer-events: none;
+    position: absolute;
+    left: 50%;
+    top: -380px;
+    width: min(1400px, 170vw);
+    height: 900px;
+    transform: translateX(-50%);
+    background: radial-gradient(closest-side, rgb(var(--lamp) / 0.13), rgb(var(--lamp) / 0.04) 55%, transparent);
+  }
+
+  /* Engraved rule */
+  .rule {
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+  .exposure-scan::after { display: none; }
+  .veil-shimmer { animation: none; }
+  .skeleton { animation: none; }
+}
+
+/* Long-form docs */
+@layer components {
+  .docs ol { list-style: decimal; padding-left: 1.25rem; }
+  .docs ul { list-style: disc; padding-left: 1.25rem; }
+  .docs li { margin-top: 0.5rem; }
+  .docs strong { color: rgb(var(--ivory)); font-weight: 600; }
+  .docs em { color: rgb(var(--lamp)); font-style: italic; }
+  .docs code { font-family: theme('fontFamily.mono'); font-size: 0.875em; color: rgb(var(--ivory)); }
+  .docs pre {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: rgb(var(--ink-1));
+    padding: 1rem;
+    font-family: theme('fontFamily.mono');
+    font-size: 0.8125rem;
+    line-height: 1.6;
+    color: rgb(var(--ivory));
+  }
+  .docs dt { margin-top: 1.25rem; font-weight: 600; color: rgb(var(--ivory)); }
+  .docs dd { margin-top: 0.25rem; }
+}

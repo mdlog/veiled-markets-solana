@@ -1,0 +1,27 @@
+{
+  "base": "http://localhost:4174",
+  "source": "api",
+  "at": "2026-12-02T04:31:54.555Z",
+  "rows": [
+    {
+      "page": "landing",
+      "performance": 100,
+      "accessibility": 96,
+      "best-practices": 100,
+      "seo": 91,
+      "LCP": "0.8 s",
+      "TBT": "10 ms",
+      "CLS": "0"
+    },
+    {
+      "page": "markets",
+      "performance": 100,
+      "accessibility": 97,
+      "best-practices": 100,
+      "seo": 91,
+      "LCP": "0.8 s",
+      "TBT": "10 ms",
+      "CLS": "0.003"
+    }
+  ]
+}

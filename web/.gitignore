@@ -1,0 +1,14 @@
+# node_modules is a symlink to the external build cache: no trailing slash so the link itself is ignored
+node_modules
+dist
+coverage
+playwright-report
+test-results
+.lighthouse
+*.tsbuildinfo
+.env.local
+public/zk
+# Full Lighthouse reports are large; the summaries are kept
+docs/lighthouse/*-mock.json
+docs/lighthouse/*-api.json
+!docs/lighthouse/summary-*.json

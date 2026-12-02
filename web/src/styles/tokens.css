@@ -1,0 +1,26 @@
+/* Design tokens. See web/DESIGN.md section 3 for the contrast table. Colours are RGB triplets for Tailwind. */
+:root {
+  --ink-0: 7 8 11;
+  --ink-1: 13 15 20;
+  --ink-2: 19 22 29;
+  --ink-3: 27 31 40;
+  --ivory: 243 239 230;
+  --text: 198 202 210;
+  --muted: 144 151 163;
+  --faint: 127 134 147;
+  --day: 143 200 255;
+  --day-dim: 106 168 232;
+  --lamp: 226 189 94;
+  --lamp-dim: 201 168 76;
+  --veil-deep: 42 36 19;
+  --yes: 47 217 140;
+  --no: 255 102 112;
+  --warn: 245 176 74;
+  --danger: 255 102 112;
+
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-veil: cubic-bezier(0.65, 0, 0.35, 1);
+  color-scheme: dark;
+}

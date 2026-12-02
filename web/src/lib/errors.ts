@@ -1,0 +1,65 @@
+/** Every error the user sees: what happened in plain words, and the next step (DESIGN.md section 10). */
+import { DataError, type DataErrorCode } from '@/data/types'
+
+export interface Explained {
+  code: DataErrorCode
+  title: string
+  next: string
+  detail?: string
+}
+
+const NEXT: Record<DataErrorCode, { title: string; next: string }> = {
+  'rate-limited': { title: 'The public RPC is rate limiting us.', next: 'Wait a few seconds and retry.' },
+  network: { title: 'Could not reach the network.', next: 'Check your connection and retry.' },
+  'not-found': { title: 'Not found.', next: 'Check the address, or go back to Markets.' },
+  'screening-refused': {
+    title: 'Screening refused this wallet.',
+    next: 'Veiled screens every deposit and withdrawal. This wallet cannot use the pool.',
+  },
+  'deposits-paused': {
+    title: 'Deposits are paused.',
+    next: 'Trades and withdrawals still work. Check the Trust page for status.',
+  },
+  'cap-exceeded': { title: 'Above the deposit cap.', next: 'Deposit a smaller amount.' },
+  'market-expired': { title: 'This market has stopped trading.', next: 'Pick a live market.' },
+  'market-delisted': { title: 'This market is not tradable through Veiled.', next: 'Pick another market.' },
+  slippage: {
+    title: 'The price moved past your limit.',
+    next: 'Your notes were not spent. Widen the slippage or try a smaller amount.',
+  },
+  'stale-root': { title: 'The pool moved on while your proof was built.', next: 'Try again; nothing was spent.' },
+  'relayer-down': {
+    title: 'The relayer is not answering.',
+    next: 'Nothing was spent. Try again in a minute; your notes stay yours.',
+  },
+  'relayer-refused': { title: 'The relayer refused this transaction.', next: 'Refresh your balance and try again.' },
+  'market-not-registered': {
+    title: 'This market is not registered with Veiled yet.',
+    next: 'Nothing was spent. Try again: the relayer registers it first, and your wallet signs nothing.',
+  },
+  'insufficient-balance': { title: 'Not enough private balance.', next: 'Deposit more or enter a smaller amount.' },
+  'note-fragmented': { title: 'Your balance is split over many notes.', next: 'Use a smaller amount first.' },
+  'proof-failed': { title: 'Could not build the proof.', next: 'Nothing was sent. Reload and try again.' },
+  'wallet-declined': { title: 'The wallet declined.', next: 'Approve the request in your wallet to continue.' },
+  'wallet-missing-feature': {
+    title: 'This wallet cannot do this.',
+    next: 'Use Phantom, Solflare, Backpack or MetaMask.',
+  },
+  unknown: { title: 'Something went wrong.', next: 'Try again. If it keeps failing, reload the page.' },
+}
+
+export function explainError(e: unknown): Explained {
+  if (e instanceof DataError) {
+    const base = NEXT[e.code]
+    // A DataError message is already written for people; the table supplies the fallback next step.
+    const out: Explained = { code: e.code, title: e.message || base.title, next: base.next }
+    if (e.detail) {
+      // A detail that reads as a sentence is the next step; anything else is technical detail.
+      if (/^[A-Z].*\.$/.test(e.detail) && e.detail.length < 160) out.next = e.detail
+      else out.detail = e.detail
+    }
+    return out
+  }
+  const msg = e instanceof Error ? e.message : String(e)
+  return { code: 'unknown', ...NEXT.unknown, detail: msg }
+}
