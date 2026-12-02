@@ -1,0 +1,6 @@
+// Venue support (NEAR-PORT §2.2/§2.3, workstream W5): deterministic ids and PDAs, the FPMM math twin,
+// turbo payout math and parlay quote math. All pure, bigint, no network calls.
+export * as math from './math.js';
+export * as ids from './ids.js';
+export * as turbo from './turbo.js';
+export * as parlay from './parlay.js';

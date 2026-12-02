@@ -350,6 +350,18 @@ interface PlanState {
 }
 const planStates = new WeakMap<TransactPlan, PlanState>();
 
+/** Actions 12–15 (turbo, parlay) are known codes the planner does not plan yet (NEAR-PORT §2.2). */
+export class UnsupportedAction extends Error {
+  readonly code = 'UnsupportedAction' as const;
+  constructor(readonly action: number) {
+    super(`action ${action} is not supported by planTransact yet (turbo/parlay planning is not implemented)`);
+    this.name = 'UnsupportedAction';
+  }
+}
+
+const VENUE_MARKET_ACTIONS: readonly number[] = [ACTION.MKT_BUY, ACTION.MKT_SELL, ACTION.MKT_REDEEM, ACTION.MKT_REFUND, ACTION.LP_ADD, ACTION.LP_WITHDRAW, ACTION.MKT_CREATE];
+const UNSUPPORTED_ACTIONS: readonly number[] = [ACTION.TURBO_BET, ACTION.TURBO_CLAIM, ACTION.PARLAY_BUY, ACTION.PARLAY_CLAIM];
+
 const nowSeconds = (): bigint => BigInt(Math.floor(Date.now() / 1000));
 
 /**
@@ -359,8 +371,20 @@ const nowSeconds = (): bigint => BigInt(Math.floor(Date.now() / 1000));
 export function planTransact(req: TransactRequest): TransactPlan {
   const { keys, action } = req;
   const withdraw = action === ACTION.WITHDRAW;
-  if (![ACTION.BUY, ACTION.SELL, ACTION.REDEEM, ACTION.WITHDRAW].includes(action as 1 | 2 | 3 | 4)) throw new Error(`unknown action ${action}`);
-  if (withdraw ? req.side !== 0 : req.side !== 1 && req.side !== 2) throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
+  if (UNSUPPORTED_ACTIONS.includes(action)) throw new UnsupportedAction(action);
+  if (![ACTION.BUY, ACTION.SELL, ACTION.REDEEM, ACTION.WITHDRAW, ...VENUE_MARKET_ACTIONS].includes(action as 1)) throw new Error(`unknown action ${action}`);
+  const venue = VENUE_MARKET_ACTIONS.includes(action);
+  if (withdraw) {
+    if (req.side !== 0) throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
+  } else if (action === ACTION.MKT_CREATE) {
+    if (!Number.isInteger(req.side) || req.side < 2 || req.side > 4) throw new Error('side must be the number of outcomes (2..4) for MKT_CREATE');
+  } else if (action === ACTION.LP_ADD || action === ACTION.LP_WITHDRAW) {
+    if (req.side !== 0) throw new Error('side must be 0 for LP_ADD / LP_WITHDRAW');
+  } else if (venue) {
+    if (!Number.isInteger(req.side) || req.side < 1 || req.side > 4) throw new Error('side must be an outcome (1..4) for this venue action');
+  } else if (req.side !== 1 && req.side !== 2) {
+    throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
+  }
   if (!withdraw && (req.marketId === null || req.marketId < 0n || req.marketId > U64_MAX)) throw new Error('marketId (u64) required');
   // Amount rule (ARCHITECTURE §12). BUY/REDEEM/WITHDRAW: out_amount > fee (same unit). SELL: out_amount > 0 (shares)
   // and the proceeds must exceed the fee; the program checks the real proceeds, here min_output > fee guards it.
@@ -372,17 +396,30 @@ export function planTransact(req: TransactRequest): TransactPlan {
   const validUntil = req.validUntil ?? now + DEFAULT_VALID_FOR;
   if (validUntil <= now) throw new Error('validUntil must be in the future');
   if (validUntil > now + MAX_VALID_FOR) throw new Error(`validUntil may be at most ${MAX_VALID_FOR} s ahead (the program rejects it)`);
-  if (action === ACTION.SELL) {
+  if (action === ACTION.SELL || action === ACTION.MKT_SELL) {
     if (req.outAmount <= 0n) throw new Error('outAmount must be positive');
     if (req.minOutput <= req.fee) throw new Error('minOutput (minimum proceeds) must exceed the fee');
+  } else if (action === ACTION.MKT_REDEEM || action === ACTION.MKT_REFUND || action === ACTION.LP_WITHDRAW) {
+    // Proceeds are USDC paid 1:1 (redeem/refund) or from the LP pool (LP withdraw); the fee comes out of
+    // them, as on SELL, so the amount released must exceed it. `min_output` is 0 for redeem/refund (§2.2).
+    if (req.outAmount <= 0n) throw new Error('outAmount must be positive');
+    if (req.outAmount <= req.fee) throw new Error('outAmount must exceed the fee');
+    if ((action === ACTION.MKT_REDEEM || action === ACTION.MKT_REFUND) && req.minOutput !== 0n) {
+      throw new Error('minOutput must be 0 for MKT_REDEEM / MKT_REFUND');
+    }
   } else if (req.outAmount <= req.fee) {
     throw new Error('outAmount must exceed the fee');
   }
   const marketId = req.marketId ?? 0n;
+  const usdcClass: NoteClass = { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
   const spends: NoteClass =
-    action === ACTION.BUY || withdraw
-      ? { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 }
-      : { kind: KIND.SHARES, asset: marketId, sub: req.side };
+    action === ACTION.BUY || withdraw || action === ACTION.MKT_BUY || action === ACTION.LP_ADD || action === ACTION.MKT_CREATE
+      ? usdcClass
+      : action === ACTION.LP_WITHDRAW
+        ? { kind: KIND.LP, asset: marketId, sub: 0 }
+        : action === ACTION.MKT_SELL || action === ACTION.MKT_REDEEM || action === ACTION.MKT_REFUND
+          ? { kind: KIND.VENUE_SHARES, asset: marketId, sub: req.side }
+          : { kind: KIND.SHARES, asset: marketId, sub: req.side };
   if (req.notes.length < 1 || req.notes.length > 2) throw new Error('spend one or two notes');
   const treeId = req.tree.id;
   for (const n of req.notes) {
@@ -401,7 +438,15 @@ export function planTransact(req: TransactRequest): TransactPlan {
     }
   }
   const mintClass: NoteClass | null =
-    action === ACTION.BUY ? { kind: KIND.SHARES, asset: marketId, sub: req.side } : withdraw ? null : { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
+    action === ACTION.BUY
+      ? { kind: KIND.SHARES, asset: marketId, sub: req.side }
+      : action === ACTION.MKT_BUY
+        ? { kind: KIND.VENUE_SHARES, asset: marketId, sub: req.side }
+        : action === ACTION.LP_ADD || action === ACTION.MKT_CREATE
+          ? { kind: KIND.LP, asset: marketId, sub: 0 }
+          : withdraw
+            ? null
+            : usdcClass;
 
   const total = req.notes.reduce((s, n) => s + n.amount, 0n);
   if (req.outAmount > total) throw new InsufficientBalanceError(total, req.outAmount);

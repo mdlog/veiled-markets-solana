@@ -28,6 +28,7 @@ cross-checked in Rust (groth16-solana + light-poseidon).
 | `@veiled/sdk/wallet` | `prepareDeposit`, `scanNotes`, `selectNotes`, `balances`, `planTransact`, `withProof`, receipts, viewing keys | A |
 | `@veiled/sdk/bytes`, `/constants` | encodings (field ↔ 32-byte BE, u64 LE, base58), `ACTION`, `KIND`, `SIDE`, `CLUSTER`, `KEY_MESSAGE` | A |
 | `@veiled/sdk/program` | Anchor client for the `veiled` program | B |
+| `@veiled/sdk/venue` | Venue ids/PDAs, FPMM math twin, turbo and parlay math (`venue.math`, `venue.ids`, `venue.turbo`, `venue.parlay`) | W5 |
 | `@veiled/sdk/pmamm`, `/api` | pm-AMM quotes; indexer/relayer wire types | C |
 
 The root (`@veiled/sdk`) re-exports every module as a namespace (`import { notes, wallet } from '@veiled/sdk'`). It
@@ -218,6 +219,42 @@ reuses the plan's blindings, which is safe only because they stay bound to the s
 those nullifiers once, so no commitment can land twice. For that reason it accepts only plans returned by
 `planTransact` / `rebasePlan`, never hand-made or edited ones.
 
+## Venue
+
+The venue is a second program, `veiled_venue` (`VENUE_PROGRAM_ID = 8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`
+in `@veiled/sdk/constants`), with FPMM markets of 2–4 outcomes, LP, turbo rounds and parlays
+(`docs/solana/NEAR-PORT.md` §2.2/§2.3). It adds note kinds 3–6 (LP, turbo, parlay ticket, venue shares)
+and actions 5–15 on the same `spend_v2` circuit — no circuit change.
+
+- **Planner.** `planTransact` plans actions 5–11 (`MKT_BUY`, `MKT_SELL`, `MKT_REDEEM`, `MKT_REFUND`,
+  `LP_ADD`, `LP_WITHDRAW`, `MKT_CREATE`) with the §2.2 spent/minted kinds, amount rules and
+  `ext.market` / `ext.side` / `ext.min_output` semantics; like BUY they set `reveal_origin = 0` and
+  `recipient = default`. Actions 12–15 (turbo, parlay) reject with the typed `UnsupportedAction` error
+  for now. `ext.side` is the outcome 1..4 for trades/redeem/refund, 0 for LP actions, and the outcome
+  count 2..4 for `MKT_CREATE`.
+- **Ids and PDAs (`venue.ids`).** Pure functions the program must match byte-for-byte:
+  - market id = low 63 bits of `sha256(metadata)`. Metadata bytes are hashed as-is (`Uint8Array`),
+    as UTF-8 (string), or as canonical JSON — object keys sorted recursively, no whitespace — (any
+    other value). The relayer/API must store and serve exactly the bytes that were hashed.
+  - round id = `sha256(symbol_utf8 ‖ open_ts)`, 32 bytes; `open_ts` is unix seconds as **i64 little-endian**,
+    no length prefix or terminator on the symbol.
+  - ticket id = `sha256(legs ‖ nf1)`, 32 bytes; each leg is `market_id u64 LE ‖ outcome u8` in slip
+    order, and `nf1` is the 32-byte big-endian first nullifier of the buying spend. Where a 32-byte id
+    must fit a note's u64 `asset`, use `assetIdFromHash` (low 63 bits, the market-id rule); PDAs seed
+    with the full hash.
+  - PDAs (seeds, then u64-LE id / 32-byte hash / PDA bytes as noted): VenueConfig `["venue"]`,
+    Committee `["committee"]`, Vault `["vault"]`, Market `["market", id]`, Vote `["vote", marketPda, voter]`,
+    CommitteeVote `["cvote", marketPda, member]`, TurboFeed `["feed", symbol]` (UTF-8, or one u8 byte
+    for a numeric symbol id), TurboRound `["round", id]`, ParlayGlobals `["parlay"]`, Ticket `["ticket", id]`.
+- **Math twin (`venue.math`).** A `bigint` port of `solana/crates/veiled-fpmm` (buy, `trySell`,
+  `sellMaxTokens` with the same bisection, liquidity, fee splits, ledger, prices, refunds, `voteWinner`),
+  with the same floor rounding and the same failures as a typed `FpmmError` union. It is checked against
+  all 2,400 differential vectors in `test/vectors/venue-math.json` (regenerate with
+  `node scripts/convert-venue-vectors.mjs`).
+- **Turbo and parlay (`venue.turbo`, `venue.parlay`).** NEAR payout/quote math, pure `bigint`:
+  pari-mutuel turbo payouts (a tie goes DOWN, no winning stake cancels), and parlay leg/combined odds,
+  payout cap, `max_payout`, the 110%-of-exposure pool check and the per-leg depth cap.
+
 ## Selective disclosure
 
 ```ts
@@ -253,7 +290,7 @@ await terminateProver();   // stops snarkjs worker threads so the process can ex
 ```sh
 npm ci            # node_modules is a symlink into the build cache
 npm run typecheck # strict; the SDK core also builds with noUncheckedIndexedAccess (tsconfig.core.json)
-npm test          # vitest: 59 tests in test/{fixtures,wallet,reprove,blinding}.test.ts
+npm test          # vitest: 93 tests (59 existing + 34 venue, incl. the 2,400 FPMM vectors)
 npm run build     # dist/ (ESM + .d.ts)
 ```
 

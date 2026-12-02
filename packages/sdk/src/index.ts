@@ -14,9 +14,10 @@ export * as wallet from './wallet.js';
 export * as program from './program/index.js';
 export * as pmamm from './pmamm/index.js';
 export * as api from './api/index.js';
+export * as venue from './venue/index.js';
 
 // The most used names, flat (all unique across the modules above).
-export { ACTION, CLUSTER, KEY_MESSAGE, KIND, SIDE, TREE_DEPTH } from './constants.js';
+export { ACTION, CLUSTER, KEY_MESSAGE, KIND, SIDE, TREE_DEPTH, VENUE_PROGRAM_ID } from './constants.js';
 export { commitment, deriveKeys, inner, keyMessageBytes, nullifier, origin, ownerBlind, verifyKeySignature } from './notes.js';
 export { decryptMemo, encryptMemo } from './memo.js';
 export { encodeExt, extDataHash } from './ext.js';

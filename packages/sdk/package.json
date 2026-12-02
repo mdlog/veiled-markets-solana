@@ -82,6 +82,11 @@
       "source": "./src/api/index.ts",
       "import": "./dist/api/index.js"
     },
+    "./venue": {
+      "types": "./dist/venue/index.d.ts",
+      "source": "./src/venue/index.ts",
+      "import": "./dist/venue/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

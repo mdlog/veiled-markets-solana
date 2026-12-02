@@ -139,7 +139,10 @@ export interface RegisterMarketResponse {
 }
 
 // ---- GET /v1/quote ----
-export type ActionName = 'buy' | 'sell' | 'redeem' | 'withdraw';
+export type ActionName =
+  | 'buy' | 'sell' | 'redeem' | 'withdraw'
+  | 'mkt_buy' | 'mkt_sell' | 'mkt_redeem' | 'mkt_refund' | 'lp_add' | 'lp_withdraw' | 'mkt_create'
+  | 'turbo_bet' | 'turbo_claim' | 'parlay_buy' | 'parlay_claim';
 
 export interface QuoteResponse {
   action: ActionName;
