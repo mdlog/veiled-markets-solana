@@ -6,6 +6,7 @@
 
 use anchor_lang::prelude::*;
 
+pub mod advance;
 pub mod constants;
 pub mod errors;
 pub mod events;
@@ -19,7 +20,7 @@ pub use constants::*;
 pub use errors::VenueError;
 pub use instructions::*;
 pub use turbo::instructions::*;
-pub use state::{Market, TimelockedUpdate, VenueConfig};
+pub use state::{Committee, CommitteeVote, Market, TimelockedUpdate, VenueConfig, Vote};
 
 declare_id!("8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos");
 
@@ -72,17 +73,18 @@ pub mod veiled_venue {
         instructions::admin::handle_set_trading_closer(ctx, closer)
     }
 
-    /// Anyone after the close time, or the trading closer early: stop trading on a market.
+    /// Anyone after the close time; before it, the admin or the trading closer: stop trading on a market.
     pub fn close_market(ctx: Context<CloseMarket>) -> Result<()> {
         instructions::resolution::handle_close_market(ctx)
     }
 
-    /// Admin: interim resolution, so Stage 1 markets settle before the vote/committee instructions exist.
+    /// The Stage 1 name of `admin_resolve`: the same handler and accounts, so there is one admin path to a winner.
     pub fn resolve_admin(ctx: Context<ResolveAdmin>, winner: u8) -> Result<()> {
-        instructions::resolution::handle_resolve_admin(ctx, winner)
+        instructions::resolution::handle_admin_resolve(ctx, winner)
     }
 
-    /// Anyone, while the market is not resolved: cancel it, which opens refunds.
+    /// Anyone, once the clock has cancelled the market (resolution deadline, committee timeout); the admin before a
+    /// bonded vote has started. Opens refunds.
     pub fn cancel_market(ctx: Context<CancelMarket>) -> Result<()> {
         instructions::resolution::handle_cancel_market(ctx)
     }
@@ -122,5 +124,84 @@ pub mod veiled_venue {
     /// Anyone, once claims are done or timed out: fee pot to Treasury, rent to the opener.
     pub fn close_round(ctx: Context<CloseRound>) -> Result<()> {
         turbo::instructions::handle_close_round(ctx)
+    }
+
+    // ---------------------------------------------------------------- resolution stage (N-18..N-23)
+
+    /// Admin (NEAR `governance_resolve`): write the committee's decision, or resolve a market nobody has bonded a
+    /// vote on once trading is over.
+    pub fn admin_resolve(ctx: Context<ResolveAdmin>, winner: u8) -> Result<()> {
+        instructions::resolution::handle_admin_resolve(ctx, winner)
+    }
+
+    /// Admin, or the trading closer on a market open to early close: end trading now, with evidence (≤ 300 B).
+    pub fn close_trading(ctx: Context<CloseMarket>, evidence: String) -> Result<()> {
+        instructions::resolution::handle_close_trading(ctx, evidence)
+    }
+
+    /// Admin: open a market to, or withdraw it from, early close by the trading closer.
+    pub fn set_early_close(ctx: Context<AdminMarket>, allowed: bool) -> Result<()> {
+        instructions::resolution::handle_set_early_close(ctx, allowed)
+    }
+
+    /// Any wallet, once trading is over: a bonded vote (USDC into the vault; Vote PDA `["vote", market, voter]`).
+    pub fn vote_outcome(ctx: Context<VoteOutcome>, outcome: u8, evidence: String) -> Result<()> {
+        instructions::votes::handle_vote_outcome(ctx, outcome, evidence)
+    }
+
+    /// Anyone: count a vote whose window closed with its quorum.
+    pub fn finalize_votes(ctx: Context<MarketCrank>) -> Result<()> {
+        instructions::votes::handle_finalize_votes(ctx)
+    }
+
+    /// Any wallet, during the dispute window: dispute the voted outcome with `multiplier × total_bonded` USDC.
+    pub fn dispute_resolution(ctx: Context<DisputeResolution>, outcome: u8) -> Result<()> {
+        instructions::votes::handle_dispute_resolution(ctx, outcome)
+    }
+
+    /// Anyone, after an undisputed dispute window: make the voted outcome final.
+    pub fn confirm_resolution(ctx: Context<MarketCrank>) -> Result<()> {
+        instructions::votes::handle_confirm_resolution(ctx)
+    }
+
+    /// Anyone: write the stage the clock has reached (return data: the status byte).
+    pub fn settle_market(ctx: Context<MarketCrank>) -> Result<()> {
+        instructions::votes::handle_settle_market(ctx)
+    }
+
+    /// Admin: replace the committee (1..=15 members, quorum above half) at `["committee"]`.
+    pub fn set_committee(ctx: Context<SetCommittee>, members: Vec<Pubkey>, quorum: u8) -> Result<()> {
+        instructions::committee::handle_set_committee(ctx, members, quorum)
+    }
+
+    /// Anyone: send a dispute to the committee now (it goes there by itself at the dispute timeout).
+    pub fn initiate_escalation(ctx: Context<MarketCrank>) -> Result<()> {
+        instructions::votes::handle_initiate_escalation(ctx)
+    }
+
+    /// A committee member: vote on an escalated dispute (CommitteeVote PDA `["cvote", market, member]`).
+    pub fn committee_vote_resolve(ctx: Context<CommitteeVoteResolve>, outcome: u8) -> Result<()> {
+        instructions::committee::handle_committee_vote_resolve(ctx, outcome)
+    }
+
+    /// Anyone: count the committee votes passed as remaining accounts; one outcome at the quorum decides.
+    pub fn finalize_committee_vote(ctx: Context<FinalizeCommitteeVote>) -> Result<()> {
+        instructions::committee::handle_finalize_committee_vote(ctx)
+    }
+
+    /// The voter, once the market is final: bond back (cancel), bond + share of the losing bonds + resolver reward
+    /// (win), or nothing (lose). Closes the Vote PDA to the voter.
+    pub fn claim_voter_bond(ctx: Context<ClaimVoterBond>) -> Result<()> {
+        instructions::votes::handle_claim_voter_bond(ctx)
+    }
+
+    /// The disputer, once the market is final: bond back (cancel) or bond + share (+ reward) when the dispute won.
+    pub fn claim_dispute_bond(ctx: Context<ClaimDisputeBond>) -> Result<()> {
+        instructions::votes::handle_claim_dispute_bond(ctx)
+    }
+
+    /// A committee member, once the market is final: close their CommitteeVote for its rent.
+    pub fn close_committee_vote(ctx: Context<CloseCommitteeVote>) -> Result<()> {
+        instructions::committee::handle_close_committee_vote(ctx)
     }
 }

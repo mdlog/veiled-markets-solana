@@ -102,11 +102,31 @@ pub fn create(
     m.tally_finalized = false;
     m.voted_outcome = 0;
     m.refunds_owed = 0;
+    m.disputer = Pubkey::default();
+    m.dispute_bond = 0;
+    m.disputed_at = 0;
+    m.dispute_outcome = 0;
+    m.dispute_claimed = false;
+    m.escalation_tier = 0;
+    m.escalated_at = 0;
+    m.committee_outcome = 0;
+    m.committee_at = 0;
+    m.resolved_by = 0;
+    m.bond_pool = 0;
+    m.resolver_reward = 0;
+    m.win_claimed = 0;
     Ok(liquidity)
 }
 
 fn require_outcome(m: &Market, outcome: u8) -> Result<()> {
     require!(outcome >= 1 && outcome <= m.n, VenueError::BadOutcome);
+    Ok(())
+}
+
+/// Trading (BUY, SELL, LP_ADD) ends at `close_ts`, whether or not anyone wrote CLOSED yet (N-18; NEAR's
+/// `h <= deadline`). Stage 1 only stopped trading at `close_market`, so a late trade on a known result was possible.
+pub fn require_trading_open(m: &Market, now: i64) -> Result<()> {
+    require!(!(m.is_active() && now >= m.close_ts), VenueError::MarketEnded);
     Ok(())
 }
 
