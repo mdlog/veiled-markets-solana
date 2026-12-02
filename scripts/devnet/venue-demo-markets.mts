@@ -116,10 +116,10 @@ async function btcUsd(): Promise<number> {
   return Number(price) * 10 ** expo;
 }
 
-/** Three buckets around the live price, at round $5,000 marks (so the middle bucket holds the price today). */
+/** Three buckets around the live price, at round $5,000 marks: the middle one is $10,000 wide and centred near today's price. */
 function btcBuckets(spec: Spec, price: number): Spec {
   const step = 5_000;
-  const lo = Math.floor(price / step) * step - step;
+  const lo = Math.round(price / step) * step - step;
   const hi = lo + 2 * step;
   const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
   return {
@@ -130,6 +130,20 @@ function btcBuckets(spec: Spec, price: number): Spec {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Retries a call the service refused before sending anything because the public RPC rate-limits it (503/429). */
+async function again<T>(what: string, f: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await f();
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? '';
+      if (i >= 6 || !/^rpc_(rate_limited|unavailable)$/.test(code)) throw e;
+      const wait = Math.max(10, (e as { retryAfter?: number }).retryAfter ?? 0) * 1000;
+      console.log(`${what}: ${code}; retry in ${wait / 1000} s`);
+      await sleep(wait);
+    }
+  }
+}
 const explorer = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
 async function waitFor<T>(what: string, fn: () => Promise<T | null | undefined | false>, timeoutMs = 120_000): Promise<T> {
   const t0 = Date.now();
@@ -177,17 +191,17 @@ async function ensureNote(amount: bigint) {
 }
 
 async function create(spec: Spec) {
-  const meta = await api.postVenueMetadata({
+  const meta = await again('metadata', () => api.postVenueMetadata({
     question: spec.question, outcomeLabels: spec.outcomeLabels, description: spec.description, category: 3, resolutionSource: spec.resolutionSource,
-  });
+  }));
   const market = new PublicKey(meta.market_pda);
   const marketId = BigInt(meta.market_id);
   await ensureNote(LIQUIDITY);
   const { trees, notes } = await sync();
   const note = usdcNotes(notes).find((n) => n.amount >= LIQUIDITY)!;
-  const cfg = await api.config();
+  const cfg = await again('config', () => api.config());
   const n = spec.outcomeLabels.length;
-  const q = await api.quote({ action: 'mkt_create', amount: LIQUIDITY, market: market.toBase58(), side: n, slippageBps: 300 });
+  const q = await again('quote', () => api.quote({ action: 'mkt_create', amount: LIQUIDITY, market: market.toBase58(), side: n, slippageBps: 300 }));
   const plan = planTransact({
     keys, tree: trees.get(note.tree), notes: [note], action: ACTION.MKT_CREATE, side: n, market, marketId, outAmount: LIQUIDITY,
     fee: BigInt(q.relayer_fee), maxFee: BigInt(cfg.fees.max_fee!), minOutput: 0n, recipient: null, programId: PROGRAM_ID, cluster: CLUSTER,
@@ -195,7 +209,7 @@ async function create(spec: Spec) {
     create: { metadataHash: hexToBytes(meta.hash), closeTs: spec.closeTs, resolutionDeadline: spec.resolutionDeadline },
   });
   const proof = await proveSpend(plan.built.inputs, ARTIFACTS);
-  const res = await api.relay(toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, market));
+  const res = await again('relay', () => api.relay(toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, market)));
   if (res.status !== 'confirmed') throw new Error(`${spec.key}: relay ${res.status}`);
   const tx = await waitFor(`transaction ${res.signature}`, () => conn.getTransaction(res.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }));
   if (tx.meta?.err) throw new Error(`${spec.key} failed on chain: ${JSON.stringify(tx.meta.err)}`);
