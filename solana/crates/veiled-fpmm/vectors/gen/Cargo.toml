@@ -1,0 +1,11 @@
+# Standalone: its own workspace, so the crate under test is not a dependency of the thing that
+# checks it (the two transcriptions of NEAR math.rs must agree independently).
+[package]
+name = "gen-vectors"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
