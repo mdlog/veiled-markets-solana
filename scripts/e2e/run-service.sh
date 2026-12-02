@@ -13,6 +13,8 @@ for k in relayer screening; do
   [ -f "$E2E_DIR/$k.json" ] || node --disable-warning=ExperimentalWarning "$API/dist/cli.js" keygen "$E2E_DIR/$k.json" >/dev/null
 done
 RELAYER=$(solana-keygen pubkey "$E2E_DIR/relayer.json")
+# Operator token for the admin endpoints (pause, market listing): random, mode 600, read by veiled-flow; never printed.
+[ -s "$E2E_DIR/admin-token" ] || (umask 077 && head -c 32 /dev/urandom | base64 | tr -d '/+=\n' >"$E2E_DIR/admin-token")
 solana -u "$E2E_RPC" -k "$E2E_DIR/admin.json" transfer --allow-unfunded-recipient "$RELAYER" 10 >/dev/null
 
 if [ -f "$E2E_DIR/api.pid" ]; then kill "$(cat "$E2E_DIR/api.pid")" 2>/dev/null || true; sleep 1; fi
@@ -24,6 +26,10 @@ rm -f "$E2E_DIR/api.db" "$E2E_DIR/api.db-wal" "$E2E_DIR/api.db-shm"
   export INDEXER_ENABLED=true INDEXER_POLL_SEC=2 INDEXER_FINALIZE_SEC=10 MARKETS_REFRESH_SEC=5
   export RELAYER_ENABLED=true RELAYER_KEYPAIR_PATH="$E2E_DIR/relayer.json" RELAYER_SOL_USD=0 RELAYER_ALERT_SOL=1
   export SCREENING_KEYPAIR_PATH="$E2E_DIR/screening.json" SCREEN_DENYLIST="${E2E_DENYLIST:-}"
+  ADMIN_TOKEN="$(cat "$E2E_DIR/admin-token")"
+  export ADMIN_TOKEN
+  # A newer program build's IDL may be passed in (the service otherwise uses the SDK's copy).
+  if [ -n "${VEILED_IDL_PATH:-}" ]; then export VEILED_IDL_PATH; fi
   cd "$API"
   nohup node --enable-source-maps --disable-warning=ExperimentalWarning dist/server.js >"$E2E_DIR/api.log" 2>&1 &
   echo $! >"$E2E_DIR/api.pid"

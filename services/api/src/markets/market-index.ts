@@ -19,7 +19,13 @@ type Rpc = Pick<Connection, 'getProgramAccounts' | 'getMultipleAccountsInfo' | '
 
 export interface RegistrationSource {
   getRecords(force?: boolean): Promise<Map<string, MarketRecordInfo>>;
+  /** Veiled Config (for `max_buy_bps`, §12 F-05). */
+  getConfig?(force?: boolean): Promise<{ maxBuyBps: number | null } | null>;
 }
+
+/** §12 F-05: the largest BUY swap (micro-USDC) the program accepts: max_buy_bps × vault USDC / 10_000. */
+export const buyCap = (maxBuyBps: number | null | undefined, vaultUsdc: bigint | null | undefined): bigint | null =>
+  maxBuyBps === null || maxBuyBps === undefined || vaultUsdc === null || vaultUsdc === undefined ? null : (vaultUsdc * BigInt(maxBuyBps)) / 10_000n;
 
 export interface MarketIndexOptions {
   cluster: ClusterName;
@@ -43,6 +49,7 @@ export class MarketIndex {
   private records = new Map<string, MarketRecordInfo>();
   private mints = new Map<string, MintRef>();
   private lastPrice = new Map<string, number>();
+  private maxBuyBps: number | null = null;
   private timer?: NodeJS.Timeout;
   private refreshing?: Promise<void>;
   updatedAt: number | null = null;
@@ -111,6 +118,7 @@ export class MarketIndex {
       if (this.opts.registrations) {
         try {
           records = await this.opts.registrations.getRecords(true);
+          this.maxBuyBps = (await this.opts.registrations.getConfig?.())?.maxBuyBps ?? null;
         } catch (e) {
           this.opts.log?.warn({ err: (e as Error).message }, 'market index: could not read Veiled market records');
         }
@@ -203,6 +211,7 @@ export class MarketIndex {
       registered: !!rec,
       curated: rec?.curated ?? false,
       listed: rec?.listed ?? false,
+      buy_cap: buyCap(this.maxBuyBps, liq)?.toString() ?? null,
     };
   }
 

@@ -2,7 +2,7 @@
 // repository over a fake RPC that serves pm-AMM accounts recorded from devnet and mainnet.
 import { readFileSync } from 'node:fs';
 import bs58 from 'bs58';
-import { Keypair, PublicKey } from '@solana/web3.js';
+import { Keypair, PublicKey, Transaction } from '@solana/web3.js';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp, type AppDeps } from '../src/app.js';
@@ -15,7 +15,7 @@ import { NULLIFIER_RENT } from '../src/relayer/fees.js';
 import { decodeMarket, deriveMarketPda, PM_AMM_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../src/sdk.js';
 import { stopProofWorkers } from '../src/veiled/ext.js';
 import { fx } from './helpers/fixtures.js';
-import { program } from './helpers/program.js';
+import { coder, program } from './helpers/program.js';
 import { body, fixtureMarket, makeEnv, type Env } from './helpers/relay-env.js';
 
 const rec = JSON.parse(readFileSync(new URL('./fixtures/pmamm-markets.json', import.meta.url), 'utf8')) as {
@@ -88,16 +88,17 @@ beforeAll(async () => {
   env = await makeEnv();
   const index = new MarketIndex({ cluster: 'localnet', rpc: rpc as never, usdcMint: liveMarket.collateralMint, repo: env.repo, refreshSec: 3600, now: () => liveMarket.lastAccrualTs });
   await index.refresh();
-  const screening = new ScreeningService(new DenylistProvider(new Set([DENIED.toBase58()])), new ScreeningSigner(screenKey.secretKey), { ttlSec: 600, cluster: 3 });
+  const screening = new ScreeningService(new DenylistProvider(new Set([DENIED.toBase58()])), new ScreeningSigner(screenKey.secretKey), { ttlSec: 600, cluster: 3, programId: program.programId });
   const deps: AppDeps = {
     config: cfg,
     repo: env.repo,
     clusters: { localnet: { index, radar: new Radar({ index, rpc: rpc as never, veiledAuthority: program.authorityPda.toBase58(), cacheSec: 0 }) } },
     screening,
     program,
-    state: { getConfig: async () => env.state.config } as never,
+    state: env.svc.opts.state,
     relayer: env.svc,
     rpcStatus: async () => ({ ok: true, latencyMs: 3, slot: 42 }),
+    latestBlockhash: async () => ({ blockhash: '9'.repeat(43), lastValidBlockHeight: 777 }),
     version: 'test',
     logStream: { write: (l: string) => void logs.push(l) },
   };
@@ -106,18 +107,18 @@ beforeAll(async () => {
   await env.repo.applyTx({
     signature: 'S0', slot: 9, blockTime: null, finalized: true, nullifiers: [], events: [], registered: [],
     leaves: [
-      { index: 0, commitment: 'aa'.repeat(32), memo: 'm0', mintedAmount: null, action: 0, market: null, side: null },
-      { index: 1, commitment: '00'.repeat(32), memo: '', mintedAmount: null, action: 0, market: null, side: null },
+      { tree: 0, index: 0, commitment: 'aa'.repeat(32), memo: 'm0', mintedAmount: null, action: 0, market: null, side: null },
+      { tree: 0, index: 1, commitment: '00'.repeat(32), memo: '', mintedAmount: null, action: 0, market: null, side: null },
     ],
-    roots: [{ leafCount: 2, root: 'cc'.repeat(32) }],
+    roots: [{ tree: 0, leafCount: 2, root: 'cc'.repeat(32) }],
   });
   await env.repo.applyTx({
     signature: 'S1', slot: 10, blockTime: null, finalized: false, nullifiers: ['n1', 'n2'], events: [], registered: [],
     leaves: [
-      { index: 2, commitment: 'bb'.repeat(32), memo: 'm2', mintedAmount: null, action: 1, market: LIVE.address, side: 1 },
-      { index: 3, commitment: 'dd'.repeat(32), memo: 'm3', mintedAmount: '123', action: 1, market: LIVE.address, side: 1 },
+      { tree: 0, index: 2, commitment: 'bb'.repeat(32), memo: 'm2', mintedAmount: null, action: 1, market: LIVE.address, side: 1 },
+      { tree: 0, index: 3, commitment: 'dd'.repeat(32), memo: 'm3', mintedAmount: '123', action: 1, market: LIVE.address, side: 1 },
     ],
-    roots: [{ leafCount: 4, root: 'ee'.repeat(32) }],
+    roots: [{ tree: 0, leafCount: 4, root: 'ee'.repeat(32) }],
   });
 });
 afterAll(async () => {
@@ -137,14 +138,33 @@ describe('GET /v1/health and /v1/config', () => {
     expect(h.markets.count).toBe(3);
     expect(h.indexer.leaves).toBe(4);
     expect(h.screening.signer).toBe(screenKey.publicKey.toBase58());
+    expect(h.tree).toEqual({ active: 0, next_index: 16, capacity: 2 ** 20, fill: 0.000015, alarm: false });
+  });
+
+  it('health: degraded with an ALERT from 75 % of the active tree (§12 F-02)', async () => {
+    const saved = env.state.trees;
+    env.state.trees = { 0: { nextIndex: 786_432, capacity: 2 ** 20, roots: env.state.roots } };
+    try {
+      const h = (await get('/v1/health')).json();
+      expect(h.tree).toMatchObject({ next_index: 786_432, fill: 0.75, alarm: true });
+      expect(h.status).toBe('degraded');
+      expect(logs.join('')).toContain('ALERT active tree is 75 % full');
+    } finally {
+      env.state.trees = saved;
+    }
   });
 
   it('config: program, PDAs, fee account bound in proofs, relayer', async () => {
     const c = (await get('/v1/config')).json();
     expect(c).toMatchObject({ cluster: 'localnet', cluster_code: 3, program_id: fx.placeholders.programId.base58, deployed: true });
     expect(c.pdas.authority).toBe(program.authorityPda.toBase58());
+    // §12 F-01: fees go to Treasury USDC (the fixtures' bound fee account), capped by max_fee.
     expect(c.relayer.fee_account).toBe(fx.placeholders.feeRecipientTokenAccount.base58);
-    expect(c.fees.min_fee).toBe('10000');
+    expect(c.relayer.fee_account).toBe(program.treasuryUsdcPda.toBase58());
+    expect(c.fees).toEqual({ min_fee: '10000', max_fee: '1000000' });
+    expect(c).toMatchObject({ active_tree: 0, max_valid_for: 3600 });
+    expect(c.pdas.tree).toBe(program.treeAddress(0).toBase58());
+    expect(c.caps).toMatchObject({ tvl: '123000000', min_deposit: null, max_buy_bps: null });
   });
 });
 
@@ -155,9 +175,12 @@ describe('GET /v1/screen', () => {
     const a = r.json();
     expect(a).toMatchObject({ address: WALLET.toBase58(), signer: screenKey.publicKey.toBase58(), cluster: 3 });
     expect(a.signature).toMatch(/^[0-9a-f]{128}$/);
-    expect(Buffer.from(a.message, 'hex').length).toBe(57);
-    const ok = verifyAttestation({ address: WALLET, expiresAt: a.expires_at, cluster: 3, signature: Buffer.from(a.signature, 'hex') }, screenKey.publicKey, Math.floor(Date.now() / 1000));
+    expect(Buffer.from(a.message, 'hex').length).toBe(89);
+    const sig = Buffer.from(a.signature, 'hex');
+    const ok = verifyAttestation({ programId: program.programId, address: WALLET, expiresAt: a.expires_at, cluster: 3, signature: sig }, screenKey.publicKey, Math.floor(Date.now() / 1000));
     expect(ok).toBe(true);
+    // Bound to this deployment: the same signature does not verify for another program id.
+    expect(verifyAttestation({ programId: Keypair.generate().publicKey, address: WALLET, expiresAt: a.expires_at, cluster: 3, signature: sig }, screenKey.publicKey, 0)).toBe(false);
   });
 
   it('403 for a denied address, 400 for garbage, 429 past the per-IP limit', async () => {
@@ -197,7 +220,10 @@ describe('POST /v1/relay and GET /v1/quote', () => {
     expect(q.json()).toMatchObject({
       action: 'withdraw', relayer_fee: '10000', expected_output: '990000',
       network_rent_lamports: String(2 * NULLIFIER_RENT), network_fee_lamports: '30000', creates_token_account: false,
+      fee_recipient: program.treasuryUsdcPda.toBase58(), max_fee: '1000000', listed: null, buy_cap: null,
     });
+    const buy = (await get(`/v1/quote?action=buy&market=${fx.placeholders.market.base58}&side=1&amount=10000000`)).json();
+    expect(buy).toMatchObject({ listed: true, max_fee: '1000000' });
     expect((await get('/v1/quote?action=steal&amount=1')).json().error.code).toBe('bad_action');
     expect((await get('/v1/quote?action=buy&amount=-1')).statusCode).toBe(400);
   });
@@ -233,15 +259,25 @@ describe('POST /v1/markets/:market/register (relayer-paid)', () => {
 describe('tree, root, nullifiers', () => {
   it('GET /v1/tree pages leaves in order', async () => {
     const t = (await get('/v1/tree?from=1&limit=2')).json();
-    expect(t).toMatchObject({ from: 1, next: 3, complete: false });
+    expect(t).toMatchObject({ tree: 0, from: 1, next: 3, complete: false });
+    expect(t.leaves[0].tree).toBe(0);
     expect(t.leaves.map((l: { index: number }) => l.index)).toEqual([1, 2]);
     expect(t.leaves[1]).toMatchObject({ commitment: 'bb'.repeat(32), memo: 'm2', market: LIVE.address, side: 1, finalized: false });
     expect((await get('/v1/tree?from=3')).json()).toMatchObject({ next: 4, complete: true });
     expect((await get('/v1/tree?from=x')).statusCode).toBe(400);
+    // ?tree= picks a tree; one past the active tree does not exist yet.
+    expect((await get('/v1/tree?tree=0&from=0')).json().leaves).toHaveLength(4);
+    const missing = await get('/v1/tree?tree=1');
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json().error.code).toBe('unknown_tree');
   });
 
   it('GET /v1/tree/root and /v1/nullifiers', async () => {
-    expect((await get('/v1/tree/root')).json()).toMatchObject({ root: 'ee'.repeat(32), next_index: 4, recent_roots: ['ee'.repeat(32), 'cc'.repeat(32)] });
+    expect((await get('/v1/tree/root')).json()).toMatchObject({
+      tree: 0, active_tree: 0, root: 'ee'.repeat(32), next_index: 4, capacity: 2 ** 20, fill: 0.000004, recent_roots: ['ee'.repeat(32), 'cc'.repeat(32)],
+    });
+    expect((await get('/v1/tree/root?tree=0')).json().root).toBe('ee'.repeat(32));
+    expect((await get('/v1/tree/root?tree=2')).statusCode).toBe(404);
     const n = (await get('/v1/nullifiers?from=0')).json();
     expect(n.nullifiers.map((x: { nullifier: string }) => x.nullifier)).toEqual(['n1', 'n2']);
     expect(n.next).toBe(3);
@@ -303,6 +339,39 @@ describe('operator and hygiene', () => {
     expect(r.statusCode).toBe(503);
     expect(r.json().error.code).toBe('relayer_paused');
     await app.inject({ method: 'POST', url: '/v1/admin/relayer/pause', payload: { paused: false }, headers: { authorization: `Bearer ${ADMIN}` } });
+  });
+
+  it('list a market: admin token required; returns set_market_listed unsigned, for Config.admin to sign', async () => {
+    const url = `/v1/admin/markets/${fx.placeholders.market.base58}/list`;
+    expect((await app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(401);
+    const r = await app.inject({ method: 'POST', url, payload: {}, headers: { authorization: `Bearer ${ADMIN}` } });
+    expect(r.statusCode).toBe(200);
+    const b = r.json();
+    const admin = env.state.config!.admin;
+    expect(b).toMatchObject({ market: fx.placeholders.market.base58, listed: true, admin, recent_blockhash: '9'.repeat(43), last_valid_block_height: 777 });
+    expect(b.record).toBe(program.marketRecordPda(new PublicKey(fx.placeholders.market.base58)).toBase58());
+    const tx = Transaction.from(Buffer.from(b.transaction, 'base64'));
+    expect(tx.feePayer!.toBase58()).toBe(admin);
+    expect(tx.signatures.every((s) => s.signature === null)).toBe(true);
+    expect(tx.instructions).toHaveLength(1);
+    const ix = tx.instructions[0];
+    expect(ix.programId.equals(program.programId)).toBe(true);
+    expect(coder.instruction.decode(ix.data)).toEqual({ name: 'set_market_listed', data: { listed: true } });
+    // (a deserialized message marks the fee payer writable; the instruction itself only needs admin's signature)
+    expect(ix.keys.map((k) => [k.pubkey.toBase58(), k.isSigner])).toEqual([[admin, true], [program.configPda.toBase58(), false], [b.record, false]]);
+    expect(ix.keys[1].isWritable).toBe(false);
+    expect(ix.keys[2].isWritable).toBe(true);
+    // Delisting, bad bodies, unregistered markets.
+    const off = await app.inject({ method: 'POST', url, payload: { listed: false }, headers: { authorization: `Bearer ${ADMIN}` } });
+    expect(coder.instruction.decode(Transaction.from(Buffer.from(off.json().transaction, 'base64')).instructions[0].data)).toMatchObject({ data: { listed: false } });
+    expect((await app.inject({ method: 'POST', url, payload: { listed: 'yes' }, headers: { authorization: `Bearer ${ADMIN}` } })).statusCode).toBe(400);
+    const saved = env.state.record;
+    env.state.record = null;
+    try {
+      expect((await app.inject({ method: 'POST', url, payload: {}, headers: { authorization: `Bearer ${ADMIN}` } })).json().error.code).toBe('market_not_registered');
+    } finally {
+      env.state.record = saved;
+    }
   });
 
   it('unknown routes are 404 JSON', async () => {

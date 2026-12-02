@@ -4,7 +4,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
 import Fastify, { LogController, type FastifyInstance, type FastifyRequest } from 'fastify';
-import { PublicKey } from '@solana/web3.js';
+import { PublicKey, Transaction } from '@solana/web3.js';
 import type { Config } from './config.js';
 import type { Repository } from './db/repository.js';
 import type { Indexer } from './indexer/indexer.js';
@@ -16,6 +16,7 @@ import { parseRelayBody } from './relayer/request.js';
 import type { RpcStatus } from './chain/rpc.js';
 import { ProviderUnavailable, ScreeningRefused, type ScreeningService } from './screening/screening.js';
 import type {
+  AdminListMarketResponse,
   ClusterName,
   ConfigResponse,
   HealthResponse,
@@ -30,7 +31,7 @@ import type {
 import { ApiError, badRequest, notFound, tooMany, unavailable } from './util/errors.js';
 import { decodePubkey, decodeU64, hex, InputError, isPubkey } from './util/bytes.js';
 import { clientIp, SlidingWindowLimiter } from './util/rate-limit.js';
-import type { VeiledProgram } from './veiled/program.js';
+import { MAX_VALID_FOR, TREE_CAPACITY, type VeiledProgram } from './veiled/program.js';
 import type { VeiledState } from './veiled/state.js';
 
 export interface ClusterView {
@@ -49,6 +50,8 @@ export interface AppDeps {
   relayer?: RelayService;
   indexer?: Indexer;
   rpcStatus: () => Promise<RpcStatus>;
+  /** Recent blockhash for unsigned admin transactions (POST /v1/admin/markets/:market/list). */
+  latestBlockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }>;
   version: string;
   startedAt?: number;
   /** Log destination (tests capture logs to check that no IP or wallet address is written). Default stdout. */
@@ -58,6 +61,9 @@ export interface AppDeps {
 const ACTIONS = new Set(['buy', 'sell', 'redeem', 'withdraw']);
 
 const REGISTER_PATH = /^\/v1\/markets\/[^/]+\/register\/?$/;
+
+/** §12 F-02: health turns degraded and the relayer alerts from this fill of the active tree. */
+export const TREE_ALARM_FILL = 0.75;
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config: cfg, repo } = deps;
@@ -142,6 +148,38 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return v;
   };
 
+  const requireAdmin = (req: FastifyRequest) => {
+    const token = cfg.adminToken;
+    const auth = String(req.headers.authorization ?? '');
+    const given = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    if (!token || given.length !== token.length || !timingSafeEqual(Buffer.from(given), Buffer.from(token))) {
+      throw new ApiError(401, 'unauthorized', 'admin token required');
+    }
+  };
+
+  /** Active tree id: on-chain Config when available, else the highest tree the indexer has seen. */
+  const activeTreeId = async (): Promise<number> => {
+    const onchain = deps.state ? await deps.state.getConfig().catch(() => null) : null;
+    if (onchain) return onchain.activeTree;
+    return (await repo.maxTree().catch(() => null)) ?? 0;
+  };
+
+  const treeParam = async (v: string | undefined, active: number): Promise<number> => {
+    if (v === undefined || v === '') return active;
+    const t = intParam(v, 'tree', 0, 0, 0xffff_ffff);
+    if (t > active) throw notFound('unknown_tree', `tree ${t} does not exist yet (the active tree is ${active})`);
+    return t;
+  };
+
+  /** Fill of a tree (on-chain when readable, else the index). */
+  const treeFill = async (id: number): Promise<{ nextIndex: number; capacity: number }> => {
+    const t = deps.state ? await deps.state.getTree(false, id).catch(() => null) : null;
+    if (t) return { nextIndex: t.nextIndex, capacity: t.capacity };
+    return { nextIndex: await repo.contiguousLeafCount(id).catch(() => 0), capacity: TREE_CAPACITY };
+  };
+
+  let treeAlarmed = false;
+
   // ---- health ----
 
   app.get('/v1/health', async (_req, reply) => {
@@ -157,6 +195,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const lastSlots = await repo.lastIndexedSlot().catch(() => ({ confirmed: null, finalized: null }));
     const lastRelay = relayer?.lastRelay ?? (await repo.lastRelay().then((r) => (r ? { at: Math.floor(r.updatedAt / 1000), signature: r.signature, status: r.status } : null)));
     const lowBalance = balance !== null && balance < cfg.relayer.alertSol;
+    let tree: HealthResponse['tree'] = null;
+    if (deps.state) {
+      const onchain = await deps.state.getConfig().catch(() => null);
+      const t = onchain ? await deps.state.getTree(false).catch(() => null) : null;
+      if (onchain && t) {
+        const fill = t.nextIndex / t.capacity;
+        tree = { active: onchain.activeTree, next_index: t.nextIndex, capacity: t.capacity, fill: round6(fill), alarm: fill >= TREE_ALARM_FILL };
+        if (tree.alarm && !treeAlarmed) {
+          app.log.error({ tree: tree.active, fill: tree.fill }, 'ALERT active tree is 75 % full: the relayer rolls over in the last 131,072 leaves, keep it funded (~0.47 SOL)');
+        }
+        treeAlarmed = tree.alarm;
+      }
+    }
     const body: HealthResponse = {
       status: 'ok',
       version: deps.version,
@@ -170,7 +221,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         last_slot: lastSlots.confirmed,
         finalized_slot: lastSlots.finalized,
         last_event_at: await repo.lastEventAt().then((t) => (t ? Math.floor(t / 1000) : null)).catch(() => null),
-        leaves: await repo.contiguousLeafCount().catch(() => 0),
+        leaves: await repo.leafCount().catch(() => 0),
       },
       relayer: {
         enabled: !!relayer,
@@ -182,10 +233,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       },
       markets: { count: primary?.index.size ?? 0, updated_at: primary?.index.updatedAt ?? null, age_sec: marketsAge },
       screening: { signer: deps.screening.signer?.publicKey.toBase58() ?? null, provider: deps.screening.provider.name },
+      tree,
     };
     if (!dbOk || !rpc.ok) body.status = 'down';
     else if (
       lowBalance ||
+      !!tree?.alarm ||
       (lag !== null && lag > 150) ||
       !!idx?.lastError ||
       marketsAge === null ||
@@ -203,6 +256,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const onchain = deps.state ? await deps.state.getConfig().catch(() => null) : null;
     const relayer = deps.relayer;
     const usdcMint = onchain?.usdcMint ?? cfg.usdcMint;
+    const tvl = onchain && deps.state ? await deps.state.getPoolBalance().catch(() => null) : null;
     return {
       cluster: cfg.cluster,
       cluster_code: cfg.clusterCode,
@@ -215,27 +269,36 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       pdas: p
         ? {
             config: p.configPda.toBase58(),
-            tree: onchain?.tree ?? p.treePda.toBase58(),
+            tree: (onchain ? p.activeTreeAddress(onchain) : p.treeAddress(0)).toBase58(),
             authority: onchain?.authority ?? p.authorityPda.toBase58(),
             pool_usdc: onchain?.poolUsdc ?? p.poolUsdcPda.toBase58(),
             treasury_usdc: onchain?.treasuryUsdc ?? p.treasuryUsdcPda.toBase58(),
           }
         : null,
-      fees: { min_fee: onchain ? onchain.minFee.toString() : null },
+      active_tree: onchain?.activeTree ?? 0,
+      fees: {
+        min_fee: onchain ? onchain.minFee.toString() : null,
+        max_fee: onchain ? (relayer ? relayer.maxFee(onchain) : (onchain.maxFee ?? null))?.toString() ?? null : null,
+      },
       caps: onchain
         ? {
             max_deposit: (onchain.maxDeposit ?? 0n).toString(),
             wallet_cap_24h: (onchain.walletCap24h ?? 0n).toString(),
             tvl_cap: (onchain.tvlCap ?? 0n).toString(),
-            tvl: (onchain.tvl ?? 0n).toString(),
+            // §12 F-06: the cap measures the Pool USDC balance (Config.tvl is gone).
+            tvl: (tvl ?? onchain.tvl ?? 0n).toString(),
+            min_deposit: onchain.minDeposit?.toString() ?? null,
+            max_buy_bps: onchain.maxBuyBps,
           }
         : null,
       deposits_paused: onchain ? onchain.depositsPaused : null,
+      max_valid_for: p?.constant('MAX_VALID_FOR') ?? MAX_VALID_FOR,
       relayer: {
         enabled: !!relayer,
         paused: relayer?.paused ?? false,
         fee_payer: relayer?.feePayer.toBase58() ?? null,
-        fee_account: relayer ? relayer.feeAccount(new PublicKey(usdcMint)).toBase58() : null,
+        // §12 F-01: Treasury USDC; the operator is reimbursed from Treasury off-chain.
+        fee_account: p ? new PublicKey(onchain?.treasuryUsdc ?? p.treasuryUsdcPda).toBase58() : null,
         min_fee: cfg.relayer.minFee.toString(),
       },
       alts: relayer ? await relayer.opts.alts.addresses() : [],
@@ -274,7 +337,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.post('/v1/relay', async (req) => {
     if (!deps.relayer) throw unavailable('relayer_disabled', 'the relayer is not enabled on this server');
-    return deps.relayer.relay(parseRelayBody(req.body));
+    return deps.relayer.relay(parseRelayBody(req.body, { proofBytes: deps.program?.proofBytes }));
   });
 
   // Relayer-paid registration (ARCHITECTURE §12), on the primary cluster only. The request log carries the route
@@ -307,15 +370,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   // ---- tree + nullifiers (indexer) ----
 
+  // §12 F-02: one tree per id; `?tree=` picks it (default: the active tree). Leaf indexes restart at 0 per tree.
   app.get('/v1/tree', async (req): Promise<TreeResponse> => {
     const from = intParam(q(req).from, 'from', 0, 0, Number.MAX_SAFE_INTEGER);
     const limit = intParam(q(req).limit, 'limit', 1000, 1, 5000);
-    const rows = await repo.leaves(from, limit);
-    const total = await repo.contiguousLeafCount();
+    const tree = await treeParam(q(req).tree, await activeTreeId());
+    const rows = await repo.leaves(from, limit, tree);
+    const total = await repo.contiguousLeafCount(tree);
     const next = from + rows.length;
     return {
+      tree,
       from,
       leaves: rows.map((l) => ({
+        tree: l.tree,
         index: l.index,
         commitment: l.commitment,
         memo: l.memo,
@@ -332,14 +399,22 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     };
   });
 
-  app.get('/v1/tree/root', async (): Promise<TreeRootResponse> => {
-    const latest = await repo.latestRoot();
-    const contiguous = await repo.contiguousLeafCount();
+  app.get('/v1/tree/root', async (req): Promise<TreeRootResponse> => {
+    const active = await activeTreeId();
+    const tree = await treeParam(q(req).tree, active);
+    const latest = await repo.latestRoot(tree);
+    const contiguous = await repo.contiguousLeafCount(tree);
+    const nextIndex = latest ? Math.min(latest.leafCount, contiguous) : 0;
+    const { capacity } = await treeFill(tree);
     return {
+      tree,
+      active_tree: active,
       root: latest?.root ?? null,
-      next_index: latest ? Math.min(latest.leafCount, contiguous) : 0,
+      next_index: nextIndex,
+      capacity,
+      fill: round6(nextIndex / capacity),
       slot: latest?.slot ?? null,
-      recent_roots: await repo.recentRoots(128),
+      recent_roots: await repo.recentRoots(128, tree),
     };
   });
 
@@ -426,12 +501,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // ---- operator ----
 
   app.post('/v1/admin/relayer/pause', async (req) => {
-    const token = cfg.adminToken;
-    const auth = String(req.headers.authorization ?? '');
-    const given = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-    if (!token || given.length !== token.length || !timingSafeEqual(Buffer.from(given), Buffer.from(token))) {
-      throw new ApiError(401, 'unauthorized', 'admin token required');
-    }
+    requireAdmin(req);
     if (!deps.relayer) throw unavailable('relayer_disabled', 'the relayer is not enabled on this server');
     const body = req.body as { paused?: unknown } | undefined;
     if (typeof body?.paused !== 'boolean') throw badRequest('bad_input', 'body must be {"paused": true|false}');
@@ -440,5 +510,39 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return { paused: deps.relayer.paused };
   });
 
+  // §12 F-05: external markets register unlisted. This prepares `set_market_listed` for Config.admin (a multisig on
+  // mainnet) to sign; the server never holds the admin key and returns the transaction unsigned.
+  app.post('/v1/admin/markets/:market/list', async (req): Promise<AdminListMarketResponse> => {
+    requireAdmin(req);
+    const p = deps.program;
+    if (!p || !deps.state || !deps.latestBlockhash) throw unavailable('program_unavailable', 'the Veiled program is not configured on this server');
+    if (!p.instructionAccounts('set_market_listed')) throw unavailable('not_supported', 'this program version has no set_market_listed');
+    const market = decodePubkey('market', (req.params as { market: string }).market);
+    const body = (req.body ?? {}) as { listed?: unknown };
+    if (body.listed !== undefined && typeof body.listed !== 'boolean') throw badRequest('bad_input', 'body must be {"listed": true|false}');
+    const listed = body.listed ?? true;
+    const onchain = await deps.state.getConfig(true);
+    if (!onchain) throw unavailable('not_initialized', 'the Veiled program is not initialized');
+    const rec = await deps.state.getRecord(market);
+    if (!rec) throw notFound('market_not_registered', 'market is not registered with Veiled');
+    const admin = new PublicKey(onchain.admin);
+    const record = p.marketRecordPda(market);
+    const ix = p.buildInstruction('set_market_listed', { admin, config: p.configPda, record }, { listed });
+    const { blockhash, lastValidBlockHeight } = await deps.latestBlockhash();
+    const tx = new Transaction({ feePayer: admin, blockhash, lastValidBlockHeight }).add(ix);
+    req.log.warn({ listed }, 'prepared set_market_listed for the admin');
+    return {
+      market: market.toBase58(),
+      record: record.toBase58(),
+      listed,
+      admin: admin.toBase58(),
+      transaction: tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString('base64'),
+      recent_blockhash: blockhash,
+      last_valid_block_height: lastValidBlockHeight,
+    };
+  });
+
   return app;
 }
+
+const round6 = (x: number) => Math.round(x * 1e6) / 1e6;

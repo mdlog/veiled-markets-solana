@@ -65,7 +65,9 @@ export class AltManager {
       const tables = await this.opts.repo.listAlts();
       const withRoom = [...tables].reverse().find((t) => t.entries + marketKeys.length <= MAX_ENTRIES);
       const address = withRoom ? withRoom.address : await this.create(global);
-      return this.extend(address, market, marketKeys);
+      // Only what the table lacks (a new table already holds the global keys, e.g. the active tree).
+      const t = await this.table(address, true);
+      return this.extend(address, market, marketKeys.filter((k) => !t.state.addresses.some((a) => a.equals(k))));
     });
   }
 

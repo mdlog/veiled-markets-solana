@@ -2,6 +2,7 @@
 // Node >= 18). Every method maps to one endpoint; errors surface as ApiClientError with the server's code.
 import type {
   ActionName,
+  AdminListMarketResponse,
   ClusterName,
   ConfigResponse,
   HealthResponse,
@@ -134,28 +135,41 @@ export class VeiledApi {
 
   // ---- tree and nullifiers (wallet sync) ----
 
-  tree(from = 0, limit?: number): Promise<TreeResponse> {
-    return this.request('GET', '/v1/tree', { from, limit });
+  /** Leaves of one tree (default: the active tree). Indexes restart at 0 in every tree. */
+  tree(from = 0, limit?: number, tree?: number): Promise<TreeResponse> {
+    return this.request('GET', '/v1/tree', { from, limit, tree });
   }
 
-  treeRoot(): Promise<TreeRootResponse> {
-    return this.request('GET', '/v1/tree/root');
+  /** Root, size and recent roots of one tree (default: the active one), with the active tree's id. */
+  treeRoot(tree?: number): Promise<TreeRootResponse> {
+    return this.request('GET', '/v1/tree/root', { tree });
   }
 
   nullifiers(from = 0, limit?: number): Promise<NullifiersResponse> {
     return this.request('GET', '/v1/nullifiers', { from, limit });
   }
 
-  /** Every leaf from `from` to the current end, paging through /v1/tree. */
-  async allLeaves(from = 0, pageSize = 5000): Promise<TreeLeaf[]> {
+  /** Every leaf of one tree (default: the active one) from `from` to its current end, paging through /v1/tree. */
+  async allLeaves(from = 0, pageSize = 5000, tree?: number): Promise<TreeLeaf[]> {
     const out: TreeLeaf[] = [];
     let next = from;
     for (;;) {
-      const page = await this.tree(next, pageSize);
+      const page = await this.tree(next, pageSize, tree);
       out.push(...page.leaves);
       if (page.complete || page.leaves.length === 0) return out;
       next = page.next;
     }
+  }
+
+  /**
+   * Every leaf of every tree, oldest tree first (§12 F-02: notes in closed trees stay spendable, so a wallet scans
+   * them all). Feed it to toWalletLeaves, then TreeSet.fromLeaves.
+   */
+  async allTrees(pageSize = 5000): Promise<TreeLeaf[]> {
+    const { active_tree } = await this.treeRoot();
+    const out: TreeLeaf[] = [];
+    for (let t = 0; t <= active_tree; t++) out.push(...(await this.allLeaves(0, pageSize, t)));
+    return out;
   }
 
   /** Every spent nullifier from sequence `from` (hex), paging through /v1/nullifiers. */
@@ -201,5 +215,13 @@ export class VeiledApi {
   /** Pauses or resumes the relayer (needs `headers: { authorization: 'Bearer <ADMIN_TOKEN>' }`). */
   setRelayerPaused(paused: boolean): Promise<{ paused: boolean }> {
     return this.request('POST', '/v1/admin/relayer/pause', undefined, { paused });
+  }
+
+  /**
+   * The unsigned `set_market_listed` transaction for the admin to sign and send (§12 F-05: external markets are
+   * registered unlisted). Needs the Bearer ADMIN_TOKEN header; the server never holds the admin key.
+   */
+  adminListMarket(market: string, listed = true): Promise<AdminListMarketResponse> {
+    return this.request('POST', `/v1/admin/markets/${encodeURIComponent(market)}/list`, undefined, { listed });
   }
 }

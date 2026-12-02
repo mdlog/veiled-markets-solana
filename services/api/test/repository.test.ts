@@ -4,17 +4,17 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { Repository, type IndexedTx } from '../src/db/repository.js';
 
 const hex = (n: number) => n.toString(16).padStart(64, '0');
-function tx(sig: string, slot: number, firstLeaf: number, nfs: string[] = [], finalized = false): IndexedTx {
+function tx(sig: string, slot: number, firstLeaf: number, nfs: string[] = [], finalized = false, tree = 0): IndexedTx {
   return {
     signature: sig,
     slot,
     blockTime: 1_800_000_000 + slot,
     finalized,
     leaves: [
-      { index: firstLeaf, commitment: hex(firstLeaf + 1000), memo: 'aa', mintedAmount: null, action: 1, market: 'M', side: 1 },
-      { index: firstLeaf + 1, commitment: hex(firstLeaf + 2000), memo: 'bb', mintedAmount: '42', action: 1, market: 'M', side: 1 },
+      { tree, index: firstLeaf, commitment: hex(firstLeaf + 1000), memo: 'aa', mintedAmount: null, action: 1, market: 'M', side: 1 },
+      { tree, index: firstLeaf + 1, commitment: hex(firstLeaf + 2000), memo: 'bb', mintedAmount: '42', action: 1, market: 'M', side: 1 },
     ],
-    roots: [{ leafCount: firstLeaf + 2, root: hex(firstLeaf + 9000) }],
+    roots: [{ tree, leafCount: firstLeaf + 2, root: hex(firstLeaf + 9000 + tree * 100_000) }],
     nullifiers: nfs,
     events: [{ name: 'Leaves', data: { index: BigInt(firstLeaf) } }],
     registered: [],
@@ -74,6 +74,53 @@ for (const [name, url] of targets) {
       expect((await repo.leaves(4, 1)).map((l) => l.index)).toEqual([4]);
       expect(await repo.latestRoot()).toMatchObject({ root: hex(9004), leafCount: 6, slot: 12 });
       expect(await repo.recentRoots(2)).toEqual([hex(9004), hex(9002)]);
+    });
+
+    it('one leaf sequence per tree (§12 F-02): indexes restart at 0, roots and gaps are per tree', async () => {
+      await repo.applyTx(tx('a1', 10, 0));
+      await repo.applyTx(tx('a2', 11, 2));
+      await repo.applyTx(tx('b1', 12, 0, [], false, 1)); // tree 1, same indexes
+      expect((await repo.leaves(0, 100, 0)).map((l) => [l.tree, l.index])).toEqual([[0, 0], [0, 1], [0, 2], [0, 3]]);
+      expect((await repo.leaves(0, 100, 1)).map((l) => [l.tree, l.index])).toEqual([[1, 0], [1, 1]]);
+      expect(await repo.contiguousLeafCount(0)).toBe(4);
+      expect(await repo.contiguousLeafCount(1)).toBe(2);
+      expect(await repo.leafCount()).toBe(6);
+      expect(await repo.maxTree()).toBe(1);
+      expect(await repo.latestRoot(1)).toMatchObject({ root: hex(109_000), leafCount: 2 });
+      expect(await repo.recentRoots(10, 0)).toEqual([hex(9002), hex(9000)]);
+      expect(await repo.recentRoots(10, 1)).toEqual([hex(109_000)]);
+      await repo.applyTx(tx('b3', 13, 4, [], false, 1)); // gap at 2-3 in tree 1 only
+      expect(await repo.contiguousLeafCount(1)).toBe(2);
+      expect(await repo.contiguousLeafCount(0)).toBe(4);
+    });
+
+    it('migration 4 keeps the leaves and roots indexed before trees existed, as tree 0', async () => {
+      if (name === 'postgres') {
+        const r = await Repository.open(url!, { migrate: false });
+        await r.db.exec('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+        await r.close();
+      }
+      const fresh = name === 'sqlite' ? await Repository.open('sqlite::memory:', { migrate: false }) : await Repository.open(url!, { migrate: false });
+      opened.push(fresh);
+      const { MIGRATIONS, migrate } = await import('../src/db/migrations.js');
+      const all = MIGRATIONS.splice(0);
+      try {
+        MIGRATIONS.push(...all.filter((m) => m.id < 4));
+        await migrate(fresh.db);
+        await fresh.db.run("INSERT INTO txs (signature, slot, block_time, finalized, seen_at) VALUES ('old', 5, NULL, 1, 0)");
+        await fresh.db.run("INSERT INTO leaves (idx, commitment, memo, minted_amount, action, market, side, slot, signature) VALUES (0, 'c0', 'm', NULL, 0, NULL, NULL, 5, 'old')");
+        await fresh.db.run("INSERT INTO leaves (idx, commitment, memo, minted_amount, action, market, side, slot, signature) VALUES (1, 'c1', '', NULL, 0, NULL, NULL, 5, 'old')");
+        await fresh.db.run("INSERT INTO roots (leaf_count, root, slot, signature) VALUES (2, 'r2', 5, 'old')");
+        MIGRATIONS.splice(0, MIGRATIONS.length, ...all);
+        expect(await migrate(fresh.db)).toEqual(all.filter((m) => m.id >= 4).map((m) => m.id));
+      } finally {
+        MIGRATIONS.splice(0, MIGRATIONS.length, ...all);
+      }
+      expect((await fresh.leaves(0, 10, 0)).map((l) => [l.tree, l.index, l.commitment])).toEqual([[0, 0, 'c0'], [0, 1, 'c1']]);
+      expect(await fresh.latestRoot(0)).toMatchObject({ root: 'r2', leafCount: 2 });
+      // The new key allows the same index in another tree.
+      await fresh.applyTx(tx('new', 6, 0, [], false, 1));
+      expect(await fresh.contiguousLeafCount(1)).toBe(2);
     });
 
     it('rollback removes a transaction; nullifier seq never goes backwards', async () => {

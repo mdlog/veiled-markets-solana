@@ -27,7 +27,7 @@ curl localhost:8787/v1/health
 With only `RPC_URL` set, the service runs the market index, Radar, screening (only if a key is set) and the indexer
 for the Veiled program. The relayer is off by default.
 
-`npm test` runs vitest (185 tests; the 8 Postgres repository tests run when `PG_TEST_URL` is set). `npm run typecheck` runs tsc.
+`npm test` runs vitest (213 tests; the 10 Postgres repository tests run when `PG_TEST_URL` is set). `npm run typecheck` runs tsc.
 
 Local Postgres for the tests (throwaway, data in tmpfs):
 
@@ -46,13 +46,18 @@ scripts/e2e/stop.sh
 ```
 
 The private flow (`scripts/e2e/veiled-flow.mts`, run by `veiled-flow.mjs` with vite-node against the SDK sources)
-initializes Veiled, creates a 320-second pm-AMM market (pm-AMM refuses 300 s or less), registers it through
-`POST /v1/markets/:market/register`, makes a screened deposit, then plans with `planTransact`, proves with the real
-circuit and relays BUY, SELL, REDEEM (after resolve + settle) and a WITHDRAW to the origin wallet. Each relayed
-transaction is read back: size ≤ 1232 bytes, only the relayer signed, B's `eventsFromTransaction` agrees with what
-the indexer serves, and the wallet's tree root equals the chain's. It ends with four refusals that send nothing (a
-withdrawal re-addressed after proving, a validly proven withdrawal to a non-origin wallet, a spent note in a new
-pair, an expired `valid_until`). CU, size and signature per transaction go to `$E2E_DIR/veiled-flow.json`.
+initializes Veiled and creates tree 0 (7 × `advance_tree(0)`), creates a 320-second pm-AMM market (pm-AMM refuses
+300 s or less), registers it through `POST /v1/markets/:market/register` (the record is unlisted), makes a screened
+deposit (89-byte attestation), shows a BUY refused on the unlisted market, lists it with
+`POST /v1/admin/markets/:market/list` (the admin signs the returned transaction), shows a BUY over the
+`max_buy_bps` cap refused, then plans with `planTransact`, proves with the real circuit (128-byte proof) and relays
+BUY, SELL, REDEEM (after resolve + settle) and a WITHDRAW to the origin wallet. Each relayed transaction is read
+back: size ≤ B's measured size (954 B for BUY/SELL/REDEEM, 1100 B for WITHDRAW, +12 B for a priority fee, +1 B when
+the input tree is not the active one), only the relayer signed, B's `eventsFromTransaction` agrees with what the indexer serves,
+the leaves went into the active tree, and the wallet's tree root equals the chain's. Treasury USDC must receive
+exactly the four relay fees. It ends with refusals that send nothing (a withdrawal re-addressed after proving, a
+validly proven withdrawal to a non-origin wallet, a spent note in a new pair, an expired `valid_until`, a
+`valid_until` more than 3600 s ahead). CU, size and signature per transaction go to `$E2E_DIR/veiled-flow.json`.
 
 ## Configure
 
@@ -89,15 +94,19 @@ Operator CLI: `node dist/cli.js <command>`, where the command is one of:
    startup.
 2. **Keys.** Generate two keys outside the repo, for example on the host:
    `node dist/cli.js keygen /etc/veiled/relayer.json` and `… keygen /etc/veiled/screening.json`.
-   - Fund the relayer with SOL.
-   - Create its USDC ATA, or set `RELAYER_FEE_ACCOUNT`.
-   - Set the screening pubkey as `screening_signer` in the program config (B's `initialize` / `update_config`).
+   - Fund the relayer with SOL: rent for nullifiers and registrations, plus ~0.47 SOL per tree rollover.
+   - Relay fees go to Treasury USDC (the `["treasury"]` PDA); the program refuses any other fee account, so the
+     relayer needs no USDC account of its own. `RELAYER_FEE_ACCOUNT` was removed (setting it stops startup).
+   - Set the screening pubkey as `screening_signer` in the program config (B's `initialize`; a later change is
+     `propose_config` then `apply_config` after the timelock).
+   - Right after `initialize`, create tree 0: one transaction of 7 × `advance_tree(0)` (the e2e harness and B's
+     deploy script do it). If it was skipped, the relayer does it on its first tree check.
 3. **Run** `node --enable-source-maps dist/server.js` under systemd, Docker or Railway, behind one reverse proxy
    (`TRUSTED_PROXIES=1`). Keep a single instance: idempotency claims are in the database, but the lookup-table
    writer and the in-memory rate limits assume one process.
 4. **Health.** `GET /v1/health` returns 200 for `ok` and `degraded`, and 503 for `down` (RPC or DB failing).
-   - `degraded` means one of: indexer lag over 150 slots or an indexer error, a low relayer balance, or a stale
-     market index.
+   - `degraded` means one of: indexer lag over 150 slots or an indexer error, a low relayer balance, a stale
+     market index, or the active tree 75 % full (`tree.alarm`).
    - Alert on `degraded` and on log lines containing `ALERT`.
 
 ## Endpoints
@@ -112,20 +121,21 @@ Encoding:
 
 | Method + path | Returns |
 |---|---|
-| `GET /v1/config` | Cluster, program and PDAs, USDC mint, DAO USDC, screening signer, `min_fee`, caps, the deposits-paused flag, the relayer's fee payer and the `fee_account` to bind in proofs, the ALT addresses |
-| `GET /v1/screen?address=` | A signed attestation (`message` is the 57 signed bytes), or 403 `screening_refused`. When screening is down: 503 (fails closed) |
-| `GET /v1/quote?action=buy\|sell\|redeem\|withdraw&amount=&market=&side=&slippage_bps=&recipient=` | Expected output, `min_output`, `relayer_fee` (cost at relay time), `pmamm_fee`, price impact, `fee_recipient`, a suggested `valid_until`. The fee split for the UI: `network_rent_lamports` (2 nullifier PDAs, plus a token account if one is created), `network_fee_lamports`, `network_cost_usdc`, `relayer_margin_usdc`, `sol_usd`, `creates_token_account`. A SELL whose proceeds after slippage do not exceed the fee gets 400 `proceeds_below_fee` |
-| `POST /v1/relay` | Takes `{nf1, nf2, market?, args}` and returns `{signature, status: confirmed\|sent, idempotent, slot?}` |
-| `GET /v1/tree?from=&limit=` | Leaves in order `{index, commitment, memo, minted_amount, action, market, side, slot, signature, finalized}`, `next`, `complete`. It stops at the first gap |
-| `GET /v1/tree/root` | The latest root, `next_index`, and the last 128 roots |
+| `GET /v1/config` | Cluster, program and PDAs (`pdas.tree` = the active tree), `active_tree`, USDC mint, DAO USDC, screening signer, `fees: {min_fee, max_fee}`, caps (`tvl` = the Pool USDC balance, `min_deposit`, `max_buy_bps`), `max_valid_for`, the deposits-paused flag, the relayer's fee payer and the `fee_account` to bind in proofs (Treasury USDC), the ALT addresses |
+| `GET /v1/screen?address=` | A signed attestation (`message` is the 89 signed bytes: `"veiled-screen-v1" ‖ program_id ‖ address ‖ expires_at i64 LE ‖ cluster u8`), or 403 `screening_refused`. When screening is down: 503 (fails closed) |
+| `GET /v1/quote?action=buy\|sell\|redeem\|withdraw&amount=&market=&side=&slippage_bps=&recipient=` | Expected output, `min_output`, `relayer_fee` (cost at relay time, never above `max_fee`), `max_fee`, `pmamm_fee`, price impact, `fee_recipient` (Treasury USDC), a suggested `valid_until` (≤ now + 3600). For a market: `listed`, and for a BUY `buy_cap` (the largest swap, `max_buy_bps` × the vault's USDC). The fee split for the UI: `network_rent_lamports` (2 nullifier PDAs, plus a token account if one is created), `network_fee_lamports`, `network_cost_usdc`, `relayer_margin_usdc`, `sol_usd`, `creates_token_account`. A SELL whose proceeds after slippage do not exceed the fee gets 400 `proceeds_below_fee` |
+| `POST /v1/relay` | Takes `{nf1, nf2, market?, args}` (`args.proof` is the 128-byte compressed proof, `args.tree_id` the tree of `root`) and returns `{signature, status: confirmed\|sent, idempotent, slot?}` |
+| `GET /v1/tree?tree=&from=&limit=` | One tree's leaves in order (default: the active tree) `{tree, index, commitment, memo, minted_amount, action, market, side, slot, signature, finalized}`, `next`, `complete`. Indexes restart at 0 in each tree. It stops at the first gap. A tree past the active one is 404 `unknown_tree` |
+| `GET /v1/tree/root?tree=` | `{tree, active_tree, root, next_index, capacity, fill, slot, recent_roots}` (the last 128 roots of that tree) |
 | `GET /v1/nullifiers?from=` | Spent nullifiers by sequence (for wallet scans) |
-| `GET /v1/markets?cluster=&status=&collateral=&registered=&q=&offset=&limit=` | Every pm-AMM binary market with price, liquidity, `end_ts`, status, and the registered, curated, listed and tradable flags |
+| `GET /v1/markets?cluster=&status=&collateral=&registered=&q=&offset=&limit=` | Every pm-AMM binary market with price, liquidity, `end_ts`, status, the registered, curated, listed and tradable flags, and `buy_cap` (null when the program has no cap) |
 | `GET /v1/markets/:market` | Detail, price history (swap fills plus index snapshots), the last 50 swaps |
 | `POST /v1/markets/:market/register` | Relayer-paid `register_market` (no body). Returns `{market, record, signature, status, idempotent, lookup_table}`. Refused when the address is not the canonical pm-AMM market for its id (`not_a_market`), when the collateral is not our USDC (`wrong_collateral`), or when the market is resolved or within 30 s of its end (`market_closed`). Limits: `RATE_REGISTER_PER_MIN` per IP, plus an hourly budget across all clients (429 `registration_budget_exhausted`) |
 | `GET /v1/radar/market/:market` | Holders by wallet and side, labelled `veiled_pool`, `market_creator` or `pm_amm_dao`, with totals and the Veiled pool's position |
 | `GET /v1/radar/wallet/:wallet` | That wallet's pm-AMM positions with value |
-| `GET /v1/health` | RPC, DB, indexer lag and leaves, relayer balance and last relay, market index age, screening |
+| `GET /v1/health` | RPC, DB, indexer lag and leaves, relayer balance and last relay, market index age, screening, and `tree: {active, next_index, capacity, fill, alarm}` |
 | `POST /v1/admin/relayer/pause` | `{paused: bool}` with `Authorization: Bearer $ADMIN_TOKEN` |
+| `POST /v1/admin/markets/:market/list` | `{listed?: bool}` (default true) with `Authorization: Bearer $ADMIN_TOKEN`. Returns `{market, record, listed, admin, transaction, recent_blockhash, last_valid_block_height}`: an unsigned legacy `set_market_listed` transaction (base64), fee payer = `Config.admin`. The server never holds the admin key |
 
 `?cluster=mainnet` serves the read-only mainnet index when `MAINNET_RPC_URL` is set.
 
@@ -133,14 +143,19 @@ A relay is checked in this order. Nothing is spent before every check passes.
 
 1. Paused? Is the per-nullifier limit reached? Is `nf1 ≠ nf2`? Is this pair a replay (if so, return the first
    result)?
-2. Action, side, reveal and recipient rules. `valid_until` is at least now + 20 s. Amounts: `out_amount > fee`
+2. Action, side, reveal and recipient rules. `valid_until` is at least now + 20 s and at most now + 3600 s
+   (`valid_until_too_far`). Amounts: `out_amount > fee`
    for BUY, REDEEM and WITHDRAW; `out_amount > 0` for a SELL. The fee payer's balance is above the refuse level.
-3. The program is initialized. The market is a pm-AMM market, registered, with USDC collateral, and listed (for
-   BUY). BUY/SELL: not settled, and more than 30 s before the end. SELL: the proceeds exceed the fee. The worst
+3. The program is initialized. `fee ≤ max_fee` (`fee_too_high`). The market is a pm-AMM market, registered, with
+   USDC collateral. BUY: listed (`market_not_listed`), and `(out_amount − fee) × 10 000 ≤ max_buy_bps × vault USDC`
+   (`buy_too_large`). BUY/SELL: not settled, and more than 30 s before the end. SELL: the proceeds exceed the fee. The worst
    case taken is the larger of two values: the quote less `RELAYER_SELL_GUARD_BPS`, and the proof's `min_output`.
    REDEEM: resolved, and the winning side.
-4. Fee ≥ the quote at relay time, and ≥ the on-chain `min_fee`.
-5. The root is one of the on-chain tree's last 128 roots. Both nullifiers are unspent (index and PDA).
+4. Fee ≥ the quote at relay time (capped at `max_fee`), and ≥ the on-chain `min_fee`.
+5. The root is in the ring of tree `tree_id` (a closed tree's notes stay spendable). Otherwise 400 `unknown_root`
+   with a plain message (sync the tree and prove again; nothing was spent): A's SDK re-proves on that code. The
+   same code is returned when the simulation fails with the program's `UnknownRoot`. Both nullifiers are unspent
+   (index and PDA). If the active tree is full, the relayer rolls it over first.
 6. The Groth16 proof verifies for the statement the program will rebuild (`circuits/build/verification_key.json`).
 7. WITHDRAW: `origin_out == origin(recipient)`, and the recipient passes screening (attestation instruction).
 8. The pair is claimed, then: ATAs if needed (budgeted), lookup table, simulation (a failure is a 422 with the
@@ -149,6 +164,34 @@ A relay is checked in this order. Nothing is spent before every check passes.
    size them. Other transactions get the simulated CU +15%.
 
 ## Ops runbook
+
+- **Relayer fees and reimbursement** (§12 F-01). Every relay fee is paid into Treasury USDC by the program; the
+  relayer receives nothing on chain and pays the SOL (transaction fees, nullifier and token-account rent, lookup
+  tables, tree rollovers). The operator is reimbursed off-chain from Treasury:
+  1. Each period, total the relayer's spend from its transactions (the fee payer's SOL history, or the relay rows
+     plus `network_cost_usdc` from quotes) and the fees Treasury took in (`Withdrawn` / `Leaves` events or the
+     Treasury USDC balance change).
+  2. The admin (multisig) pays the operator with `withdraw_treasury` to the operator's USDC account, for at most
+     the fees collected in that period, and records the transaction signature.
+  3. A fee floor (`RELAYER_MIN_FEE`, the on-chain `min_fee`) and the fee ceiling (`max_fee`, timelocked) bound
+     what a user pays; when the network cost is above `max_fee`, the relayer charges `max_fee` and absorbs the
+     difference rather than refusing an exit.
+- **Tree rollover** (§12 F-02). Each tree holds 2^20 leaves; inserts go to the active tree, and a closed tree's
+  notes stay spendable (proofs name their tree in `tree_id`).
+  - `GET /v1/health` shows `tree.fill`; at 75 % `tree.alarm` turns true, health is `degraded`, and an `ALERT
+    active tree is 75 % full` line is logged once.
+  - The relayer checks every `RELAYER_TREE_CHECK_SEC` (and on relays). In the last `ROLLOVER_MARGIN` (131,072)
+    leaves it sends one transaction of 7 × `advance_tree(active + 1)` (permissionless, ~0.47 SOL of rent from the
+    fee payer); the log line is `tree rolled over` with the signature. Without the SOL it logs `ALERT tree rollover
+    needs SOL` and retries on the next check. Anyone can send the same transaction; a duplicate is a no-op.
+  - If the active tree fills before a rollover lands, deposits fail and relays wait for the rollover (503
+    `tree_full`, retryable).
+- **List an external market** (§12 F-05). Registration (`POST /v1/markets/:market/register`) creates the record
+  with `listed = false`: SELL and REDEEM work, BUY is refused (`market_not_listed`). After vetting the market:
+  1. `curl -XPOST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' -d '{"listed":true}' $API/v1/admin/markets/<market>/list`
+  2. Sign `transaction` (base64, legacy) with `Config.admin` (the multisig: import it into the multisig UI, or sign
+     with the admin keypair offline) and send it. `{"listed": false}` delists the same way.
+  3. `GET /v1/markets` shows `listed: true` once it lands (the index refreshes every `MARKETS_REFRESH_SEC`).
 
 - **Refill the fee payer.** Health shows `relayer.balance_sol`, and `low_balance` turns true below
   `RELAYER_ALERT_SOL`. An `ALERT` log line and the webhook fire once per crossing.
@@ -160,18 +203,16 @@ A relay is checked in this order. Nothing is spent before every check passes.
   - Pausing deposits is on-chain (`set_deposits_paused`, by the guardian or the admin).
 - **Rotate the relayer key.**
   1. `keygen` a new key and fund it.
-  2. Create its USDC ATA.
-  3. Point `RELAYER_KEYPAIR_PATH` at it and restart.
-  4. Sweep the old key's SOL and USDC.
+  2. Point `RELAYER_KEYPAIR_PATH` at it and restart.
+  3. Sweep the old key's SOL.
 
-  Proofs already made for the old fee account fail with `invalid_proof` (the fee account is bound in
-  extDataHash), so tell clients to re-quote. Lookup tables are owned by the old key: the new key creates new ones
-  (old tables keep working read-only).
+  Proofs stay valid (the fee account is Treasury, not the relayer). Lookup tables are owned by the old key: the new
+  key creates new ones (old tables keep working read-only).
 - **Rotate the screening key.**
   1. `keygen`.
-  2. `update_config { screening_signer }` on-chain (admin).
-  3. Swap `SCREENING_KEYPAIR_PATH` and restart. Do this right after the on-chain change: attestations signed by the
-     old key stop verifying.
+  2. `propose_config { screening_signer }` on-chain (admin). Until `apply_config` (after `CONFIG_TIMELOCK`: 0 s
+     localnet, 600 s devnet, 3 days mainnet) the program accepts both the old and the new signer.
+  3. Swap `SCREENING_KEYPAIR_PATH` and restart any time in that window, then `apply_config`.
 - **Rotate `RANGE_API_KEY` or `ADMIN_TOKEN`.** Change the environment variable and restart.
 - **Indexer stuck or suspicious** (`health.indexer.lag_slots` grows, or an `ALERT` line appears).
   - Events are decoded by the SDK's `eventsFromTransaction` (B's decoder, the one wallets use). Tree events are

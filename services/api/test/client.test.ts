@@ -32,9 +32,9 @@ beforeAll(async () => {
     config: loadConfig({ RPC_URL: 'http://rpc.invalid', CLUSTER: 'localnet', USDC_MINT: USDC, LOG_LEVEL: 'silent' }),
     repo: env.repo,
     clusters: { localnet: { index, radar: new Radar({ index, rpc: rpc as never, cacheSec: 0 }) } },
-    screening: new ScreeningService(new DenylistProvider(new Set([DENIED])), new ScreeningSigner(signer.secretKey), { ttlSec: 600, cluster: 3 }),
+    screening: new ScreeningService(new DenylistProvider(new Set([DENIED])), new ScreeningSigner(signer.secretKey), { ttlSec: 600, cluster: 3, programId: program.programId }),
     program,
-    state: { getConfig: async () => env.state.config } as never,
+    state: env.svc.opts.state,
     relayer: env.svc,
     rpcStatus: async () => ({ ok: true, latencyMs: 1, slot: 1 }),
     version: 'client-test',
@@ -53,6 +53,11 @@ describe('SDK api client ↔ services/api', () => {
     expect((await api.health()).version).toBe('client-test');
     expect(await api.allLeaves()).toEqual([]);
     expect((await api.treeRoot()).next_index).toBe(0);
+    expect(await api.treeRoot(0)).toMatchObject({ tree: 0, active_tree: 0, capacity: 2 ** 20 });
+    expect(await api.allTrees()).toEqual([]);
+    const c = await api.config();
+    expect(c).toMatchObject({ active_tree: 0, max_valid_for: 3600, fees: { max_fee: '1000000' } });
+    expect(c.relayer.fee_account).toBe(program.treasuryUsdcPda.toBase58());
     expect(await api.allNullifiers()).toEqual({ nullifiers: [], next: 0 });
     expect((await api.markets({ status: 'live' })).count).toBe(0);
   });
@@ -63,6 +68,7 @@ describe('SDK api client ↔ services/api', () => {
     const q = await api.quote({ action: 'withdraw', amount: 2_000_000n });
     expect(q.relayer_fee).toBe('10000');
     expect(q).toMatchObject({ network_rent_lamports: '1893120', relayer_margin_usdc: '10000', sol_usd: 0 });
+    expect(q).toMatchObject({ max_fee: '1000000', fee_recipient: program.treasuryUsdcPda.toBase58() });
     const r = await api.relay(body(fx.transacts.SELL) as never);
     expect(r.status).toBe('confirmed');
     expect((await api.relay(body(fx.transacts.SELL) as never)).idempotent).toBe(true);
@@ -87,6 +93,17 @@ describe('SDK api client ↔ services/api', () => {
     expect(e).toMatchObject({ status: 403, code: 'screening_refused', retryable: false });
     const p = await api.relay(body(fx.negative.withdraw_wrong_origin) as never).catch((x) => x);
     expect(p).toMatchObject({ status: 400, code: 'origin_mismatch' });
+    // The re-prove signal A's SDK keys on.
+    const saved = env.state.roots;
+    env.state.roots = [];
+    try {
+      const stale = await api.relay(body(fx.transacts.BUY) as never).catch((x) => x);
+      expect(stale).toMatchObject({ status: 400, code: 'unknown_root' });
+      const { isUnknownRootError } = await import('../../../packages/sdk/src/wallet.js');
+      expect(isUnknownRootError(stale)).toBe(true);
+    } finally {
+      env.state.roots = saved;
+    }
     const nf = await api.market(Keypair.generate().publicKey.toBase58()).catch((x) => x);
     expect(nf).toMatchObject({ status: 404, code: 'not_a_market' });
     const down = await new VeiledApi({ baseUrl: 'http://127.0.0.1:1' }).health().catch((x) => x);
@@ -97,7 +114,7 @@ describe('SDK api client ↔ services/api', () => {
 describe('SDK conversions (api/convert.ts)', () => {
   it('toRelayRequest encodes exactly what the relayer parses', () => {
     for (const t of [fx.transacts.BUY, fx.transacts.SELL, fx.transacts.WITHDRAW]) {
-      const parsed = parseRelayBody(body(t));
+      const parsed = parseRelayBody(body(t), { proofBytes: program.proofBytes });
       const a = parsed.args;
       const again = toRelayRequest(
         { ...a, recipient: a.recipient.toBytes() },
@@ -105,15 +122,16 @@ describe('SDK conversions (api/convert.ts)', () => {
         parsed.nf2,
         parsed.market,
       );
-      expect(parseRelayBody(again)).toEqual(parsed);
+      expect(again.args.tree_id).toBe(t.args.tree_id);
+      expect(parseRelayBody(again, { proofBytes: program.proofBytes })).toEqual(parsed);
       expect(again.market === undefined).toBe(t.action === 4);
     }
   });
 
   it('toWalletLeaves: hex to bigint, empty memo, minted amount', () => {
     const [l] = toWalletLeaves([
-      { index: 3, commitment: 'ff'.padStart(64, '0'), memo: '', minted_amount: '42', action: 1, market: null, side: 1, slot: 1, signature: 's', finalized: true },
+      { tree: 2, index: 3, commitment: 'ff'.padStart(64, '0'), memo: '', minted_amount: '42', action: 1, market: null, side: 1, slot: 1, signature: 's', finalized: true },
     ]);
-    expect(l).toEqual({ index: 3, commitment: 255n, memo: new Uint8Array(0), mintedAmount: 42n });
+    expect(l).toEqual({ tree: 2, index: 3, commitment: 255n, memo: new Uint8Array(0), mintedAmount: 42n });
   });
 });

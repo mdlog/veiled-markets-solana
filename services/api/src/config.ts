@@ -71,11 +71,17 @@ const Env = z.object({
   RELAYER_KEYPAIR_PATH: optStr,
   // SOL price used to convert the relayer's SOL costs to micro-USDC; 0 = charge only the fee floors (devnet).
   RELAYER_SOL_USD: num(150, 0),
-  RELAYER_FEE_ACCOUNT: optStr.pipe(pubkey.optional()),
+  // Removed (§12 F-01): fees go to Treasury USDC, which the program enforces. Set = refuse to start, so an operator
+  // who expects fees in their own account finds out now.
+  RELAYER_FEE_ACCOUNT: optStr.refine((v) => v === undefined, {
+    message: 'RELAYER_FEE_ACCOUNT was removed: relay fees go to Treasury USDC (the ["treasury"] PDA) and the operator is reimbursed from Treasury; unset it',
+  }),
   RELAYER_FEE_MARGIN_BPS: int(2000, 0, 100_000),
   RELAYER_MIN_FEE: int(10_000, 0),
   RELAYER_PRIORITY_MICROLAMPORTS: int(20_000, 0),
   RELAYER_CU_LIMIT: int(1_200_000, 200_000, 1_400_000),
+  // How often the relayer checks whether the active tree needs a rollover (§12 F-02).
+  RELAYER_TREE_CHECK_SEC: int(60, 5, 3_600),
   RELAYER_MIN_VALIDITY_SEC: int(20, 0),
   RELAYER_MARKET_END_MARGIN_SEC: int(30, 0),
   RELAYER_CONFIRM_TIMEOUT_SEC: int(45, 5),
@@ -130,12 +136,12 @@ export interface Config {
     paused: boolean;
     keypair?: Keypair;
     solUsd: number;
-    /** USDC token account receiving fees (default: the fee payer's USDC ATA). */
-    feeAccount?: string;
     feeMarginBps: number;
     minFee: bigint;
     priorityMicroLamports: number;
     cuLimit: number;
+    /** Seconds between active-tree rollover checks (§12 F-02). */
+    treeCheckSec: number;
     minValiditySec: number;
     marketEndMarginSec: number;
     confirmTimeoutSec: number;
@@ -244,11 +250,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       paused: e.RELAYER_PAUSED,
       keypair,
       solUsd: e.RELAYER_SOL_USD,
-      feeAccount: e.RELAYER_FEE_ACCOUNT,
       feeMarginBps: e.RELAYER_FEE_MARGIN_BPS,
       minFee: BigInt(e.RELAYER_MIN_FEE),
       priorityMicroLamports: e.RELAYER_PRIORITY_MICROLAMPORTS,
       cuLimit: e.RELAYER_CU_LIMIT,
+      treeCheckSec: e.RELAYER_TREE_CHECK_SEC,
       minValiditySec: e.RELAYER_MIN_VALIDITY_SEC,
       marketEndMarginSec: e.RELAYER_MARKET_END_MARGIN_SEC,
       confirmTimeoutSec: e.RELAYER_CONFIRM_TIMEOUT_SEC,

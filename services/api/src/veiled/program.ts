@@ -23,6 +23,13 @@ const DEFAULT_PUBKEY = PublicKey.default.toBase58();
 /** Seed of the PDA that signs `emit_cpi!` self-CPIs (Anchor `#[event_cpi]`). */
 export const EVENT_AUTHORITY_SEED = '__event_authority';
 
+/** §12 I-07: `valid_until ≤ now + MAX_VALID_FOR`. */
+export const MAX_VALID_FOR = 3_600;
+/** §12 F-01: `Config.max_fee ≤ MAX_FEE_CEILING` (1 USDC); the cap when the program predates `max_fee`. */
+export const MAX_FEE_CEILING = 1_000_000n;
+/** Leaves per tree (depth 20). */
+export const TREE_CAPACITY = 2 ** 20;
+
 export interface VeiledConfig {
   admin: string;
   guardian: string | null;
@@ -30,11 +37,17 @@ export interface VeiledConfig {
   usdcMint: string;
   pmammProgram: string | null;
   daoUsdc: string | null;
-  tree: string | null;
+  /** §12 F-02: the tree new leaves go to (0 for a single-tree program). */
+  activeTree: number;
   authority: string | null;
   poolUsdc: string;
   treasuryUsdc: string | null;
   minFee: bigint;
+  /** §12 F-01: the program refuses fee > max_fee (null on a program without it: MAX_FEE_CEILING applies). */
+  maxFee: bigint | null;
+  /** §12 F-05: a BUY swaps at most max_buy_bps × market liquidity / 10_000 (null: no cap). */
+  maxBuyBps: number | null;
+  minDeposit: bigint | null;
   maxDeposit: bigint | null;
   walletCap24h: bigint | null;
   tvlCap: bigint | null;
@@ -60,7 +73,10 @@ export interface MarketRecordInfo {
 }
 
 export interface TreeInfo {
+  id: number;
   nextIndex: number;
+  /** Leaves the tree holds (2^depth). */
+  capacity: number;
   /** Non-zero roots in the ring, newest first. */
   roots: string[];
 }
@@ -101,6 +117,10 @@ const ALIASES: Record<string, string[]> = {
   recipient_usdc: ['recipient_usdc', 'recipient_token', 'recipient_token_account'],
   nullifier1: ['nullifier1', 'nf1', 'nullifier_1'],
   nullifier2: ['nullifier2', 'nf2', 'nullifier_2'],
+  // §12 F-02 tree rollover: `tree` is the active (insert) tree, `input_tree` the one the proof's root is from.
+  tree: ['tree', 'active_tree', 'insert_tree', 'current_tree'],
+  input_tree: ['input_tree', 'spend_tree', 'source_tree', 'root_tree'],
+  next_tree: ['next_tree', 'new_tree'],
 };
 
 export class MissingAccountError extends Error {}
@@ -133,8 +153,26 @@ export class VeiledProgram {
   get configPda() {
     return this.pda(enc('config'));
   }
+  /** True for a program with tree rollover (§12 F-02): Config has `active_tree`, trees are ["tree", id u32 LE]. */
+  get multiTree(): boolean {
+    return this.typeFields('Config').some((f) => f.name === 'active_tree');
+  }
+  /** Tree `id`: ["tree", id u32 LE]; ["tree"] on a single-tree program (id 0 only). */
+  treeAddress(id: number): PublicKey {
+    if (!this.multiTree) {
+      if (id !== 0) throw new RangeError('this program has a single tree (id 0)');
+      return this.pda(enc('tree'));
+    }
+    const le = new Uint8Array(4);
+    new DataView(le.buffer).setUint32(0, id, true);
+    return this.pda(enc('tree'), le);
+  }
   get treePda() {
-    return this.pda(enc('tree'));
+    return this.treeAddress(0);
+  }
+  /** The tree inserts go to: always derived (["tree", Config.active_tree]); Config no longer stores a tree key. */
+  activeTreeAddress(cfg: VeiledConfig): PublicKey {
+    return this.treeAddress(this.multiTree ? cfg.activeTree : 0);
   }
   get authorityPda() {
     return this.pda(enc('authority'));
@@ -185,11 +223,14 @@ export class VeiledProgram {
       usdcMint: asKey(pick(c, 'usdc_mint')) ?? DEFAULT_PUBKEY,
       pmammProgram: keyOrNull(pick(c, 'pmamm_program', 'pm_amm_program')),
       daoUsdc: keyOrNull(pick(c, 'dao_usdc')),
-      tree: keyOrNull(pick(c, 'tree')),
+      activeTree: num('active_tree') ?? 0,
       authority: keyOrNull(pick(c, 'authority', 'pool_authority')),
       poolUsdc: asKey(pick(c, 'pool_usdc')) ?? this.poolUsdcPda.toBase58(),
       treasuryUsdc: keyOrNull(pick(c, 'treasury_usdc')),
       minFee: big('min_fee') ?? 0n,
+      maxFee: big('max_fee'),
+      maxBuyBps: num('max_buy_bps'),
+      minDeposit: big('min_deposit'),
       maxDeposit: big('max_deposit'),
       walletCap24h: big('wallet_cap_24h'),
       tvlCap: big('tvl_cap'),
@@ -217,8 +258,8 @@ export class VeiledProgram {
     };
   }
 
-  /** Decodes the zero-copy Tree; `roots` comes back newest first without the empty slots. */
-  decodeTree(data: Buffer): TreeInfo {
+  /** Decodes the zero-copy Tree (`id` when the account does not carry it); roots newest first, no empty slots. */
+  decodeTree(data: Buffer, id = 0): TreeInfo {
     const t = this.decodeAccount('Tree', data);
     const ring = (pick(t, 'roots') as ArrayLike<number>[] | undefined) ?? [];
     const rootIndex = asNum(pick(t, 'root_index'));
@@ -227,7 +268,75 @@ export class VeiledProgram {
       const h = asHex(ring[(rootIndex - k + ring.length * 2) % ring.length]);
       if (h && h !== ZERO32) roots.push(h);
     }
-    return { nextIndex: asNum(pick(t, 'next_index')), roots };
+    const depth = (pick(t, 'filled') as unknown[] | undefined)?.length;
+    const own = pick(t, 'id', 'tree_id');
+    return {
+      id: own === undefined ? id : asNum(own),
+      nextIndex: asNum(pick(t, 'next_index')),
+      capacity: depth ? 2 ** depth : TREE_CAPACITY,
+      roots,
+    };
+  }
+
+  /** Fields of an IDL type (struct), [] when absent. */
+  typeFields(name: string): { name: string; type: unknown }[] {
+    const t = (this.idl.types ?? []).find((x) => x.name === name) as { type?: { kind?: string; fields?: { name: string; type: unknown }[] } } | undefined;
+    return t?.type?.kind === 'struct' ? (t.type.fields ?? []) : [];
+  }
+
+  /** Account size (8-byte discriminator + data) of an IDL account type, laid out as `#[repr(C)]` (zero-copy). */
+  accountSpace(name: string): number {
+    return 8 + this.typeLayout({ defined: { name } }).size;
+  }
+
+  private typeLayout(t: unknown): { size: number; align: number } {
+    const prim: Record<string, [number, number]> = {
+      u8: [1, 1], i8: [1, 1], bool: [1, 1], u16: [2, 2], i16: [2, 2], u32: [4, 4], i32: [4, 4], f32: [4, 4],
+      u64: [8, 8], i64: [8, 8], f64: [8, 8], u128: [16, 16], i128: [16, 16], pubkey: [32, 1], publicKey: [32, 1],
+    };
+    if (typeof t === 'string') {
+      const p = prim[t];
+      if (!p) throw new Error(`no fixed size for IDL type ${t}`);
+      return { size: p[0], align: p[1] };
+    }
+    const o = t as { array?: [unknown, number]; defined?: { name: string } | string };
+    if (o.array) {
+      const e = this.typeLayout(o.array[0]);
+      return { size: e.size * o.array[1], align: e.align };
+    }
+    if (o.defined) {
+      const name = typeof o.defined === 'string' ? o.defined : o.defined.name;
+      let size = 0;
+      let align = 1;
+      for (const f of this.typeFields(name)) {
+        const l = this.typeLayout(f.type);
+        size = Math.ceil(size / l.align) * l.align + l.size;
+        align = Math.max(align, l.align);
+      }
+      return { size: Math.ceil(size / align) * align, align };
+    }
+    throw new Error(`no fixed size for IDL type ${JSON.stringify(t)}`);
+  }
+
+  /** An IDL instruction's accounts (flattened), or null when the program has no such instruction. */
+  instructionAccounts(name: string): IdlAccountNode[] | null {
+    const ix = this.idl.instructions.find((i) => i.name === name);
+    return ix ? flattenAccounts(ix.accounts as IdlAccountNode[]) : null;
+  }
+
+  /** Length of `TransactArgs.proof` in the IDL: 128 (compressed points) or 256 (earlier builds). */
+  get proofBytes(): number {
+    const f = this.typeFields('TransactArgs').find((x) => x.name === 'proof');
+    const arr = (f?.type as { array?: [unknown, number] } | undefined)?.array;
+    return arr ? arr[1] : 128;
+  }
+
+  /** A numeric IDL constant (`#[constant]`), or null. */
+  constant(name: string): number | null {
+    const c = (this.idl.constants ?? []).find((x) => x.name === name);
+    if (!c) return null;
+    const v = Number(String(c.value).replace(/[_\s]/g, ''));
+    return Number.isFinite(v) ? v : null;
   }
 
   accountDiscriminator(name: string): Uint8Array {
@@ -252,9 +361,11 @@ export class VeiledProgram {
 
   /**
    * Builds an instruction from the IDL: accounts in IDL order, filled by name (aliases allowed); optional accounts
-   * not supplied use the program-id sentinel (Anchor's `None`). Throws MissingAccountError for a required one.
+   * not supplied use the program-id sentinel (Anchor's `None`). `null` asks for `None` explicitly, even where the IDL
+   * pins an address (as B's builder does: an unused optional account costs no lookup index). Throws
+   * MissingAccountError for a required one.
    */
-  buildInstruction(name: string, accounts: Record<string, PublicKey | undefined>, args: Record<string, unknown>): TransactionInstruction {
+  buildInstruction(name: string, accounts: Record<string, PublicKey | null | undefined>, args: Record<string, unknown>): TransactionInstruction {
     const ix = this.idl.instructions.find((i) => i.name === name);
     if (!ix) throw new Error(`IDL has no instruction ${name}`);
     // `#[event_cpi]` appends these two to every instruction that emits; nobody has to pass them.
@@ -262,10 +373,11 @@ export class VeiledProgram {
     const keys = flattenAccounts(ix.accounts as IdlAccountNode[]).map((a) => {
       const names = ALIASES[a.name] ?? Object.entries(ALIASES).find(([, v]) => v.includes(a.name))?.[1] ?? [a.name];
       const found = [a.name, ...names].map((n) => accounts[n]).find((k) => k !== undefined);
-      const fixed = a.address ? new PublicKey(a.address) : undefined;
+      if (found === null && !a.optional) throw new MissingAccountError(`${name}: account "${a.name}" is required`);
+      const fixed = a.address && found !== null ? new PublicKey(a.address) : undefined;
       const pubkey = found ?? fixed ?? (a.optional ? this.programId : undefined);
       if (!pubkey) throw new MissingAccountError(`${name}: no address for account "${a.name}"`);
-      const sentinel = !found && !fixed && a.optional;
+      const sentinel = !found && !fixed && !!a.optional;
       return { pubkey, isSigner: !!a.signer && !sentinel, isWritable: !!a.writable && !sentinel };
     });
     const data = this.coder.instruction.encode(name, args);
@@ -276,7 +388,7 @@ export class VeiledProgram {
   globalAccounts(cfg: VeiledConfig, feeRecipient: PublicKey): PublicKey[] {
     const list = [
       this.configPda,
-      new PublicKey(cfg.tree ?? this.treePda),
+      this.activeTreeAddress(cfg),
       new PublicKey(cfg.authority ?? this.authorityPda),
       new PublicKey(cfg.poolUsdc),
       feeRecipient,
@@ -292,12 +404,13 @@ export class VeiledProgram {
   }
 }
 
-interface IdlAccountNode {
+export interface IdlAccountNode {
   name: string;
   writable?: boolean;
   signer?: boolean;
   optional?: boolean;
   address?: string;
+  pda?: unknown;
   accounts?: IdlAccountNode[];
 }
 

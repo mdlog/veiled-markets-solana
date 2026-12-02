@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { FastifyBaseLogger } from 'fastify';
 import { buildApp, type AppDeps, type ClusterView } from './app.js';
 import { makeConnection, rpcStatus } from './chain/rpc.js';
-import type { Config } from './config.js';
+import { DEFAULT_VEILED_PROGRAM_ID, type Config } from './config.js';
 import { Repository } from './db/repository.js';
 import { Indexer } from './indexer/indexer.js';
 import { SwapHistory } from './markets/history.js';
@@ -41,7 +41,11 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
 
   const signer = cfg.screening.secretKey ? new ScreeningSigner(cfg.screening.secretKey) : undefined;
   const provider = cfg.screening.range ? new RangeProvider(cfg.screening.range) : new DenylistProvider(cfg.screening.denylist);
-  const screening = new ScreeningService(provider, signer, { ttlSec: cfg.screening.ttlSec, cluster: cfg.clusterCode });
+  const screening = new ScreeningService(provider, signer, {
+    ttlSec: cfg.screening.ttlSec,
+    cluster: cfg.clusterCode,
+    programId: new PublicKey(cfg.veiledProgramId ?? DEFAULT_VEILED_PROGRAM_ID),
+  });
 
   // Placeholder logger until the app exists (components log through the app logger once built).
   const deps = {} as AppDeps;
@@ -119,7 +123,6 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       paused: cfg.relayer.paused,
       alertWebhookUrl: cfg.relayer.alertWebhookUrl,
       onSent: (sig) => indexer?.notify(sig),
-      feeAccount: cfg.relayer.feeAccount ? new PublicKey(cfg.relayer.feeAccount) : undefined,
     });
   }
   if (program && cfg.indexer.enabled) {
@@ -132,7 +135,8 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       finalizeSec: cfg.indexer.finalizeSec,
       onApplied: ({ registered, events }) => {
         if (events.includes('Leaves') || events.includes('Deposited')) state?.invalidateTree();
-        if (events.includes('ConfigChanged')) state?.invalidateConfig();
+        if (events.includes('ConfigChanged') || events.includes('TreeAdvanced')) state?.invalidateConfig();
+        if (events.includes('TreeAdvanced')) state?.invalidateTree();
         if (events.includes('Settled') || events.includes('ConfigChanged')) state?.invalidateRecords();
         if (!registered.length) return;
         state?.invalidateRecords();
@@ -154,6 +158,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
     relayer,
     indexer,
     rpcStatus: () => rpcStatus(conn),
+    latestBlockhash: () => conn.getLatestBlockhash('confirmed'),
     version: VERSION,
   } satisfies AppDeps);
   const app = await buildApp(deps);
@@ -167,6 +172,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       indexer?.start();
       if (relayer) {
         await relayer.balanceSol().catch(() => undefined);
+        relayer.startTreeWatch(cfg.relayer.treeCheckSec);
         const stale = await repo.staleRelays(60_000);
         for (const r of stale) {
           // Outcome unknown after a restart: mark failed unless the chain shows it (the indexer will record it).
@@ -185,6 +191,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
     },
     async stop() {
       for (const c of Object.values(clusters)) c?.index.stop();
+      relayer?.stopTreeWatch();
       await indexer?.stop();
       await app.close();
       await repo.close();

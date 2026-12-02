@@ -16,7 +16,7 @@ const T = fx.transacts;
 const D = fx.deposits[0];
 const hex32 = (dec: string) => BigInt(dec).toString(16).padStart(64, '0');
 
-function depositRaw(slot: number) {
+function depositRaw(slot: number, tree = 0) {
   const ixData = coder.instruction.encode('deposit', {
     amount: new BN(D.amount),
     inner: [...Buffer.from(D.innerHex, 'hex')],
@@ -28,7 +28,7 @@ function depositRaw(slot: number) {
     events: [{
       name: 'Deposited',
       data: {
-        index: new BN(D.index), commitment: [...Buffer.from(D.commitmentHex, 'hex')], amount: new BN(D.amount),
+        tree, index: new BN(D.index), commitment: [...Buffer.from(D.commitmentHex, 'hex')], amount: new BN(D.amount),
         depositor: new PublicKey(D.depositor.base58), memo: Buffer.from(D.memoHex, 'hex'),
         root: [...Buffer.from(hex32(D.rootAfter), 'hex')],
       },
@@ -42,10 +42,10 @@ describe('parseVeiledTx', () => {
   it('deposit → commitment + zero leaf, root after the pair', async () => {
     const r = parseVeiledTx(program, 'd1', await parse(depositRaw(100)), false);
     expect(r.leaves).toEqual([
-      { index: 0, commitment: D.commitmentHex, memo: D.memoHex, mintedAmount: null, action: 0, market: null, side: null },
-      { index: 1, commitment: '0'.repeat(64), memo: '', mintedAmount: null, action: 0, market: null, side: null },
+      { tree: 0, index: 0, commitment: D.commitmentHex, memo: D.memoHex, mintedAmount: null, action: 0, market: null, side: null },
+      { tree: 0, index: 1, commitment: '0'.repeat(64), memo: '', mintedAmount: null, action: 0, market: null, side: null },
     ]);
-    expect(r.roots).toEqual([{ leafCount: 2, root: hex32(D.rootAfter) }]);
+    expect(r.roots).toEqual([{ tree: 0, leafCount: 2, root: hex32(D.rootAfter) }]);
     expect(r.nullifiers).toEqual([]);
     expect(r).toMatchObject({ slot: 100, blockTime: 1_800_000_100, finalized: false });
   });
@@ -55,14 +55,28 @@ describe('parseVeiledTx', () => {
     expect(r.nullifiers).toEqual([T.BUY.nf1Hex, T.BUY.nf2Hex]);
     expect(r.warnings).toBeUndefined(); // the instruction data agrees
     expect(r.leaves).toEqual([
-      { index: T.BUY.insert.index, commitment: T.BUY.insert.leftHex, memo: T.BUY.args.change_memo, mintedAmount: null, action: 1, market: FIX_MARKET, side: 1 },
+      { tree: 0, index: T.BUY.insert.index, commitment: T.BUY.insert.leftHex, memo: T.BUY.args.change_memo, mintedAmount: null, action: 1, market: FIX_MARKET, side: 1 },
       {
+        tree: 0,
         index: T.BUY.insert.index + 1, commitment: T.BUY.insert.rightHex, memo: T.BUY.args.new_memo,
         mintedAmount: String(T.BUY.minted.assumedAmount), action: 1, market: FIX_MARKET, side: 1,
       },
     ]);
     expect(r.events.map((e) => e.name)).toEqual(['Leaves']);
     expect(r.finalized).toBe(true);
+  });
+
+  it('trees (§12 F-02): Deposited / Leaves carry their tree id; TreeAdvanced is reported', async () => {
+    const d = parseVeiledTx(program, 'd2', await parse(depositRaw(100, 3)), false);
+    expect(d.leaves.map((l) => [l.tree, l.index])).toEqual([[3, 0], [3, 1]]);
+    expect(d.roots).toEqual([{ tree: 3, leafCount: 2, root: hex32(D.rootAfter) }]);
+    const b = parseVeiledTx(program, 'b2', await parse(rawTx({ slot: 3, ixData: transactData(T.BUY), events: [{ name: 'Leaves', data: leavesEvent(T.BUY, { tree: 2 }) }] })), false);
+    expect(b.leaves.map((l) => l.tree)).toEqual([2, 2]);
+    expect(b.roots[0].tree).toBe(2);
+    const adv = rawTx({ slot: 4, ixData: Buffer.from(coder.instruction.encode('advance_tree', { id: 1 })), events: [{ name: 'TreeAdvanced', data: { tree: 1 } }] });
+    const a = parseVeiledTx(program, 'a1', await parse(adv), false);
+    expect(a.events).toEqual([expect.objectContaining({ name: 'TreeAdvanced', data: { tree: 1 } })]);
+    expect(a.leaves).toEqual([]);
   });
 
   it('WITHDRAW → no market, no minted amount; Leaves + Withdrawn carry the same pair once', async () => {

@@ -19,6 +19,13 @@ function check(cond, what) {
   console.log(`ok  ${what}`);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function bs58decode(s) {
+  const A = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  let n = 0n;
+  for (const c of s) n = n * 58n + BigInt(A.indexOf(c));
+  const hex = n.toString(16).padStart(64, '0');
+  return Uint8Array.from(Buffer.from(hex.slice(-64), 'hex'));
+}
 
 const health = await get('/v1/health');
 check(health.rpc.ok && health.db.ok, 'health: rpc and db ok');
@@ -63,7 +70,7 @@ if (config.deployed) check(reg.status === 200 && regBody.market === net.market, 
 else check(reg.status === 503 && regBody.error.code === 'program_not_initialized', 'register: refused until the program is initialized');
 
 const screen = await get(`/v1/screen?address=${net.trader}`);
-check(screen.message.length === 114 && screen.cluster === 3, 'screen: 57-byte attestation for localnet');
+check(screen.message.length === 178 && screen.cluster === 3 && screen.message.slice(32, 96) === Buffer.from(bs58decode(config.program_id ?? '')).toString('hex'), 'screen: 89-byte attestation bound to the program id, localnet');
 
 const tree = await get('/v1/tree?from=0');
 check(Array.isArray(tree.leaves), `tree: ${tree.leaves.length} leaves`);

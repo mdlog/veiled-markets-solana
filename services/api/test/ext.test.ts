@@ -1,6 +1,6 @@
 import { PublicKey } from '@solana/web3.js';
 import { afterAll, describe, expect, it } from 'vitest';
-import { encodeExt, extDataHash, originOf, proofFrom256, ProofVerifier, stopProofWorkers, type ExtFields } from '../src/veiled/ext.js';
+import { encodeExt, extDataHash, originOf, proof256To128, proofFrom128, ProofVerifier, stopProofWorkers, type ExtFields } from '../src/veiled/ext.js';
 import { FIX_FEE_RECIPIENT, FIX_MARKET, PROGRAM_ID, VK_PATH, fx } from './helpers/fixtures.js';
 
 const extOf = (t: any): ExtFields => ({
@@ -41,9 +41,10 @@ describe('origin (§3)', () => {
 
 describe('proof format and off-chain Groth16 check', () => {
   const verifier = ProofVerifier.fromFile(VK_PATH);
-  it('converts the on-chain proof back to the snarkjs proof', () => {
+  it('converts the on-chain 128-byte compressed proof back to the snarkjs proof', () => {
     const t = fx.transacts.BUY;
-    const p = proofFrom256(Buffer.from(t.args.proof, 'hex'));
+    expect(t.args.proof).toHaveLength(256);
+    const p = proofFrom128(Buffer.from(t.args.proof, 'hex'));
     expect(p.pi_a.slice(0, 2)).toEqual(t.snarkjsProof.pi_a.slice(0, 2));
     expect(p.pi_b.slice(0, 2)).toEqual(t.snarkjsProof.pi_b.slice(0, 2));
     expect(p.pi_c.slice(0, 2)).toEqual(t.snarkjsProof.pi_c.slice(0, 2));
@@ -60,6 +61,13 @@ describe('proof format and off-chain Groth16 check', () => {
       expect(await verifier.verify(Buffer.from(t.args.proof, 'hex'), stmt(t))).toBe(true);
     });
   }
+  it('also checks the 256-byte uncompressed form (programs built before the compressed proof)', async () => {
+    const t = fx.transacts.BUY;
+    const { proof128To256 } = await import('../src/sdk.js');
+    const p256 = proof128To256(Buffer.from(t.args.proof, 'hex'));
+    expect(Buffer.from(proof256To128(p256)).toString('hex')).toBe(t.args.proof);
+    expect(await verifier.verify(p256, stmt(t))).toBe(true);
+  });
   for (const [name, t] of Object.entries<any>(fx.negative)) {
     it(`negative ${name}: verifies=${t.proofVerifies}`, async () => {
       expect(await verifier.verify(Buffer.from(t.args.proof, 'hex'), stmt(t))).toBe(t.proofVerifies);

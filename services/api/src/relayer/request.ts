@@ -12,6 +12,8 @@ export interface RelayInput {
   args: {
     proof: Uint8Array;
     root: Uint8Array;
+    /** §12 F-02: the tree `root` belongs to (u32; 0 when omitted). */
+    treeId: number;
     changeCommitment: Uint8Array;
     outAmount: bigint;
     action: number;
@@ -28,7 +30,11 @@ export interface RelayInput {
   };
 }
 
-export function parseRelayBody(body: unknown): RelayInput {
+/**
+ * `proofBytes`: the program's proof length (from its IDL): 128 for the compressed proof (A negated ‖ B ‖ C as
+ * compressed points), 256 for the uncompressed one of earlier builds.
+ */
+export function parseRelayBody(body: unknown, opts: { proofBytes?: number } = {}): RelayInput {
   if (!body || typeof body !== 'object') throw new InputError('body', 'must be a JSON object');
   const b = body as Record<string, unknown>;
   const a = b.args as Record<string, unknown> | undefined;
@@ -39,8 +45,9 @@ export function parseRelayBody(body: unknown): RelayInput {
     nf2: f32('nf2', b.nf2),
     market: b.market === undefined || b.market === null || b.market === '' ? null : decodePubkey('market', b.market),
     args: {
-      proof: decodeBytes('args.proof', a.proof, { size: 256 }),
+      proof: decodeBytes('args.proof', a.proof, { size: opts.proofBytes ?? 128 }),
       root: f32('args.root', a.root),
+      treeId: a.tree_id === undefined || a.tree_id === null ? 0 : decodeInt('args.tree_id', a.tree_id, 0, 0xffff_ffff),
       changeCommitment: f32('args.change_commitment', a.change_commitment),
       outAmount: decodeU64('args.out_amount', a.out_amount),
       action: decodeInt('args.action', a.action, 1, 4),

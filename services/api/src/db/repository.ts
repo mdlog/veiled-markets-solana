@@ -4,6 +4,8 @@ import { migrate } from './migrations.js';
 import { openDriver, type Queryable, type SqlDriver } from './driver.js';
 
 export interface LeafRow {
+  /** Tree id (§12 F-02); indexes restart at 0 in each tree. */
+  tree: number;
   index: number;
   commitment: string;
   memo: string;
@@ -22,8 +24,8 @@ export interface IndexedTx {
   blockTime: number | null;
   finalized: boolean;
   leaves: Omit<LeafRow, 'slot' | 'signature' | 'finalized'>[];
-  /** Root after each inserted pair; leafCount = next_index after it. */
-  roots: { leafCount: number; root: string }[];
+  /** Root after each inserted pair; leafCount = the tree's next_index after it. */
+  roots: { tree: number; leafCount: number; root: string }[];
   nullifiers: string[];
   events: { name: string; data: unknown }[];
   registered: { market: string; marketId: string; curated: boolean }[];
@@ -135,14 +137,14 @@ export class Repository {
       ]);
       for (const l of tx.leaves) {
         await q.run(
-          'INSERT INTO leaves (idx, commitment, memo, minted_amount, action, market, side, slot, signature) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (idx) DO NOTHING',
-          [l.index, l.commitment, l.memo, l.mintedAmount, l.action, l.market, l.side, tx.slot, tx.signature],
+          'INSERT INTO leaves (tree, idx, commitment, memo, minted_amount, action, market, side, slot, signature) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (tree, idx) DO NOTHING',
+          [l.tree, l.index, l.commitment, l.memo, l.mintedAmount, l.action, l.market, l.side, tx.slot, tx.signature],
         );
       }
       for (const r of tx.roots) {
         await q.run(
-          'INSERT INTO roots (leaf_count, root, slot, signature) VALUES ($1, $2, $3, $4) ON CONFLICT (leaf_count) DO NOTHING',
-          [r.leafCount, r.root, tx.slot, tx.signature],
+          'INSERT INTO roots (tree, leaf_count, root, slot, signature) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tree, leaf_count) DO NOTHING',
+          [r.tree, r.leafCount, r.root, tx.slot, tx.signature],
         );
       }
       if (tx.nullifiers.length) {
@@ -208,11 +210,14 @@ export class Repository {
     return { confirmed: nn(a?.m), finalized: nn(b?.m) };
   }
 
-  /** Leaves from `from`, in order, stopping at the first gap (a backfill still in progress) so no client skips one. */
-  async leaves(from: number, limit: number): Promise<LeafRow[]> {
+  /**
+   * Leaves of `tree` from `from`, in order, stopping at the first gap (a backfill still in progress) so no client
+   * skips one.
+   */
+  async leaves(from: number, limit: number, tree = 0): Promise<LeafRow[]> {
     const rows = await this.db.all(
-      'SELECT l.*, t.finalized FROM leaves l JOIN txs t ON t.signature = l.signature WHERE l.idx >= $1 ORDER BY l.idx LIMIT $2',
-      [from, limit],
+      'SELECT l.*, t.finalized FROM leaves l JOIN txs t ON t.signature = l.signature WHERE l.tree = $1 AND l.idx >= $2 ORDER BY l.idx LIMIT $3',
+      [tree, from, limit],
     );
     const out: LeafRow[] = [];
     let expect = from;
@@ -221,6 +226,7 @@ export class Repository {
       if (idx !== expect) break;
       expect++;
       out.push({
+        tree,
         index: idx,
         commitment: String(r.commitment),
         memo: String(r.memo),
@@ -236,27 +242,40 @@ export class Repository {
     return out;
   }
 
-  /** Number of leaves stored contiguously from 0 (the tree size a client can safely sync to). */
-  async contiguousLeafCount(): Promise<number> {
-    const [r] = await this.db.all('SELECT COUNT(*) AS c, MAX(idx) AS m FROM leaves');
+  /** Number of leaves of `tree` stored contiguously from 0 (the tree size a client can safely sync to). */
+  async contiguousLeafCount(tree = 0): Promise<number> {
+    const [r] = await this.db.all('SELECT COUNT(*) AS c, MAX(idx) AS m FROM leaves WHERE tree = $1', [tree]);
     const c = n(r?.c);
     if (c === 0) return 0;
     if (n(r?.m) === c - 1) return c;
     // A gap exists: find the first missing index.
     const [g] = await this.db.all(
-      'SELECT MIN(l.idx) + 1 AS g FROM leaves l WHERE NOT EXISTS (SELECT 1 FROM leaves x WHERE x.idx = l.idx + 1)',
+      'SELECT MIN(l.idx) + 1 AS g FROM leaves l WHERE l.tree = $1 AND NOT EXISTS (SELECT 1 FROM leaves x WHERE x.tree = l.tree AND x.idx = l.idx + 1)',
+      [tree],
     );
-    const [z] = await this.db.all('SELECT COUNT(*) AS c FROM leaves WHERE idx = 0');
+    const [z] = await this.db.all('SELECT COUNT(*) AS c FROM leaves WHERE tree = $1 AND idx = 0', [tree]);
     return n(z?.c) === 0 ? 0 : n(g?.g);
   }
 
-  async latestRoot(): Promise<{ root: string; leafCount: number; slot: number } | null> {
-    const [r] = await this.db.all('SELECT root, leaf_count, slot FROM roots ORDER BY leaf_count DESC LIMIT 1');
+  /** Total leaves indexed over every tree (health). */
+  async leafCount(): Promise<number> {
+    const [r] = await this.db.all('SELECT COUNT(*) AS c FROM leaves');
+    return n(r?.c);
+  }
+
+  /** Highest tree id with indexed leaves (null when none). */
+  async maxTree(): Promise<number | null> {
+    const [r] = await this.db.all('SELECT MAX(tree) AS m FROM leaves');
+    return nn(r?.m);
+  }
+
+  async latestRoot(tree = 0): Promise<{ root: string; leafCount: number; slot: number } | null> {
+    const [r] = await this.db.all('SELECT root, leaf_count, slot FROM roots WHERE tree = $1 ORDER BY leaf_count DESC LIMIT 1', [tree]);
     return r ? { root: String(r.root), leafCount: n(r.leaf_count), slot: n(r.slot) } : null;
   }
 
-  async recentRoots(limit = 128): Promise<string[]> {
-    const rows = await this.db.all('SELECT root FROM roots ORDER BY leaf_count DESC LIMIT $1', [limit]);
+  async recentRoots(limit = 128, tree = 0): Promise<string[]> {
+    const rows = await this.db.all('SELECT root FROM roots WHERE tree = $1 ORDER BY leaf_count DESC LIMIT $2', [tree, limit]);
     return rows.map((r) => String(r.root));
   }
 

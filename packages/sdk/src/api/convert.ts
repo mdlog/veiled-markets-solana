@@ -5,7 +5,7 @@ import type { TransactArgs, TreeLeaf as WalletLeaf } from '../wallet.js';
 import type { RelayRequest, TreeLeaf } from './types.js';
 
 /**
- * POST /v1/relay body for a proven action: `args` = wallet.withProof(plan, proof256), `nf1`/`nf2` = plan.nf1/nf2,
+ * POST /v1/relay body for a proven action: `args` = wallet.withProof(plan, proof128), `nf1`/`nf2` = plan.nf1/nf2,
  * `market` for BUY/SELL/REDEEM. Bytes are hex, u64 decimal strings, the recipient base58.
  */
 export function toRelayRequest(args: TransactArgs, nf1: Uint8Array, nf2: Uint8Array, market?: PublicKeyLike | null): RelayRequest {
@@ -16,6 +16,8 @@ export function toRelayRequest(args: TransactArgs, nf1: Uint8Array, nf2: Uint8Ar
     args: {
       proof: bytesToHex(args.proof),
       root: bytesToHex(args.root),
+      // §12 F-02: the tree the proof's root (and both inputs) belong to.
+      tree_id: args.treeId,
       change_commitment: bytesToHex(args.changeCommitment),
       out_amount: args.outAmount.toString(),
       action: args.action,
@@ -36,6 +38,7 @@ export function toRelayRequest(args: TransactArgs, nf1: Uint8Array, nf2: Uint8Ar
 /** GET /v1/tree leaves as wallet.scanNotes / IncrementalTree.fromLeaves take them. */
 export function toWalletLeaves(leaves: readonly TreeLeaf[]): WalletLeaf[] {
   return leaves.map((l) => ({
+    tree: l.tree ?? 0,
     index: l.index,
     commitment: BigInt('0x' + (l.commitment || '0')),
     memo: l.memo ? hexToBytes(l.memo) : new Uint8Array(0),

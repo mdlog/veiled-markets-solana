@@ -15,20 +15,22 @@ import { DenylistProvider, ProviderUnavailable, RangeProvider, ScreeningRefused,
 const kp = Keypair.generate();
 const signer = new ScreeningSigner(kp.secretKey);
 const subject = Keypair.generate().publicKey;
+const programId = new PublicKey('DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i');
 
 describe('attestation format', () => {
-  it('is "veiled-screen-v1" || address(32) || expires_at i64 LE || cluster u8 (57 bytes)', () => {
-    const m = attestationMessage(subject, 1_800_000_000, 1);
-    expect(m.length).toBe(57);
-    expect(ATTESTATION_MESSAGE_LEN).toBe(57);
+  it('is "veiled-screen-v1" || program_id(32) || address(32) || expires_at i64 LE || cluster u8 (89 bytes, §12 F-04)', () => {
+    const m = attestationMessage(programId, subject, 1_800_000_000, 1);
+    expect(m.length).toBe(89);
+    expect(ATTESTATION_MESSAGE_LEN).toBe(89);
     expect(Buffer.from(m.subarray(0, 16)).toString()).toBe('veiled-screen-v1');
-    expect(Buffer.from(m.subarray(16, 48)).equals(subject.toBuffer())).toBe(true);
-    expect(Buffer.from(m.subarray(48, 56)).readBigInt64LE()).toBe(1_800_000_000n);
-    expect(m[56]).toBe(1);
+    expect(Buffer.from(m.subarray(16, 48)).equals(programId.toBuffer())).toBe(true);
+    expect(Buffer.from(m.subarray(48, 80)).equals(subject.toBuffer())).toBe(true);
+    expect(Buffer.from(m.subarray(80, 88)).readBigInt64LE()).toBe(1_800_000_000n);
+    expect(m[88]).toBe(1);
   });
 
   it('is a plain Ed25519 signature by the configured key (verifiable by anyone with the pubkey)', () => {
-    const a = attest(signer, subject, 1_800_000_000, 2);
+    const a = attest(signer, programId, subject, 1_800_000_000, 2);
     expect(a.signer.equals(kp.publicKey)).toBe(true);
     const jwk = { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(kp.publicKey.toBytes()).toString('base64url') };
     expect(verify(null, a.message, createPublicKey({ key: jwk, format: 'jwk' }), a.signature)).toBe(true);
@@ -36,10 +38,11 @@ describe('attestation format', () => {
     expect(verifyAttestation(a, kp.publicKey, 1_800_000_001)).toBe(false); // expired
     expect(verifyAttestation({ ...a, cluster: 1 }, kp.publicKey, 0)).toBe(false); // other cluster
     expect(verifyAttestation(a, Keypair.generate().publicKey, 0)).toBe(false); // other signer
+    expect(verifyAttestation({ ...a, programId: Keypair.generate().publicKey }, kp.publicKey, 0)).toBe(false); // other deployment
   });
 
   it('Ed25519 program instruction: one signature, all offsets in the same instruction (what the program checks)', () => {
-    const a = attest(signer, subject, 1_800_000_000, 1);
+    const a = attest(signer, programId, subject, 1_800_000_000, 1);
     const ix = attestationInstruction(a);
     expect(ix.programId.equals(Ed25519Program.programId)).toBe(true);
     const d = Buffer.from(ix.data);
@@ -47,9 +50,9 @@ describe('attestation format', () => {
     const u16 = (o: number) => d.readUInt16LE(o);
     const [sigOff, sigIx, pkOff, pkIx, msgOff, msgLen, msgIx] = [2, 4, 6, 8, 10, 12, 14].map(u16);
     expect([sigIx, pkIx, msgIx]).toEqual([0xffff, 0xffff, 0xffff]);
-    expect(msgLen).toBe(57);
+    expect(msgLen).toBe(89);
     expect(d.subarray(pkOff, pkOff + 32).equals(kp.publicKey.toBuffer())).toBe(true);
-    expect(d.subarray(msgOff, msgOff + 57).equals(Buffer.from(a.message))).toBe(true);
+    expect(d.subarray(msgOff, msgOff + 89).equals(Buffer.from(a.message))).toBe(true);
     expect(d.subarray(sigOff, sigOff + 64).equals(Buffer.from(a.signature))).toBe(true);
   });
 
@@ -99,21 +102,23 @@ describe('providers', () => {
 describe('ScreeningService', () => {
   it('signs for allowed addresses with the configured TTL and cluster', async () => {
     const now = 1_800_000_000_000;
-    const s = new ScreeningService(new DenylistProvider(new Set()), signer, { ttlSec: 600, cluster: 1, now: () => now });
+    const s = new ScreeningService(new DenylistProvider(new Set()), signer, { ttlSec: 600, cluster: 1, programId, now: () => now });
     const a = await s.attest(subject);
     expect(a.expiresAt).toBe(now / 1000 + 600);
     expect(a.cluster).toBe(1);
+    expect(a.programId.equals(programId)).toBe(true);
+    expect(Buffer.from(a.message.subarray(16, 48)).equals(programId.toBuffer())).toBe(true);
     // Kept 30 s under the program's attestation_max_ttl.
     expect((await s.attest(subject, 300)).expiresAt).toBe(now / 1000 + 270);
   });
 
   it('refuses denied addresses; caches decisions; no signer = unavailable', async () => {
     const provider = { name: 'denylist' as const, check: vi.fn(async () => ({ allowed: false as const, provider: 'denylist' as const, reason: 'listed' })) };
-    const s = new ScreeningService(provider, signer, { ttlSec: 600, cluster: 1 });
+    const s = new ScreeningService(provider, signer, { ttlSec: 600, cluster: 1, programId });
     await expect(s.attest(subject)).rejects.toBeInstanceOf(ScreeningRefused);
     await expect(s.attest(subject)).rejects.toBeInstanceOf(ScreeningRefused);
     expect(provider.check).toHaveBeenCalledTimes(1);
-    const off = new ScreeningService(new DenylistProvider(new Set()), undefined, { ttlSec: 600, cluster: 1 });
+    const off = new ScreeningService(new DenylistProvider(new Set()), undefined, { ttlSec: 600, cluster: 1, programId });
     expect(off.enabled).toBe(false);
     await expect(off.attest(new PublicKey(subject))).rejects.toBeInstanceOf(ProviderUnavailable);
   });

@@ -36,7 +36,8 @@ import { ApiError, badRequest, conflict, tooMany, unavailable } from '../util/er
 import { hex } from '../util/bytes.js';
 import { SlidingWindowLimiter } from '../util/rate-limit.js';
 import { be32ToBig, extDataHash, originOf, type ProofVerifier } from '../veiled/ext.js';
-import { ACTION, ACTION_NAMES, type MarketRecordInfo, type VeiledConfig, type VeiledProgram } from '../veiled/program.js';
+import { buyCap } from '../markets/market-index.js';
+import { ACTION, ACTION_NAMES, dedupe, MAX_FEE_CEILING, MAX_VALID_FOR, type MarketRecordInfo, type VeiledConfig, type VeiledProgram } from '../veiled/program.js';
 import type { VeiledState } from '../veiled/state.js';
 import type { AltManager } from './alt.js';
 import { quoteRelayFee, type FeePolicy } from './fees.js';
@@ -73,10 +74,13 @@ export interface RelayerOptions {
   paused: boolean;
   alertWebhookUrl?: string;
   onSent?: (signature: string) => void;
-  /** Fee token account bound in proofs; default = the fee payer's USDC ATA. */
-  feeAccount?: PublicKey;
   now?: () => number;
 }
+
+/** §12 F-02: rollover is allowed in the last ROLLOVER_MARGIN leaves of the active tree (IDL constant). */
+const DEFAULT_ROLLOVER_MARGIN = 131_072;
+/** SOL the relayer needs for a rollover's rent (~0.466 SOL for the 66,880-byte tree), on top of RELAYER_REFUSE_SOL. */
+const ROLLOVER_RESERVE_SOL = 0.6;
 
 /** pm-AMM error codes worth naming to a user (6000+ are pm-AMM's; Veiled's own come from B's IDL). */
 const PM_AMM_ERRORS: Record<number, string> = {
@@ -87,6 +91,20 @@ const PM_AMM_ERRORS: Record<number, string> = {
   6004: 'insufficient liquidity',
 };
 
+/** Veiled program errors (§12 review fixes) a client acts on, by Anchor error name → [API code, message]. */
+const VEILED_ERRORS: Record<string, [string, string]> = {
+  FeeTooHigh: ['fee_too_high', "the fee is above the program's max_fee"],
+  BuyTooLarge: ['buy_too_large', "this buy is above the market's per-buy cap (max_buy_bps of its vault): split it or buy less"],
+  NotListed: ['market_not_listed', 'this market is not listed for new buys'],
+  TreeMismatch: ['tree_mismatch', 'the tree accounts do not match tree_id or the active tree: sync the tree and prove again'],
+  TreeFull: ['tree_full', 'the active tree is full; the relayer is rolling it over, try again shortly'],
+  BadFeeRecipient: ['bad_fee_recipient', 'the fee recipient must be Treasury USDC: prove again with fee_account from /v1/config'],
+  AmountTooSmall: ['amount_too_small', 'the amount is below the program minimum'],
+  Expired: ['expired', 'valid_until has passed: prove again'],
+  ValidityTooLong: ['valid_until_too_far', 'valid_until is more than MAX_VALID_FOR (3600 s) ahead: prove again'],
+  BadProofEncoding: ['invalid_proof', 'the proof is not a valid 128-byte compressed proof'],
+};
+
 export class RelayService {
   paused: boolean;
   private inflight = 0;
@@ -95,6 +113,7 @@ export class RelayService {
   private readonly nfLimiter: SlidingWindowLimiter;
   private readonly registerBudget: SlidingWindowLimiter;
   private readonly registering = new Map<string, Promise<RegisterMarketResponse>>();
+  private advancing: Promise<string | null> | null = null;
   lastRelay: { at: number; signature: string | null; status: string } | null = null;
 
   constructor(readonly opts: RelayerOptions) {
@@ -111,9 +130,27 @@ export class RelayService {
     return this.opts.now ? this.opts.now() : Math.floor(Date.now() / 1000);
   }
 
-  /** The token account fees are paid into (bound by every proof as fee_recipient_token_account). */
-  feeAccount(usdcMint: PublicKey): PublicKey {
-    return this.opts.feeAccount ?? getAssociatedTokenAddressSync(usdcMint, this.feePayer, true);
+  /**
+   * The token account fees are paid into (bound by every proof as fee_recipient): Treasury USDC, the `["treasury"]`
+   * PDA (§12 F-01). The program refuses any other. The operator is reimbursed from Treasury off-chain.
+   */
+  feeAccount(cfg?: VeiledConfig | null): PublicKey {
+    return new PublicKey(cfg?.treasuryUsdc ?? this.opts.program.treasuryUsdcPda);
+  }
+
+  /** The program's fee ceiling (§12 F-01); MAX_FEE_CEILING on a program without `max_fee`. */
+  maxFee(cfg: VeiledConfig | null): bigint {
+    return cfg?.maxFee ?? BigInt(this.opts.program.constant('MAX_FEE_CEILING') ?? MAX_FEE_CEILING);
+  }
+
+  private get maxValidFor(): number {
+    return this.opts.program.constant('MAX_VALID_FOR') ?? MAX_VALID_FOR;
+  }
+
+  /** USDC in a pm-AMM market vault (what the BUY cap is measured against, read before the swap). */
+  private async vaultUsdc(m: PmAmmMarket): Promise<bigint | null> {
+    const info = await this.opts.rpc.getAccountInfo(new PublicKey(m.vault), 'confirmed');
+    return info && info.data.length >= 72 ? Buffer.from(info.data).readBigUInt64LE(64) : null;
   }
 
   // ---- fee payer balance ----
@@ -187,21 +224,28 @@ export class RelayService {
     let priceAfter: number | null = null;
     let avg: number | null = null;
     let m: PmAmmMarket | null = null;
+    let listed: boolean | null = null;
+    let cap: bigint | null = null;
     if (q.action !== 'withdraw') {
       if (!q.market) throw badRequest('market_required', 'market is required for buy, sell and redeem');
       if (q.side !== 1 && q.side !== 2) throw badRequest('bad_side', 'side must be 1 (YES) or 2 (NO)');
       m = await this.opts.readMarket(q.market);
       if (!m) throw badRequest('not_a_market', 'not a pm-AMM market');
+      const rec = cfg ? await this.opts.state.getRecord(new PublicKey(q.market)).catch(() => null) : null;
+      listed = rec ? rec.listed : null;
       if (cfg && (q.action === 'buy' || q.action === 'sell')) {
-        const rec = await this.opts.state.getRecord(new PublicKey(q.market)).catch(() => null);
         if ((await this.creatorUsdc(m, rec, cfg)).missing) createAtas = 1;
       }
+      if (q.action === 'buy') cap = buyCap(cfg?.maxBuyBps, await this.vaultUsdc(m).catch(() => null));
     } else if (q.recipient && usdcMint) {
       const ata = getAssociatedTokenAddressSync(usdcMint, new PublicKey(q.recipient), true);
       if (!(await this.opts.rpc.getAccountInfo(ata, 'confirmed'))) createAtas = 1;
     }
     const fq = quoteRelayFee(this.opts.fees, { onchainMinFee, createAtas, ed25519Signatures: q.action === 'withdraw' ? 1 : 0 });
-    const fee = fq.fee;
+    // Never more than the program's max_fee (§12 F-01): fees go to Treasury, which reimburses the operator, so a
+    // network cost above the ceiling is absorbed rather than refused (an exit must never be priced out).
+    const maxFee = this.maxFee(cfg);
+    const fee = fq.fee > maxFee ? maxFee : fq.fee;
     // Amount rule (ARCHITECTURE §12): BUY/REDEEM/WITHDRAW release micro-USDC, so out_amount > fee; a SELL releases
     // shares, so its USDC proceeds after slippage must exceed the fee instead (checked below).
     if (q.amount <= fee && q.action !== 'sell') throw badRequest('amount_too_small', `amount must exceed the relayer fee (${fee})`);
@@ -256,8 +300,11 @@ export class RelayService {
       price_before: priceBefore,
       price_after: priceAfter,
       avg_price: avg,
-      fee_recipient: usdcMint ? this.feeAccount(usdcMint).toBase58() : null,
-      valid_until_suggested: this.nowSec() + 600,
+      fee_recipient: cfg ? this.feeAccount(cfg).toBase58() : null,
+      valid_until_suggested: this.nowSec() + Math.min(600, this.maxValidFor - 60),
+      max_fee: cfg ? maxFee.toString() : null,
+      listed,
+      buy_cap: cap === null ? null : cap.toString(),
     };
   }
 
@@ -304,6 +351,10 @@ export class RelayService {
     if (args.validUntil < BigInt(now + this.opts.minValiditySec)) {
       throw badRequest('expired', `valid_until must be at least ${this.opts.minValiditySec}s in the future`, { now });
     }
+    // §12 I-07: a proof cannot be held for later use beyond MAX_VALID_FOR.
+    if (args.validUntil > BigInt(now + this.maxValidFor)) {
+      throw badRequest('valid_until_too_far', `valid_until must be at most ${this.maxValidFor}s in the future`, { now, max_valid_for: this.maxValidFor });
+    }
     // Amount rule (ARCHITECTURE §12): same unit for BUY/REDEEM/WITHDRAW (micro-USDC); a SELL's out_amount is shares,
     // so it only has to be > 0 here and its proceeds are checked against the fee once the market is read.
     if (action === ACTION.SELL) {
@@ -318,9 +369,13 @@ export class RelayService {
     if (this.inflight >= this.opts.maxInflight) throw unavailable('relayer_busy', 'the relayer is busy, try again shortly');
 
     // Chain state.
-    const cfg = await this.config();
+    let cfg = await this.config();
     const usdcMint = new PublicKey(cfg.usdcMint);
-    const feeAccount = this.feeAccount(usdcMint);
+    const feeAccount = this.feeAccount(cfg);
+    if (args.fee > this.maxFee(cfg)) {
+      throw badRequest('fee_too_high', `fee must be at most ${this.maxFee(cfg)} micro-USDC (the program's max_fee)`, { max_fee: this.maxFee(cfg).toString() });
+    }
+    if (!this.opts.program.multiTree && args.treeId !== 0) throw badRequest('bad_tree', 'this program has a single tree (tree_id 0)');
     let market: PmAmmMarket | null = null;
     let record: MarketRecordInfo | null = null;
     let creator: { address: PublicKey; missing: boolean } | null = null;
@@ -330,7 +385,21 @@ export class RelayService {
       if (!market) throw badRequest('not_a_market', 'market is not a pm-AMM market');
       if (!record) throw badRequest('market_not_registered', 'market is not registered with Veiled');
       if (market.collateralMint !== cfg.usdcMint) throw badRequest('wrong_collateral', 'market collateral is not the pool USDC');
-      if (action === ACTION.BUY && !record.listed) throw badRequest('market_delisted', 'market is delisted for new buys');
+      if (action === ACTION.BUY && !record.listed) {
+        // §12 F-05: external markets are registered unlisted; the admin lists them after vetting. SELL/REDEEM never
+        // depend on it.
+        throw badRequest('market_not_listed', 'this market is not listed for new buys (an admin lists external markets after vetting them)');
+      }
+      if (action === ACTION.BUY && cfg.maxBuyBps !== null) {
+        const amountIn = args.outAmount - args.fee;
+        const vault = await this.vaultUsdc(market);
+        if (vault === null) throw unavailable('market_unreadable', 'could not read the market vault, try again');
+        if (amountIn * 10_000n > BigInt(cfg.maxBuyBps) * vault) {
+          throw badRequest('buy_too_large', `this market accepts at most ${buyCap(cfg.maxBuyBps, vault)} micro-USDC per buy (${cfg.maxBuyBps / 100}% of its liquidity)`, {
+            max_amount_in: buyCap(cfg.maxBuyBps, vault)!.toString(),
+          });
+        }
+      }
       if (action === ACTION.BUY || action === ACTION.SELL) {
         if (market.resolved || record.settled || now >= market.endTs - this.opts.marketEndMarginSec) {
           throw badRequest('market_closed', 'market has ended or is resolved: no more swaps');
@@ -352,14 +421,26 @@ export class RelayService {
     const recipientAta = isWithdraw ? getAssociatedTokenAddressSync(usdcMint, args.recipient, true) : null;
     const recipientMissing = recipientAta ? !(await this.opts.rpc.getAccountInfo(recipientAta, 'confirmed')) : false;
     const createAtas = (creator?.missing ? 1 : 0) + (recipientMissing ? 1 : 0);
-    const required = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg.minFee, createAtas, ed25519Signatures: isWithdraw ? 1 : 0 }).fee;
+    const quoted = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg.minFee, createAtas, ed25519Signatures: isWithdraw ? 1 : 0 }).fee;
+    const required = quoted > this.maxFee(cfg) ? this.maxFee(cfg) : quoted;
     if (args.fee < required) throw badRequest('fee_too_low', `fee must be at least ${required} micro-USDC (see /v1/quote)`, { required: required.toString() });
 
-    // Root and nullifiers against the chain (authoritative) and the index.
-    const tree = await this.opts.state.getTree(true);
+    // Root and nullifiers against the chain (authoritative) and the index. The root must be in the ring of the
+    // proof's own tree (args.tree_id), which may be a closed tree (§12 F-02: its notes stay spendable).
+    const tree = await this.opts.state.getTree(true, args.treeId);
     const rootHex = hex(args.root);
-    const knownRoots = tree ? tree.roots : await this.opts.repo.recentRoots(128);
-    if (!knownRoots.includes(rootHex)) throw badRequest('unknown_root', 'root is not one of the last 128 tree roots: re-sync and prove again');
+    const knownRoots = tree ? tree.roots : await this.opts.repo.recentRoots(128, args.treeId);
+    if (!knownRoots.includes(rootHex)) throw unknownRoot(args.treeId);
+    // The active tree must have room for this pair; when it is full, roll over first (§12 F-02).
+    let active = !this.opts.program.multiTree || args.treeId === cfg.activeTree ? tree : await this.opts.state.getTree(true);
+    if (active && active.nextIndex + 2 > active.capacity) {
+      await this.maybeAdvanceTree();
+      cfg = await this.opts.state.getConfig(true) ?? cfg;
+      active = await this.opts.state.getTree(true);
+      if (!active || active.nextIndex + 2 > active.capacity) throw unavailable('tree_full', 'the active tree is full and the next one is not ready yet, try again shortly');
+    } else if (active && active.nextIndex + this.rolloverMargin >= active.capacity) {
+      void this.maybeAdvanceTree().catch(() => null);
+    }
     const [spentDb, spentChain] = await Promise.all([
       this.opts.repo.spentNullifiers([nf1, nf2]),
       this.opts.state.spentOnChain([input.nf1, input.nf2]),
@@ -438,7 +519,7 @@ export class RelayService {
         prep.push(createAssociatedTokenAccountIdempotentInstruction(this.feePayer, recipientAta, args.recipient, usdcMint));
       }
       const transactIx = this.transactIx(input, cfg, feeAccount, market, record, creator?.address ?? null, recipientAta);
-      const alts = await this.lookupTables(cfg, feeAccount, market, record, creator?.address ?? null);
+      const alts = await this.lookupTables(cfg, feeAccount, market, record, creator?.address ?? null, args.treeId);
       const main = [...(attestationIx ? [attestationIx] : []), transactIx];
 
       // BUY/SELL swap on pm-AMM, whose CU depends on the second the transaction lands in: keep the full limit.
@@ -594,6 +675,14 @@ export class RelayService {
     if (e instanceof SimulationFailed) {
       const custom = JSON.stringify(e.err ?? null).match(/"Custom":(\d+)/);
       const code = custom ? Number(custom[1]) : null;
+      // The tree moved on between our root check and the simulation: same plain answer as before sending.
+      if (e.logs.some((l) => /Error Code: UnknownRoot\b/.test(l))) return unknownRoot(null);
+      const named = e.logs.map((l) => /Error Code: (\w+)\./.exec(l)?.[1]).find((n) => n && VEILED_ERRORS[n]);
+      if (named) {
+        const [apiCode, text] = VEILED_ERRORS[named];
+        this.opts.log.warn({ err: named, cu: e.unitsConsumed }, 'relay simulation failed (nothing sent)');
+        return new ApiError(422, apiCode, `${text} (notes are not spent)`, { program_error: code, anchor_error: named, logs: e.logs.slice(-12) });
+      }
       const pm = code !== null && e.logs.some((l) => l.includes(PM_AMM_PROGRAM_ID)) ? PM_AMM_ERRORS[code] : undefined;
       this.opts.log.warn({ err: e.message, cu: e.unitsConsumed }, 'relay simulation failed (nothing sent)');
       return new ApiError(422, 'simulation_failed', pm ? `${pm} (notes are not spent)` : `${e.message} (notes are not spent)`, {
@@ -619,23 +708,30 @@ export class RelayService {
     const p = this.opts.program;
     const a = input.args;
     const usdcMint = new PublicKey(cfg.usdcMint);
-    const accounts: Record<string, PublicKey | undefined> = {
+    // Optional accounts an action does not use are passed as None (null), exactly as B's `transactAccounts` does:
+    // WITHDRAW names no market, mint or pm-AMM program; trades name no instructions sysvar or recipient account.
+    const accounts: Record<string, PublicKey | null | undefined> = {
       relayer: this.feePayer,
       config: p.configPda,
-      tree: new PublicKey(cfg.tree ?? p.treePda),
+      // §12 F-02: inserts go to the active tree; the root is checked in input_tree (the same key when equal).
+      tree: p.activeTreeAddress(cfg),
+      input_tree: p.multiTree ? p.treeAddress(a.treeId) : p.activeTreeAddress(cfg),
       nullifier1: p.nullifierPda(input.nf1),
       nullifier2: p.nullifierPda(input.nf2),
       authority: new PublicKey(cfg.authority ?? p.authorityPda),
       pool_usdc: new PublicKey(cfg.poolUsdc),
-      treasury_usdc: new PublicKey(cfg.treasuryUsdc ?? p.treasuryUsdcPda),
+      // §12 F-01: fees go to Treasury USDC (the transact account formerly `relayer_usdc` is `treasury_usdc`).
+      treasury_usdc: feeAccount,
       fee_recipient: feeAccount,
-      collateral_mint: usdcMint,
-      instructions_sysvar: SYSVAR_INSTRUCTIONS_PUBKEY,
       token_program: new PublicKey(TOKEN_PROGRAM_ID),
       system_program: SystemProgram.programId,
+      record: null, pool_yes: null, pool_no: null, pm_amm_program: null, market: null, collateral_mint: null,
+      yes_mint: null, no_mint: null, market_vault: null, dao_usdc: null, creator_usdc: null, recipient_usdc: null,
+      instructions_sysvar: a.action === ACTION.WITHDRAW ? SYSVAR_INSTRUCTIONS_PUBKEY : null,
     };
     if (market && record) {
       Object.assign(accounts, {
+        collateral_mint: usdcMint,
         record: p.marketRecordPda(new PublicKey(market.address)),
         pool_yes: new PublicKey(record.poolYes),
         pool_no: new PublicKey(record.poolNo),
@@ -645,7 +741,7 @@ export class RelayService {
         no_mint: new PublicKey(market.noMint),
         market_vault: new PublicKey(market.vault),
         dao_usdc: new PublicKey(cfg.daoUsdc ?? getAssociatedTokenAddressSync(usdcMint, new PublicKey(PM_AMM_DAO), true)),
-        creator_usdc: creatorUsdc ?? undefined,
+        creator_usdc: creatorUsdc ?? null,
       });
     }
     if (recipientAta) accounts.recipient_usdc = recipientAta;
@@ -656,6 +752,7 @@ export class RelayService {
       args: {
         proof: bytes(a.proof),
         root: bytes(a.root),
+        tree_id: a.treeId,
         change_commitment: bytes(a.changeCommitment),
         out_amount: new BN(a.outAmount.toString()),
         action: a.action,
@@ -680,14 +777,14 @@ export class RelayService {
     market: PmAmmMarket | null,
     record: MarketRecordInfo | null,
     creatorUsdc: PublicKey | null,
+    inputTree = cfg.activeTree,
   ): Promise<AddressLookupTableAccount[]> {
-    const global = [...this.opts.program.globalAccounts(cfg, feeAccount), new PublicKey(cfg.treasuryUsdc ?? this.opts.program.treasuryUsdcPda)];
-    if (!market || !record) {
-      const tables = await this.opts.alts.addresses();
-      if (tables.length) return [await this.opts.alts.table(tables[0])];
-      return [await this.opts.alts.ensureMarket('__global__', global, [])];
-    }
-    const keys = this.marketKeys(market, record, creatorUsdc);
+    const p = this.opts.program;
+    const global = [...p.globalAccounts(cfg, feeAccount), new PublicKey(cfg.treasuryUsdc ?? p.treasuryUsdcPda)];
+    // After a rollover the tables lack the new active tree (and a proof may name a closed one): append on demand.
+    const trees = dedupe([p.activeTreeAddress(cfg), ...(p.multiTree ? [p.treeAddress(inputTree)] : [])]);
+    if (!market || !record) return [await this.opts.alts.ensureMarket('__global__', global, trees)];
+    const keys = [...this.marketKeys(market, record, creatorUsdc), ...trees];
     return [await this.opts.alts.ensureMarket(market.address, global, keys)];
   }
 
@@ -713,8 +810,113 @@ export class RelayService {
     const rec = await this.opts.state.getRecord(new PublicKey(market));
     if (!m || !rec) return null;
     const creator = await this.creatorUsdc(m, rec, cfg);
-    const feeAccount = this.feeAccount(new PublicKey(cfg.usdcMint));
+    const feeAccount = this.feeAccount(cfg);
     const [table] = await this.lookupTables(cfg, feeAccount, m, rec, creator.address);
     return table?.key.toBase58() ?? null;
   }
+
+  // ---- tree rollover (§12 F-02) ----
+
+  private get rolloverMargin(): number {
+    return this.opts.program.constant('ROLLOVER_MARGIN') ?? DEFAULT_ROLLOVER_MARGIN;
+  }
+
+  /**
+   * Rolls the active tree over when it is within ROLLOVER_MARGIN leaves of full: `advance_tree` grows the next tree
+   * by TREE_GROWTH_STEP bytes per call (rent from the relayer) and the call that reaches TREE_ACCOUNT_SIZE
+   * initializes it and makes it active, so one transaction carries the calls still needed. Accounts, sizes and the
+   * margin come from the IDL. Returns the signature, or null when nothing was done. One at a time.
+   */
+  private treeTimer?: NodeJS.Timeout;
+
+  /** Checks the active tree every `intervalSec` (deposits fill it too, without a relay). */
+  startTreeWatch(intervalSec = 60): void {
+    this.stopTreeWatch();
+    this.treeTimer = setInterval(() => void this.maybeAdvanceTree().catch(() => null), intervalSec * 1000);
+    this.treeTimer.unref?.();
+  }
+
+  stopTreeWatch(): void {
+    if (this.treeTimer) clearInterval(this.treeTimer);
+    this.treeTimer = undefined;
+  }
+
+  maybeAdvanceTree(): Promise<string | null> {
+    if (this.advancing) return this.advancing;
+    this.advancing = this.advanceTree().finally(() => {
+      this.advancing = null;
+    });
+    return this.advancing;
+  }
+
+  private async advanceTree(): Promise<string | null> {
+    try {
+      return await this.advanceTreeOnce();
+    } catch (e) {
+      // TreeNotFull (someone else rolled over, or the margin moved), a race or RPC trouble: the next check retries.
+      this.opts.log.warn({ err: (e as Error).message }, 'tree rollover not done');
+      return null;
+    }
+  }
+
+  /**
+   * B's interface: `advance_tree(id)` builds tree `id` (PDA ["tree", id]) next to ["tree", id − 1] (["tree", 0] for
+   * id 0), one TREE_GROWTH_BYTES step per call; the call that reaches TREE_ACCOUNT_BYTES initializes it and makes it
+   * active. id = active + 1 for a rollover; id = 0 bootstraps tree 0 when initialize left none. `advance_tree(active)`
+   * on a live tree is a no-op, so a raced or retried transaction is harmless. Accounts, signer flags, the `id`
+   * argument and the sizes all come from the IDL.
+   */
+  private async advanceTreeOnce(): Promise<string | null> {
+    const p = this.opts.program;
+    const def = p.idl.instructions.find((i) => i.name === 'advance_tree');
+    if (!def || !p.multiTree) return null;
+    const cfg = await this.opts.state.getConfig(true);
+    if (!cfg) return null;
+    const active = await this.opts.state.getTree(true);
+    let id: number;
+    if (active) {
+      if (active.nextIndex + this.rolloverMargin < active.capacity) return null;
+      id = cfg.activeTree + 1;
+    } else {
+      // No readable active tree: only a fresh deployment (tree 0 missing or half-grown) is ours to fix.
+      if (cfg.activeTree !== 0) return null;
+      id = 0;
+    }
+    const size = p.constant('TREE_ACCOUNT_BYTES') ?? p.constant('TREE_ACCOUNT_SIZE') ?? p.accountSpace('Tree');
+    const step = p.constant('TREE_GROWTH_BYTES') ?? p.constant('TREE_GROWTH_STEP') ?? 10_240;
+    const next = p.treeAddress(id);
+    const have = (await this.opts.rpc.getAccountInfo(next, 'confirmed'))?.data.length ?? 0;
+    const calls = Math.max(1, Math.ceil((size - have) / step));
+    if ((await this.balanceSol(0)) < ROLLOVER_RESERVE_SOL + this.opts.refuseSol) {
+      this.opts.log.error(
+        { tree: cfg.activeTree, next: id, fill: active ? active.nextIndex / active.capacity : null },
+        'ALERT tree rollover needs SOL (~0.47 per tree): refill the relayer fee payer',
+      );
+      return null;
+    }
+    const takesId = (def.args ?? []).some((a) => a.name === 'id');
+    const ix = p.buildInstruction(
+      'advance_tree',
+      { payer: this.feePayer, config: p.configPda, tree: p.treeAddress(Math.max(0, id - 1)), next_tree: next, system_program: SystemProgram.programId },
+      takesId ? { id } : {},
+    );
+    const res = await this.opts.sender.run(Array.from({ length: calls }, () => ix), [], 1_400_000);
+    this.balance = null;
+    this.opts.state.invalidateConfig();
+    this.opts.state.invalidateTree();
+    this.opts.onSent?.(res.signature);
+    this.opts.log.warn({ signature: res.signature, tree: id, calls, cu: res.unitsConsumed }, id === 0 ? 'tree 0 created (bootstrap)' : 'tree rolled over');
+    return res.signature;
+  }
+}
+
+/** UnknownRoot in words a client acts on: re-sync the tree and prove again (A's SDK re-proves on this code). */
+function unknownRoot(treeId: number | null): ApiError {
+  return badRequest(
+    'unknown_root',
+    'the tree has moved on since this proof was made (its root is no longer among the recent roots' +
+      (treeId === null ? '' : ` of tree ${treeId}`) +
+      '): sync the tree again and prove again. Nothing was sent and the notes are not spent.',
+    { tree_id: treeId, retry: 'reprove' },
+  );
 }

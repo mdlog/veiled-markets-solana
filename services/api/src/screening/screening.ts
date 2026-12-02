@@ -82,7 +82,8 @@ export class ScreeningService {
   constructor(
     readonly provider: ScreeningProvider,
     readonly signer: ScreeningSigner | undefined,
-    private readonly opts: { ttlSec: number; cluster: number; cacheMs?: number; now?: () => number },
+    /** `programId`: the Veiled deployment the attestations are for (bound in the message, §12 I-01). */
+    private readonly opts: { ttlSec: number; cluster: number; programId: PublicKey; cacheMs?: number; now?: () => number },
   ) {}
 
   get enabled(): boolean {
@@ -114,6 +115,6 @@ export class ScreeningService {
     if (!decision.allowed) throw new ScreeningRefused(decision);
     const ttl = maxTtlSec && maxTtlSec > 0 ? Math.max(1, Math.min(this.opts.ttlSec, maxTtlSec - 30)) : this.opts.ttlSec;
     const expiresAt = Math.floor(this.nowMs() / 1000) + ttl;
-    return attest(this.signer, address, expiresAt, this.opts.cluster);
+    return attest(this.signer, this.opts.programId, address, expiresAt, this.opts.cluster);
   }
 }

@@ -16,6 +16,8 @@ import type { VeiledProgram } from '../veiled/program.js';
 const ZERO_LEAF = '0'.repeat(64);
 const DEFAULT_KEY = '11111111111111111111111111111111';
 const MINTING = new Set([1, 2, 3]);
+/** §12 F-02: Deposited and Leaves carry `tree: u32` (absent before tree rollover: tree 0). */
+const treeOf = (e: VeiledEvent): number => Number((e as { tree?: number | bigint }).tree ?? 0);
 
 type Json = string | number | boolean | bigint | null | Json[] | { [k: string]: Json };
 
@@ -74,18 +76,21 @@ export function parseVeiledTx(
   for (const e of events) {
     if (e.name === 'Deposited') {
       const index = Number(e.index);
+      const tree = treeOf(e);
       base.leaves.push(
-        { index, commitment: hex(e.commitment), memo: hex(e.memo), mintedAmount: null, action: 0, market: null, side: null },
-        { index: index + 1, commitment: ZERO_LEAF, memo: '', mintedAmount: null, action: 0, market: null, side: null },
+        { tree, index, commitment: hex(e.commitment), memo: hex(e.memo), mintedAmount: null, action: 0, market: null, side: null },
+        { tree, index: index + 1, commitment: ZERO_LEAF, memo: '', mintedAmount: null, action: 0, market: null, side: null },
       );
-      base.roots.push({ leafCount: index + 2, root: hex(e.root) });
+      base.roots.push({ tree, leafCount: index + 2, root: hex(e.root) });
     } else if (e.name === 'Leaves') {
       const index = Number(e.index);
+      const tree = treeOf(e);
       const market = e.market.toBase58() === DEFAULT_KEY ? null : e.market.toBase58();
       const side = e.side || null;
       base.leaves.push(
-        { index, commitment: hex(e.left), memo: hex(e.memoA), mintedAmount: null, action: e.action, market, side },
+        { tree, index, commitment: hex(e.left), memo: hex(e.memoA), mintedAmount: null, action: e.action, market, side },
         {
+          tree,
           index: index + 1,
           commitment: hex(e.right),
           memo: hex(e.memoB),
@@ -95,7 +100,7 @@ export function parseVeiledTx(
           side,
         },
       );
-      base.roots.push({ leafCount: index + 2, root: hex(e.root) });
+      base.roots.push({ tree, leafCount: index + 2, root: hex(e.root) });
     } else if (e.name === 'MarketRegistered') {
       base.registered.push({ market: e.market.toBase58(), marketId: e.marketId.toString(), curated: e.curated });
     }

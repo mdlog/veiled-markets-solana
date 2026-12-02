@@ -141,6 +141,43 @@ CREATE TABLE price_snapshots (
 );
 `,
   },
+  {
+    id: 4,
+    name: 'tree-rollover',
+    // ARCHITECTURE §12 F-02: one tree per id, leaf indexes restart at 0 in each. Existing rows are tree 0.
+    sql: `
+CREATE TABLE leaves_v4 (
+  tree INTEGER NOT NULL,
+  idx BIGINT NOT NULL,
+  commitment TEXT NOT NULL,
+  memo TEXT NOT NULL,
+  minted_amount TEXT,
+  action SMALLINT NOT NULL,
+  market TEXT,
+  side SMALLINT,
+  slot BIGINT NOT NULL,
+  signature TEXT NOT NULL,
+  PRIMARY KEY (tree, idx)
+);
+INSERT INTO leaves_v4 (tree, idx, commitment, memo, minted_amount, action, market, side, slot, signature)
+  SELECT 0, idx, commitment, memo, minted_amount, action, market, side, slot, signature FROM leaves;
+DROP TABLE leaves;
+ALTER TABLE leaves_v4 RENAME TO leaves;
+CREATE INDEX leaves_sig ON leaves (signature);
+CREATE TABLE roots_v4 (
+  tree INTEGER NOT NULL,
+  leaf_count BIGINT NOT NULL,
+  root TEXT NOT NULL,
+  slot BIGINT NOT NULL,
+  signature TEXT NOT NULL,
+  PRIMARY KEY (tree, leaf_count)
+);
+INSERT INTO roots_v4 (tree, leaf_count, root, slot, signature) SELECT 0, leaf_count, root, slot, signature FROM roots;
+DROP TABLE roots;
+ALTER TABLE roots_v4 RENAME TO roots;
+CREATE INDEX roots_root ON roots (root);
+`,
+  },
 ];
 
 export async function migrate(db: SqlDriver): Promise<number[]> {

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import type { PublicKey } from '@solana/web3.js';
 import { extDataHash as sdkExtDataHash, origin, terminateProver, verifySpendProof, type ExtFields, type VerificationKey } from '../sdk.js';
 
-export { encodeExt, proofFrom256 } from '../sdk.js';
+export { encodeExt, proofFrom128, proofFrom256, proof256To128 } from '../sdk.js';
 export type { ExtFields };
 
 export const FR = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
@@ -49,6 +49,10 @@ export class ProofVerifier {
     return this.vk.veiled_setup;
   }
 
+  /**
+   * `proof`: the program's bytes, 128 (compressed A ‖ B ‖ C; the SDK decompresses it with proofFrom128) or 256
+   * (uncompressed, earlier builds). An invalid point is false, never a throw.
+   */
   async verify(proof: Uint8Array, statement: SpendStatement): Promise<boolean> {
     try {
       return (await verifySpendProof(this.vk, publicSignals(statement), proof)) === true;

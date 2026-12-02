@@ -26,16 +26,31 @@ export interface ConfigResponse {
   usdc_mint: string;
   dao_usdc: string | null;
   screening_signer: string | null;
+  /** `tree` is the active tree (inserts go there; §12 F-02 rollover). */
   pdas: { config: string; tree: string; authority: string; pool_usdc: string; treasury_usdc: string } | null;
-  /** On-chain Config values (null until deployed). */
-  fees: { min_fee: string | null };
-  caps: { max_deposit: string; wallet_cap_24h: string; tvl_cap: string; tvl: string } | null;
+  /** Id of the active tree (0 until the first rollover). */
+  active_tree: number;
+  /**
+   * On-chain Config values (null until deployed). `max_fee` is the program's ceiling (§12 F-01): planTransact needs
+   * it, and the relayer never asks more.
+   */
+  fees: { min_fee: string | null; max_fee: string | null };
+  /**
+   * `tvl` is the Pool USDC balance (what the TVL cap measures, §12 F-06). `max_buy_bps`: a BUY swaps at most this
+   * share of the market vault (§12 F-05). Null fields: not on this program version.
+   */
+  caps: { max_deposit: string; wallet_cap_24h: string; tvl_cap: string; tvl: string; min_deposit: string | null; max_buy_bps: number | null } | null;
   deposits_paused: boolean | null;
+  /** Longest valid_until − now the program accepts (§12 I-07: 3600 s). */
+  max_valid_for: number;
   relayer: {
     enabled: boolean;
     paused: boolean;
     fee_payer: string | null;
-    /** Token account the proof must bind as fee recipient (§6 fee_recipient_token_account). */
+    /**
+     * Token account the proof must bind as fee recipient: Treasury USDC, the `["treasury"]` PDA (§12 F-01). Fees go to
+     * the protocol; the admin reimburses the relayer operator from Treasury.
+     */
     fee_account: string | null;
     /** Floor the relayer charges on top of the on-chain min_fee (micro-USDC). */
     min_fee: string;
@@ -54,15 +69,20 @@ export interface ScreenResponse {
   /** Additive fields so a client can build the Ed25519 instruction without re-deriving anything. */
   signer: string;
   cluster: number;
-  /** `"veiled-screen-v1" || address(32) || expires_at i64 LE || cluster u8`, hex. */
+  /** `"veiled-screen-v1" || program_id(32) || address(32) || expires_at i64 LE || cluster u8` (89 bytes), hex. */
   message: string;
 }
 
 // ---- POST /v1/relay ----
 export interface RelayArgs {
-  /** 256 bytes: A(negated, 64) || B(128) || C(64), big-endian. */
+  /**
+   * 128 bytes (§12 compressed proof): A negated, B, C as compressed points (32 + 64 + 32), big-endian. A program
+   * built before the change takes the 256-byte uncompressed form; the relayer checks the length its IDL declares.
+   */
   proof: string;
   root: string;
+  /** u32: the tree `root` belongs to (both spent notes are in it). Default 0. */
+  tree_id?: number;
   change_commitment: string;
   out_amount: string;
   /** 1 BUY, 2 SELL, 3 REDEEM, 4 WITHDRAW. */
@@ -155,12 +175,20 @@ export interface QuoteResponse {
   price_after: number | null;
   avg_price: number | null;
   fee_recipient: string | null;
-  /** Latest valid_until the relayer accepts comfortably (now + 10 min). */
+  /** valid_until to bind (now + 10 min); the program refuses more than now + max_valid_for. */
   valid_until_suggested: number;
+  /** The program's fee ceiling (micro-USDC); relayer_fee never exceeds it. Null before deployment. */
+  max_fee: string | null;
+  /** Market actions: whether new BUYs are allowed (null for withdraw or an unregistered market). */
+  listed: boolean | null;
+  /** BUY: the largest swap (out_amount − fee, micro-USDC) the program accepts now; null when uncapped or not a BUY. */
+  buy_cap: string | null;
 }
 
 // ---- GET /v1/tree, /v1/tree/root ----
 export interface TreeLeaf {
+  /** Tree id (u32). Leaf indexes restart at 0 in every tree. */
+  tree: number;
   index: number;
   commitment: string;
   /** Encrypted memo (hex), '' for the zero filler leaf. */
@@ -177,6 +205,7 @@ export interface TreeLeaf {
 }
 
 export interface TreeResponse {
+  tree: number;
   from: number;
   leaves: TreeLeaf[];
   /** Index after the last leaf returned; pass it as `from` for the next page. */
@@ -186,10 +215,17 @@ export interface TreeResponse {
 }
 
 export interface TreeRootResponse {
+  /** The tree described (default: the active one). */
+  tree: number;
+  active_tree: number;
   root: string | null;
   next_index: number;
+  /** Leaves the tree holds (2^20). */
+  capacity: number;
+  /** next_index / capacity. */
+  fill: number;
   slot: number | null;
-  /** The last roots the program accepts (newest first, up to 128). */
+  /** The newest roots the program accepts for this tree (newest first, up to 128 of its ring). */
   recent_roots: string[];
 }
 
@@ -231,7 +267,27 @@ export interface MarketSummary {
   /** A Veiled MarketRecord exists. */
   registered: boolean;
   curated: boolean;
+  /** New BUYs allowed: curated markets, and external ones the admin listed after vetting (§12 F-05). */
   listed: boolean;
+  /** Largest BUY swap (micro-USDC) the program accepts now: max_buy_bps × liquidity / 10_000; null if uncapped. */
+  buy_cap: string | null;
+}
+
+// ---- POST /v1/admin/markets/:market/list (Bearer ADMIN_TOKEN) ----
+/**
+ * An unsigned `set_market_listed` transaction for the admin (multisig) to sign and send. The server never holds the
+ * admin key.
+ */
+export interface AdminListMarketResponse {
+  market: string;
+  record: string;
+  listed: boolean;
+  /** Config.admin: the fee payer and only signer. */
+  admin: string;
+  /** Serialized legacy transaction (base64), unsigned. */
+  transaction: string;
+  recent_blockhash: string;
+  last_valid_block_height: number;
 }
 
 export interface MarketsResponse {
@@ -336,5 +392,7 @@ export interface HealthResponse {
     last_relay: { at: number; signature: string | null; status: string } | null;
   };
   markets: { count: number; updated_at: number | null; age_sec: number | null };
+  /** Active tree fill; `alarm` from 75 % (rollover is allowed in the last 131,072 leaves and done by the relayer). */
+  tree: { active: number; next_index: number; capacity: number; fill: number; alarm: boolean } | null;
   screening: { signer: string | null; provider: 'range' | 'denylist' };
 }

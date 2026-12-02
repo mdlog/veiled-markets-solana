@@ -11,6 +11,7 @@ const b32 = (h: string) => [...Buffer.from(h, 'hex')];
 
 export function leavesEvent(t: any, overrides: Record<string, unknown> = {}) {
   return {
+    tree: t.args.tree_id ?? 0,
     index: new BN(t.insert.index),
     nf1: b32(t.nf1Hex),
     nf2: b32(t.nf2Hex),
@@ -33,7 +34,7 @@ export function transactData(t: any): Buffer {
     nf1: b32(t.nf1Hex),
     nf2: b32(t.nf2Hex),
     args: {
-      proof: b32(a.proof), root: b32(a.root), change_commitment: b32(a.change_commitment), out_amount: new BN(a.out_amount),
+      proof: b32(a.proof), root: b32(a.root), tree_id: a.tree_id ?? 0, change_commitment: b32(a.change_commitment), out_amount: new BN(a.out_amount),
       action: a.action, side: a.side, min_output: new BN(a.min_output), fee: new BN(a.fee), mint_owner_blind: b32(a.mint_owner_blind),
       reveal_origin: a.reveal_origin, origin_out: b32(a.origin_out), valid_until: new BN(a.valid_until),
       recipient: new PublicKey(a.recipient), new_memo: Buffer.from(a.new_memo, 'hex'), change_memo: Buffer.from(a.change_memo, 'hex'),

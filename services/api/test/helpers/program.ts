@@ -1,10 +1,12 @@
-// Builds Anchor-encoded accounts, events and log lines with the program's IDL (B's, from the SDK), as the program
-// would emit them.
+// Builds Anchor-encoded accounts, events and log lines with the program's IDL, as the program would emit them.
+// The IDL is the program's own generated file (solana/idl/veiled.json, what the fixtures are proven for); the
+// service ships the SDK's copy of it, and program.test.ts checks the two are the same.
 import { BorshCoder, type Idl } from '@anchor-lang/core';
 import { VeiledProgram } from '../../src/veiled/program.js';
-import { PROGRAM_ID } from './fixtures.js';
+import { PROGRAM_ID, REPO } from './fixtures.js';
 
-export const program = VeiledProgram.load(PROGRAM_ID, undefined);
+export const IDL_PATH = `${REPO}solana/idl/veiled.json`;
+export const program = VeiledProgram.load(PROGRAM_ID, IDL_PATH);
 export const coder = new BorshCoder({ ...program.idl, address: PROGRAM_ID } as Idl);
 
 /** `Program data:` payload of an Anchor `emit!` (also the tail of an `emit_cpi!` instruction). */

@@ -1,5 +1,53 @@
 # services/api: notes for the other workstreams
 
+## Security-review fixes (ARCHITECTURE §12, review 2026-12-02): the service side, round 4
+
+Coded against B's generated IDL (`solana/idl/veiled.json`, 13:03) and the corrections B sent (advance_tree(id),
+the constant names, error codes 6048–6055). Tests run against that IDL file (`test/helpers/program.ts`).
+
+1. **F-01 fee account = Treasury USDC.** `fee_account` (`/v1/config`) and `fee_recipient` (`/v1/quote`) are the
+   `["treasury"]` PDA (Config.treasury_usdc); `transact` gets it as `treasury_usdc`. `RELAYER_FEE_ACCOUNT` is gone:
+   setting it refuses to start. Quote and relay never exceed `max_fee` (Config, else `MAX_FEE_CEILING`): the quote
+   is capped at it (the relayer absorbs a higher network cost), a proof with `fee > max_fee` gets 400
+   `fee_too_high`. Operator reimbursement from Treasury is in the README runbook.
+2. **F-04 screening message**, 89 B: `"veiled-screen-v1" ‖ program_id ‖ subject ‖ expires_at i64 LE ‖ cluster u8`.
+   The program id is the service's `VEILED_PROGRAM_ID`.
+3. **F-02 trees.** DB migration 4 adds `tree` to `leaves`/`roots` (keys `(tree, idx)` / `(tree, leaf_count)`; old
+   rows become tree 0). The indexer takes `tree` from `Deposited`/`Leaves` and refreshes Config and trees on
+   `TreeAdvanced`. `/v1/tree?tree=` and `/v1/tree/root?tree=` (default active; `active_tree`, `capacity`, `fill`).
+   The relayer checks the root in tree `args.tree_id` and passes `tree` = active, `input_tree` = `["tree", tree_id]`
+   (the same key twice when equal). Rollover: in the last `ROLLOVER_MARGIN` leaves the relayer sends
+   `TREE_ACCOUNT_BYTES / TREE_GROWTH_BYTES` (7) × `advance_tree(active + 1)` in one transaction, from a timer
+   (`RELAYER_TREE_CHECK_SEC`), on relays, and before a relay when the active tree is full. Accounts, signer flags,
+   the `id` argument and the sizes come from the IDL. With no tree 0 after `initialize` it bootstraps with
+   `advance_tree(0)`. Health alarms at 75 %.
+4. **F-05 listing and BUY cap.** `POST /v1/admin/markets/:market/list` (Bearer `ADMIN_TOKEN`) returns the unsigned
+   `set_market_listed` transaction for `Config.admin`. `/v1/markets` and `/v1/quote` expose `listed` and
+   `buy_cap` (= `max_buy_bps` × vault USDC / 10 000). BUY is refused when unlisted (`market_not_listed`) or when
+   `(out_amount − fee) × 10 000 > max_buy_bps × vault` (`buy_too_large`, vault read fresh).
+5. **I-07** `valid_until > now + MAX_VALID_FOR` (3600) → 400 `valid_until_too_far`; the suggested `valid_until` is
+   ≤ now + 600.
+6. **UnknownRoot** → 400 `code: "unknown_root"`, message "sync the tree again and prove again… notes are not
+   spent", `details: {tree_id, retry: "reprove"}`; a simulation failing with `UnknownRoot` maps to the same code.
+   `FeeTooHigh`, `TreeMismatch`, `ValidityTooLong`, `BuyTooLarge`, `BadProofEncoding`, `NotListed`, `TreeFull`,
+   `BadFeeRecipient` and `AmountTooSmall` map to their API codes too.
+7. **Compressed proof.** `args.proof` is 128 B (the length is read from the IDL's `TransactArgs.proof`); the
+   off-chain check decompresses it with A's `proofFrom128` inside `verifySpendProof`.
+8. **Transact accounts as B builds them.** The active tree is always derived (`["tree", Config.active_tree]`; Config
+   has no tree key any more). Optional accounts an action does not use are passed as `None` (the program id), as
+   B's `transactAccounts` does: WITHDRAW names no market, mint or pm-AMM program; trades name no instructions sysvar
+   or recipient account. `buildInstruction` takes `null` for an explicit `None` even where the IDL pins an address.
+   Each unused account so costs no lookup index. A test checks the relayer's account metas against B's builder.
+   Sizes on localnet (round 4): BUY/SELL/REDEEM 933 → 932 B, WITHDRAW 1114 → 1112 B with this change. B measures
+   954/1100 B without a priority fee; the relayer's `setComputeUnitPrice` adds 12 B (WITHDRAW = 1100 + 12 exactly),
+   and its per-market lookup table holds every market key, so trades come out under B's figure. The e2e asserts
+   each size ≤ B's + 12 B (priority fee) + 1 B (input tree ≠ active).
+
+B's SDK sync landed (regenerated `idl.ts`, the `tree` field in the event decoder, `advanceTree(id)`, the 89-byte
+`screenMessage`, the new transact). The service runs on the SDK's IDL again (no `VEILED_IDL_PATH` needed), and the
+full suite passes: 203 passed, 10 Postgres tests skipped without `PG_TEST_URL` (all 20 repository tests, migration 4
+included, pass against a throwaway Postgres 16).
+
 ## Contract issues: decided in ARCHITECTURE §12 (a885291), and what the service does now
 
 1. **Nullifier rent is real cost** (2 × 946,560 lamports per action, never recovered; about $0.29 at $150/SOL).
@@ -60,7 +108,7 @@
 
 | What | Where | Notes |
 |---|---|---|
-| B's IDL | `src/veiled/program.ts` `VeiledProgram.load` | B's IDL from the SDK (`packages/sdk/src/program/idl.ts`), compiled into the bundle; `VEILED_IDL_PATH` overrides it. (Round 3 fix: the bundle resolved `solana/idl` one directory too high and silently used a provisional IDL, which decoded `Config` wrong. The provisional IDL is deleted; a wrong override path is an error.) Account aliases map `relayer_usdc`↔`fee_recipient` and `instructions`↔`instructions_sysvar`. `event_authority` and `program` (`#[event_cpi]`) are filled automatically. |
+| B's IDL | `src/veiled/program.ts` `VeiledProgram.load` | B's IDL from the SDK (`packages/sdk/src/program/idl.ts`), compiled into the bundle; `VEILED_IDL_PATH` overrides it. (Round 3 fix: the bundle resolved `solana/idl` one directory too high and silently used a provisional IDL, which decoded `Config` wrong. The provisional IDL is deleted; a wrong override path is an error.) Account aliases map `relayer_usdc`↔`fee_recipient` and `instructions`↔`instructions_sysvar`; `treasury_usdc` is passed by name. `event_authority` and `program` (`#[event_cpi]`) are filled automatically. |
 | Proof check | `src/veiled/ext.ts` | Uses A's `extDataHash`, `origin`, `verifySpendProof` from `packages/sdk/src`. The statement is rebuilt the way `transact.rs` rebuilds it (kind, asset and sub come from the action and the record, never from the caller). |
 | pm-AMM | `packages/sdk/src/pmamm` | Market layout, quotes, gPA listing and holders. `avgPrice` is USDC per share. Quotes throw `MarketClosedError('no_liquidity')` on an empty pool (devnet has markets with L0 = 0). |
 | HTTP client | `packages/sdk/src/api` | `VeiledApi` covers every endpoint. `ApiClientError` carries `{status, code, details, retryAfter, retryable}`. |

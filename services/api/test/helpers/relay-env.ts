@@ -1,5 +1,6 @@
 // A RelayService wired to fakes for the chain, with the real proof verifier and the real circuit fixtures
-// (circuits/fixtures/v2.json: cluster 3, fee recipient = the fixture placeholder, market id 7).
+// (circuits/fixtures/v2.json: cluster 3, fee recipient = Treasury USDC of the fixture program, market id 7).
+// The relayer's clock is the fixtures' clock (valid_until − 30 min), since valid_until ≤ now + 3600 (§12 I-07).
 import { AddressLookupTableAccount, Keypair, PublicKey } from '@solana/web3.js';
 import { vi } from 'vitest';
 import { Repository } from '../../src/db/repository.js';
@@ -11,12 +12,12 @@ import type { PmAmmMarket } from '../../src/sdk.js';
 import { ProofVerifier } from '../../src/veiled/ext.js';
 import type { MarketRecordInfo, VeiledConfig } from '../../src/veiled/program.js';
 import type { VeiledState } from '../../src/veiled/state.js';
-import { FIX_FEE_RECIPIENT, FIX_MARKET, fx, VK_PATH } from './fixtures.js';
+import { FIX_MARKET, fx, VK_PATH } from './fixtures.js';
 import { program } from './program.js';
 
 export const USDC = Keypair.generate().publicKey.toBase58();
 export const verifier = ProofVerifier.fromFile(VK_PATH);
-const NOW = Math.floor(Date.now() / 1000);
+export const NOW = Number(fx.transacts.BUY.args.valid_until) - 1800;
 
 /** The relay body a wallet would POST for a fixture transact (hex encoding, as produced by the SDK). */
 export function body(t: any, patch: Record<string, unknown> = {}, argsPatch: Record<string, unknown> = {}) {
@@ -63,11 +64,14 @@ export interface Env {
   state: {
     config: VeiledConfig | null;
     roots: string[];
+    /** Trees by id (default: tree 0 = 16 leaves with `roots`); null = the account does not exist / decode. */
+    trees: Record<number, { nextIndex: number; capacity: number; roots: string[] } | null>;
     record: MarketRecordInfo | null;
     spent: boolean;
   };
   market: PmAmmMarket | null;
-  rpc: { balanceLamports: number; missing: Set<string> };
+  /** `tokenAmount`: what every token account holds (the BUY cap reads the market vault). */
+  rpc: { balanceLamports: number; missing: Set<string>; tokenAmount: bigint; accounts: Map<string, Buffer> };
   run: ReturnType<typeof vi.fn>;
   screeningProvider: ScreeningProvider;
   relay: (b: unknown) => ReturnType<RelayService['relay']>;
@@ -80,11 +84,13 @@ export async function makeEnv(opts: Partial<RelayerOptions> = {}, provider?: Scr
     repo,
     state: {
       config: {
-        admin: pk(), guardian: null, screeningSigner: null, usdcMint: USDC, pmammProgram: null, daoUsdc: pk(), tree: null,
+        admin: pk(), guardian: null, screeningSigner: null, usdcMint: USDC, pmammProgram: null, daoUsdc: pk(), activeTree: 0,
         authority: null, poolUsdc: program.poolUsdcPda.toBase58(), treasuryUsdc: program.treasuryUsdcPda.toBase58(),
-        minFee: 10_000n, maxDeposit: null, walletCap24h: null, tvlCap: null, tvl: null, depositsPaused: false, attestationMaxTtl: 900, cluster: 3, version: 2,
+        minFee: 10_000n, maxFee: null, maxBuyBps: null, minDeposit: null,
+        maxDeposit: null, walletCap24h: null, tvlCap: null, tvl: null, depositsPaused: false, attestationMaxTtl: 900, cluster: 3, version: 2,
       } as VeiledConfig | null,
       roots: (fx.tree.roots as { rootHex: string }[]).map((r) => r.rootHex).reverse(),
+      trees: {},
       record: {
         market: FIX_MARKET, marketId: 7n, yesMint: null, noMint: null, poolYes: pk(), poolNo: pk(),
         curated: false, listed: true, settled: false, winningSide: 0,
@@ -92,20 +98,33 @@ export async function makeEnv(opts: Partial<RelayerOptions> = {}, provider?: Scr
       spent: false,
     },
     market: fixtureMarket() as PmAmmMarket | null,
-    rpc: { balanceLamports: 5e9, missing: new Set<string>() },
+    rpc: { balanceLamports: 5e9, missing: new Set<string>(), tokenAmount: 1_000_000_000n, accounts: new Map<string, Buffer>() },
   } as Env;
 
   const state = {
     getConfig: async () => env.state.config,
-    getTree: async () => ({ nextIndex: 16, roots: env.state.roots }),
+    getTree: async (_force?: boolean, id?: number) => {
+      const t = id ?? env.state.config?.activeTree ?? 0;
+      if (t in env.state.trees) return env.state.trees[t] ? { id: t, ...env.state.trees[t] } : null;
+      return t === 0 ? { id: 0, nextIndex: 16, capacity: 2 ** 20, roots: env.state.roots } : null;
+    },
     getRecord: async () => env.state.record,
+    getPoolBalance: async () => 123_000_000n,
     spentOnChain: async (nfs: Uint8Array[]) => nfs.map(() => env.state.spent),
     invalidateTree: () => undefined,
+    invalidateConfig: () => undefined,
     invalidateRecords: () => undefined,
   } as unknown as VeiledState;
   const rpc = {
     getBalance: async () => env.rpc.balanceLamports,
-    getAccountInfo: async (k: PublicKey) => (env.rpc.missing.has(k.toBase58()) ? null : { data: Buffer.alloc(165) }),
+    getAccountInfo: async (k: PublicKey) => {
+      if (env.rpc.missing.has(k.toBase58())) return null;
+      const set = env.rpc.accounts.get(k.toBase58());
+      if (set) return { data: set };
+      const data = Buffer.alloc(165);
+      data.writeBigUInt64LE(env.rpc.tokenAmount, 64);
+      return { data };
+    },
     getTokenAccountsByOwner: async () => ({ value: [] }),
   };
   env.run = vi.fn(async () => ({ signature: '5'.repeat(88), slot: 1234, unitsConsumed: 610_000, size: 979 }));
@@ -114,7 +133,7 @@ export async function makeEnv(opts: Partial<RelayerOptions> = {}, provider?: Scr
     state: { deactivationSlot: BigInt('18446744073709551615'), lastExtendedSlot: 1, lastExtendedSlotStartIndex: 0, addresses: [] },
   });
   env.screeningProvider = provider ?? new DenylistProvider(new Set());
-  const screening = new ScreeningService(env.screeningProvider, new ScreeningSigner(Keypair.generate().secretKey), { ttlSec: 600, cluster: 3 });
+  const screening = new ScreeningService(env.screeningProvider, new ScreeningSigner(Keypair.generate().secretKey), { ttlSec: 600, cluster: 3, programId: program.programId });
   const silent = { info() {}, warn() {}, error() {}, debug() {} } as unknown as RelayerOptions['log'];
 
   env.svc = new RelayService({
@@ -139,9 +158,9 @@ export async function makeEnv(opts: Partial<RelayerOptions> = {}, provider?: Scr
     ataCreatesPerHour: 30,
     nullifierPer10Min: 100,
     paused: false,
-    feeAccount: new PublicKey(FIX_FEE_RECIPIENT),
+    now: () => NOW,
     ...opts,
   });
-  env.relay = async (b: unknown) => env.svc.relay(parseRelayBody(b));
+  env.relay = async (b: unknown) => env.svc.relay(parseRelayBody(b, { proofBytes: env.svc.opts.program.proofBytes }));
   return env;
 }
