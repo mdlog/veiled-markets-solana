@@ -1,0 +1,12 @@
+{
+  "name": "veiled-ceremony-kit",
+  "private": true,
+  "type": "module",
+  "description": "Contribute to the Veiled Markets spend_v2 Groth16 phase-2 ceremony",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "snarkjs": "0.7.5",
+    "@iden3/binfileutils": "0.0.12",
+    "blake2b-wasm": "2.4.0"
+  }
+}
