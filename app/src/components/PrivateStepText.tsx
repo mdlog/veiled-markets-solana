@@ -8,11 +8,15 @@ const LABEL: Record<PrivateStep, string> = {
   merging: 'Merging your notes…',
   proving: 'Generating the zero-knowledge proof…',
   relaying: 'The relayer is submitting your trade…',
-  done: 'Confirmed on NEAR.',
+  done: 'Confirmed on Solana.',
 }
 
-/** The step of the private action in flight; before the first step, a deposit may still need wallet approval. */
-export function PrivateStepText({ fallback = 'Preparing your private trade. If your private balance is short, approve the deposit in your wallet.' }: { fallback?: string }) {
+/**
+ * The step of the private action in flight. A trade spends only the private balance: when that is short, the trade
+ * stops with "Not enough private balance" and asks for a deposit (no auto top-up, NEAR-PORT D-6), so nothing waits for a
+ * wallet approval before the first step.
+ */
+export function PrivateStepText({ fallback = 'Preparing your private trade…' }: { fallback?: string }) {
   const [step, setStep] = useState<PrivateStep | null>(null)
   useEffect(() => {
     const off = onPrivateStep(setStep)

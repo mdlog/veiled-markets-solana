@@ -42,11 +42,15 @@ export function Faq() {
     },
   ]
   // Solana: voting, disputes and Turbo are venue features (FEATURES.resolution, FEATURES.turbo). Until they run, a
-  // pm-AMM market resolves by its authority.
+  // pm-AMM market resolves by its authority; once they run, Turbo settles from Pyth on chain, not from an oracle operator.
+  items[0].a = items[0].a.replace('Which account holds', 'Which wallet holds')
   const resolves = items.find((i) => i.q === 'Who decides how a market resolves?')
-  if (resolves && !FEATURES.resolution) {
-    resolves.a =
-      'Each pm-AMM market is resolved on chain by its authority: Veiled’s admin multisig for curated markets, the creator for an external market. That is why external markets are vetted before they open for private buys. Winning shares are redeemed privately, through the pool.'
+  const byAuthority =
+    'Each pm-AMM market is resolved on chain by its authority: Veiled’s admin for curated markets, the creator for an external market. That is why external markets are vetted before they open for private buys. Winning shares are redeemed privately, through the pool.'
+  if (resolves) {
+    resolves.a = FEATURES.resolution
+      ? `Veiled’s own markets resolve by vote: voters post a USDC bond, anyone can dispute the result, and disputes go to a committee, which on devnet is three keys the operator holds.${FEATURES.turbo ? ' Turbo rounds settle from a Pyth price account on chain, with no operator price.' : ''} ${byAuthority}`
+      : byAuthority
   }
 
   return (

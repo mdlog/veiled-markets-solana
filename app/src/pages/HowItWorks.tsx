@@ -8,42 +8,82 @@ const steps = [
     number: '01',
     icon: Wallet,
     title: 'Connect Your Wallet',
-    description: 'Connect Phantom, Solflare, Backpack or MetaMask with a Solana devnet wallet. Your keys never leave your wallet.',
-    detail: 'One signed message (no fee) unlocks your private balance on any device.',
+    description: 'Connect Phantom, Solflare, Backpack or another Wallet Standard wallet on Solana devnet. Your keys never leave your wallet.',
+    detail: 'One signed message (no fee, no transaction) unlocks your private balance on any device.',
   },
   {
     number: '02',
     icon: Target,
     title: 'Fund Your Private Balance',
-    description: 'Deposit USDC (mUSDC on devnet) into your private balance on the Portfolio page. The deposit is public; what you do with it afterwards is not.',
-    detail: 'Trades spend only your private balance; when it falls short, the market page links you here to deposit.',
+    description: 'Deposit USDC (mUSDC on devnet) into your private balance on the Portfolio page. The deposit is screened and public; what you do with it afterwards is not.',
+    detail: 'Trades spend only your private balance; when it falls short, the app asks you to deposit more first.',
   },
   {
     number: '03',
     icon: Lock,
     title: 'Place Private Bets',
-    description: 'Buy outcome shares from the market maker. Your browser proves the trade with a zero-knowledge proof and a relayer submits it, so the trade is not signed by your account.',
-    detail: FEATURES.venueMarkets ? 'Markets have 2, 3 or 4 named outcomes with live prices set by the AMM.' : 'Markets have two outcomes, YES and NO, with live prices set by pm-AMM.',
+    description: 'Buy outcome shares from the market maker. Your browser proves the trade with a zero-knowledge proof and a relayer submits it, so your wallet never signs the trade.',
+    detail: FEATURES.venueMarkets
+      ? 'pm-AMM markets have two outcomes, YES and NO; Veiled’s own markets have 2, 3 or 4. Each market maker sets live prices.'
+      : 'Markets have two outcomes, YES and NO, with live prices set by pm-AMM.',
   },
   {
     number: '04',
     icon: Zap,
     title: 'Claim Winnings',
     description: 'When a market resolves, redeem your winning shares. The payout goes back into your private balance, and you withdraw to the wallet that deposited when you like.',
-    detail: FEATURES.resolution ? 'Markets are resolved by bonded voting with a dispute window.' : 'Each pm-AMM market is resolved on chain by its authority.',
+    detail: FEATURES.resolution
+      ? 'pm-AMM markets are resolved by their authority; Veiled’s own markets by bonded voting with a dispute window.'
+      : 'Each pm-AMM market is resolved on chain by its authority.',
   },
 ]
 
-const mechanisms = [
+/** One card of the protocol section. `on: false` hides it: a venue feature whose FEATURES flag is off (NEAR-PORT §4.3). */
+interface Mechanism {
+  icon: typeof BarChart3
+  title: string
+  description: string
+  items: string[]
+  on?: boolean
+}
+
+/**
+ * The devnet values behind these cards: the Veiled program's Config (docs/solana/DEVNET.md), the venue's VenueConfig as
+ * initialized (scripts/devnet/venue-init.mts) and the venue rules in solana/programs/veiled_venue/REPORT.md. Parlays
+ * follow the plan in docs/solana/NEAR-PORT.md (N-33 to N-37); their card shows only once FEATURES.parlays is on.
+ */
+const NOT_IN_APP = [
+  !FEATURES.venueMarkets && 'Veiled’s own markets with 2 to 4 outcomes (the veiled_venue program): deployed on devnet, not in the app yet',
+  !FEATURES.create && 'Creating a market privately: deployed on devnet, not in the app yet',
+  !FEATURES.liquidity && 'Providing liquidity from your private balance: deployed on devnet, not in the app yet',
+  !FEATURES.resolution && 'Bonded voting, disputes and the committee for Veiled’s own markets: deployed on devnet, not in the app yet',
+  !FEATURES.turbo && 'Turbo rounds priced by Pyth: deployed on devnet, not in the app yet',
+  !FEATURES.parlays && 'Parlays: planned, not deployed yet',
+].filter((x): x is string => typeof x === 'string')
+
+const mechanisms: Mechanism[] = [
   {
     icon: BarChart3,
-    title: 'FPMM (Fixed Product Market Maker)',
-    description: 'Prices come from the constant product formula. Buying one outcome raises its implied probability, and the other outcomes reprice automatically.',
+    title: 'pm-AMM (the market maker)',
+    description: 'The markets in the app are pm-AMM markets on Solana. The Veiled pool trades on them for you, one swap per private action.',
     items: [
-      'Complete-set minting keeps every market fully collateralized',
+      'Binary markets: YES and NO shares, each redeemable for 1 USDC if it wins',
+      'Slippage grows with the size of a trade relative to the pool; one private buy can put at most 10% of a market’s liquidity into the swap',
+      'Fees: pm-AMM’s 2% swap fee on the USDC leg of every buy and sell, split between the pm-AMM DAO and the market’s creator',
+      'Private buys open on markets Veiled created (curated) or vetted and listed; selling and redeeming never depend on the listing',
+    ],
+  },
+  {
+    on: FEATURES.venueMarkets,
+    icon: BarChart3,
+    title: 'Veiled AMM (Fixed Product Market Maker)',
+    description: 'Veiled’s own markets live in the veiled_venue program. Prices come from the constant product formula: buying one outcome raises its implied probability, and the other outcomes reprice automatically.',
+    items: [
       'Outcome prices are derived from the reserves of 2, 3 or 4 outcomes',
-      'Slippage grows with the size of a trade relative to the pool',
-      'Fees: 0.5% to the protocol and 0.5% to the market creator on every trade, plus 1.0% to liquidity providers on sells',
+      'Every position is a private note, so the venue has no list of holders to read',
+      'Markets are created privately: the creator’s liquidity becomes a private LP note, and the chain stores only a hash of the market’s text',
+      'Fees on devnet: 0.5% to the protocol and 0.5% to the market’s liquidity pool on every trade, plus 1.0% to liquidity providers on sells',
+      'One private buy can use at most 20% of the market’s reserves on devnet',
     ],
   },
   {
@@ -55,183 +95,120 @@ const mechanisms = [
       'A relayer submits the proof, so no trade carries your wallet',
       'The proof binds the action, the recipient and the fee, so the relayer cannot change a trade',
       'Your browser finds your notes by decrypting memos with a key derived from your wallet signature',
+      'Notes stay with the wallet that deposited: value never changes owner inside the pool, and a withdrawal pays only that wallet',
       'Public: deposits, withdrawals and each trade’s market, outcome and amount. Private: who holds which position',
+    ],
+  },
+  {
+    icon: Users,
+    title: 'The Relayer and its Fee',
+    description: 'A relayer submits every private action, so your wallet never signs a trade:',
+    items: [
+      'It pays the Solana fees and the rent of the two nullifier accounts each action creates',
+      'It charges for them in USDC, paid to the Veiled Treasury, within the bounds the program enforces: 0.01 to 0.2 mUSDC on devnet, and never more than 1 USDC',
+      'The proof binds the fee, so the relayer cannot take more than you agreed to',
     ],
   },
   {
     icon: GitBranch,
     title: 'Market Resolution',
-    description: 'After the deadline, markets are resolved by bonded voting (testnet settings shown):',
+    description: FEATURES.resolution
+      ? 'A pm-AMM market is resolved by its authority. Veiled’s own markets are resolved by bonded voting (devnet settings shown):'
+      : 'Each pm-AMM market is resolved on chain by its authority:',
     items: [
-      'Anyone closes the market, then votes on the outcome by posting a 0.1 NEAR bond',
-      'The voting window lasts 5 minutes, then the votes are finalized',
-      'A 5-minute dispute window follows; a dispute must post 3x the total bonds',
-      'Without a dispute the outcome is confirmed; disputed markets can escalate to a 5-member committee (3 votes decide)',
-      'Voters on the winning outcome get their bond back; bonds on the losing outcome are forfeited',
+      'Curated markets (created by Veiled) are resolved by Veiled’s admin from the source written into the market; on devnet that is a Coinbase price candle, cross-checked with Pyth on chain',
+      'An external market is resolved by its creator, which is why Veiled vets it before listing it for private buys',
+      'After resolution anyone can settle the pool’s position, and winning shares are redeemed privately into your private balance',
+      ...(FEATURES.resolution
+        ? [
+            'Veiled’s own markets: once trading closes, any wallet can vote on the outcome with a USDC bond (on devnet 1 mUSDC or 1% of the market’s collateral, whichever is more); votes count once at least 3 wallets have voted',
+            'The first vote opens a voting window and then a dispute window (30 minutes each on devnet); a dispute posts 3x the total bonded',
+            'A tied vote goes to a committee, and so does a dispute (at once if escalated, otherwise after a day); on devnet the committee is three keys the operator holds, with a quorum of 2',
+            'Winning voters get their bond back plus a share of the losing bonds; the first of them also gets half of the market’s protocol fees',
+            'Before any bonded vote, Veiled’s admin can resolve or cancel one of these markets',
+            'A market nobody decides in time is cancelled: traders get their collateral back, every bond is returned, and liquidity providers withdraw what is left',
+          ]
+        : []),
     ],
   },
   {
+    on: FEATURES.liquidity,
     icon: Users,
     title: 'Liquidity Provision',
-    description: 'Anyone can add liquidity to a market and earn trading fees:',
+    description: 'Anyone can add liquidity to one of Veiled’s own markets and earn trading fees:',
     items: [
-      'Add tokens from your private balance and receive a private LP position',
-      'Earn the 1.0% LP fee on every sell',
-      'Withdraw your liquidity after the market resolves',
+      'Add USDC from your private balance and receive a private LP note',
+      'Earn the 1.0% LP fee on every sell, and the market’s 0.5% creator fee on every trade',
+      'Liquidity providers carry the pool’s outcome risk: they can get back less than they added',
+      'Withdraw your liquidity after the market resolves or is cancelled',
     ],
   },
   {
     icon: Coins,
-    title: 'Supported Tokens',
-    description: 'One NEAR contract runs markets in two tokens:',
+    title: 'Supported Token',
+    description: 'The pool holds one token: USDC.',
     items: [
-      'NEAR, the native token',
-      'USDC, Circle’s official testnet USDC on NEAR; get it at faucet.circle.com (choose NEAR Testnet)',
-      'All amounts use 6 decimals, so both tokens work with the same market math',
+      'On devnet it is mUSDC, pm-AMM’s test dollar; “Get test mUSDC” on Portfolio asks the devnet faucet for some',
+      'Deposits need a little devnet SOL for the transaction fee; private actions need none',
+      'All amounts use 6 decimals',
     ],
   },
   {
+    on: FEATURES.turbo,
     icon: Radio,
-    title: 'Turbo Markets (rolling 5-minute rounds)',
-    description: 'Fast parimutuel UP/DOWN rounds on BTC, ETH and SOL, run by the oracle operator:',
+    title: 'Turbo Markets (short UP/DOWN rounds)',
+    description: 'Fast parimutuel UP/DOWN rounds on a crypto price, priced by Pyth on chain (SOL/USD and BTC/USD on devnet):',
     items: [
-      'A new round opens every 5 minutes; each round’s closing price becomes the next round’s baseline',
+      'A round lasts 5 minutes unless its feed sets another length; no bets are taken in its last fifth',
       'Bets and claims are private, through the same note pool as market trades',
-      'Winners split the pool in proportion to their stake, after a 0.5% protocol fee',
-      'If a round is not resolved in time, it is cancelled and every bet can be refunded',
-      'On testnet the operator reads prices from CoinGecko; the contract checks the operator and the price bounds',
-      'Each round’s audit record is public at /verify/turbo/:marketId',
+      'Winners split the pool in proportion to their stake, after a 0.5% fee on each bet; a tie goes to DOWN',
+      'The baseline and the close are read from a Pyth price account on chain; no one submits a price, and anyone can open or settle a round (on devnet a keeper does)',
+      'A round nobody settles in its window can be cancelled by anyone, and every stake is refunded (the fee is not)',
+      'Each round’s prices and their Pyth publish times are recorded in its on-chain events',
     ],
   },
   {
+    on: FEATURES.parlays,
     icon: Ticket,
     title: 'Parlays (2 to 4 legs)',
     description: 'Combine outcomes from different markets into one ticket that pays only if every leg wins:',
     items: [
-      'Pick one outcome in each of 2 to 4 markets with Parlay Mode, then stake NEAR or USDC (at least 0.1) from your private balance',
-      'The contract prices each leg from the live market (odds = 1 / price, at most 100× per leg, 1000× combined)',
-      'Placing and claiming are private; the parlay’s legs and stake are public, like a trade',
-      'Settlement reads the leg markets: one losing leg loses the parlay; a cancelled leg refunds the stake once every leg is final',
-      'Winning tickets pay from a pool funded by the operator, minus a 2% fee; track and claim them on My Parlays',
+      'Pick one outcome in each of 2 to 4 of Veiled’s own markets approved as legs, then stake USDC from your private balance',
+      'Each leg is priced from its market’s reserves at the start of the slot, so a trade in the same slot cannot move the odds',
+      'Placing and claiming are private actions through the pool; as with a trade, the legs and the amount are visible on chain',
+      'Winning tickets pay from a parlay pool that must cover 110% of what open tickets can win, minus a 2% fee',
     ],
   },
   {
-    icon: Vote,
-    title: 'Not on NEAR yet',
-    description: 'These features of the Aleo version are not part of the NEAR deployment yet:',
+    icon: Radio,
+    title: 'Radar: the Public Record',
+    description: 'Radar shows what anyone can read from chain about prediction-market traders:',
     items: [
-      'Community governance proposals',
-      'Resolver staking and registry, and reward epochs',
-      'The multisig treasury',
+      'By market: every holder of YES and NO, with the Veiled pool as one of them',
+      'By wallet: every pm-AMM position a wallet holds, and its public deposits and withdrawals',
+      '“Find the wallet” follows a private trade back as far as the chain allows: to the relayer',
     ],
+  },
+  {
+    icon: Ticket,
+    title: 'Disclosure, when you choose',
+    description: 'Your history stays private unless you share it:',
+    items: [
+      'Download a receipt for any private action, or your whole history',
+      'Export a viewing key that shows your history without letting anyone spend',
+      'Anyone can check a receipt against the chain on Verify a disclosure',
+    ],
+  },
+  {
+    on: NOT_IN_APP.length > 0,
+    icon: Vote,
+    title: 'Not in the app yet',
+    description: 'These parts of Veiled Markets on Solana are not switched on in the app yet:',
+    items: NOT_IN_APP,
   },
 ]
 
-/**
- * Solana: the venue's mechanisms (its own market maker and tokens, bonded resolution, LP, Turbo and parlays) show
- * while their FEATURES flag is on (NEAR-PORT §4.3). Until then the card in each place says how the pm-AMM markets
- * work instead.
- */
-const VENUE_MECHANISMS: Record<string, { on: boolean; mech: (typeof mechanisms)[number] }> = {
-  'FPMM (Fixed Product Market Maker)': {
-    on: FEATURES.venueMarkets,
-    mech: {
-      icon: BarChart3,
-      title: 'pm-AMM (the market maker)',
-      description: 'Every market here is a pm-AMM market on Solana: YES and NO priced on a curve built for outcomes that settle at a deadline.',
-      items: [
-        'Binary markets: YES and NO shares, each redeemable for 1 USDC if it wins',
-        'Liquidity adapts to the time left, so prices stay usable close to the deadline',
-        'Slippage grows with the size of a trade relative to the pool; private buys are capped at 10% of a market’s liquidity',
-        'Fees: pm-AMM’s 2% swap fee on the USDC leg of every buy and sell, split between the pm-AMM DAO and the market’s creator',
-      ],
-    },
-  },
-  'Market Resolution': {
-    on: FEATURES.resolution,
-    mech: {
-      icon: GitBranch,
-      title: 'Market Resolution',
-      description: 'Each pm-AMM market is resolved on chain by its authority:',
-      items: [
-        'Curated markets (created by Veiled) are resolved by Veiled’s admin multisig',
-        'An external market is resolved by its creator, which is why Veiled vets it before listing it for private buys',
-        'Winning shares are redeemed privately, through the pool, into your private balance',
-        'Bonded voting, disputes and the committee are part of the venue release, not live yet',
-      ],
-    },
-  },
-  'Liquidity Provision': {
-    on: FEATURES.liquidity,
-    mech: {
-      icon: Users,
-      title: 'The Relayer and its Fee',
-      description: 'A relayer submits every private action, so your wallet never signs a trade:',
-      items: [
-        'It pays the Solana fees and the rent of the two nullifier accounts each action creates',
-        'It charges for them in USDC, within the fee bounds the program enforces (never more than 1 USDC)',
-        'The proof binds the fee, so the relayer cannot take more than you agreed to',
-      ],
-    },
-  },
-  'Supported Tokens': {
-    on: FEATURES.venueMarkets,
-    mech: {
-      icon: Coins,
-      title: 'Supported Token',
-      description: 'The pool holds one token: USDC.',
-      items: [
-        'On devnet it is mUSDC, pm-AMM’s test dollar; “Get test mUSDC” on Portfolio asks the devnet faucet for some',
-        'Deposits need a little devnet SOL for the transaction fee; private actions need none',
-        'All amounts use 6 decimals',
-      ],
-    },
-  },
-  'Turbo Markets (rolling 5-minute rounds)': {
-    on: FEATURES.turbo,
-    mech: {
-      icon: Radio,
-      title: 'Radar: the Public Record',
-      description: 'Radar shows what anyone can read from chain about prediction-market traders:',
-      items: [
-        'By market: every holder of YES and NO, with the Veiled pool as one of them',
-        'By wallet: every pm-AMM position a wallet holds, and its public deposits and withdrawals',
-        '“Find the wallet” follows a private trade back as far as the chain allows: to the relayer',
-      ],
-    },
-  },
-  'Parlays (2 to 4 legs)': {
-    on: FEATURES.parlays,
-    mech: {
-      icon: Ticket,
-      title: 'Disclosure, when you choose',
-      description: 'Your history stays private unless you share it:',
-      items: [
-        'Download a receipt for any private action, or your whole history',
-        'Export a viewing key that shows your history without letting anyone spend',
-        'Anyone can check a receipt against the chain on Verify a disclosure',
-      ],
-    },
-  },
-  'Not on NEAR yet': {
-    on: false,
-    mech: {
-      icon: Vote,
-      title: 'Not on Solana yet',
-      description: 'These features of the NEAR deployment are part of the venue release and stay off until it is live:',
-      items: [
-        'Creating markets, multi-outcome markets and liquidity provision',
-        'Bonded resolution, disputes and the committee',
-        'Turbo rounds and parlays',
-      ],
-    },
-  },
-}
-
-const onThisDeployment = (m: (typeof mechanisms)[number]) => {
-  const venue = VENUE_MECHANISMS[m.title]
-  return venue && !venue.on ? venue.mech : m
-}
+const onThisDeployment = (m: Mechanism) => m.on !== false
 
 export function HowItWorks() {
   return (
@@ -248,8 +225,8 @@ export function HowItWorks() {
       <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <h1 className="font-display text-3xl sm:text-4xl text-white mb-3">How It Works</h1>
         <p className="text-surface-400 max-w-2xl mb-16">
-          Veiled Markets is a privacy-preserving prediction market on Solana. Predict outcomes, provide
-          liquidity, and claim winnings, while zero-knowledge proofs keep your positions private.
+          Veiled Markets is a privacy-preserving prediction market on Solana. Predict outcomes{FEATURES.liquidity ? ', provide liquidity,' : ''} and
+          claim winnings, while zero-knowledge proofs keep your positions private.
         </p>
 
         {/* Steps */}
@@ -279,7 +256,7 @@ export function HowItWorks() {
         <section className="mb-16">
           <h2 className="text-xs font-semibold text-surface-300 uppercase tracking-wider mb-8">How the Protocol Works</h2>
           <div className="space-y-8">
-            {mechanisms.map(onThisDeployment).map((mech) => (
+            {mechanisms.filter(onThisDeployment).map((mech) => (
               <div
                 key={mech.title}
                 className="p-6 rounded-2xl bg-white/[0.02] border border-white/[0.04]"

@@ -11,7 +11,7 @@ import { treeRoot } from '@/lib/solana/tree-root'
 import { accountUrl, RELAYER_ACCOUNT, SWAP_FEE_BPS, TURBO_ORACLE_URL, VEILED_CONTRACT } from '@/lib/solana/config'
 
 export const ORACLE_ACCOUNT = RELAYER_ACCOUNT
-export const GITHUB_URL = 'https://github.com/hevDev7/veiled-markets-near'
+export const GITHUB_URL = 'https://github.com/mdlog/veiled-markets-solana'
 export const LINKS = {
   contract: accountUrl(VEILED_CONTRACT),
   relayer: accountUrl(RELAYER_ACCOUNT),
