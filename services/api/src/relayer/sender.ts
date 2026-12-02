@@ -29,6 +29,8 @@ export const VENUE_CU_LIMITS: Readonly<Record<number, number>> = {
   9: 300_000, // LP_ADD (measured 222,844)
   10: 300_000, // LP_WITHDRAW
   11: 300_000, // MKT_CREATE (measured 223,887)
+  12: 300_000, // TURBO_BET (measured 212,160 in the LiteSVM perf test, veiled_venue REPORT)
+  13: 300_000, // TURBO_CLAIM (measured 214,001, same test)
 };
 
 /** The CU limit to request for `action`: the venue table, else the operator's default. */

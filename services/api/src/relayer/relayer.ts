@@ -43,8 +43,13 @@ import type { AltManager } from './alt.js';
 import { quoteRelayFee, type FeePolicy } from './fees.js';
 import type { RelayInput } from './request.js';
 import { cuLimitFor, isTransientRpcError, SendFailed, SimulationFailed, TxTooLarge, type TxSender } from './sender.js';
-import { checkVenueChain, checkVenueMarket, checkVenueShape, QUOTE_ACTION, quoteError, VENUE_ERRORS, type VenuePlan, type VenueRelayDeps } from './venue.js';
-import { isVenueAction, VENUE_ACTION, VENUE_ACTION_NAMES, VENUE_PAUSE, type VenueActionName } from '../venue/program.js';
+import {
+  checkTurboRound, checkVenueChain, checkVenueMarket, checkVenueShape, QUOTE_ACTION, quoteError, readTurboRound, VENUE_ERRORS, type VenuePlan,
+  type VenueRelayDeps,
+} from './venue.js';
+import {
+  isTurboAction, isVenueAction, VENUE_ACTION, VENUE_ACTION_CODES, VENUE_ACTION_NAMES, VENUE_PAUSE, type VenueActionName,
+} from '../venue/program.js';
 import { quoteVenue, withSlippage, type VenueQuote } from '../venue/quote.js';
 
 type Rpc = Pick<Connection, 'getBalance' | 'getAccountInfo' | 'getTokenAccountsByOwner'>;
@@ -60,7 +65,7 @@ export interface RelayerOptions {
   screening: ScreeningService;
   verifier?: ProofVerifier;
   readMarket: (market: string) => Promise<PmAmmMarket | null>;
-  /** The venue (actions 5–11); absent = those actions are refused with `venue_disabled`. */
+  /** The venue (actions 5–13); absent = those actions are refused with `venue_disabled`. */
   venue?: VenueRelayDeps;
   log: FastifyBaseLogger;
   clusterCode: number;
@@ -85,15 +90,6 @@ export interface RelayerOptions {
 /** The lookup-table slot that holds the venue's shared entries (venue program, VenueConfig, vault; NEAR-PORT §2.4). */
 export const VENUE_ALT_KEY = '__venue__';
 export type QuoteAction = 'buy' | 'sell' | 'redeem' | 'withdraw' | VenueActionName;
-const VENUE_ACTION_CODES: Record<VenueActionName, number> = {
-  mkt_buy: VENUE_ACTION.MKT_BUY,
-  mkt_sell: VENUE_ACTION.MKT_SELL,
-  mkt_redeem: VENUE_ACTION.MKT_REDEEM,
-  mkt_refund: VENUE_ACTION.MKT_REFUND,
-  lp_add: VENUE_ACTION.LP_ADD,
-  lp_withdraw: VENUE_ACTION.LP_WITHDRAW,
-  mkt_create: VENUE_ACTION.MKT_CREATE,
-};
 
 /** §12 F-02: rollover is allowed in the last ROLLOVER_MARGIN leaves of the active tree (IDL constant). */
 const DEFAULT_ROLLOVER_MARGIN = 131_072;
@@ -231,7 +227,10 @@ export class RelayService {
   }
 
   async quote(q: { action: QuoteAction; market?: string; side?: number; amount: bigint; slippageBps: number; recipient?: string }): Promise<QuoteResponse> {
-    if (q.action in VENUE_ACTION_CODES) return this.quoteVenueAction({ ...q, action: q.action as VenueActionName });
+    if (q.action in VENUE_ACTION_CODES) {
+      const a = q.action as VenueActionName;
+      return isTurboAction(VENUE_ACTION_CODES[a]) ? this.quoteTurboAction({ ...q, action: a }) : this.quoteVenueAction({ ...q, action: a });
+    }
     const cfg = await this.opts.state.getConfig().catch(() => null);
     const onchainMinFee = cfg?.minFee;
     const usdcMint = cfg ? new PublicKey(cfg.usdcMint) : null;
@@ -417,6 +416,67 @@ export class RelayService {
       listed: null,
       buy_cap: cap === null ? null : cap.toString(),
       cu_limit: cuLimitFor(action, this.opts.fees.cuLimit),
+    };
+  }
+
+  /**
+   * /v1/quote for a turbo action (12 bet, 13 claim) on the live TurboRound (`market`): the relayer fee (the action's
+   * CU limit, the min-fee floor) and what the venue does. `amount` is the note amount the proof releases: USDC for a
+   * bet (the fee comes off it, the venue keeps 0.5 % and mints the rest as stake), the stake for a claim (the payout
+   * is USDC, the fee comes out of it). Refuses what the relayer would refuse: a closed or unsettled round, a losing
+   * side, a stake the side no longer owes, a payout not above the fee.
+   */
+  private async quoteTurboAction(q: { action: VenueActionName; market?: string; side?: number; amount: bigint; slippageBps: number }): Promise<QuoteResponse> {
+    const venue = this.opts.venue;
+    if (!venue) throw unavailable('venue_disabled', 'the venue is not enabled on this server');
+    const action = VENUE_ACTION_CODES[q.action];
+    const bet = action === VENUE_ACTION.TURBO_BET;
+    if (!q.market) throw badRequest('market_required', 'market (the TurboRound account) is required');
+    if (q.side !== 1 && q.side !== 2) throw badRequest('bad_side', 'side must be 1 (UP) or 2 (DOWN)');
+    const now = this.nowSec();
+    const [cfg, vcfg] = await Promise.all([this.opts.state.getConfig().catch(() => null), venue.state.getConfig().catch(() => null)]);
+    if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
+    const cuLimit = cuLimitFor(action, this.opts.fees.cuLimit);
+    const fq = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg?.minFee, cuLimit });
+    const maxFee = this.maxFee(cfg);
+    const fee = fq.fee > maxFee ? maxFee : fq.fee;
+    if (bet && q.amount <= fee) throw badRequest('amount_too_small', `amount must exceed the relayer fee (${fee})`);
+    const round = await readTurboRound(venue.state, new PublicKey(q.market));
+    const t = checkTurboRound(vcfg, round, action, q.side, bet ? q.amount - fee : q.amount, { now, marginSec: this.opts.marketEndMarginSec });
+    if (!bet && t.out <= fee) {
+      throw badRequest('proceeds_below_fee', `this claim pays ${t.out} micro-USDC, not more than the relayer fee (${fee})`, {
+        expected_proceeds: t.out.toString(),
+        fee: fee.toString(),
+      });
+    }
+    return {
+      action: q.action,
+      market: q.market,
+      side: q.side,
+      amount: q.amount.toString(),
+      // A bet mints its net stake (kind-4 units); a claim mints the payout less the relayer fee (USDC).
+      expected_output: (bet ? t.out : t.out - fee).toString(),
+      min_output: '0',
+      slippage_bps: q.slippageBps,
+      relayer_fee: fee.toString(),
+      pmamm_fee: '0',
+      venue_fee: t.fee.toString(),
+      network_rent_lamports: fq.rentLamports.toString(),
+      network_fee_lamports: fq.txFeeLamports.toString(),
+      network_cost_usdc: fq.networkUsdc.toString(),
+      relayer_margin_usdc: (fee - fq.networkUsdc).toString(),
+      sol_usd: this.opts.fees.solUsd,
+      creates_token_account: false,
+      creates_market_account: false,
+      price_before: null,
+      price_after: null,
+      avg_price: null,
+      fee_recipient: cfg ? this.feeAccount(cfg).toBase58() : null,
+      valid_until_suggested: now + Math.min(600, this.maxValidFor - 60),
+      max_fee: cfg ? maxFee.toString() : null,
+      listed: null,
+      buy_cap: null,
+      cu_limit: cuLimit,
     };
   }
 

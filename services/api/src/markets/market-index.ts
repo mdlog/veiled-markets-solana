@@ -220,23 +220,29 @@ export class MarketIndex {
   }
 
   /** Summaries, filtered. Default: every market; `status=live` is what the trading UI wants. */
-  list(filter: { status?: string; collateral?: string; registered?: boolean; q?: string } = {}): MarketSummary[] {
+  /**
+   * The markets matching `filter`. Default order: listed markets first (what the app trades), then live before ended
+   * (live soonest ending first, the rest newest first). `marketId` finds one market by its pm-AMM id (decimal).
+   */
+  list(filter: { status?: string; collateral?: string; registered?: boolean; listed?: boolean; marketId?: string; q?: string } = {}): MarketSummary[] {
     const out: MarketSummary[] = [];
     const q = filter.q?.toLowerCase();
     for (const m of this.markets.values()) {
       if (filter.collateral && m.collateralMint !== filter.collateral) continue;
+      if (filter.marketId !== undefined && m.marketId.toString() !== filter.marketId) continue;
       if (q && !m.name.toLowerCase().includes(q)) continue;
       const s = this.summarize(m);
       if (filter.status && s.status !== filter.status) continue;
       if (filter.registered !== undefined && s.registered !== filter.registered) continue;
+      if (filter.listed !== undefined && s.listed !== filter.listed) continue;
       out.push(s);
     }
-    // Live first (soonest ending first), then the rest newest first.
     return out.sort((a, b) => {
+      if (a.listed !== b.listed) return a.listed ? -1 : 1;
       if (a.status === 'live' && b.status !== 'live') return -1;
       if (b.status === 'live' && a.status !== 'live') return 1;
-      if (a.status === 'live') return a.end_ts - b.end_ts;
-      return b.end_ts - a.end_ts;
+      if (a.status === 'live') return a.end_ts - b.end_ts || (a.address < b.address ? -1 : 1);
+      return b.end_ts - a.end_ts || (a.address < b.address ? -1 : 1);
     });
   }
 }

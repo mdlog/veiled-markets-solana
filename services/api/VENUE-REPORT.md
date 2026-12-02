@@ -390,3 +390,318 @@ Before this work, `npm test` ran 207 passed and 10 skipped. That makes 52 new te
 | `venue-api.test.ts` | 15 | Metadata parity, size and idempotency; markets; detail; quote parity with SDK math; config; client methods |
 | `indexer-venue.test.ts` | 9 | Every Stage 1 event; actions 5–11 minted amounts; unknown and forged events; tables and rollback; the venue indexer |
 | `program.test.ts` | 1 | The transact account order pin |
+
+# Wave 2: resolution stage, turbo rounds, wallet balances
+
+Branch `port/services2`. Nothing is committed and nothing is deployed, and the live API on port 18790 was not
+touched. The brief is `briefs/services-wave2.md`.
+
+## W2.1 What changed
+
+| Area | Files |
+| --- | --- |
+| SDK `program/` | `venue-events.ts` decodes all 23 events of the venue IDL. That covers the markets, the resolution stage (TradingClosed, EarlyCloseSet, Voted, VotesCounted, Disputed, Escalated, CommitteeVoted, CommitteeDecided, CommitteeSet, BondClaimed) and turbo (TurboFeedSet, RoundOpened, RoundSettled, RoundCancelled, RoundClosed, TurboBet, TurboClaimed). Resolved and Cancelled also read their Stage 1 prefix, with the later fields null. Unknown events (ParlayPlaced, ParlaySettled) come back as `Unknown`. A committee vector longer than 15 is refused. New: `VENUE_EVENT_NAMES`, `venueEventSubject`. |
+| SDK `api/` | `types.ts`: `VenueResolution`, `VenueVotesResponse`, `VenueHistoryResponse`, `TurboRound(s)Response`, `TurboFeedsResponse`, `WalletBalancesResponse`, plus optional `offset`/`limit` on `MarketsResponse`. `client.ts`: `venueVotes`, `venueHistory`, `venueRounds`, `venueRound`, `turboFeeds`, `walletBalances`, `markets({listed, marketId})`, `venueMarkets({q})`. |
+| API: venue | `venue/program.ts`: the action table (`VENUE_ACTION_SPECS`: code, name, whether it spends USDC, which account is the venue account), turbo constants, the TurboRound/TurboFeed/Committee decoders and PDAs, and `requiredVoteBond`/`requiredDisputeBond`. `venue/state.ts`: rounds, feeds, the committee and Pyth prices (each cached). New `venue/pyth.ts`: a `PriceUpdateV2` parser. `venue/view.ts`: the resolution, round, feed, price-point and timeline views. |
+| API: indexer and DB | `indexer/parse.ts`: rows for every new event; TurboBet and TurboClaimed reduced to `{round}` in the generic log; `MINTING` now covers 12 and 13. `db/migrations.ts`: migration 6. `db/repository.ts`: inserts, replay-based state for markets and rounds, price points, rollback of every new table, queries. |
+| API: relayer | `relayer/venue.ts`: turbo shape and chain checks, `checkTurboRound`, Turbo* errors in `VENUE_ERRORS`. `relayer/relayer.ts`: `quoteTurboAction`; action codes come from the table. `relayer/sender.ts`: CU limits for 12 and 13. `relayer/request.ts`: action range 1..13. |
+| API: routes | `app.ts`: the routes in W2.2, `turbo_bet`/`turbo_claim` in `/v1/quote`, the `/v1/markets` filters. `markets/market-index.ts`: the `listed` and `marketId` filters and listed-first order. New `chain/balances.ts`. `wiring.ts` wires the balances reader. |
+| Docs | `README.md` route table. |
+| Tests | New: `test/relayer-turbo.test.ts`, `test/venue-wave2.test.ts`, `test/fixtures/pyth-sol-usd.base64` (copy of the `veiled-pyth` devnet fixture) and `packages/sdk/test/venue-events.test.ts`. Changed: `test/helpers/venue-env.ts` (TurboRound, TurboFeed and Committee encoders; the fake RPC honours the discriminator filter; raw Market fields), `test/api.test.ts` (two tests), `test/relayer.test.ts` and `test/venue-api.test.ts` (see W2.7). |
+
+## W2.2 Routes
+
+All routes use the read rate limit per IP (`RATE_READ_PER_MIN`), CORS, and the error shape
+`{"error":{"code","message","details?"}}`. Every list has a limit. The examples are real output from the
+app running over the test fakes; long keys and hashes are shortened with `…`.
+
+### GET /v1/venue/markets (extended) and /v1/venue/markets/:id (extended)
+
+New query parameter: `q`. It searches the question, the description and the outcome labels, ignoring case,
+and is cut to 64 characters. `status`, `category`, `listed`, `offset` and `limit` are unchanged.
+
+Every market now has a `resolution` block, and `volume` is counted from the indexed trades of the markets on
+the page. The block is built from the live Market account plus VenueConfig. The index supplies only what the
+account does not keep (`cancel_reason`). The program moves a market forward only when someone touches it, so
+`status` is the stored status; `trading_ended` and the deadlines say what the clock already allows. The
+detail route carries the same block.
+
+```json
+{"updated_at":1796245652,"count":1,"offset":0,"limit":1,"markets":[{"market":"7cRP…qWiU","market_id":"424242","n":3,"status":"pending_finalization","winner":null,"listed":true,"metadata_hash":"81e5…49e7","metadata":{…},"prices":[0.3333,0.3333,0.3333],"reserves":["100000000","100000000","100000000"],"total_lp":"300000000","collateral":"300000000","close_ts":1796238452,"resolution_deadline":2000775800,"created_at":1999994600,"resolved_at":null,"trades":"1","volume":"9990000","resolution":{"status":"pending_finalization","trading_ended":true,"closed_early":true,"early_close_allowed":false,"close_ts":1796238452,"resolution_deadline":2000775800,"voting_deadline":1796242652,"dispute_deadline":1796249252,"tallies":["3000000","6000000","0"],"total_voters":3,"total_bonded":"9000000","voted_outcome":2,"tie":false,"dispute":null,"escalated_at":null,"committee_deadline":null,"committee_outcome":null,"resolved_by":null,"cancel_reason":null}}]}
+```
+
+### GET /v1/venue/markets/:id/votes
+
+`:id` is a PDA or a decimal id.
+
+- `required_vote_bond` is `max(vote_bond, ceil(market_credits × bond_floor_bps / 10 000))`, the program's rule.
+- `required_dispute_bond` is `dispute_bond_multiplier × total_bonded`.
+- `vote_open` and `dispute_open` apply the stage rules of `votes.rs` to the account as it was last written.
+- The committee comes from the Committee account. If that account cannot be read, it comes from the last
+  indexed CommitteeSet.
+- Votes, the dispute, committee votes, bond claims and the `timeline` of state changes come from the index.
+  Votes are public: each one is signed by the voter's wallet.
+
+Errors: `404 market_not_found`, `404 not_a_venue_market`, `400 bad_input`.
+
+```json
+{"market":"7cRP…qWiU","market_id":"424242","n":3,"resolution":{…as above…},"required_vote_bond":"3000000","required_dispute_bond":"18000000","vote_open":false,"dispute_open":true,"min_voters":3,"votes":[{"voter":"2RJD…gzmr","outcome":1,"bond":"3000000","first":true,"evidence":"https://example.org/vote-1","signature":"6pc4…Hu6","slot":320,"block_time":1796235972},…],"dispute":{"disputer":"36VA…AKzv","original_outcome":2,"proposed_outcome":1,"bond":"18000000","disputed_at":1796249152,"signature":"BUgu…SRA"},"committee":{"members":["3mg7…dfDz","3qbR…NzYh","3uWi…8KsQ"],"quorum":2,"votes":[{"member":"3mg7…dfDz","outcome":1,"signature":"Dojk…eBC","slot":350,"block_time":1796236002},…],"outcome":null,"deadline":null},"bond_claims":[{"signature":"HJHx…pKF","claimant":"2RJD…gzmr","kind":1,"outcome":1,"bond":"3000000","paid":"9050000","slot":370}],"timeline":[{"event":"TradingClosed","outcome":null,"code":null,"actor":"k7Fa…DfYn","at_ts":1796238452,"deadline":null,"signature":"5f5r…EX5","slot":310,"block_time":1796235962},…]}
+```
+
+In this example the index is ahead of the fake account: it already holds the dispute.
+
+### GET /v1/venue/markets/:id/history?limit=&from_slot=
+
+Returns the outcome prices (0..1) after each event that sets them: the creation, then each indexed trade
+and each liquidity change, oldest first.
+
+- The creation point is derived from the program's rule (`liquidity / n` reserves per outcome), not
+  invented.
+- If a trade is indexed before its market's creation, its price point is added when the creation arrives.
+- `limit` defaults to 500 and is at most 2000. The newest `limit` points are returned.
+- A market that exists on chain but is not indexed returns an empty `points`.
+
+```json
+{"market":"7cRP…qWiU","n":3,"points":[{"ts":1800000300,"slot":300,"prices":[0.3333,0.3333,0.3333],"source":"create"},{"ts":1800000301,"slot":301,"prices":[0.2988,0.4022,0.2988],"source":"trade"},{"ts":1800000302,"slot":302,"prices":[0.2988,0.4022,0.2988],"source":"liquidity"}]}
+```
+
+### GET /v1/venue/rounds?symbol=&status=&offset=&limit=
+
+- `status` is one of `active`, `resolved` or `cancelled`.
+- `limit` is 1–200 (default 50). `offset` is at most 10 000.
+- Live rounds come from their TurboRound accounts, read with `getProgramAccounts` on the discriminator and
+  cached 5 s. Each account is checked as `load_round` checks it: owner, layout, the PDA of its round id,
+  and the asset id of that id.
+- Closed rounds, whose accounts are gone, come from the index.
+- Newest first.
+- `betting_open` applies the relayer's margin. A round read only from the index is never shown as open.
+
+```json
+{"updated_at":1796245652,"count":2,"offset":0,"limit":2,"rounds":[{"round":"5FZt…TsKP","round_id":"e4ed…aef","asset_id":"146736155802770159","symbol":"SOL","price_account":"7UVi…jLiE","feed_id":"ef0d…b56d","status":"active","winner":null,"open_ts":1796245592,"close_ts":1796245892,"betting_deadline":1796245832,"close_window":120,"betting_open":true,"open_price":{"price":"15000000000","conf":"7000000","expo":-8,"value":"150","publish_time":1796245591},"close_price":null,"pools":{"up":"5000000","down":"2000000"},"bets":{"up":4,"down":1},"fee_pot":"35175","payout_ratio":null,"claimed":{"up":"0","down":"0"},"paid_out":"0","closed":false,"live":true},{"round":"E6XR…QSeF","status":"resolved","winner":"down",…,"close_price":{"price":"14900000000","conf":"6500000","expo":-8,"value":"149","publish_time":1796245052},"pools":{"up":"3562345","down":"3439506"},"bets":{"up":2,"down":1},"fee_pot":"35183","payout_ratio":2.035714,"claimed":null,"paid_out":null,"closed":true,"live":false}]}
+```
+
+Errors: `400 bad_input` (for example `{"error":{"code":"bad_input","message":"status must be one of active, resolved, cancelled"}}`).
+
+### GET /v1/venue/rounds/:id
+
+`:id` is the round PDA or the 64-hex round id. The response is one round, in the same shape as a list
+entry. Errors: `404 round_not_found` (not on chain and not indexed), `404 not_a_turbo_round` (another
+account, for example `{"error":{"code":"not_a_turbo_round","message":"this account is not a turbo round (not a turbo round account)"}}`),
+`400 bad_input`.
+
+### GET /v1/venue/turbo/feeds
+
+Returns the TurboFeed accounts, cached 30 s and sorted by symbol, each with the latest price from its Pyth
+`PriceUpdateV2` account. The price is read through the server's RPC and cached 5 s per account, with at
+most 64 entries.
+
+- The parser checks the discriminator and the owner (the Pyth receiver), and accepts Full and Partial
+  verification.
+- If the price cannot be read, `price` is null and `price_error` is `missing`, `not_pyth` or `unparsable`.
+- `value` is `price × 10^expo` as an exact decimal string.
+
+```json
+{"updated_at":1796245652,"feeds":[{"feed":"HWnP…U6Vk","symbol":"BTC","price_account":"8284…mLx5","feed_id":"e62d…5b43","duration":300,"close_window":120,"enabled":true,"price":null,"price_error":"missing"},{"feed":"DtTY…CAA","symbol":"SOL","price_account":"7UVi…jLiE","feed_id":"ef0d…b56d","duration":300,"close_window":120,"enabled":true,"price":{"price":"7220847169","conf":"4538331","expo":-8,"value":"72.20847169","publish_time":1796211180,"age_sec":34472,"verification":"full"},"price_error":null}]}
+```
+
+The SOL price above is the real devnet account in `test/fixtures/pyth-sol-usd.base64`.
+
+### GET /v1/wallet/:address/balances
+
+Returns the wallet's SOL in lamports, and its USDC: the cluster's USDC mint (mUSDC on devnet), in raw
+units summed over every token account the wallet holds for that mint. Both come from the server's RPC
+(`getBalance` plus `getTokenAccountsByOwner`).
+
+- Answers are cached 10 s per address, with at most 10 000 entries. Concurrent reads of the same address
+  share one RPC read.
+- The route uses the read rate limit, and the address is not logged.
+- Errors: `400 bad_input` for an address that is not a key; `503 balances_disabled` when the server has no
+  reader.
+
+```json
+{"address":"EsH5…HqKS","sol":"2500000000","usdc":"13000000","usdc_mint":"Fj43…JLsWk","usdc_account":true,"read_at":1796245652}
+```
+
+### GET /v1/markets (pm-AMM, extended)
+
+New query parameters:
+
+- `listed=true|false` and `registered=true|false` (also `1` and `0`).
+- `market_id=<decimal pm-AMM id>`.
+
+Listed markets now come first by default, then live before ended, as before. Paging works on the
+filtered list. With no `limit`, every match is returned, as before. The response keeps `count` (the
+number of matches) and `markets`, and adds `offset` and `limit`. `bad_input` is returned for a bad
+`listed`, `registered` or `market_id`.
+
+```json
+{"cluster":"localnet","updated_at":1780647248,"count":3,"offset":0,"limit":1,"markets":[{"address":"8zHW…SQr6","market_id":"130746962042995","name":"Will Predict be hacked by the end of June",…,"status":"live",…,"registered":false,"curated":false,"listed":false,"buy_cap":null}]}
+```
+
+### GET /v1/quote with `turbo_bet` or `turbo_claim`
+
+`market` is the TurboRound and `side` is 1 (UP) or 2 (DOWN). `amount` is the note amount the proof
+releases: USDC for a bet, the stake for a claim.
+
+```json
+{"action":"turbo_bet","market":"F6TE…jaC","side":1,"amount":"10000000","expected_output":"9940050","min_output":"0","slippage_bps":100,"relayer_fee":"10000","pmamm_fee":"0","venue_fee":"49950","network_rent_lamports":"1893120","network_fee_lamports":"11000","network_cost_usdc":"0","relayer_margin_usdc":"10000","creates_token_account":false,"creates_market_account":false,"price_before":null,"price_after":null,"avg_price":null,"max_fee":"1000000","listed":null,"buy_cap":null,"cu_limit":300000,…}
+{"action":"turbo_claim","market":"Bz5j…hAo5","side":1,"amount":"1000000","expected_output":"1323333","min_output":"0","relayer_fee":"10000","venue_fee":"0","cu_limit":300000,…}
+```
+
+For a bet, `expected_output` is the stake minted: (amount − relayer fee) less the venue's 0.5 %, which is
+`venue_fee`. For a claim, it is the payout less the relayer fee. In the claim above, 1 USDC of winning stake
+gets 4/3 of the pool. A refusal looks like this:
+`{"code":"betting_closed","message":"betting on this round has closed (bets close a fifth of the round before its end)","details":{"betting_deadline":1999998380}}`.
+
+## W2.3 Tables (migration 6, `venue_resolution_turbo`)
+
+Migration 6 is new; no existing migration was changed. It uses portable SQL: `$n` parameters, TEXT for
+u64 values, and no comments containing semicolons.
+
+| Table | Key | Content |
+| --- | --- | --- |
+| `venue_markets` (new columns) | `market` | `status`, `winner`, `resolved_by`, `resolved_at`, `cancel_reason`, `trading_closed`, `closed_ts`, `early_close`, `voting_deadline`, `dispute_deadline`, `voted_outcome`, `total_voters`, `total_bonded`, `disputed`, `escalated_at`, `escalate_reason`, `committee_deadline`, `committee_outcome`, `volume`, `trade_count`; index on `status`. |
+| `venue_votes` | `(signature, ord)` | Voted: market, voter, outcome, bond, first, evidence, deadlines, running totals. |
+| `venue_disputes` | `(signature, ord)` | Disputed: disputer, original and proposed outcome, bond, `disputed_at`. |
+| `venue_committee_sets` | `(signature, ord)` | CommitteeSet: members (JSON), quorum. |
+| `venue_committee_votes` | `(signature, ord)` | CommitteeVoted: market, member, outcome. |
+| `venue_market_changes` | `(signature, ord)` | TradingClosed, EarlyCloseSet, VotesCounted, Escalated, CommitteeDecided, Resolved, Cancelled: `event`, `outcome`, `code` (by / reason / allowed), `actor`, `at_ts`, `deadline`, the event as JSON. |
+| `venue_bond_claims` | `(signature, ord)` | BondClaimed: claimant, kind, outcome, bond, slash share, reward, paid. |
+| `venue_prices` | `(signature, ord)` | One price point: market, `source` (create, trade or liquidity), prices in bps (JSON). |
+| `venue_rounds` | `round` | RoundOpened (id, asset id, symbol, opener, Pyth account, feed id, open price, times), then status, winner, close price, `cancelled_by_admin`, `pool_up`, `pool_down` (with `pools_slot`), `bets_up`, `bets_down`, `closed`, `swept`, `fee_pot`, `unclaimed`. |
+| `venue_round_events` | `(signature, ord)` | RoundSettled, RoundCancelled, RoundClosed for a round. |
+| `venue_round_bets` | `(signature, ord)` | One row per bet: `round`, `side`, `slot`. Nothing else. |
+
+TurboFeedSet, TurboClaimed and ConfigChanged stay in the generic `venue_events` log. TurboBet and
+TurboClaimed are stored there as `{round}` only.
+
+**State by replay.** A market's or a round's state columns are never patched in place. After every apply
+and every rollback, they are recomputed from that subject's indexed events, in (slot, signature, ord)
+order. The two indexers (the `veiled` address and the venue address) can therefore store transactions in
+any order, and a rollback leaves the state that the remaining events give. Both properties are tested.
+
+The status machine:
+
+- TradingClosed: ACTIVE → CLOSED.
+- Voted → PENDING_RESOLUTION.
+- VotesCounted → PENDING_FINALIZATION, or DISPUTED on a tie.
+- Disputed or Escalated → DISPUTED.
+- Resolved → RESOLVED, and Cancelled → CANCELLED. Both are final.
+
+**Rollback.** `rollbackTx` first collects the markets and rounds the transaction touched. It then deletes
+the signature from every venue table, old and new, and recomputes those subjects.
+
+## W2.4 Relayer actions 12 TURBO_BET and 13 TURBO_CLAIM
+
+The action table is `VENUE_ACTION_SPECS` in `src/venue/program.ts`. Each row gives the code, the wire
+name, whether the action spends USDC, and which account is the venue account. The relayer derives its name
+and code maps, the amount rule and the turbo branch from that table. Adding 14–15 means adding a row plus
+their chain checks.
+
+**Order of checks.** The order is the same as for 5–11: shape, VenueConfig, the round read fresh, the fee,
+root and nullifiers, the ext hash, then Groth16. Everything is checked before any SOL is spent.
+
+**Accounts.** The account list is the same as for 5–11. Account 24 (`venue_market`, writable) is the
+TurboRound PDA, followed by the venue program, VenueConfig and the vault. The ext market is the round PDA,
+and the market id is the round's asset id.
+
+| Action | Shape checks (400) | Chain checks (400) |
+| --- | --- | --- |
+| both | side 1 or 2 (`bad_side`); zero recipient (`unexpected_recipient`); `min_output = 0` (`bad_min_output`); `market` given (`market_required`) | Round on chain (`round_not_found`). It is owned by the venue, decodes as a TurboRound, sits at the PDA of its round id, and its asset id is the one of that id (`not_a_turbo_round`). |
+| 12 TURBO_BET | `out > fee` (`bad_amount`) | `PAUSE_TURBO` (bit 8) not set (`venue_paused`). Status ACTIVE (`round_not_active`). `now < betting_deadline − margin` (`betting_closed`, with `betting_deadline`; the margin is `RELAYER_MARKET_END_MARGIN_SEC`, default 30). `out − fee ≥ 1000` (`below_min_trade`). The note spent is (1, 1, 0). |
+| 13 TURBO_CLAIM | `out > 0` (`bad_amount`) | Never paused. Status RESOLVED or CANCELLED (`round_not_settled`). If RESOLVED, side = winner (`losing_side`). `claimed(side) + stake ≤ pool(side)` (`turbo_overclaim`, with `owed`). The payout (`stake × payout_pool / winning_stake`, or the stake when cancelled) must exceed the fee (`proceeds_below_fee`). The note spent is (4, round asset id, side). |
+
+**Fees.** The fee comes from the min-fee floor (`quoteRelayFee` with the action's CU limit), capped at
+`max_fee`. There is no account rent: a bet and a claim create no account besides the two nullifier PDAs.
+
+**Simulation errors.** Program errors from the simulation map by Anchor name:
+
+| Program error | Code |
+| --- | --- |
+| TurboRoundMismatch | `not_a_turbo_round` |
+| TurboRoundNotActive | `round_not_active` |
+| TurboBettingClosed | `betting_closed` |
+| TurboNotSettled | `round_not_settled` |
+| TurboNotWinner | `losing_side` |
+| TurboOverclaim | `turbo_overclaim` |
+| BadExtra | `bad_min_output` |
+
+| Action | CU limit | Measured (LiteSVM perf, program report) | Transaction size (this test, v0 + one combined table) |
+| --- | --- | --- | --- |
+| 12 TURBO_BET | 300,000 | 212,160 | 960 B |
+| 13 TURBO_CLAIM | 300,000 | 214,001 | 960 B |
+
+The packet limit is 1232 B. The program report measured 951 B with its own table layout.
+
+**Live devnet check.** Four read-only RPC calls, made with the service's own decoders, found:
+
+- the SOL and BTC TurboFeed accounts (`DtTY…CAA` and `HWnP…U6Vk`);
+- the keeper's two active rounds, each passing the PDA and asset-id checks, with betting deadline =
+  open + 240;
+- a Full-verified BTC price.
+
+## W2.5 Privacy
+
+Bets carry no identity, and the server does not make it easier to link two bets or two claims.
+
+- **What the index keeps about a bet:** its round, its side and its slot (`venue_round_bets`). The
+  signature is kept only to roll the bet back.
+- **What it does not keep:** the bet's amount, fee and stake, and nothing at all about a claim. The generic
+  log stores TurboBet and TurboClaimed as `{round}`.
+- **Round pools:** only the latest round-wide snapshot is kept, and a settlement or cancel fixes it for
+  good.
+- **Round routes:** they serve per-side aggregates only (pools, bet counts, fee pot, payout ratio). They
+  never serve a signature, a per-bet or per-claim amount, or a list of bets.
+- **Tests:** `venue-wave2.test.ts` scans every `venue_*` table, and the JSON of every round route, for the
+  bets' amounts, fees and stakes, the claim payout and the bet signatures. It also checks that no key in a
+  round view names a signature, nullifier, note, commitment or owner.
+- **One known exposure:** `/v1/tree` still shows `minted_amount` for 12 and 13. This copies the public
+  Leaves event that wallets read, one note at a time.
+
+## W2.6 Test counts (observed)
+
+| Suite | Result |
+| --- | --- |
+| `services/api`: `npx tsc --noEmit` | pass |
+| `services/api`: `npx vitest run` | 15 files, **297 passed**, 10 skipped (baseline 13 files, 259 passed, 10 skipped) |
+| `services/api`: `npm run build` | pass |
+| `packages/sdk`: `npx tsc --noEmit` | pass |
+| `packages/sdk`: `npx vitest run` | 10 files, **130 passed** (baseline 9 files, 100 passed) |
+
+The 10 skipped tests are the Postgres repository suite, which needs `TEST_DATABASE_URL`.
+
+| File | Tests | What they cover |
+| --- | --- | --- |
+| `test/relayer-turbo.test.ts` | 12 | Bet and claim relayed with real proofs. The instruction checked against the SDK builder (see W2.7). The round as venue account, CU, the lookup table, size, idempotency. A claim on a fully paused venue. Quotes against the turbo math. Every refusal code. The simulation error mapping. |
+| `test/venue-wave2.test.ts` | 24 | Migration 6. Every event through `parseVeiledTx` into its rows. The status machine, price history, rounds. Replay in another order gives the same state. Rollback step by step. Tie and cancel. Privacy of the index and of the routes. Every new route and its errors. The committee fallback. WalletBalances caching, dedupe and bound. SDK client methods over HTTP. The Pyth parser on the devnet fixture. |
+| `test/api.test.ts` | +2 | `/v1/markets` filters, paging and errors; listed-first order. |
+| `packages/sdk/test/venue-events.test.ts` | 30 | All 23 events encoded by Anchor's BorshCoder at the edges of their types (u64 above 2^53, negative i64 and i32, UTF-8), decoded field for field. Trailing bytes. Stage 1 prefixes. Truncated and later-stage events. A committee of more than 15. The innermost-program rule. Subjects. |
+
+## W2.7 Left out, deviations, and why
+
+- **Actions 14–15 (parlay)** are left out, as the brief says. ParlayPlaced and ParlaySettled are not in
+  the IDL, so they stay in the generic log as `Unknown`.
+- **The SDK instruction builder.** `packages/sdk/src/program/instructions.ts` still refuses actions above
+  11. That file is not on this wave's edit list. The relayer builds its own `transact` instruction, and
+  wallets only plan, prove and post, so relaying works. The test builds the SDK instruction as action 11
+  (the account list is the same for 5–13) and checks that the relayer's data differs from it only in the
+  action byte. The guard should be lifted in the SDK when that file is next edited.
+- **`packages/sdk/src/program/index.ts`** is not on the edit list either. The new event types,
+  `VENUE_EVENT_NAMES` and `venueEventSubject` are exported from `program/venue-events.ts`, but not
+  re-exported from the `program` index.
+- **Round pools after a rolled-back bet.** No per-bet amount is stored (W2.5), so pools cannot be
+  recomputed bet by bet. After a bet's rollback, an active round's indexed pools stay as they were until
+  the next bet or the settlement, which fixes them. Bet counts are recomputed exactly. Live rounds are
+  served from chain anyway.
+- **Indexed status vs. the clock.** The indexed and the live status are the stored ones. The program
+  moves a market forward with the clock only when someone touches it. `vote_open` and `dispute_open`
+  follow the stage rules on that stored state.
+- **Postgres was not run.** Migration 6 uses portable SQL, but no `TEST_DATABASE_URL` is set here.
+- **Changed existing tests.**
+  - `test/relayer.test.ts` used action 12 as an invalid action; it now uses 14.
+  - `test/venue-api.test.ts` used `turbo_bet` as an invalid quote action; it now uses `parlay_buy`, and
+    the message check names `turbo_claim`.
+  - `test/helpers/venue-env.ts`: the fake RPC now honours the memcmp discriminator filter. A call without
+    a filter still returns Markets.
+- **What was not done.** Nothing was committed or deployed. The live API on port 18790 was not restarted.
+  No devnet writes were made.
