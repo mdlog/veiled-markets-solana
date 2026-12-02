@@ -1,0 +1,56 @@
+// Protocol constants of note scheme v2 (ARCHITECTURE §2, §3, §5, §6). Changing any of these changes every key,
+// commitment or hash: they are part of the on-chain contract.
+
+/** Depth of the commitment tree. */
+export const TREE_DEPTH = 20;
+/** The program keeps this many recent roots; a proof must use one of them. */
+export const ROOT_HISTORY = 128;
+
+/**
+ * The exact message the wallet signs (Solana `signMessage`) to derive the note keys. Changing one character gives
+ * every user a different key and hides their existing notes.
+ */
+export const KEY_MESSAGE = 'Veiled Markets: unlock my private balance on Solana.\nNo transaction. Version 2.';
+
+export const KIND = { USDC: 1, SHARES: 2 } as const;
+export type Kind = (typeof KIND)[keyof typeof KIND];
+
+/** `asset` of a USDC balance note. Shares notes use the pm-AMM market_id. */
+export const USDC_ASSET = 1n;
+
+export const SIDE = { YES: 1, NO: 2 } as const;
+export type Side = (typeof SIDE)[keyof typeof SIDE];
+
+export const ACTION = { BUY: 1, SELL: 2, REDEEM: 3, WITHDRAW: 4 } as const;
+export type Action = (typeof ACTION)[keyof typeof ACTION];
+
+export const CLUSTER = { devnet: 1, mainnet: 2, localnet: 3 } as const;
+export type ClusterCode = (typeof CLUSTER)[keyof typeof CLUSTER];
+
+export const EXT_DOMAIN = 'veiled-v2';
+export const EXT_VERSION = 2;
+
+export const MEMO_VERSION = 2;
+/** version 1 + kind 1 + asset 8 + sub 1 + amount 8 + blinding 32 */
+export const MEMO_PLAINTEXT_BYTES = 51;
+/** iv 12 + ciphertext 51 + tag 16 */
+export const MEMO_BYTES = 79;
+/** Upper bound the program accepts per memo. */
+export const MEMO_MAX_BYTES = 96;
+
+/** Public signal order of spend_v2 (ARCHITECTURE §4). */
+export const PUBLIC_SIGNALS = [
+  'root',
+  'nullifier1',
+  'nullifier2',
+  'changeCommitment',
+  'kind',
+  'asset',
+  'sub',
+  'outAmount',
+  'extDataHash',
+  'mintOwnerBlind',
+  'revealOrigin',
+  'originOut',
+] as const;
+export type PublicSignalName = (typeof PUBLIC_SIGNALS)[number];

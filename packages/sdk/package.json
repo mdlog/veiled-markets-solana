@@ -1,0 +1,114 @@
+{
+  "name": "@veiled/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Veiled Markets on Solana: notes, memos, extDataHash, tree, prover, wallet scan, program and pm-AMM clients (ARCHITECTURE.md \u00a79)",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "source": "./src/index.ts",
+      "import": "./dist/index.js"
+    },
+    "./notes": {
+      "types": "./dist/notes.d.ts",
+      "source": "./src/notes.ts",
+      "import": "./dist/notes.js"
+    },
+    "./memo": {
+      "types": "./dist/memo.d.ts",
+      "source": "./src/memo.ts",
+      "import": "./dist/memo.js"
+    },
+    "./ext": {
+      "types": "./dist/ext.d.ts",
+      "source": "./src/ext.ts",
+      "import": "./dist/ext.js"
+    },
+    "./tree": {
+      "types": "./dist/tree.d.ts",
+      "source": "./src/tree.ts",
+      "import": "./dist/tree.js"
+    },
+    "./spend": {
+      "types": "./dist/spend.d.ts",
+      "source": "./src/spend.ts",
+      "import": "./dist/spend.js"
+    },
+    "./bytes": {
+      "types": "./dist/bytes.d.ts",
+      "source": "./src/bytes.ts",
+      "import": "./dist/bytes.js"
+    },
+    "./constants": {
+      "types": "./dist/constants.d.ts",
+      "source": "./src/constants.ts",
+      "import": "./dist/constants.js"
+    },
+    "./prover": {
+      "types": "./dist/prover.d.ts",
+      "source": "./src/prover.ts",
+      "import": "./dist/prover.js"
+    },
+    "./prover-worker": {
+      "types": "./dist/prover-worker.d.ts",
+      "source": "./src/prover-worker.ts",
+      "import": "./dist/prover-worker.js"
+    },
+    "./wallet": {
+      "types": "./dist/wallet.d.ts",
+      "source": "./src/wallet.ts",
+      "import": "./dist/wallet.js"
+    },
+    "./program": {
+      "types": "./dist/program/index.d.ts",
+      "source": "./src/program/index.ts",
+      "import": "./dist/program/index.js"
+    },
+    "./pmamm": {
+      "types": "./dist/pmamm/index.d.ts",
+      "source": "./src/pmamm/index.ts",
+      "import": "./dist/pmamm/index.js"
+    },
+    "./api": {
+      "types": "./dist/api/index.d.ts",
+      "source": "./src/api/index.ts",
+      "import": "./dist/api/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p tsconfig.core.json",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "1.2.2",
+    "@noble/ciphers": "^1.3.0",
+    "@noble/curves": "^1.9.7",
+    "@noble/hashes": "^1.8.0",
+    "@pm-amm/sdk": "0.2.0",
+    "@solana/web3.js": "^1.98.4",
+    "@types/snarkjs": "^0.7.9",
+    "poseidon-lite": "^0.3.0",
+    "snarkjs": "0.7.5"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "circomlibjs": "0.1.7",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}

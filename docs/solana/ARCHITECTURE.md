@@ -262,3 +262,8 @@ api:      client for §8
   the generated `vk.rs`: `local-insecure` (test-only mirror, known toxic waste) → localnet only;
   `single-contributor` (A's dev zkey) → localnet + devnet, UI shows the warning; `ceremony` → any cluster.
   `initialize` checks it against `cluster`.
+- 2026-12-02: SDK package is `@veiled/sdk` (subpaths `@veiled/sdk/{notes,memo,ext,tree,spend,prover,prover-worker,
+  wallet,program,pmamm,api}`). `wallet.scanNotes(keys, leaves, {spent})` takes `{memoKey, pk, origin[, sk]}` (rebuilding
+  a commitment needs pk + origin; spent status needs sk). `wallet.planTransact` returns circuit inputs + a camelCase
+  `TransactArgs` draft (32-byte BE `Uint8Array`, u64/i64 as `bigint`, recipient all-zero unless WITHDRAW) for
+  `program.ix.transact`.
