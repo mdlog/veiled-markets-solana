@@ -335,3 +335,11 @@ api:      client for §8
   `decompress_g1`/`decompress_g2` (alt_bn128 compression syscalls; feature status recorded in `solana/NOTES.md`).
   Reason: WITHDRAW after the review fixes measured 1,228–1,229 B of 1,232; this saves 128 B on every action for
   ~14k CU. SDK: `spend.proofTo128` / `proofFrom128`; `proofTo256` kept for tools.
+- 2026-12-02 — **B corrections.** `advance_tree(id: u32)`: accounts seeded from `id` (`tree` = `["tree", id−1]`
+  read-only, `next_tree` = `["tree", id]` mut); bootstrap = 7 × `advance_tree(0)`; rollover = 7 ×
+  `advance_tree(active+1)`; `advance_tree(active)` on an initialized tree is a no-op success (safe keeper races).
+  IDL constants: `ROOT_HISTORY`, `TREE_ACCOUNT_BYTES`, `TREE_GROWTH_BYTES`, `ROLLOVER_MARGIN`, `MAX_FEE_CEILING`,
+  `MAX_VALID_FOR`, `MIN_/MAX_ATTESTATION_TTL`, `CONFIG_TIMELOCK_{LOCALNET,DEVNET,MAINNET}`. New errors 6048–6055
+  (FeeTooHigh, TreeMismatch, TreeNotFull, ValidityTooLong, BuyTooLarge, NoPendingConfig, TimelockNotExpired,
+  BadProofEncoding). alt_bn128 compression feature `EJJewYSddEEtSZHiqugnvhQHiWyZKjkFDQASd7oKSagn` is active on devnet
+  (epoch 716) and mainnet (epoch 641).
