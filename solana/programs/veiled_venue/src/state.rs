@@ -1,5 +1,6 @@
-//! Accounts. `VenueConfig` (`["venue"]`), `Market` (`["market", id]`); the vault is an SPL token account at
-//! `["vault"]` owned by the venue PDA (so it has no account type of its own).
+//! Accounts. `VenueConfig` (`["venue"]`), `Market` (`["market", id]`), and for resolution `Vote`
+//! (`["vote", market, voter]`), `CommitteeVote` (`["cvote", market, member]`) and `Committee` (`["committee"]`); the
+//! vault is an SPL token account at `["vault"]` owned by the venue PDA (so it has no account type of its own).
 //!
 //! Every market total is a `u64` (micro-USDC or shares), matching the notes' amounts; the market maker math runs in
 //! `u128` (`veiled-fpmm`) and each result is narrowed with a checked conversion.
@@ -62,9 +63,13 @@ pub struct VenueConfig {
     /// `pending_eta == 0`: nothing pending.
     pub pending_eta: i64,
     pub pending: TimelockedUpdate,
+    // --- resolution stage: carved from `reserved` (5 bytes: `pending.bond_floor_bps` and this) ---
+    /// K-2: a vote's bond is at least this share of the market's collateral (`market_credits`), basis points.
+    /// 0 on a Stage 1 account until a timelocked update sets it; `initialize` writes `DEFAULT_BOND_FLOOR_BPS`.
+    pub bond_floor_bps: u16,
     /// Reserved for future fields: new fields are carved from this space, so the account size never changes.
     /// Must stay zero until a future field is carved out of it.
-    pub reserved: [u8; 128],
+    pub reserved: [u8; 123],
 }
 
 /// Settings that can block or tax exits, so they change only after the timelock. `None` = unchanged.
@@ -82,9 +87,14 @@ pub struct TimelockedUpdate {
     pub vote_bond: Option<u64>,
     pub min_voters: Option<u8>,
     pub dispute_bond_multiplier: Option<u8>,
+    /// Refused by `propose_config` since the resolution stage: the quorum changes only together with its committee
+    /// (`set_committee`), which checks it against the member count. Kept so the layout and the ABI stay put.
     pub committee_quorum: Option<u8>,
     pub resolver_reward_bps: Option<u16>,
     pub winner_claim_priority: Option<i64>,
+    /// Resolution stage. Last, so a Stage 1 account (15 options, then zero `reserved` bytes) reads it as `None`;
+    /// its 3 bytes of space come out of `VenueConfig.reserved`.
+    pub bond_floor_bps: Option<u16>,
 }
 
 impl VenueConfig {
@@ -161,12 +171,103 @@ pub struct Market {
     pub voted_outcome: u8,
     /// Sum of the trader refunds still owed (the collateral ledger's total, kept in step with it).
     pub refunds_owed: u64,
+    // --- resolution stage: carved from `reserved` (93 of its 128 bytes); all zero on a Stage 1 account ---
+    /// The disputer (default: no dispute).
+    pub disputer: Pubkey,
+    /// The dispute bond (micro-USDC, in the vault).
+    pub dispute_bond: u64,
+    pub disputed_at: i64,
+    /// The outcome the disputer proposed.
+    pub dispute_outcome: u8,
+    /// The disputer's bond was claimed (or slashed).
+    pub dispute_claimed: bool,
+    /// 0, or `TIER_COMMITTEE` once the dispute (or a tied vote) is with the committee.
+    pub escalation_tier: u8,
+    /// When the committee's clock started: it must decide by `escalated_at + disputed_timeout` (T-2).
+    pub escalated_at: i64,
+    /// The committee's decision (valid with `FLAG_COMMITTEE_FINALIZED`).
+    pub committee_outcome: u8,
+    /// When the committee decided.
+    pub committee_at: i64,
+    /// `BY_*`: who set the winner (0 until resolved).
+    pub resolved_by: u8,
+    /// Bonds this market holds in the vault: the votes' and the dispute's, less what claims paid out. After a
+    /// resolution it also holds the losing bonds until the winners claim their share (K-2).
+    pub bond_pool: u64,
+    /// The resolver's reward, set aside from `protocol_fees` at resolution and paid with the resolver's claim
+    /// (N-23: pulled, not pushed). It is part of the vault's books, never of `withdraw_fees`.
+    pub resolver_reward: u64,
+    /// Winning stake (bonds on the winning side) already claimed: when it reaches the whole winning stake, the
+    /// rounding dust left in `bond_pool` goes to the fee pot.
+    pub win_claimed: u64,
     /// Reserved for future fields: new fields are carved from this space, so the account size never changes.
     /// Must stay zero until a future field is carved out of it.
-    pub reserved: [u8; 128],
+    pub reserved: [u8; 35],
 }
 
 const _: () = assert!(core::mem::size_of::<u64>() == 8);
+
+/// Account sizes are fixed: fields are carved from `reserved`, never appended (the program may be deployed).
+pub const VENUE_CONFIG_ACCOUNT_LEN: usize = 526;
+pub const MARKET_ACCOUNT_LEN: usize = 472;
+const _: () = assert!(8 + <VenueConfig as anchor_lang::Space>::INIT_SPACE == VENUE_CONFIG_ACCOUNT_LEN);
+const _: () = assert!(8 + <Market as anchor_lang::Space>::INIT_SPACE == MARKET_ACCOUNT_LEN);
+
+/// A bonded vote, PDA `["vote", market, voter]` (N-19). One per voter per market; the voter pays its rent and gets
+/// it back when the claim closes it.
+#[account]
+#[derive(InitSpace)]
+pub struct Vote {
+    pub version: u8,
+    pub bump: u8,
+    pub market: Pubkey,
+    pub voter: Pubkey,
+    /// 1-based outcome.
+    pub outcome: u8,
+    /// The first bond on this outcome: its voter is the market's resolver if the outcome wins (NEAR's first voter).
+    pub first: bool,
+    /// Micro-USDC bonded.
+    pub bond: u64,
+    /// The resolver reward credited to this vote (at claim time; N-23).
+    pub reward: u64,
+    pub voted_at: i64,
+    /// A link to the reasoning behind the vote (e.g. the AI resolver's signed receipt), ≤ 300 bytes.
+    #[max_len(300)]
+    pub evidence: String,
+}
+
+/// A committee member's vote, PDA `["cvote", market, member]` (N-21). `finalize_committee_vote` recounts these,
+/// so a member replaced by `set_committee` stops counting (NEAR).
+#[account]
+#[derive(InitSpace)]
+pub struct CommitteeVote {
+    pub version: u8,
+    pub bump: u8,
+    pub market: Pubkey,
+    pub member: Pubkey,
+    pub outcome: u8,
+    pub voted_at: i64,
+}
+
+/// The resolution committee, PDA `["committee"]`: 1..=15 distinct members and a quorum above half of them, so two
+/// outcomes can never both reach it (NEAR `check_committee`).
+#[account]
+#[derive(InitSpace)]
+pub struct Committee {
+    pub version: u8,
+    pub bump: u8,
+    pub quorum: u8,
+    #[max_len(15)]
+    pub members: Vec<Pubkey>,
+    pub updated_at: i64,
+    pub reserved: [u8; 32],
+}
+
+impl Committee {
+    pub fn contains(&self, key: &Pubkey) -> bool {
+        self.members.iter().any(|m| m == key)
+    }
+}
 
 impl Market {
     /// An all-zero market for `create` to fill (Anchor's `init` would need the payer to be a signer of the
@@ -204,8 +305,54 @@ impl Market {
             tally_finalized: false,
             voted_outcome: 0,
             refunds_owed: 0,
-            reserved: [0; 128],
+            disputer: Pubkey::default(),
+            dispute_bond: 0,
+            disputed_at: 0,
+            dispute_outcome: 0,
+            dispute_claimed: false,
+            escalation_tier: 0,
+            escalated_at: 0,
+            committee_outcome: 0,
+            committee_at: 0,
+            resolved_by: 0,
+            bond_pool: 0,
+            resolver_reward: 0,
+            win_claimed: 0,
+            reserved: [0; 35],
         }
+    }
+
+    pub fn has_dispute(&self) -> bool {
+        self.disputer != Pubkey::default()
+    }
+
+    /// Final: resolved or cancelled. Only then are bonds claimable and shares redeemable or refundable.
+    pub fn is_final(&self) -> bool {
+        self.is_resolved() || self.is_cancelled()
+    }
+
+    /// Trading has ended: closed, or still ACTIVE but past the close time (nobody wrote CLOSED yet).
+    pub fn trading_over(&self, now: i64) -> bool {
+        self.status != crate::constants::STATUS_ACTIVE || now >= self.close_ts
+    }
+
+    /// Everything the bonds put at stake: the votes' total and the dispute bond.
+    pub fn total_stake(&self) -> Result<u64> {
+        self.total_bonded.checked_add(self.dispute_bond).ok_or(error!(crate::errors::VenueError::Overflow))
+    }
+
+    /// The stake on outcome `w`'s side: its voters' bonds, plus the dispute bond if the disputer proposed `w`.
+    pub fn stake_on(&self, w: u8) -> Result<u64> {
+        let k = (w as usize).checked_sub(1).filter(|&k| k < 4).ok_or(error!(crate::errors::VenueError::BadOutcome))?;
+        let dispute = if self.has_dispute() && self.dispute_outcome == w { self.dispute_bond } else { 0 };
+        self.bonds[k].checked_add(dispute).ok_or(error!(crate::errors::VenueError::Overflow))
+    }
+
+    /// On a resolved market: (the winning stake W, the losing stake L that W shares pro rata).
+    pub fn win_lose(&self) -> Result<(u64, u64)> {
+        let win = self.stake_on(self.winner)?;
+        let lose = self.total_stake()?.checked_sub(win).ok_or(error!(crate::errors::VenueError::Overflow))?;
+        Ok((win, lose))
     }
 
     pub fn is_active(&self) -> bool {

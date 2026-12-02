@@ -766,10 +766,11 @@ fn payout_to_a_bad_caller_usdc_is_an_error_and_books_nothing() {
 fn reserved_space_is_zero_and_sizes_are_fixed() {
     let mut w = world();
     let cfg = w.env.venue_config();
-    assert_eq!(cfg.reserved, [0u8; 128]);
+    // The bytes still reserved (after the resolution stage carved its fields) are zero.
+    assert!(!cfg.reserved.is_empty() && cfg.reserved.iter().all(|&b| b == 0), "VenueConfig.reserved is zero");
     let id = create(&mut w, 2, 100 * USDC);
     let m = w.env.venue_market(id);
-    assert_eq!(m.reserved, [0u8; 128]);
+    assert!(!m.reserved.is_empty() && m.reserved.iter().all(|&b| b == 0), "Market.reserved is zero");
     // Account sizes (8-byte discriminator + INIT_SPACE) never change as fields are carved from `reserved`.
     let a = w.env.svm.get_account(&VENUE_CONFIG).unwrap();
     assert_eq!(a.data.len(), 8 + VenueConfig::INIT_SPACE);

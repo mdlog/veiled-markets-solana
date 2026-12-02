@@ -96,4 +96,51 @@ pub enum VenueError {
     Transfer,
     #[msg("Lamport transfer failed")]
     Lamports,
+    // --- resolution stage (votes, disputes, committee, claims): appended, never reordered ---
+    #[msg("Evidence is longer than 300 bytes")]
+    EvidenceTooLong,
+    #[msg("This account has already voted on this market")]
+    AlreadyVoted,
+    #[msg("The market is not at the stage this call needs")]
+    WrongStage,
+    #[msg("The resolution deadline has passed")]
+    ResolutionExpired,
+    #[msg("The vote window has closed")]
+    VotingClosed,
+    #[msg("The vote window is still open")]
+    VotingOpen,
+    #[msg("The vote has not reached its quorum")]
+    NoQuorum,
+    #[msg("A market holds at most 255 votes")]
+    TooManyVoters,
+    #[msg("The market is already disputed")]
+    AlreadyDisputed,
+    #[msg("The dispute must propose another outcome than the voted one")]
+    SameOutcome,
+    #[msg("The dispute window is still open")]
+    DisputeWindowOpen,
+    #[msg("Signer is not on the committee")]
+    NotCommittee,
+    #[msg("Committee must have 1 to 15 distinct members and a quorum above half of them")]
+    BadCommittee,
+    #[msg("The dispute is not with the committee")]
+    NotEscalated,
+    #[msg("The dispute is already with the committee")]
+    AlreadyEscalated,
+    #[msg("The committee has already decided")]
+    CommitteeDecided,
+    #[msg("No outcome has the committee quorum alone")]
+    NoMajority,
+    #[msg("A committee vote account is not valid for this market")]
+    BadCommitteeVote,
+    #[msg("The market is not resolved or cancelled yet")]
+    NotFinal,
+    #[msg("Already claimed")]
+    AlreadyClaimed,
+    #[msg("Signer is not the disputer")]
+    NotDisputer,
+    #[msg("The dispute lost: its bond was slashed")]
+    LosingDispute,
+    #[msg("A bonded vote has started: only the vote, a dispute or the committee decides now")]
+    VoteInProgress,
 }

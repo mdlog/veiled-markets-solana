@@ -48,6 +48,7 @@ pub fn require_valid_config(c: &VenueConfig) -> Result<()> {
     require!(c.committee_quorum > 0, VenueError::BadConfig);
     require!(c.resolver_reward_bps <= 10_000, VenueError::BadConfig);
     require!(c.winner_claim_priority >= 0, VenueError::BadConfig);
+    require!(c.bond_floor_bps <= 10_000, VenueError::BadConfig);
     Ok(())
 }
 
@@ -96,6 +97,9 @@ fn apply_timelocked(c: &mut VenueConfig, u: &TimelockedUpdate) {
     }
     if let Some(v) = u.winner_claim_priority {
         c.winner_claim_priority = v;
+    }
+    if let Some(v) = u.bond_floor_bps {
+        c.bond_floor_bps = v;
     }
 }
 
@@ -191,7 +195,8 @@ pub fn handle_initialize(ctx: Context<Initialize>, p: InitializeParams) -> Resul
     cfg.winner_claim_priority = p.winner_claim_priority;
     cfg.pending_eta = 0;
     cfg.pending = TimelockedUpdate::default();
-    cfg.reserved = [0; 128];
+    cfg.bond_floor_bps = DEFAULT_BOND_FLOOR_BPS;
+    cfg.reserved = [0; 123];
     require_valid_config(cfg)?;
     emit!(ConfigChanged { field: "initialized".to_string() });
     Ok(())
@@ -208,6 +213,9 @@ pub struct AdminOnly<'info> {
 pub fn handle_propose_config(ctx: Context<AdminOnly>, u: TimelockedUpdate) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     require!(u != TimelockedUpdate::default(), VenueError::BadConfig);
+    // The quorum belongs to the committee it counts: `set_committee` sets both together (a quorum above half of
+    // the members), so a timelocked quorum could not keep that invariant.
+    require!(u.committee_quorum.is_none(), VenueError::BadConfig);
     let cfg = &mut ctx.accounts.config;
     let mut next = cfg.clone();
     apply_timelocked(&mut next, &u);

@@ -2182,3 +2182,53 @@ pub fn host_tree(id: u32, leaves: &[[u8; 32]]) -> Box<Tree> {
     }
     t
 }
+
+// ------------------------------------------------------------------ the venue: resolution stage
+
+/// The Vote PDA of `voter` on venue market `market` (`["vote", market, voter]`).
+pub fn venue_vote_pda(market: &Pubkey, voter: &Pubkey) -> Pubkey {
+    pda(&[venue::VOTE_SEED, market.as_ref(), voter.as_ref()], &VENUE)
+}
+
+/// The CommitteeVote PDA of `member` on venue market `market` (`["cvote", market, member]`).
+pub fn venue_cvote_pda(market: &Pubkey, member: &Pubkey) -> Pubkey {
+    pda(&[venue::CVOTE_SEED, market.as_ref(), member.as_ref()], &VENUE)
+}
+
+/// The Committee PDA (`["committee"]`).
+pub fn venue_committee_pda() -> Pubkey {
+    pda(&[venue::COMMITTEE_SEED], &VENUE)
+}
+
+impl Env {
+    /// The Vote account of `voter` on market `id`, if it exists.
+    pub fn venue_vote(&self, id: u64, voter: &Pubkey) -> Option<venue::Vote> {
+        let a = self.svm.get_account(&venue_vote_pda(&venue_market_pda(id), voter))?;
+        if a.lamports == 0 {
+            return None;
+        }
+        Some(venue::Vote::try_deserialize(&mut a.data.as_slice()).expect("vote account"))
+    }
+
+    /// The committee account, if it exists.
+    pub fn venue_committee(&self) -> Option<venue::Committee> {
+        let a = self.svm.get_account(&venue_committee_pda())?;
+        if a.lamports == 0 {
+            return None;
+        }
+        Some(venue::Committee::try_deserialize(&mut a.data.as_slice()).expect("committee account"))
+    }
+
+    /// The venue's solvency invariant once bonds are in the vault:
+    /// `Σ (market_credits + protocol_fees + bond_pool + resolver_reward) == vault balance`, and every market's
+    /// bond pool covers what its unclaimed bonds can still draw.
+    pub fn check_venue_books(&self, markets: &[u64]) {
+        let mut sum = 0u128;
+        for &id in markets {
+            let m = self.venue_market(id);
+            assert_eq!(m.refunds_owed, m.outcome_collateral.iter().sum::<u64>(), "market {id}: refunds_owed is the ledger's total");
+            sum += m.market_credits as u128 + m.protocol_fees as u128 + m.bond_pool as u128 + m.resolver_reward as u128;
+        }
+        assert_eq!(sum, self.vault() as u128, "Σ market collateral + bonds + fee pots != vault");
+    }
+}

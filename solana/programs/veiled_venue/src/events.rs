@@ -47,22 +47,151 @@ pub struct LiquidityChanged {
     pub reserves: [u64; 4],
 }
 
-/// A market got a winner: by admin, vote or committee.
+/// A market got its winner. The fields after `by` were added by the resolution stage (appended, so a decoder of
+/// the Stage 1 prefix still reads it).
 #[event]
 pub struct Resolved {
     pub market: Pubkey,
     pub winner: u8,
-    /// 1 = admin, 2 = vote, 3 = committee.
+    /// `BY_*`: 1 = admin, 2 = votes (undisputed), 3 = committee, 4 = dispute (the committee sided with the
+    /// disputer's proposed outcome).
     pub by: u8,
+    /// The signer of the instruction that wrote the resolution (for a private action, the caller authority).
+    pub actor: Pubkey,
+    /// When the market became resolved (the winner-claim priority window runs from it).
+    pub resolved_at: i64,
+    /// Losing bonds (votes and a wrong dispute) the winning side shares pro rata, or that go to the fee pot when
+    /// nobody bonded the winner (K-2).
+    pub slashed: u64,
+    /// Part of `slashed` that went to the protocol fee pot because nobody bonded the winning outcome.
+    pub slashed_to_fees: u64,
+    /// The resolver's reward set aside from the protocol fees; paid with the resolver's bond claim.
+    pub resolver_reward: u64,
 }
 
+/// A market was cancelled: refunds by collateral open (T-1) and every bond is returned in full.
 #[event]
 pub struct Cancelled {
     pub market: Pubkey,
+    /// The signer of the instruction that wrote the cancel.
+    pub actor: Pubkey,
+    /// `CANCEL_*`: 1 = admin, 2 = resolution deadline without a counted vote, 3 = the committee did not act.
+    pub reason: u8,
 }
 
 /// A configuration field changed (or a pending change was proposed, applied or cancelled).
 #[event]
 pub struct ConfigChanged {
     pub field: String,
+}
+
+/// Trading ended before the close time (`close_trading`, or `close_market` by the admin or trading closer).
+#[event]
+pub struct TradingClosed {
+    pub market: Pubkey,
+    pub by: Pubkey,
+    pub previous_close_ts: i64,
+    pub close_ts: i64,
+    /// A link to the reasoning (≤ 300 bytes; empty when none).
+    pub evidence: String,
+}
+
+/// The admin opened (or withdrew) a market to early close by the trading closer.
+#[event]
+pub struct EarlyCloseSet {
+    pub market: Pubkey,
+    pub allowed: bool,
+}
+
+/// A bonded vote (N-19).
+#[event]
+pub struct Voted {
+    pub market: Pubkey,
+    pub voter: Pubkey,
+    pub outcome: u8,
+    /// Micro-USDC moved from the voter into the vault.
+    pub bond: u64,
+    /// The first bond on this outcome (its voter is the resolver if the outcome wins).
+    pub first: bool,
+    pub evidence: String,
+    pub voting_deadline: i64,
+    pub dispute_deadline: i64,
+    pub total_voters: u8,
+    pub total_bonded: u64,
+}
+
+/// The vote was counted (`outcome` 0: a tie, which goes to the committee).
+#[event]
+pub struct VotesCounted {
+    pub market: Pubkey,
+    pub outcome: u8,
+    pub total_voters: u8,
+    pub total_bonded: u64,
+    pub dispute_deadline: i64,
+}
+
+/// The voted outcome was disputed (N-20).
+#[event]
+pub struct Disputed {
+    pub market: Pubkey,
+    pub disputer: Pubkey,
+    pub original_outcome: u8,
+    pub proposed_outcome: u8,
+    /// Micro-USDC moved from the disputer into the vault: `dispute_bond_multiplier × total_bonded`.
+    pub bond: u64,
+    pub disputed_at: i64,
+}
+
+/// The market went to the committee (manually, by the dispute timeout, or by a tied vote).
+#[event]
+pub struct Escalated {
+    pub market: Pubkey,
+    pub actor: Pubkey,
+    /// `ESCALATE_*`: 1 = `initiate_escalation`, 2 = dispute timeout (T-2), 3 = tied vote (R-5).
+    pub reason: u8,
+    pub escalated_at: i64,
+    /// The committee must decide by then, or the market is cancelled.
+    pub committee_deadline: i64,
+}
+
+/// A committee member's vote (N-21).
+#[event]
+pub struct CommitteeVoted {
+    pub market: Pubkey,
+    pub member: Pubkey,
+    pub outcome: u8,
+}
+
+/// The committee reached its quorum on one outcome; `advance` applies it (the next touch writes `Resolved`).
+#[event]
+pub struct CommitteeDecided {
+    pub market: Pubkey,
+    pub outcome: u8,
+    /// Votes counted (members still on the committee).
+    pub votes: u8,
+    pub decided_at: i64,
+}
+
+/// The committee was replaced.
+#[event]
+pub struct CommitteeSet {
+    pub members: Vec<Pubkey>,
+    pub quorum: u8,
+}
+
+/// A bond was claimed (N-23): returned in full on a cancel, with its pro-rata share of the losing bonds on a win,
+/// plus the resolver reward for the resolver; 0 for a losing vote (its Vote account is closed for the rent).
+#[event]
+pub struct BondClaimed {
+    pub market: Pubkey,
+    pub claimant: Pubkey,
+    /// `CLAIM_VOTE` or `CLAIM_DISPUTE`.
+    pub kind: u8,
+    pub outcome: u8,
+    pub bond: u64,
+    /// Share of the losing bonds (K-2).
+    pub slash_share: u64,
+    pub reward: u64,
+    /// USDC sent: bond + slash share + reward (0 when the bond was slashed).
+    pub paid: u64,
 }

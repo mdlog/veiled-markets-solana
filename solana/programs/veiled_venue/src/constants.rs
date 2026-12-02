@@ -43,8 +43,52 @@ pub const STATUS_DISPUTED: u8 = 7;
 
 /// `Market.resolution_flags` bits.
 pub const FLAG_RESOLVED_BY_ADMIN: u8 = 1;
+/// Trading was closed before `close_ts` (by the admin or the trading closer).
 pub const FLAG_EARLY_CLOSE: u8 = 2;
+/// The committee decided (`committee_outcome`, at `committee_at`); `advance` applies it.
 pub const FLAG_COMMITTEE_FINALIZED: u8 = 4;
+/// The admin withdrew this market from early close by the trading closer (`set_early_close(false)`). Zero, the
+/// value every Stage 1 market reads, keeps Stage 1's rule: the trading closer may close it early.
+pub const FLAG_EARLY_CLOSE_OFF: u8 = 8;
+/// The vote was counted with a tie at the top: it went to the committee without a dispute (R-5).
+pub const FLAG_VOTE_TIE: u8 = 16;
+
+/// `Market.escalation_tier` once a dispute (or a tied vote) is with the committee (NEAR's tier 2).
+pub const TIER_COMMITTEE: u8 = 2;
+
+/// `Resolved.by` / `Market.resolved_by`: who set the winner.
+pub const BY_ADMIN: u8 = 1;
+/// The counted vote, undisputed through the dispute window.
+pub const BY_VOTES: u8 = 2;
+/// The committee, on an outcome other than the one the disputer proposed (or on a tied vote).
+pub const BY_COMMITTEE: u8 = 3;
+/// The committee, siding with the disputer's proposed outcome (the dispute won).
+pub const BY_DISPUTE: u8 = 4;
+
+/// `Cancelled.reason`.
+pub const CANCEL_BY_ADMIN: u8 = 1;
+/// Past the resolution deadline without a counted vote (NEAR's clock rule).
+pub const CANCEL_DEADLINE: u8 = 2;
+/// The committee did not decide within `disputed_timeout` of the escalation (T-2).
+pub const CANCEL_COMMITTEE_TIMEOUT: u8 = 3;
+
+/// `Escalated.reason`.
+pub const ESCALATE_MANUAL: u8 = 1;
+/// The dispute sat `disputed_timeout` without an escalation: it goes to the committee, not to a cancel (T-2).
+pub const ESCALATE_TIMEOUT: u8 = 2;
+/// The vote ended in a tie (R-5).
+pub const ESCALATE_TIE: u8 = 3;
+
+/// `BondClaimed.kind`.
+pub const CLAIM_VOTE: u8 = 1;
+pub const CLAIM_DISPUTE: u8 = 2;
+
+/// A vote's (or an early close's) evidence: a link to the reasoning, with a hash (NEAR `MAX_EVIDENCE`).
+pub const MAX_EVIDENCE: usize = 300;
+/// Committee size bound (NEAR `MAX_COMMITTEE`).
+pub const MAX_COMMITTEE: usize = 15;
+/// K-2 vote bond floor, basis points of the market's collateral, for new deployments (1 %).
+pub const DEFAULT_BOND_FLOOR_BPS: u16 = 100;
 
 /// Pause bits (`VenueConfig.paused`). Exits (REDEEM, REFUND, LP withdraw) have none: they are never pausable (D-8).
 pub const PAUSE_TRADING: u8 = 1;
@@ -81,6 +125,12 @@ pub const TOKEN_PROGRAM_ID: Pubkey = pubkey!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9S
 pub const CONFIG_SEED: &[u8] = b"venue";
 pub const VAULT_SEED: &[u8] = b"vault";
 pub const MARKET_SEED: &[u8] = b"market";
+/// `["vote", market, voter]` (the SDK's `votePda`).
+pub const VOTE_SEED: &[u8] = b"vote";
+/// `["cvote", market, member]` (the SDK's `committeeVotePda`).
+pub const CVOTE_SEED: &[u8] = b"cvote";
+/// `["committee"]` (the SDK's `committeePda`).
+pub const COMMITTEE_SEED: &[u8] = b"committee";
 
 const PROGRAM_BYTES: [u8; 32] = crate::ID.to_bytes();
 const CONFIG_PDA: ([u8; 32], u8) = derive_program_address(&[CONFIG_SEED], &PROGRAM_BYTES);
