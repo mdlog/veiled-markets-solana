@@ -89,7 +89,7 @@ export function Steps() {
         <Reveal from="fade" delay={0.2}>
           <p className="mt-8 font-mono text-[12px] leading-relaxed text-[#8b919e]">
             Under the hood: a depth-20 Poseidon Merkle tree of notes · nullifiers stop double spends · Groth16 proofs
-            built in a web worker in your browser · one contract holds the pool, the markets and the AMM
+            built in a web worker in your browser · the Veiled program holds the pool and trades the markets by CPI
           </p>
         </Reveal>
       </Container>

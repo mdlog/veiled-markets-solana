@@ -71,7 +71,7 @@ export function Features() {
     {
       icon: Timer,
       title: 'Turbo rounds',
-      text: 'Call BTC, ETH or SOL up or down over five minutes. The oracle opens and settles every round and logs each price it used.',
+      text: 'Call a crypto price up or down over five minutes. Each round opens and settles from a Pyth price account on chain, and its events record both prices.',
       spec: `5-minute rounds · ${source.short}`,
     },
     {
