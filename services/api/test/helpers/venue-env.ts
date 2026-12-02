@@ -32,6 +32,35 @@ export const rentFor = (bytes: number) => (bytes + 128) * 6_960;
 const bn = (v: bigint | number) => new BN(v.toString());
 const quad = (r: readonly (bigint | number)[]) => [0, 1, 2, 3].map((i) => bn(r[i] ?? 0));
 
+type IdlTy = string | { array?: [IdlTy, number]; option?: IdlTy; defined?: { name: string } | string; vec?: IdlTy };
+interface IdlTypeDef { name: string; type: { kind: string; fields?: { name: string; type: IdlTy }[] } }
+const IDL_TYPES = (VENUE_IDL as unknown as { types: IdlTypeDef[] }).types;
+
+/** The zero value of an IDL type, as the Borsh coder takes it (later stages add fields: zero = not set yet). */
+function zeroOf(t: IdlTy): unknown {
+  if (typeof t === 'string') {
+    if (t === 'bool') return false;
+    if (t === 'pubkey') return PublicKey.default;
+    if (t === 'string') return '';
+    if (/^[ui](8|16|32)$/.test(t)) return 0;
+    return bn(0);
+  }
+  if (t.array) return Array.from({ length: t.array[1] }, () => zeroOf(t.array![0]));
+  if (t.option !== undefined) return null;
+  if (t.vec !== undefined) return [];
+  if (t.defined) return zeroStruct(typeof t.defined === 'string' ? t.defined : t.defined.name, {});
+  throw new Error(`no zero value for IDL type ${JSON.stringify(t)}`);
+}
+
+/** Every field of `name` from the IDL, zero unless `given` sets it (unknown keys are refused). */
+function zeroStruct(name: string, given: Record<string, unknown>): Record<string, unknown> {
+  const def = IDL_TYPES.find((d) => d.name === name);
+  if (!def?.type.fields) throw new Error(`IDL has no struct ${name}`);
+  const known = new Set(def.type.fields.map((f) => f.name));
+  for (const k of Object.keys(given)) if (!known.has(k)) throw new Error(`${name} has no field ${k}`);
+  return Object.fromEntries(def.type.fields.map((f) => [f.name, f.name in given ? given[f.name] : zeroOf(f.type)]));
+}
+
 export interface MarketFields {
   id: bigint;
   n: number;
@@ -78,7 +107,7 @@ export function marketFields(over: Partial<MarketFields> = {}): MarketFields {
 
 export async function encodeMarket(f: MarketFields): Promise<Buffer> {
   const id = f.id;
-  return venueProgram.coder.accounts.encode('Market', {
+  return venueProgram.coder.accounts.encode('Market', zeroStruct('Market', {
     id: bn(id),
     bump: PublicKey.findProgramAddressSync([Buffer.from('market'), Buffer.from(new BN(id.toString()).toArray('le', 8))], venueProgram.programId)[1],
     n: f.n,
@@ -110,8 +139,7 @@ export async function encodeMarket(f: MarketFields): Promise<Buffer> {
     tally_finalized: false,
     voted_outcome: 0,
     refunds_owed: bn(f.refundsOwed),
-    reserved: new Array(128).fill(0),
-  });
+  }));
 }
 
 export interface ConfigFields {
@@ -143,8 +171,7 @@ export const configFields = (over: Partial<ConfigFields> = {}): ConfigFields => 
 
 export async function encodeConfig(c: ConfigFields): Promise<Buffer> {
   const k = () => Keypair.generate().publicKey;
-  const none = null;
-  return venueProgram.coder.accounts.encode('VenueConfig', {
+  return venueProgram.coder.accounts.encode('VenueConfig', zeroStruct('VenueConfig', {
     version: 1,
     cluster: 3,
     bump: 255,
@@ -173,13 +200,7 @@ export async function encodeConfig(c: ConfigFields): Promise<Buffer> {
     resolver_reward_bps: 50,
     winner_claim_priority: bn(c.winnerClaimPriority),
     pending_eta: bn(0),
-    pending: {
-      protocol_fee_bps: none, creator_fee_bps: none, lp_fee_bps: none, min_trade: none, min_liquidity: none, max_buy_bps: none,
-      vote_window: none, dispute_window: none, disputed_timeout: none, vote_bond: none, min_voters: none,
-      dispute_bond_multiplier: none, committee_quorum: none, resolver_reward_bps: none, winner_claim_priority: none,
-    },
-    reserved: new Array(128).fill(0),
-  });
+  }));
 }
 
 /** `Program data:` payload of a venue `emit!`. */

@@ -49,6 +49,79 @@
       "args": []
     },
     {
+      "name": "admin_resolve",
+      "docs": [
+        "Admin (NEAR `governance_resolve`): write the committee's decision, or resolve a market nobody has bonded a",
+        "vote on once trading is over."
+      ],
+      "discriminator": [
+        90,
+        215,
+        29,
+        95,
+        17,
+        61,
+        118,
+        229
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "winner",
+          "type": "u8"
+        }
+      ]
+    },
+    {
       "name": "apply_config",
       "docs": [
         "Admin: apply the pending change once its timelock has passed."
@@ -139,7 +212,8 @@
     {
       "name": "cancel_market",
       "docs": [
-        "Anyone, while the market is not resolved: cancel it, which opens refunds."
+        "Anyone, once the clock has cancelled the market (resolution deadline, committee timeout); the admin before a",
+        "bonded vote has started. Opens refunds."
       ],
       "discriminator": [
         205,
@@ -201,9 +275,345 @@
       "args": []
     },
     {
+      "name": "cancel_round",
+      "docs": [
+        "Anyone after the close window, the admin at any time: cancel an unsettled round (stakes refund)."
+      ],
+      "discriminator": [
+        82,
+        70,
+        134,
+        54,
+        46,
+        96,
+        148,
+        8
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "round",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  111,
+                  117,
+                  110,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "round.round_id",
+                "account": "TurboRound"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "claim_dispute_bond",
+      "docs": [
+        "The disputer, once the market is final: bond back (cancel) or bond + share (+ reward) when the dispute won."
+      ],
+      "discriminator": [
+        127,
+        162,
+        218,
+        170,
+        108,
+        227,
+        231,
+        180
+      ],
+      "accounts": [
+        {
+          "name": "disputer",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "disputer_usdc",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "claim_voter_bond",
+      "docs": [
+        "The voter, once the market is final: bond back (cancel), bond + share of the losing bonds + resolver reward",
+        "(win), or nothing (lose). Closes the Vote PDA to the voter."
+      ],
+      "discriminator": [
+        182,
+        118,
+        78,
+        88,
+        32,
+        99,
+        118,
+        80
+      ],
+      "accounts": [
+        {
+          "name": "voter",
+          "docs": [
+            "The voter; gets the Vote account's rent back (it is closed by the claim)."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vote",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  111,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "voter"
+              }
+            ]
+          }
+        },
+        {
+          "name": "voter_usdc",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "close_committee_vote",
+      "docs": [
+        "A committee member, once the market is final: close their CommitteeVote for its rent."
+      ],
+      "discriminator": [
+        29,
+        5,
+        247,
+        147,
+        30,
+        68,
+        159,
+        193
+      ],
+      "accounts": [
+        {
+          "name": "member",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "cvote",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  118,
+                  111,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "member"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "close_market",
       "docs": [
-        "Anyone after the close time, or the trading closer early: stop trading on a market."
+        "Anyone after the close time; before it, the admin or the trading closer: stop trading on a market."
       ],
       "discriminator": [
         88,
@@ -263,6 +673,426 @@
         }
       ],
       "args": []
+    },
+    {
+      "name": "close_round",
+      "docs": [
+        "Anyone, once claims are done or timed out: fee pot to Treasury, rent to the opener."
+      ],
+      "discriminator": [
+        149,
+        14,
+        81,
+        88,
+        230,
+        226,
+        234,
+        37
+      ],
+      "accounts": [
+        {
+          "name": "round",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  111,
+                  117,
+                  110,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "round.round_id",
+                "account": "TurboRound"
+              }
+            ]
+          }
+        },
+        {
+          "name": "opener",
+          "writable": true
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The venue PDA: signs the vault transfer."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "treasury",
+          "writable": true,
+          "address": "CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "close_trading",
+      "docs": [
+        "Admin, or the trading closer on a market open to early close: end trading now, with evidence (≤ 300 B)."
+      ],
+      "discriminator": [
+        31,
+        69,
+        161,
+        86,
+        90,
+        124,
+        230,
+        175
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "evidence",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "committee_vote_resolve",
+      "docs": [
+        "A committee member: vote on an escalated dispute (CommitteeVote PDA `[\"cvote\", market, member]`)."
+      ],
+      "discriminator": [
+        122,
+        45,
+        90,
+        217,
+        202,
+        165,
+        7,
+        67
+      ],
+      "accounts": [
+        {
+          "name": "member",
+          "docs": [
+            "A committee member; pays the CommitteeVote account's rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "committee",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  109,
+                  109,
+                  105,
+                  116,
+                  116,
+                  101,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "cvote",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  118,
+                  111,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "member"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "outcome",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "confirm_resolution",
+      "docs": [
+        "Anyone, after an undisputed dispute window: make the voted outcome final."
+      ],
+      "discriminator": [
+        46,
+        204,
+        148,
+        68,
+        212,
+        147,
+        158,
+        84
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "docs": [
+            "Anyone (named in the events as the actor)."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "dispute_resolution",
+      "docs": [
+        "Any wallet, during the dispute window: dispute the voted outcome with `multiplier × total_bonded` USDC."
+      ],
+      "discriminator": [
+        89,
+        169,
+        106,
+        71,
+        131,
+        77,
+        122,
+        232
+      ],
+      "accounts": [
+        {
+          "name": "disputer",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "disputer_usdc",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "outcome",
+          "type": "u8"
+        }
+      ]
     },
     {
       "name": "execute",
@@ -344,6 +1174,161 @@
       ]
     },
     {
+      "name": "finalize_committee_vote",
+      "docs": [
+        "Anyone: count the committee votes passed as remaining accounts; one outcome at the quorum decides."
+      ],
+      "discriminator": [
+        249,
+        175,
+        116,
+        94,
+        219,
+        162,
+        168,
+        23
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "docs": [
+            "Anyone."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "committee",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  109,
+                  109,
+                  105,
+                  116,
+                  116,
+                  101,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "finalize_votes",
+      "docs": [
+        "Anyone: count a vote whose window closed with its quorum."
+      ],
+      "discriminator": [
+        128,
+        235,
+        61,
+        11,
+        90,
+        13,
+        194,
+        71
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "docs": [
+            "Anyone (named in the events as the actor)."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "initialize",
       "docs": [
         "Create VenueConfig and the USDC vault. Only the program's upgrade authority may call it (once)."
@@ -417,6 +1402,160 @@
               "name": "InitializeParams"
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "initiate_escalation",
+      "docs": [
+        "Anyone: send a dispute to the committee now (it goes there by itself at the dispute timeout)."
+      ],
+      "discriminator": [
+        170,
+        144,
+        102,
+        234,
+        6,
+        48,
+        162,
+        78
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "docs": [
+            "Anyone (named in the events as the actor)."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "open_round",
+      "docs": [
+        "Anyone: open `symbol`'s round at `open_ts`, the baseline read from the feed's Pyth account on chain."
+      ],
+      "discriminator": [
+        66,
+        235,
+        123,
+        240,
+        8,
+        35,
+        185,
+        159
+      ],
+      "accounts": [
+        {
+          "name": "opener",
+          "docs": [
+            "Anyone (the keeper): pays the round's rent and gets it back from `close_round`."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "feed",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "symbol"
+              }
+            ]
+          }
+        },
+        {
+          "name": "price_update",
+          "docs": [
+            "checked by `pyth::read_price`."
+          ]
+        },
+        {
+          "name": "round",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "symbol",
+          "type": "string"
+        },
+        {
+          "name": "open_ts",
+          "type": "i64"
         }
       ]
     },
@@ -525,7 +1664,7 @@
     {
       "name": "resolve_admin",
       "docs": [
-        "Admin: interim resolution, so Stage 1 markets settle before the vote/committee instructions exist."
+        "The Stage 1 name of `admin_resolve`: the same handler and accounts, so there is one admin path to a winner."
       ],
       "discriminator": [
         66,
@@ -591,6 +1730,163 @@
         {
           "name": "winner",
           "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "set_committee",
+      "docs": [
+        "Admin: replace the committee (1..=15 members, quorum above half) at `[\"committee\"]`."
+      ],
+      "discriminator": [
+        197,
+        116,
+        137,
+        105,
+        6,
+        92,
+        129,
+        215
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "docs": [
+            "The admin; pays the Committee account's rent the first time."
+          ],
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "committee",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  109,
+                  109,
+                  105,
+                  116,
+                  116,
+                  101,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "members",
+          "type": {
+            "vec": "pubkey"
+          }
+        },
+        {
+          "name": "quorum",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "set_early_close",
+      "docs": [
+        "Admin: open a market to, or withdraw it from, early close by the trading closer."
+      ],
+      "discriminator": [
+        225,
+        237,
+        66,
+        254,
+        70,
+        215,
+        110,
+        73
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "allowed",
+          "type": "bool"
         }
       ]
     },
@@ -743,6 +2039,321 @@
       ]
     },
     {
+      "name": "set_turbo_feed",
+      "docs": [
+        "Admin: create or replace a symbol's turbo feed (Pyth account, feed id, duration, close window, enabled)."
+      ],
+      "discriminator": [
+        144,
+        28,
+        178,
+        163,
+        60,
+        181,
+        57,
+        185
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "feed",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "symbol"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "symbol",
+          "type": "string"
+        },
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "TurboFeedParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "settle_market",
+      "docs": [
+        "Anyone: write the stage the clock has reached (return data: the status byte)."
+      ],
+      "discriminator": [
+        193,
+        153,
+        95,
+        216,
+        166,
+        6,
+        144,
+        217
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "docs": [
+            "Anyone (named in the events as the actor)."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "settle_round",
+      "docs": [
+        "Anyone, inside the close window: settle a round on its Pyth account's price."
+      ],
+      "discriminator": [
+        40,
+        101,
+        18,
+        1,
+        31,
+        129,
+        52,
+        77
+      ],
+      "accounts": [
+        {
+          "name": "round",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  111,
+                  117,
+                  110,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "round.round_id",
+                "account": "TurboRound"
+              }
+            ]
+          }
+        },
+        {
+          "name": "price_update"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "vote_outcome",
+      "docs": [
+        "Any wallet, once trading is over: a bonded vote (USDC into the vault; Vote PDA `[\"vote\", market, voter]`)."
+      ],
+      "discriminator": [
+        59,
+        39,
+        35,
+        227,
+        240,
+        234,
+        137,
+        103
+      ],
+      "accounts": [
+        {
+          "name": "voter",
+          "docs": [
+            "The voter: signs, pays the Vote account's rent, and bonds from `voter_usdc`."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vote",
+          "docs": [
+            "One per voter per market. `init_if_needed` so that a second vote fails with `AlreadyVoted`."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  111,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "voter"
+              }
+            ]
+          }
+        },
+        {
+          "name": "voter_usdc",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "outcome",
+          "type": "u8"
+        },
+        {
+          "name": "evidence",
+          "type": "string"
+        }
+      ]
+    },
+    {
       "name": "withdraw_fees",
       "docs": [
         "Admin: move the market's protocol fees to `to`. The vault is the only source."
@@ -851,6 +2462,32 @@
   ],
   "accounts": [
     {
+      "name": "Committee",
+      "discriminator": [
+        96,
+        136,
+        210,
+        244,
+        137,
+        110,
+        178,
+        104
+      ]
+    },
+    {
+      "name": "CommitteeVote",
+      "discriminator": [
+        132,
+        172,
+        30,
+        100,
+        88,
+        102,
+        119,
+        109
+      ]
+    },
+    {
       "name": "Market",
       "discriminator": [
         219,
@@ -861,6 +2498,32 @@
         227,
         198,
         154
+      ]
+    },
+    {
+      "name": "TurboFeed",
+      "discriminator": [
+        79,
+        227,
+        189,
+        216,
+        42,
+        16,
+        238,
+        76
+      ]
+    },
+    {
+      "name": "TurboRound",
+      "discriminator": [
+        108,
+        218,
+        230,
+        61,
+        201,
+        99,
+        158,
+        204
       ]
     },
     {
@@ -875,9 +2538,35 @@
         72,
         230
       ]
+    },
+    {
+      "name": "Vote",
+      "discriminator": [
+        96,
+        91,
+        104,
+        57,
+        145,
+        35,
+        172,
+        155
+      ]
     }
   ],
   "events": [
+    {
+      "name": "BondClaimed",
+      "discriminator": [
+        4,
+        151,
+        48,
+        253,
+        112,
+        78,
+        238,
+        101
+      ]
+    },
     {
       "name": "Cancelled",
       "discriminator": [
@@ -892,6 +2581,45 @@
       ]
     },
     {
+      "name": "CommitteeDecided",
+      "discriminator": [
+        194,
+        149,
+        195,
+        25,
+        50,
+        232,
+        0,
+        251
+      ]
+    },
+    {
+      "name": "CommitteeSet",
+      "discriminator": [
+        239,
+        180,
+        39,
+        35,
+        179,
+        101,
+        105,
+        50
+      ]
+    },
+    {
+      "name": "CommitteeVoted",
+      "discriminator": [
+        144,
+        196,
+        8,
+        86,
+        26,
+        207,
+        2,
+        221
+      ]
+    },
+    {
       "name": "ConfigChanged",
       "discriminator": [
         147,
@@ -902,6 +2630,45 @@
         77,
         78,
         192
+      ]
+    },
+    {
+      "name": "Disputed",
+      "discriminator": [
+        186,
+        235,
+        91,
+        209,
+        148,
+        93,
+        152,
+        217
+      ]
+    },
+    {
+      "name": "EarlyCloseSet",
+      "discriminator": [
+        245,
+        247,
+        214,
+        78,
+        9,
+        175,
+        222,
+        246
+      ]
+    },
+    {
+      "name": "Escalated",
+      "discriminator": [
+        153,
+        201,
+        57,
+        104,
+        173,
+        28,
+        97,
+        244
       ]
     },
     {
@@ -954,6 +2721,136 @@
         1,
         255,
         147
+      ]
+    },
+    {
+      "name": "RoundCancelled",
+      "discriminator": [
+        238,
+        141,
+        105,
+        175,
+        182,
+        158,
+        15,
+        7
+      ]
+    },
+    {
+      "name": "RoundClosed",
+      "discriminator": [
+        45,
+        243,
+        28,
+        22,
+        132,
+        70,
+        175,
+        226
+      ]
+    },
+    {
+      "name": "RoundOpened",
+      "discriminator": [
+        99,
+        173,
+        228,
+        72,
+        142,
+        57,
+        109,
+        178
+      ]
+    },
+    {
+      "name": "RoundSettled",
+      "discriminator": [
+        249,
+        225,
+        66,
+        54,
+        157,
+        200,
+        234,
+        222
+      ]
+    },
+    {
+      "name": "TradingClosed",
+      "discriminator": [
+        21,
+        138,
+        45,
+        233,
+        21,
+        15,
+        120,
+        202
+      ]
+    },
+    {
+      "name": "TurboBet",
+      "discriminator": [
+        34,
+        176,
+        148,
+        22,
+        198,
+        199,
+        194,
+        196
+      ]
+    },
+    {
+      "name": "TurboClaimed",
+      "discriminator": [
+        254,
+        53,
+        10,
+        236,
+        138,
+        10,
+        176,
+        159
+      ]
+    },
+    {
+      "name": "TurboFeedSet",
+      "discriminator": [
+        104,
+        128,
+        74,
+        49,
+        108,
+        226,
+        185,
+        152
+      ]
+    },
+    {
+      "name": "Voted",
+      "discriminator": [
+        189,
+        74,
+        101,
+        127,
+        109,
+        214,
+        95,
+        130
+      ]
+    },
+    {
+      "name": "VotesCounted",
+      "discriminator": [
+        9,
+        19,
+        157,
+        64,
+        143,
+        240,
+        31,
+        251
       ]
     }
   ],
@@ -1177,17 +3074,480 @@
       "code": 6043,
       "name": "Lamports",
       "msg": "Lamport transfer failed"
+    },
+    {
+      "code": 6044,
+      "name": "TurboBadSymbol",
+      "msg": "Turbo: the symbol must be 1-16 printable ASCII bytes"
+    },
+    {
+      "code": 6045,
+      "name": "TurboBadFeed",
+      "msg": "Turbo: the feed settings are out of bounds"
+    },
+    {
+      "code": 6046,
+      "name": "TurboFeedDisabled",
+      "msg": "Turbo: the feed is disabled"
+    },
+    {
+      "code": 6047,
+      "name": "TurboBadPriceAccount",
+      "msg": "Turbo: the price account is not the feed's Pyth PriceUpdateV2 account, owned by the Pyth receiver"
+    },
+    {
+      "code": 6048,
+      "name": "TurboBadPriceUpdate",
+      "msg": "Turbo: the price account does not parse as a PriceUpdateV2"
+    },
+    {
+      "code": 6049,
+      "name": "TurboWrongFeedId",
+      "msg": "Turbo: the price update is for another feed"
+    },
+    {
+      "code": 6050,
+      "name": "TurboPartialPrice",
+      "msg": "Turbo: the price update is only partially verified"
+    },
+    {
+      "code": 6051,
+      "name": "TurboStalePrice",
+      "msg": "Turbo: the baseline price is older than 60 s"
+    },
+    {
+      "code": 6052,
+      "name": "TurboBadPrice",
+      "msg": "Turbo: the price is not positive or its confidence is wider than price/200"
+    },
+    {
+      "code": 6053,
+      "name": "TurboPriceMove",
+      "msg": "Turbo: the price moved by more than half the baseline"
+    },
+    {
+      "code": 6054,
+      "name": "TurboExpoMismatch",
+      "msg": "Turbo: the close price has another exponent than the baseline"
+    },
+    {
+      "code": 6055,
+      "name": "TurboBadOpenTime",
+      "msg": "Turbo: open_ts must be aligned to the feed's duration and within 60 s of now"
+    },
+    {
+      "code": 6056,
+      "name": "TurboRoundExists",
+      "msg": "Turbo: the round already exists"
+    },
+    {
+      "code": 6057,
+      "name": "TurboRoundMismatch",
+      "msg": "Turbo: the account is not the round named"
+    },
+    {
+      "code": 6058,
+      "name": "TurboRoundNotActive",
+      "msg": "Turbo: the round is not active"
+    },
+    {
+      "code": 6059,
+      "name": "TurboBettingClosed",
+      "msg": "Turbo: betting on this round has closed"
+    },
+    {
+      "code": 6060,
+      "name": "TurboRoundNotEnded",
+      "msg": "Turbo: the round has not reached its close time"
+    },
+    {
+      "code": 6061,
+      "name": "TurboPriceTooEarly",
+      "msg": "Turbo: the price was published before the round's close time"
+    },
+    {
+      "code": 6062,
+      "name": "TurboPriceTooLate",
+      "msg": "Turbo: the price was published after the round's close window"
+    },
+    {
+      "code": 6063,
+      "name": "TurboWindowClosed",
+      "msg": "Turbo: the round's close window has passed; it can only be cancelled"
+    },
+    {
+      "code": 6064,
+      "name": "TurboWindowOpen",
+      "msg": "Turbo: the close window is still open; only the admin may cancel now"
+    },
+    {
+      "code": 6065,
+      "name": "TurboNotSettled",
+      "msg": "Turbo: the round is not settled or cancelled"
+    },
+    {
+      "code": 6066,
+      "name": "TurboNotWinner",
+      "msg": "Turbo: only the winning side is paid"
+    },
+    {
+      "code": 6067,
+      "name": "TurboOverclaim",
+      "msg": "Turbo: the claim exceeds the stake still owed on this side"
+    },
+    {
+      "code": 6068,
+      "name": "TurboClaimsOutstanding",
+      "msg": "Turbo: stakes are still owed and the claim timeout has not passed"
+    },
+    {
+      "code": 6069,
+      "name": "EvidenceTooLong",
+      "msg": "Evidence is longer than 300 bytes"
+    },
+    {
+      "code": 6070,
+      "name": "AlreadyVoted",
+      "msg": "This account has already voted on this market"
+    },
+    {
+      "code": 6071,
+      "name": "WrongStage",
+      "msg": "The market is not at the stage this call needs"
+    },
+    {
+      "code": 6072,
+      "name": "ResolutionExpired",
+      "msg": "The resolution deadline has passed"
+    },
+    {
+      "code": 6073,
+      "name": "VotingClosed",
+      "msg": "The vote window has closed"
+    },
+    {
+      "code": 6074,
+      "name": "VotingOpen",
+      "msg": "The vote window is still open"
+    },
+    {
+      "code": 6075,
+      "name": "NoQuorum",
+      "msg": "The vote has not reached its quorum"
+    },
+    {
+      "code": 6076,
+      "name": "TooManyVoters",
+      "msg": "A market holds at most 255 votes"
+    },
+    {
+      "code": 6077,
+      "name": "AlreadyDisputed",
+      "msg": "The market is already disputed"
+    },
+    {
+      "code": 6078,
+      "name": "SameOutcome",
+      "msg": "The dispute must propose another outcome than the voted one"
+    },
+    {
+      "code": 6079,
+      "name": "DisputeWindowOpen",
+      "msg": "The dispute window is still open"
+    },
+    {
+      "code": 6080,
+      "name": "NotCommittee",
+      "msg": "Signer is not on the committee"
+    },
+    {
+      "code": 6081,
+      "name": "BadCommittee",
+      "msg": "Committee must have 1 to 15 distinct members and a quorum above half of them"
+    },
+    {
+      "code": 6082,
+      "name": "NotEscalated",
+      "msg": "The dispute is not with the committee"
+    },
+    {
+      "code": 6083,
+      "name": "AlreadyEscalated",
+      "msg": "The dispute is already with the committee"
+    },
+    {
+      "code": 6084,
+      "name": "CommitteeDecided",
+      "msg": "The committee has already decided"
+    },
+    {
+      "code": 6085,
+      "name": "NoMajority",
+      "msg": "No outcome has the committee quorum alone"
+    },
+    {
+      "code": 6086,
+      "name": "BadCommitteeVote",
+      "msg": "A committee vote account is not valid for this market"
+    },
+    {
+      "code": 6087,
+      "name": "NotFinal",
+      "msg": "The market is not resolved or cancelled yet"
+    },
+    {
+      "code": 6088,
+      "name": "AlreadyClaimed",
+      "msg": "Already claimed"
+    },
+    {
+      "code": 6089,
+      "name": "NotDisputer",
+      "msg": "Signer is not the disputer"
+    },
+    {
+      "code": 6090,
+      "name": "LosingDispute",
+      "msg": "The dispute lost: its bond was slashed"
+    },
+    {
+      "code": 6091,
+      "name": "VoteInProgress",
+      "msg": "A bonded vote has started: only the vote, a dispute or the committee decides now"
     }
   ],
   "types": [
     {
-      "name": "Cancelled",
+      "name": "BondClaimed",
+      "docs": [
+        "A bond was claimed (N-23): returned in full on a cancel, with its pro-rata share of the losing bonds on a win,",
+        "plus the resolver reward for the resolver; 0 for a losing vote (its Vote account is closed for the rent)."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "market",
             "type": "pubkey"
+          },
+          {
+            "name": "claimant",
+            "type": "pubkey"
+          },
+          {
+            "name": "kind",
+            "docs": [
+              "`CLAIM_VOTE` or `CLAIM_DISPUTE`."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "outcome",
+            "type": "u8"
+          },
+          {
+            "name": "bond",
+            "type": "u64"
+          },
+          {
+            "name": "slash_share",
+            "docs": [
+              "Share of the losing bonds (K-2)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "reward",
+            "type": "u64"
+          },
+          {
+            "name": "paid",
+            "docs": [
+              "USDC sent: bond + slash share + reward (0 when the bond was slashed)."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Cancelled",
+      "docs": [
+        "A market was cancelled: refunds by collateral open (T-1) and every bond is returned in full."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "actor",
+            "docs": [
+              "The signer of the instruction that wrote the cancel."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "reason",
+            "docs": [
+              "`CANCEL_*`: 1 = admin, 2 = resolution deadline without a counted vote, 3 = the committee did not act."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Committee",
+      "docs": [
+        "The resolution committee, PDA `[\"committee\"]`: 1..=15 distinct members and a quorum above half of them, so two",
+        "outcomes can never both reach it (NEAR `check_committee`)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "version",
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "quorum",
+            "type": "u8"
+          },
+          {
+            "name": "members",
+            "type": {
+              "vec": "pubkey"
+            }
+          },
+          {
+            "name": "updated_at",
+            "type": "i64"
+          },
+          {
+            "name": "reserved",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "CommitteeDecided",
+      "docs": [
+        "The committee reached its quorum on one outcome; `advance` applies it (the next touch writes `Resolved`)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "outcome",
+            "type": "u8"
+          },
+          {
+            "name": "votes",
+            "docs": [
+              "Votes counted (members still on the committee)."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "decided_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CommitteeSet",
+      "docs": [
+        "The committee was replaced."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "members",
+            "type": {
+              "vec": "pubkey"
+            }
+          },
+          {
+            "name": "quorum",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CommitteeVote",
+      "docs": [
+        "A committee member's vote, PDA `[\"cvote\", market, member]` (N-21). `finalize_committee_vote` recounts these,",
+        "so a member replaced by `set_committee` stops counting (NEAR)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "version",
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "member",
+            "type": "pubkey"
+          },
+          {
+            "name": "outcome",
+            "type": "u8"
+          },
+          {
+            "name": "voted_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CommitteeVoted",
+      "docs": [
+        "A committee member's vote (N-21)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "member",
+            "type": "pubkey"
+          },
+          {
+            "name": "outcome",
+            "type": "u8"
           }
         ]
       }
@@ -1203,6 +3563,100 @@
           {
             "name": "field",
             "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Disputed",
+      "docs": [
+        "The voted outcome was disputed (N-20)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "disputer",
+            "type": "pubkey"
+          },
+          {
+            "name": "original_outcome",
+            "type": "u8"
+          },
+          {
+            "name": "proposed_outcome",
+            "type": "u8"
+          },
+          {
+            "name": "bond",
+            "docs": [
+              "Micro-USDC moved from the disputer into the vault: `dispute_bond_multiplier × total_bonded`."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "disputed_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EarlyCloseSet",
+      "docs": [
+        "The admin opened (or withdrew) a market to early close by the trading closer."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "allowed",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Escalated",
+      "docs": [
+        "The market went to the committee (manually, by the dispute timeout, or by a tied vote)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "actor",
+            "type": "pubkey"
+          },
+          {
+            "name": "reason",
+            "docs": [
+              "`ESCALATE_*`: 1 = `initiate_escalation`, 2 = dispute timeout (T-2), 3 = tied vote (R-5)."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "escalated_at",
+            "type": "i64"
+          },
+          {
+            "name": "committee_deadline",
+            "docs": [
+              "The committee must decide by then, or the market is cancelled."
+            ],
+            "type": "i64"
           }
         ]
       }
@@ -1570,6 +4024,97 @@
             "type": "u64"
           },
           {
+            "name": "disputer",
+            "docs": [
+              "The disputer (default: no dispute)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "dispute_bond",
+            "docs": [
+              "The dispute bond (micro-USDC, in the vault)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "disputed_at",
+            "type": "i64"
+          },
+          {
+            "name": "dispute_outcome",
+            "docs": [
+              "The outcome the disputer proposed."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "dispute_claimed",
+            "docs": [
+              "The disputer's bond was claimed (or slashed)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "escalation_tier",
+            "docs": [
+              "0, or `TIER_COMMITTEE` once the dispute (or a tied vote) is with the committee."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "escalated_at",
+            "docs": [
+              "When the committee's clock started: it must decide by `escalated_at + disputed_timeout` (T-2)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "committee_outcome",
+            "docs": [
+              "The committee's decision (valid with `FLAG_COMMITTEE_FINALIZED`)."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "committee_at",
+            "docs": [
+              "When the committee decided."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "resolved_by",
+            "docs": [
+              "`BY_*`: who set the winner (0 until resolved)."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "bond_pool",
+            "docs": [
+              "Bonds this market holds in the vault: the votes' and the dispute's, less what claims paid out. After a",
+              "resolution it also holds the losing bonds until the winners claim their share (K-2)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "resolver_reward",
+            "docs": [
+              "The resolver's reward, set aside from `protocol_fees` at resolution and paid with the resolver's claim",
+              "(N-23: pulled, not pushed). It is part of the vault's books, never of `withdraw_fees`."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "win_claimed",
+            "docs": [
+              "Winning stake (bonds on the winning side) already claimed: when it reaches the whole winning stake, the",
+              "rounding dust left in `bond_pool` goes to the fee pot."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "reserved",
             "docs": [
               "Reserved for future fields: new fields are carved from this space, so the account size never changes.",
@@ -1578,7 +4123,7 @@
             "type": {
               "array": [
                 "u8",
-                128
+                35
               ]
             }
           }
@@ -1706,7 +4251,8 @@
     {
       "name": "Resolved",
       "docs": [
-        "A market got a winner: by admin, vote or committee."
+        "A market got its winner. The fields after `by` were added by the resolution stage (appended, so a decoder of",
+        "the Stage 1 prefix still reads it)."
       ],
       "type": {
         "kind": "struct",
@@ -1722,9 +4268,255 @@
           {
             "name": "by",
             "docs": [
-              "1 = admin, 2 = vote, 3 = committee."
+              "`BY_*`: 1 = admin, 2 = votes (undisputed), 3 = committee, 4 = dispute (the committee sided with the",
+              "disputer's proposed outcome)."
             ],
             "type": "u8"
+          },
+          {
+            "name": "actor",
+            "docs": [
+              "The signer of the instruction that wrote the resolution (for a private action, the caller authority)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "resolved_at",
+            "docs": [
+              "When the market became resolved (the winner-claim priority window runs from it)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "slashed",
+            "docs": [
+              "Losing bonds (votes and a wrong dispute) the winning side shares pro rata, or that go to the fee pot when",
+              "nobody bonded the winner (K-2)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "slashed_to_fees",
+            "docs": [
+              "Part of `slashed` that went to the protocol fee pot because nobody bonded the winning outcome."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "resolver_reward",
+            "docs": [
+              "The resolver's reward set aside from the protocol fees; paid with the resolver's bond claim."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoundCancelled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round",
+            "type": "pubkey"
+          },
+          {
+            "name": "asset_id",
+            "type": "u64"
+          },
+          {
+            "name": "by_admin",
+            "docs": [
+              "The admin's emergency cancel (else: anyone, after the close window)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "pool_up",
+            "type": "u64"
+          },
+          {
+            "name": "pool_down",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoundClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round",
+            "type": "pubkey"
+          },
+          {
+            "name": "asset_id",
+            "type": "u64"
+          },
+          {
+            "name": "swept",
+            "docs": [
+              "USDC moved to `veiled`'s Treasury: the fee pot, the payout rounding and any stake unclaimed at the timeout."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "fee_pot",
+            "type": "u64"
+          },
+          {
+            "name": "unclaimed",
+            "docs": [
+              "Stake units still unclaimed (forfeited by the timeout)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "rent_to",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoundOpened",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round",
+            "type": "pubkey"
+          },
+          {
+            "name": "round_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "asset_id",
+            "type": "u64"
+          },
+          {
+            "name": "symbol",
+            "type": "string"
+          },
+          {
+            "name": "opener",
+            "type": "pubkey"
+          },
+          {
+            "name": "price_account",
+            "type": "pubkey"
+          },
+          {
+            "name": "feed_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "price",
+            "type": "i64"
+          },
+          {
+            "name": "conf",
+            "type": "u64"
+          },
+          {
+            "name": "expo",
+            "type": "i32"
+          },
+          {
+            "name": "publish_time",
+            "type": "i64"
+          },
+          {
+            "name": "open_ts",
+            "type": "i64"
+          },
+          {
+            "name": "close_ts",
+            "type": "i64"
+          },
+          {
+            "name": "betting_deadline",
+            "type": "i64"
+          },
+          {
+            "name": "close_window",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoundSettled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round",
+            "type": "pubkey"
+          },
+          {
+            "name": "asset_id",
+            "type": "u64"
+          },
+          {
+            "name": "price_account",
+            "type": "pubkey"
+          },
+          {
+            "name": "price",
+            "type": "i64"
+          },
+          {
+            "name": "conf",
+            "type": "u64"
+          },
+          {
+            "name": "expo",
+            "type": "i32"
+          },
+          {
+            "name": "publish_time",
+            "type": "i64"
+          },
+          {
+            "name": "baseline_price",
+            "type": "i64"
+          },
+          {
+            "name": "winner",
+            "docs": [
+              "UP (1) or DOWN (2); a tie is DOWN."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "status",
+            "docs": [
+              "ROUND_RESOLVED, or ROUND_CANCELLED when the winning side has no stake."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "pool_up",
+            "type": "u64"
+          },
+          {
+            "name": "pool_down",
+            "type": "u64"
           }
         ]
       }
@@ -1811,6 +4603,10 @@
           },
           {
             "name": "committee_quorum",
+            "docs": [
+              "Refused by `propose_config` since the resolution stage: the quorum changes only together with its committee",
+              "(`set_committee`), which checks it against the member count. Kept so the layout and the ABI stay put."
+            ],
             "type": {
               "option": "u8"
             }
@@ -1825,6 +4621,504 @@
             "name": "winner_claim_priority",
             "type": {
               "option": "i64"
+            }
+          },
+          {
+            "name": "bond_floor_bps",
+            "docs": [
+              "Resolution stage. Last, so a Stage 1 account (15 options, then zero `reserved` bytes) reads it as `None`;",
+              "its 3 bytes of space come out of `VenueConfig.reserved`."
+            ],
+            "type": {
+              "option": "u16"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "TradingClosed",
+      "docs": [
+        "Trading ended before the close time (`close_trading`, or `close_market` by the admin or trading closer)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "by",
+            "type": "pubkey"
+          },
+          {
+            "name": "previous_close_ts",
+            "type": "i64"
+          },
+          {
+            "name": "close_ts",
+            "type": "i64"
+          },
+          {
+            "name": "evidence",
+            "docs": [
+              "A link to the reasoning (≤ 300 bytes; empty when none)."
+            ],
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TurboBet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round",
+            "type": "pubkey"
+          },
+          {
+            "name": "asset_id",
+            "type": "u64"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "USDC in (after the relayer fee), the 0.5 % fee and the net stake minted."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "fee",
+            "type": "u64"
+          },
+          {
+            "name": "stake",
+            "type": "u64"
+          },
+          {
+            "name": "pool_up",
+            "type": "u64"
+          },
+          {
+            "name": "pool_down",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TurboClaimed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round",
+            "type": "pubkey"
+          },
+          {
+            "name": "asset_id",
+            "type": "u64"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "stake",
+            "type": "u64"
+          },
+          {
+            "name": "payout",
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "docs": [
+              "ROUND_RESOLVED (a win) or ROUND_CANCELLED (a refund)."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TurboFeed",
+      "docs": [
+        "One symbol's Pyth source and round settings. A round copies the price account, feed id and close window when it",
+        "opens, so a later `set_turbo_feed` never changes how an open round settles."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "symbol_len",
+            "type": "u8"
+          },
+          {
+            "name": "symbol",
+            "docs": [
+              "The symbol's bytes, zero-padded."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "price_account",
+            "docs": [
+              "The Pyth `PriceUpdateV2` account (owned by the Pyth receiver), e.g. the sponsored SOL/USD account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "feed_id",
+            "docs": [
+              "The Pyth feed id the account must carry."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "duration",
+            "docs": [
+              "Seconds a round runs (60–3,600). `open_ts` is a multiple of it."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "close_window",
+            "docs": [
+              "Seconds after `close_ts` in which the close price must be published and the settle must land."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "enabled",
+            "docs": [
+              "`open_round` refuses a disabled feed (open rounds still settle)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "reserved",
+            "docs": [
+              "Room for future fields (zero)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "TurboFeedParams",
+      "docs": [
+        "`set_turbo_feed` settings."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "price_account",
+            "docs": [
+              "The Pyth `PriceUpdateV2` account rounds read (owned by the Pyth receiver; checked on every use)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "feed_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "duration",
+            "docs": [
+              "Round length in seconds (60–3,600); 0 selects the 5-minute default."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "close_window",
+            "docs": [
+              "Seconds after `close_ts` that the close price may be published and settled (60–300; BTC/USD ≥ 150)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "enabled",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TurboFeedSet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "feed",
+            "type": "pubkey"
+          },
+          {
+            "name": "symbol",
+            "type": "string"
+          },
+          {
+            "name": "price_account",
+            "type": "pubkey"
+          },
+          {
+            "name": "feed_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "duration",
+            "type": "i64"
+          },
+          {
+            "name": "close_window",
+            "type": "i64"
+          },
+          {
+            "name": "enabled",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TurboRound",
+      "docs": [
+        "One pari-mutuel UP/DOWN round. `asset_id` comes first after the discriminator, laid out like `Market.id`, so",
+        "`veiled`'s `market_id_of` reads a round's id unchanged."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "asset_id",
+            "docs": [
+              "The `asset` of this round's kind-4 notes: the low 63 bits of the big-endian `round_id`."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "round_id",
+            "docs": [
+              "`sha256(symbol ‖ open_ts i64 LE)`: the PDA seed."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "status",
+            "docs": [
+              "ROUND_ACTIVE, ROUND_RESOLVED or ROUND_CANCELLED."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "winner",
+            "docs": [
+              "UP or DOWN once settled (also kept when no one backed it and the round cancelled); 0 otherwise."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "symbol_len",
+            "type": "u8"
+          },
+          {
+            "name": "symbol",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "opener",
+            "docs": [
+              "Paid the rent; gets it back on `close_round`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "price_account",
+            "docs": [
+              "Copied from the feed at open: the only account and feed the round settles from."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "feed_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "close_window",
+            "type": "i64"
+          },
+          {
+            "name": "baseline_price",
+            "type": "i64"
+          },
+          {
+            "name": "baseline_conf",
+            "type": "u64"
+          },
+          {
+            "name": "baseline_expo",
+            "type": "i32"
+          },
+          {
+            "name": "baseline_publish_time",
+            "type": "i64"
+          },
+          {
+            "name": "open_ts",
+            "type": "i64"
+          },
+          {
+            "name": "close_ts",
+            "type": "i64"
+          },
+          {
+            "name": "betting_deadline",
+            "docs": [
+              "The first second at which bets are refused: `close_ts − duration / 5`."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "pool_up",
+            "docs": [
+              "Net stakes on UP and DOWN."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "pool_down",
+            "type": "u64"
+          },
+          {
+            "name": "fee_pot",
+            "docs": [
+              "The 0.5 % bet fees; swept to `veiled`'s Treasury by `close_round`."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bets_up",
+            "type": "u32"
+          },
+          {
+            "name": "bets_down",
+            "type": "u32"
+          },
+          {
+            "name": "close_price",
+            "type": "i64"
+          },
+          {
+            "name": "close_conf",
+            "type": "u64"
+          },
+          {
+            "name": "close_publish_time",
+            "type": "i64"
+          },
+          {
+            "name": "payout_pool",
+            "docs": [
+              "`pool_up + pool_down` at settle (or cancel): what the winners split."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "winning_stake",
+            "docs": [
+              "The winning side's pool at settle (0 when cancelled)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "claimed_up",
+            "docs": [
+              "Stake units already claimed (won or refunded), per side."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "claimed_down",
+            "type": "u64"
+          },
+          {
+            "name": "paid_out",
+            "docs": [
+              "USDC paid out by TURBO_CLAIM."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "settled_at",
+            "docs": [
+              "When the round was settled or cancelled (the claim timeout runs from it)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "reserved",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
             }
           }
         ]
@@ -2057,6 +5351,14 @@
             }
           },
           {
+            "name": "bond_floor_bps",
+            "docs": [
+              "K-2: a vote's bond is at least this share of the market's collateral (`market_credits`), basis points.",
+              "0 on a Stage 1 account until a timelocked update sets it; `initialize` writes `DEFAULT_BOND_FLOOR_BPS`."
+            ],
+            "type": "u16"
+          },
+          {
             "name": "reserved",
             "docs": [
               "Reserved for future fields: new fields are carved from this space, so the account size never changes.",
@@ -2065,9 +5367,164 @@
             "type": {
               "array": [
                 "u8",
-                128
+                123
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Vote",
+      "docs": [
+        "A bonded vote, PDA `[\"vote\", market, voter]` (N-19). One per voter per market; the voter pays its rent and gets",
+        "it back when the claim closes it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "version",
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "voter",
+            "type": "pubkey"
+          },
+          {
+            "name": "outcome",
+            "docs": [
+              "1-based outcome."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "first",
+            "docs": [
+              "The first bond on this outcome: its voter is the market's resolver if the outcome wins (NEAR's first voter)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "bond",
+            "docs": [
+              "Micro-USDC bonded."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "reward",
+            "docs": [
+              "The resolver reward credited to this vote (at claim time; N-23)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "voted_at",
+            "type": "i64"
+          },
+          {
+            "name": "evidence",
+            "docs": [
+              "A link to the reasoning behind the vote (e.g. the AI resolver's signed receipt), ≤ 300 bytes."
+            ],
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Voted",
+      "docs": [
+        "A bonded vote (N-19)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "voter",
+            "type": "pubkey"
+          },
+          {
+            "name": "outcome",
+            "type": "u8"
+          },
+          {
+            "name": "bond",
+            "docs": [
+              "Micro-USDC moved from the voter into the vault."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "first",
+            "docs": [
+              "The first bond on this outcome (its voter is the resolver if the outcome wins)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "evidence",
+            "type": "string"
+          },
+          {
+            "name": "voting_deadline",
+            "type": "i64"
+          },
+          {
+            "name": "dispute_deadline",
+            "type": "i64"
+          },
+          {
+            "name": "total_voters",
+            "type": "u8"
+          },
+          {
+            "name": "total_bonded",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "VotesCounted",
+      "docs": [
+        "The vote was counted (`outcome` 0: a tie, which goes to the committee)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "outcome",
+            "type": "u8"
+          },
+          {
+            "name": "total_voters",
+            "type": "u8"
+          },
+          {
+            "name": "total_bonded",
+            "type": "u64"
+          },
+          {
+            "name": "dispute_deadline",
+            "type": "i64"
           }
         ]
       }

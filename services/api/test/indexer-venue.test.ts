@@ -42,9 +42,9 @@ const EVENTS = {
   config: () => venueEventData('ConfigChanged', { field: 'paused' }),
 };
 
-/** A later stage's event (not in this IDL): `Voted`, with Anchor's discriminator rule sha256("event:Voted")[..8]. */
+/** A later stage's event (not in this IDL): `ParlayPlaced`, with Anchor's discriminator rule sha256("event:ParlayPlaced")[..8]. */
 const votedPayload = () => {
-  const disc = createHash('sha256').update('event:Voted').digest().subarray(0, 8);
+  const disc = createHash('sha256').update('event:ParlayPlaced').digest().subarray(0, 8);
   return Buffer.concat([disc, MARKET.toBuffer(), Buffer.from([2])]).toString('base64');
 };
 
