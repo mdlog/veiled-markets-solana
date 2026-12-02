@@ -313,3 +313,20 @@ api:      client for §8
   - Documented residual risks (PRD §6): trading on any AMM can move value to counterparties economically (B1 holds per
     note); the screening service can refuse a specific wallet's exit; pooled settlement is all-or-nothing per market;
     an expired, never-resolved market locks its shares until resolution.
+- 2026-12-02 — **review-fix interface as implemented by B** (supersedes details above where they differ):
+  - BUY cap liquidity = pm-AMM `market_vault` USDC balance before the swap; vault pinned to the Market's `vault`
+    field; `max_buy_bps ∈ 1..=10_000` (immediate via `update_config`); error `BuyTooLarge`.
+  - Trees are PDAs `["tree", id u32 LE]` of 66,880 B (`next_index u64, root_index u64, id u32, pad 4, filled[20],
+    zeros[21], roots[2048]`), grown by `advance_tree()` (≤ 10,240 B per call, rent from `payer`; the call reaching
+    full size initializes it and sets `active_tree += 1`). One rollover = 7 `advance_tree` ix in one tx; tree 0 is
+    built the same way right after `initialize`. Allowed only when `next_index + ROLLOVER_MARGIN ≥ 2^20`
+    (`ROLLOVER_MARGIN = 2^17`). `transact`: `tree` (active, mut) then `input_tree` (read-only; same key when equal);
+    `args.tree_id: u32` right after `root` (not in ext); error `TreeMismatch`. `Deposited`/`Leaves` gain `tree: u32`
+    as their first field; `TreeAdvanced { tree }` is a log event.
+  - Config: `active_tree: u32` replaces `tree`; `tvl` removed; adds `max_fee`, `max_buy_bps`, `min_deposit`, pending
+    timelock block. Transact account `relayer_usdc` renamed `treasury_usdc` (= PDA `["treasury"]`
+    `CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85`, `BadFeeRecipient`). Timelock: `propose_config(TimelockedUpdate
+    { screening_signer?, attestation_max_ttl?, min_fee?, max_fee? })` / `apply_config()` / `cancel_config()`.
+    `update_config` keeps guardian, max_deposit, wallet_cap_24h, tvl_cap, min_deposit, max_buy_bps, dao_usdc.
+  - IDL constants: `ROLLOVER_MARGIN`, `TREE_ACCOUNT_SIZE`, `TREE_GROWTH_STEP`, `ROOTS`, `MAX_FEE_CEILING`,
+    `MAX_VALID_FOR`.
