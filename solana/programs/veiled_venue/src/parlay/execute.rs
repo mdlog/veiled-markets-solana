@@ -131,48 +131,6 @@ pub fn settled_event(key: Pubkey, t: &Ticket, g: &ParlayGlobals, states: &[u8], 
     }
 }
 
-/// Creates a program-owned PDA, also when someone has already sent lamports to its address: a ticket's address is
-/// predictable once `nf1` is public, so a plain `create_account` there could be blocked forever by a donation.
-/// (The same top-up + allocate + assign as turbo's and MKT_CREATE's helper.)
-fn create_pda<'info>(
-    payer: &AccountInfo<'info>,
-    target: &AccountInfo<'info>,
-    system: &Program<'info, System>,
-    seeds: &[&[u8]],
-    space: usize,
-) -> Result<()> {
-    let rent = Rent::get()?.minimum_balance(space);
-    let signer = &[seeds];
-    let have = target.lamports();
-    if have == 0 {
-        return system_program::create_account(
-            CpiContext::new_with_signer(
-                system.key(),
-                system_program::CreateAccount { from: payer.clone(), to: target.clone() },
-                signer,
-            ),
-            rent,
-            space as u64,
-            &crate::ID,
-        );
-    }
-    let top_up = rent.saturating_sub(have);
-    if top_up > 0 {
-        system_program::transfer(
-            CpiContext::new(system.key(), system_program::Transfer { from: payer.clone(), to: target.clone() }),
-            top_up,
-        )?;
-    }
-    system_program::allocate(
-        CpiContext::new_with_signer(system.key(), system_program::Allocate { account_to_allocate: target.clone() }, signer),
-        space as u64,
-    )?;
-    system_program::assign(
-        CpiContext::new_with_signer(system.key(), system_program::Assign { account_to_assign: target.clone() }, signer),
-        &crate::ID,
-    )
-}
-
 /// `caller_usdc` must be a USDC token account of `caller` (the source of the stake, and where a claim pays).
 fn require_caller_usdc(ctx: &Context<Execute>, cfg: &VenueConfig) -> Result<()> {
     let t = read_token_account(&ctx.accounts.caller_usdc.to_account_info())?;
@@ -249,7 +207,8 @@ fn buy(
     let tacc = ctx.accounts.market.to_account_info();
     require_keys_eq!(tacc.key(), key, VenueError::ParlayBadTicket);
     require!(*tacc.owner == system_program::ID && tacc.data_is_empty(), VenueError::ParlayTicketExists);
-    create_pda(
+    // A ticket's address is predictable once nf1 is public: create it even if someone pre-funded it.
+    crate::pda::create_pda(
         &ctx.accounts.payer.to_account_info(),
         &tacc,
         &ctx.accounts.system_program,
