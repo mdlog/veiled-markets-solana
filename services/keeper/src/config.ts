@@ -1,0 +1,135 @@
+// The keeper's configuration, from the environment. Every value is validated; a bad value stops the service with a
+// message naming the variable (never its content when it is a path to key material). The keypair is read by path,
+// checked for shape, and never printed.
+import { readFileSync, statSync } from 'node:fs';
+import { Keypair, PublicKey } from '@solana/web3.js';
+import { type Level, parseLevel } from './log.js';
+import { validSymbol } from './venue.js';
+
+export const DEFAULT_RPC_URL = 'https://api.devnet.solana.com';
+export const DEFAULT_PROGRAM_ID = '8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos';
+export const DEFAULT_PORT = 18792;
+export const HOST = '127.0.0.1';
+/** Micro-lamports per compute unit. */
+export const DEFAULT_PRIORITY_FEE = 10_000;
+export const MAX_PRIORITY_FEE = 1_000_000;
+/** RPC requests per 10 s this keeper allows itself (the public devnet endpoint allows 100 per IP, shared). */
+export const DEFAULT_RPC_BUDGET = 40;
+
+export interface KeeperConfig {
+  rpcUrl: string;
+  wsUrl: string | undefined;
+  keypairPath: string | undefined;
+  programId: PublicKey;
+  /** Only these symbols, when set (KEEPER_SYMBOLS). */
+  symbols: string[] | null;
+  dryRun: boolean;
+  port: number;
+  host: string;
+  priorityFeeMicroLamports: number;
+  rpcRequestsPer10s: number;
+  logLevel: Level;
+}
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+function intIn(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
+  const v = env[name];
+  if (v === undefined || v.trim() === '') return fallback;
+  if (!/^\d+$/.test(v.trim())) throw new ConfigError(`${name} must be an integer`);
+  const n = Number(v.trim());
+  if (n < min || n > max) throw new ConfigError(`${name} must be between ${min} and ${max}`);
+  return n;
+}
+
+function url(env: NodeJS.ProcessEnv, name: string, protocols: string[]): string | undefined {
+  const v = env[name]?.trim();
+  if (!v) return undefined;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    throw new ConfigError(`${name} is not a URL`);
+  }
+  // The URL may carry an API key (Helius): name the variable, never echo it.
+  if (!protocols.includes(u.protocol)) throw new ConfigError(`${name} must use ${protocols.join(' or ')}`);
+  return v;
+}
+
+function flag(env: NodeJS.ProcessEnv, name: string): boolean {
+  const v = env[name]?.trim().toLowerCase();
+  if (v === undefined || v === '' || v === '0' || v === 'false' || v === 'no') return false;
+  if (v === '1' || v === 'true' || v === 'yes') return true;
+  throw new ConfigError(`${name} must be 1 or 0`);
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
+  const dryRun = flag(env, 'KEEPER_DRY_RUN');
+  const keypairPath = env.KEEPER_KEYPAIR_PATH?.trim() || undefined;
+  if (!keypairPath && !dryRun) throw new ConfigError('KEEPER_KEYPAIR_PATH is required (or set KEEPER_DRY_RUN=1)');
+  let programId: PublicKey;
+  try {
+    programId = new PublicKey(env.VENUE_PROGRAM_ID?.trim() || DEFAULT_PROGRAM_ID);
+  } catch {
+    throw new ConfigError('VENUE_PROGRAM_ID is not a base58 public key');
+  }
+  let symbols: string[] | null = null;
+  const list = env.KEEPER_SYMBOLS?.trim();
+  if (list) {
+    symbols = [...new Set(list.split(',').map((s) => s.trim()).filter(Boolean))];
+    const bad = symbols.filter((s) => !validSymbol(s));
+    if (bad.length) throw new ConfigError(`KEEPER_SYMBOLS has invalid symbols: ${bad.map((s) => JSON.stringify(s)).join(', ')}`);
+    if (!symbols.length) symbols = null;
+  }
+  return {
+    rpcUrl: url(env, 'RPC_URL', ['https:', 'http:']) ?? DEFAULT_RPC_URL,
+    wsUrl: url(env, 'RPC_WS_URL', ['wss:', 'ws:']),
+    keypairPath,
+    programId,
+    symbols,
+    dryRun,
+    port: intIn(env, 'KEEPER_PORT', DEFAULT_PORT, 1, 65_535),
+    host: HOST,
+    priorityFeeMicroLamports: intIn(env, 'KEEPER_PRIORITY_FEE', DEFAULT_PRIORITY_FEE, 0, MAX_PRIORITY_FEE),
+    rpcRequestsPer10s: intIn(env, 'KEEPER_RPC_PER_10S', DEFAULT_RPC_BUDGET, 5, 100),
+    logLevel: parseLevel(env.LOG_LEVEL),
+  };
+}
+
+/**
+ * Reads a Solana CLI keypair file (a JSON array of 64 bytes). Errors name the variable, never the content.
+ * `warn` receives a note when the file is readable by group or others.
+ */
+export function readKeypair(path: string, warn: (msg: string) => void = () => {}): Keypair {
+  let st;
+  try {
+    st = statSync(path);
+  } catch {
+    throw new ConfigError('KEEPER_KEYPAIR_PATH: file not found or not readable');
+  }
+  if (!st.isFile()) throw new ConfigError('KEEPER_KEYPAIR_PATH: not a regular file');
+  if (st.size > 4_096) throw new ConfigError('KEEPER_KEYPAIR_PATH: file is too large for a keypair');
+  if ((st.mode & 0o077) !== 0) warn('KEEPER_KEYPAIR_PATH is readable by group or others (chmod 600 it)');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    throw new ConfigError('KEEPER_KEYPAIR_PATH: not a JSON keypair file');
+  }
+  if (!Array.isArray(parsed) || parsed.length !== 64 || !parsed.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) {
+    throw new ConfigError('KEEPER_KEYPAIR_PATH: expected a JSON array of 64 bytes');
+  }
+  const secret = Uint8Array.from(parsed as number[]);
+  try {
+    return Keypair.fromSecretKey(secret);
+  } catch {
+    throw new ConfigError('KEEPER_KEYPAIR_PATH: the secret key does not match its public half');
+  } finally {
+    parsed.fill(0);
+  }
+}
