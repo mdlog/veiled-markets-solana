@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 const web = join(dirname(fileURLToPath(import.meta.url)), '..')
 const sdk = join(web, '..', 'packages', 'sdk')
 const out = join(web, 'node_modules', '.veiled-sdk-types')
-const modules = ['bytes', 'constants', 'notes', 'memo', 'ext', 'tree', 'spend', 'prover', 'prover-worker', 'wallet', 'api/types', 'api/client', 'api/index']
+const modules = ['bytes', 'constants', 'notes', 'memo', 'ext', 'tree', 'spend', 'prover', 'prover-worker', 'wallet', 'api/types', 'api/client', 'api/index', 'program/index']
 
 if (!existsSync(join(sdk, 'src', 'notes.ts'))) {
   console.error('[sdk-types] packages/sdk/src not found')

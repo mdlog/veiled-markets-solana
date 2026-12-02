@@ -45,7 +45,6 @@ export const MOCK_ADDRESSES = {
   program: CONSTANTS.veiledProgram,
   authority: CONSTANTS.veiledPdas.authority,
   relayer: seededAddress(1003),
-  relayerFeeAccount: seededAddress(1004),
   externalCreator: seededAddress(1005),
   /** A wallet anyone would recognise on a leaderboard: the Radar dossier example. */
   knownTrader: seededAddress(2024),
@@ -63,11 +62,18 @@ export const MOCK_CONFIG: ApiConfig = {
   walletCap24h: 25_000_000_000,
   tvlCap: 1_000_000_000_000,
   tvl: 184_250_000_000,
+  minDeposit: 1_000_000,
+  maxFee: 1_000_000,
+  maxBuyBps: 1_000,
+  treasuryUsdc: CONSTANTS.veiledPdas.treasuryUsdc,
+  configTimelockSec: 600,
+  activeTree: 0,
   depositsPaused: false,
   deployed: true,
   relayerEnabled: true,
   clusterCode: 1,
-  relayerFeeAccount: MOCK_ADDRESSES.relayerFeeAccount,
+  // F-01: fees go only to Treasury USDC.
+  relayerFeeAccount: CONSTANTS.veiledPdas.treasuryUsdc,
   alts: [seededAddress(1006)],
   authority: MOCK_ADDRESSES.authority,
   relayer: MOCK_ADDRESSES.relayer,
@@ -88,6 +94,8 @@ interface MarketSeed {
   startedAgo: number
   curated: boolean
   registered: boolean
+  /** An external market the admin vetted and listed for private buys (curated markets are always listed). */
+  listed?: boolean
   vol: number
   source?: string
   resolved?: 1 | 2
@@ -139,6 +147,7 @@ const SEEDS: MarketSeed[] = [
     startedAgo: 5 * DAY,
     curated: false,
     registered: true,
+    listed: true,
     vol: 4_870,
   },
   {
@@ -150,6 +159,7 @@ const SEEDS: MarketSeed[] = [
     startedAgo: 6 * DAY,
     curated: false,
     registered: true,
+    listed: true,
     vol: 15_330,
   },
   {
@@ -159,7 +169,7 @@ const SEEDS: MarketSeed[] = [
     value: 9_100,
     endsIn: 1 * DAY + 3 * HOUR,
     startedAgo: 4 * DAY,
-    curated: false,
+    curated: true,
     registered: false,
     vol: 2_940,
   },
@@ -205,6 +215,7 @@ const SEEDS: MarketSeed[] = [
     startedAgo: 1 * DAY,
     curated: false,
     registered: true,
+    listed: true,
     vol: 9_760,
   },
   {
@@ -253,6 +264,7 @@ function buildMarket(s: MarketSeed, i: number): Market {
     winningSide: s.resolved ?? 0,
     curated: s.curated,
     registered: s.registered,
+    listed: s.curated || s.listed === true,
     volume24h: s.vol * 1_000_000,
     ...(s.source ? { resolutionSource: s.source } : {}),
     ...(pool ? { pool } : {}),

@@ -7,6 +7,7 @@ import { MarketCard, MarketCardSkeleton } from '@/components/MarketCard'
 import { marketStatus } from '@/components/market-bits'
 import { Button, EmptyState, Notice, VisibilityTag } from '@/components/primitives'
 import { useMarkets } from '@/data/hooks'
+import { OPEN_LABEL, openForPrivateBuy } from '@/data/listing'
 import type { Market } from '@/data/types'
 import { explainError } from '@/lib/errors'
 
@@ -32,13 +33,16 @@ function matches(m: Market, f: Filter, now: number) {
 }
 
 export default function Markets() {
-  const { data, isLoading, error, refetch, isFetching } = useMarkets()
+  // The list (hundreds of markets) is fetched after the header has painted.
+  const { data, isLoading, error, refetch, isFetching } = useMarkets({ afterFirstPaint: true })
   const [params, setParams] = useSearchParams()
   const [q, setQ] = useState(params.get('q') ?? '')
   const filter = (params.get('filter') as Filter) || 'live'
   const sort = (params.get('sort') as Sort) || 'ending'
+  // F-05: on by default. Only listed markets (curated, or external ones Veiled vetted) accept private buys.
+  const onlyOpen = params.get('private') !== 'all'
   const [shown, setShown] = useState(PAGE)
-  useEffect(() => setShown(PAGE), [q, filter, sort])
+  useEffect(() => setShown(PAGE), [q, filter, sort, onlyOpen])
   const set = (k: string, v: string) => {
     const next = new URLSearchParams(params)
     next.set(k, v)
@@ -49,6 +53,7 @@ export default function Markets() {
     const now = Date.now() / 1000
     const term = q.trim().toLowerCase()
     return (data ?? [])
+      .filter((m) => !onlyOpen || openForPrivateBuy(m))
       .filter((m) => matches(m, filter, now))
       .filter((m) => !term || m.name.toLowerCase().includes(term) || m.address === q.trim())
       .sort((a, b) =>
@@ -60,18 +65,25 @@ export default function Markets() {
               ? b.endTs - a.endTs
               : a.endTs - b.endTs,
       )
-  }, [data, q, filter, sort])
+  }, [data, q, filter, sort, onlyOpen])
 
   const counts = useMemo(() => {
     const now = Date.now() / 1000
-    return Object.fromEntries(FILTERS.map((f) => [f.v, (data ?? []).filter((m) => matches(m, f.v, now)).length]))
-  }, [data])
+    const base = (data ?? []).filter((m) => !onlyOpen || openForPrivateBuy(m))
+    return Object.fromEntries(FILTERS.map((f) => [f.v, base.filter((m) => matches(m, f.v, now)).length]))
+  }, [data, onlyOpen])
+  const hidden = useMemo(() => {
+    const now = Date.now() / 1000
+    return onlyOpen ? (data ?? []).filter((m) => !openForPrivateBuy(m) && matches(m, filter, now)).length : 0
+  }, [data, onlyOpen, filter])
+  const toggleOpen = () => set('private', onlyOpen ? 'all' : 'open')
 
   return (
     <Page>
       <PageHeader overline="pm-AMM binary markets" title="Markets" actions={<VisibilityTag kind="public" />}>
-        Every pm-AMM market on the cluster, priced by the public curve. Trade any of them privately: the pool takes the
-        position, you keep it.
+        Every pm-AMM market on the cluster, priced by the public curve. Markets open for private trading take private
+        buys: the pool holds the position, you keep it. An external market opens once Veiled has vetted its resolver,
+        liquidity and expiry, because its creator resolves it.
       </PageHeader>
 
       <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -95,6 +107,18 @@ export default function Markets() {
             </Toggle.Item>
           ))}
         </Toggle.Root>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={onlyOpen}
+          onClick={toggleOpen}
+          className="flex h-11 items-center gap-2.5 whitespace-nowrap rounded-ctl border border-line px-3 text-body-sm text-text hover:border-line-strong hover:text-ivory"
+        >
+          <span aria-hidden className={`relative h-5 w-9 rounded-full transition-colors ${onlyOpen ? 'bg-lamp' : 'bg-ink-3'}`}>
+            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-ink-0 transition-[left] ${onlyOpen ? 'left-[1.125rem]' : 'left-0.5'}`} />
+          </span>
+          {OPEN_LABEL}
+        </button>
         <label className="flex items-center gap-2 text-body-sm text-muted">
           <span>Sort</span>
           <select value={sort} onChange={(e) => set('sort', e.target.value)} className="h-11 rounded-ctl border border-line-strong bg-ink-1 px-3 text-body-sm text-ivory focus:border-day/50 focus:outline-none">
@@ -125,12 +149,24 @@ export default function Markets() {
         </ul>
       ) : list.length === 0 ? (
         <EmptyState
-          title={q ? `No market matches “${q}”.` : 'No markets in this view.'}
-          body={q ? 'Try fewer words, or paste a market address.' : 'Try another filter.'}
+          title={q ? `No market matches “${q}”.` : onlyOpen ? 'No market open for private trading in this view.' : 'No markets in this view.'}
+          body={
+            q
+              ? 'Try fewer words, or paste a market address.'
+              : onlyOpen && hidden > 0
+                ? `${hidden} public ${hidden === 1 ? 'market is' : 'markets are'} here, not yet open for private trading.`
+                : 'Try another filter.'
+          }
           action={
-            <Button size="sm" onClick={() => { setQ(''); set('filter', 'all') }}>
-              Show all markets
-            </Button>
+            onlyOpen && hidden > 0 && !q ? (
+              <Button size="sm" onClick={toggleOpen}>
+                Show public markets too
+              </Button>
+            ) : (
+              <Button size="sm" onClick={() => { setQ(''); set('filter', 'all') }}>
+                Show all markets
+              </Button>
+            )
           }
         />
       ) : (
@@ -143,6 +179,14 @@ export default function Markets() {
           <div className="mt-8 flex flex-col items-center gap-3">
             <p className="text-caption text-muted" aria-live="polite">
               Showing {Math.min(shown, list.length)} of {list.length}
+              {hidden > 0 && (
+                <>
+                  {' · '}
+                  <button type="button" className="text-lamp hover:underline" onClick={toggleOpen}>
+                    {hidden} public {hidden === 1 ? 'market' : 'markets'} not yet open for private trading
+                  </button>
+                </>
+              )}
             </p>
             {shown < list.length && (
               <Button variant="secondary" onClick={() => setShown((n) => n + PAGE)}>

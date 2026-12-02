@@ -153,7 +153,7 @@ describe('disclosure (SDK receipts and viewing keys)', () => {
     const vk = importViewingKey(JSON.parse(JSON.stringify(exportViewingKey(keys))))
     const seen = sdkScan(
       vk,
-      leaves.map((l) => ({ index: l.index, commitment: BigInt('0x' + l.commitment), memo: fromHex(l.memo ? toHex(Uint8Array.from(atob(l.memo), (c) => c.charCodeAt(0))) : ''), mintedAmount: l.mintedAmount ? BigInt(l.mintedAmount) : null })),
+      leaves.map((l) => ({ tree: l.tree ?? 0, index: l.index, commitment: BigInt('0x' + l.commitment), memo: fromHex(l.memo ? toHex(Uint8Array.from(atob(l.memo), (c) => c.charCodeAt(0))) : ''), mintedAmount: l.mintedAmount ? BigInt(l.mintedAmount) : null })),
     )
     expect(seen.length).toBeGreaterThan(0)
     expect(seen.every((n) => n.nullifier === null && n.status === 'unknown')).toBe(true)

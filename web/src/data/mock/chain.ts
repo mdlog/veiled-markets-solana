@@ -6,12 +6,16 @@
  * persisted to localStorage so a second tab (or the same wallet after a reload) recovers its notes by trial
  * decryption, exactly as it would against the real indexer (PRD F2).
  */
-import type { PoolState, PublicPoolEvent, PublicTrade, TreeLeaf } from '../types'
+import type { PoolState, PublicPoolEvent, PublicTrade, ScheduledChange, TreeLeaf } from '../types'
 
-const STORAGE_KEY = 'veiled:mock-chain:v2'
+const STORAGE_KEY = 'veiled:mock-chain:v3'
+
+/** Roots each tree keeps (ARCHITECTURE §12, F-03). */
+export const ROOT_RING = 2_048
 
 export interface MockChainState {
-  version: 2
+  version: 3
+  /** Every leaf of every tree; `tree` says which, `index` is the position inside that tree. */
   leaves: TreeLeaf[]
   nullifiers: string[]
   poolEvents: PublicPoolEvent[]
@@ -23,18 +27,26 @@ export interface MockChainState {
   depositorWindows: Record<string, { start: number; amount: number }>
   tvlDelta: number
   slot: number
-  /** Roots after each insert, newest last (the program accepts the last 128). */
-  roots: string[]
+  /** Per tree: roots after each insert, newest last (the program accepts the last ROOT_RING of each tree). */
+  roots: Record<string, string[]>
+  /** The tree new leaves go into. Older trees are closed but their notes stay spendable (F-02 rollover). */
+  activeTree: number
   /** Demo controls: markets resolved by the "admin multisig" in this browser (1 YES, 2 NO). */
   resolutions: Record<string, 1 | 2>
   /** Demo controls: the "guardian" paused deposits. */
   depositsPaused: boolean
   /** Markets registered with the demo program in this browser (the relayer pays registration). */
   registered: Record<string, true>
+  /** Markets the demo "admin" listed for private buys after vetting (F-05); curated markets are listed at birth. */
+  listed: Record<string, true>
+  /** Demo control: other activity moves the root while the next proof is built, so it comes back UnknownRoot once. */
+  staleNext: boolean
+  /** The demo admin's timelocked Config change, if one is scheduled (F-04). */
+  pending: ScheduledChange | null
 }
 
 const empty = (): MockChainState => ({
-  version: 2,
+  version: 3,
   leaves: [],
   nullifiers: [],
   poolEvents: [],
@@ -44,10 +56,14 @@ const empty = (): MockChainState => ({
   depositorWindows: {},
   tvlDelta: 0,
   slot: 312_000_000,
-  roots: [],
+  roots: {},
+  activeTree: 0,
   resolutions: {},
   depositsPaused: false,
   registered: {},
+  listed: {},
+  staleNext: false,
+  pending: null,
 })
 
 function storage(): Storage | null {
@@ -68,7 +84,7 @@ function load(): MockChainState {
     const raw = s.getItem(STORAGE_KEY)
     if (!raw) return empty()
     const parsed = JSON.parse(raw) as MockChainState
-    return parsed.version === 2 ? { ...empty(), ...parsed } : empty()
+    return parsed.version === 3 ? { ...empty(), ...parsed } : empty()
   } catch {
     return empty()
   }
@@ -111,4 +127,14 @@ export const mockChain = {
     state = empty()
     save()
   },
+}
+
+/** Leaves of one tree, in order. */
+export function treeLeaves(s: Readonly<MockChainState>, tree: number): TreeLeaf[] {
+  return s.leaves.filter((l) => (l.tree ?? 0) === tree)
+}
+
+/** Tree ids that hold leaves, plus the active one. */
+export function treeIds(s: Readonly<MockChainState>): number[] {
+  return [...new Set([...s.leaves.map((l) => l.tree ?? 0), s.activeTree])].sort((a, b) => a - b)
 }

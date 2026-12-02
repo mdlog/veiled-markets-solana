@@ -3,6 +3,7 @@
  * loads. The lazily loaded bridge (./bridge.tsx) writes here; components read through `useWallet()`.
  */
 import { useSyncExternalStore } from 'react'
+import type { Transaction } from '@solana/web3.js'
 import { DataError } from '@/data/types'
 
 export type WalletReadyState = 'Installed' | 'NotDetected' | 'Loadable' | 'Unsupported'
@@ -22,6 +23,8 @@ export interface WalletState {
   publicKey: string | null
   connecting: boolean
   canSignMessage: boolean
+  /** The wallet can sign and send a transaction (only deposits need it; trades are never signed by the wallet). */
+  canSendTransaction: boolean
   error: string | null
 }
 
@@ -30,6 +33,8 @@ export interface WalletActions {
   connect(): Promise<void>
   disconnect(): Promise<void>
   signMessage(message: Uint8Array): Promise<Uint8Array>
+  /** Signs and sends through the wallet; resolves with the signature (base58). */
+  sendTransaction(tx: Transaction): Promise<string>
 }
 
 let state: WalletState = {
@@ -39,6 +44,7 @@ let state: WalletState = {
   publicKey: null,
   connecting: false,
   canSignMessage: false,
+  canSendTransaction: false,
   error: null,
 }
 const listeners = new Set<() => void>()
@@ -129,6 +135,24 @@ export async function signMessage(message: Uint8Array): Promise<Uint8Array> {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     throw new DataError('wallet-declined', 'You declined the signature, so nothing was unlocked.', msg)
+  }
+}
+
+/** The deposit transaction: the one transaction Veiled ever asks the wallet to sign. */
+export async function sendWalletTransaction(tx: Transaction): Promise<string> {
+  const a = await ready()
+  if (!state.publicKey) throw new DataError('wallet-declined', 'Connect a wallet first.')
+  if (!state.canSendTransaction) {
+    throw new DataError('wallet-missing-feature', 'This wallet cannot send transactions, which a deposit needs.', 'Use Phantom, Solflare, Backpack or MetaMask.')
+  }
+  try {
+    return await a.sendTransaction(tx)
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    if (/reject|declin|denied|cancel/i.test(msg)) {
+      throw new DataError('wallet-declined', 'You declined the deposit, so nothing moved.', msg)
+    }
+    throw new DataError('unknown', 'The wallet could not send the deposit. Nothing moved.', msg)
   }
 }
 

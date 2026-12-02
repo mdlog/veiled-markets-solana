@@ -7,7 +7,7 @@ import { config as appConfig, CONSTANTS } from '@/config'
 import { MICRO } from '@/lib/format'
 import { mockChain } from '../mock/chain'
 import { MOCK_CONFIG } from '../mock/fixtures'
-import { mockConfig, quoteFor, withVeiledRow } from '../mock/source'
+import { mockConfig, quoteFor, withDemoListing, withVeiledRow } from '../mock/source'
 import type { PublicDataSource, QuoteParams } from '../source'
 import {
   DataError,
@@ -104,7 +104,8 @@ export class ChainDataSource implements PublicDataSource {
   }
 
   async markets(): Promise<Market[]> {
-    return (await this.load()).markets
+    // Listing lives in the Veiled program; until it is deployed, the demo program in this browser decides.
+    return (await this.load()).markets.map((m) => withDemoListing(m, { vet: true }))
   }
 
   private async findMarket(address: string): Promise<{ market: Market; decoded: DecodedMarket }> {
@@ -118,7 +119,8 @@ export class ChainDataSource implements PublicDataSource {
   }
 
   async market(address: string): Promise<MarketDetail> {
-    const { market } = await this.findMarket(address)
+    const { market: found } = await this.findMarket(address)
+    const market = withDemoListing(found, { vet: true })
     const trades = mockChain
       .get()
       .trades.filter((t) => t.market === address)

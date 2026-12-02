@@ -81,10 +81,11 @@ describe('services API adapter (workstream C wire types)', () => {
 
   it('turns hex memos into base64 and keeps minted amounts', () => {
     const [leaf] = adaptTree({
+      tree: 0,
       from: 0,
       next: 1,
       complete: true,
-      leaves: [{ index: 1, commitment: 'ab'.repeat(32), memo: '0102ff', minted_amount: '70000000', action: 1, market: 'M', side: 1, slot: 5, signature: 's', finalized: true }],
+      leaves: [{ tree: 0, index: 1, commitment: 'ab'.repeat(32), memo: '0102ff', minted_amount: '70000000', action: 1, market: 'M', side: 1, slot: 5, signature: 's', finalized: true }],
     })
     expect(Array.from(fromBase64(leaf!.memo))).toEqual([1, 2, 255])
     expect(leaf!.mintedAmount).toBe(70_000_000)
@@ -93,18 +94,19 @@ describe('services API adapter (workstream C wire types)', () => {
   it('serialises transact arguments the way the relayer reads them', () => {
     const z = (n: number, v = 0) => new Uint8Array(n).fill(v)
     const args = toRelayArgs({
-      proof: z(256, 1), root: z(32, 2), changeCommitment: z(32, 3), outAmount: 10n, action: 4, side: 0, minOutput: 0n, fee: 1n,
+      proof: z(256, 1), root: z(32, 2), treeId: 3, changeCommitment: z(32, 3), outAmount: 10n, action: 4, side: 0, minOutput: 0n, fee: 1n,
       mintOwnerBlind: z(32), revealOrigin: 1, originOut: z(32, 4), validUntil: 99n, recipient: decodeBase58(CONSTANTS.veiledPdas.authority),
       newMemo: z(0), changeMemo: z(79, 5),
     })
     expect(args.proof).toHaveLength(512)
     expect(args.root).toBe('02'.repeat(32))
+    expect(args.tree_id).toBe(3)
     expect(args.out_amount).toBe('10')
     expect(args.valid_until).toBe(99)
     expect(args.recipient).toBe(CONSTANTS.veiledPdas.authority)
     expect(args.new_memo).toBe('')
     expect(args.change_memo).toHaveLength(158)
-    const trade = toRelayArgs({ proof: z(256), root: z(32), changeCommitment: z(32), outAmount: 5n, action: 1, side: 1, minOutput: 1n, fee: 1n, mintOwnerBlind: z(32), revealOrigin: 0, originOut: z(32), validUntil: 1n, recipient: z(32), newMemo: z(79), changeMemo: z(79) })
+    const trade = toRelayArgs({ proof: z(256), root: z(32), treeId: 0, changeCommitment: z(32), outAmount: 5n, action: 1, side: 1, minOutput: 1n, fee: 1n, mintOwnerBlind: z(32), revealOrigin: 0, originOut: z(32), validUntil: 1n, recipient: z(32), newMemo: z(79), changeMemo: z(79) })
     expect(trade.recipient).toBe('11111111111111111111111111111111')
   })
 })

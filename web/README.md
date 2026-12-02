@@ -11,11 +11,11 @@ The design system is in [DESIGN.md](DESIGN.md).
 | Page | Route | What it does |
 | --- | --- | --- |
 | Landing | `/` | The pitch, with a live Radar teaser of real holders |
-| Markets | `/markets` | Every pm-AMM market from the index: search, filters, sort, paging |
+| Markets | `/markets` | Every pm-AMM market from the index: search, filters, sort, paging, and "Open for private trading" (on by default) |
 | Market | `/markets/:address` | Price history, depth, public activity, facts, and the private trade panel (quote, slippage, fee breakdown, proof progress, receipt) |
 | Portfolio | `/portfolio` | One-signature unlock, private balance, positions at live value, history, deposit, withdraw to origin, disclosure |
 | Radar | `/radar` | Who holds what, by market and by wallet. The Veiled pool shows as one labelled row, and "Find the wallet" ends at the relayer |
-| Trust & Safety | `/trust` | What is and is not hidden, compliance controls, trusted setup (single contributor), audit status, known limits, live system status |
+| Trust & Safety | `/trust` | PRD §6 trust table, compliance controls, the security review fixes, trusted setup (single contributor), audit status, known limits and residual risks, live system status with any scheduled (timelocked) change |
 | Verify | `/verify` | Checks a note receipt or a viewing-key history against the tree |
 | Docs | `/docs` | How it works, for users and integrators |
 
@@ -90,15 +90,24 @@ src/data/
   - `keys.ts`: keys from one `signMessage` over `notes.keyMessageBytes()`. The first unlock in a session asks for the
     signature twice and refuses a wallet that signs non-deterministically (PRD F2). It never falls back to a random
     key. Keys live in a ref (memory only) and are wiped on lock, disconnect or account change.
-  - `engine.ts`: SDK `scanNotes` (with `mintedAmount` from the leaves; zero-amount change notes are hidden),
-    `selectNotes`, and planner errors in words.
+  - `engine.ts`: SDK `scanNotes` over every tree (notes keyed by tree and index; `mintedAmount` from the leaves;
+    zero-amount change notes are hidden), selection into parts, and planner errors in words.
+  - `sdk-compat.ts`: the seam to A's multi-tree API. `selectInputs` (ready | split | insufficient) plus fee fitting,
+    trees built with their id, and `proveAndRelay`, which wraps A's `proveAndSubmit` (rebase onto the newest root and
+    prove again on `UnknownRoot`, at most 3 submissions).
   - `sdk-engine.ts`: the real engine.
     1. If the market is not registered, it calls `POST /v1/markets/:m/register`. The relayer pays; this shows as its
        own progress step; no wallet signs.
-    2. It asks `/v1/quote` for the fee.
-    3. It reads `/v1/config` fresh, and the proof binds `relayer.fee_account` as the fee recipient. It refuses a quote
-       naming another account.
-    4. It runs `planTransact`, then `proveSpend` in a Web Worker, then `POST /v1/relay`.
+    2. A BUY must be in a listed market and within the buy cap.
+    3. It asks `/v1/quote` for the fee, never below `min_fee`. It refuses a quote above `max_fee`.
+    4. It reads `/v1/config` fresh. The proof binds `fee_account` (Treasury USDC) as the fee recipient, and the engine
+       refuses a quote naming another account.
+    5. For each part (one per tree), it runs `planTransact` (with `maxFee`), then `proveSpend` in a Web Worker, then
+       `POST /v1/relay` with `tree_id`. On `UnknownRoot` the progress shows "Refreshing proof…".
+    6. **Deposit** is the one transaction the wallet signs: the screening attestation from `/v1/screen` as the Ed25519
+       instruction (89-byte message, checked locally against the program and cluster), then `ix.deposit` into
+       `active_tree` (from `/v1/tree/root`). Built in `deposit-tx.ts`, sent with the wallet's `sendTransaction`, then
+       confirmed over RPC.
   - `mock-engine.ts`: the demo pool. It uses the same keys, notes, memos, tree and planner, and a real Groth16 proof
     verified in the worker. The chain, relayer and screening are simulated, and the UI labels them "Demo".
   - `mode-core.ts` / `mode.ts`: `auto` picks the engine from `/v1/config` (`deployed && relayer.enabled`).
@@ -127,32 +136,84 @@ Until the Veiled program is deployed and the relayer is on, the app runs with `V
 
 The switch to live needs no rebuild.
 
-## Tests and results (2 Dec 2026)
+### Security review fixes (ARCHITECTURE §12, PRD §4/§6)
 
-- `npm run typecheck`: clean.
-- `npm test`: 33 unit tests pass. They include deposit, buy, sell and withdraw with real spend_v2 proofs, the F2
-  determinism refusal, receipts and viewing keys, the §12 adapters (fee account, fee split, rent) and error mapping.
-- `npm run e2e`: 23 pass.
-  - Smoke: 8 pages × desktop and mobile, plus market detail and pause.
-  - Full private flow: unlock with 2 signatures, deposit, the relayer registers the market (no wallet signature), the
-    fee breakdown, a buy with a browser proof, the Radar veil and "Find the wallet", withdraw to origin, a receipt
-    verified and a tampered one rejected.
+| Fix | In the app |
+| --- | --- |
+| F-05 listing | External markets arrive `listed = false`. Markets and Market show them as "Public market · not yet open for private trading", with the reason: the creator resolves, so Veiled vets the resolver, liquidity and expiry first. The Buy side is disabled there. SELL and REDEEM of held positions always work. The "Open for private trading" filter is on by default (`?private=all` turns it off). |
+| F-05 buy cap | The trade panel shows "Largest private buy here: X (10% of the market's liquidity)" (`max_buy_bps`). It stops a larger order with a plain message, before any proof. |
+| F-01 fees | Every fee is bounded by `min_fee` and `max_fee` (at most 1 USDC). It is labelled "Relayer fee (capped at …)" and paid to Treasury USDC (`fee_account`). |
+| F-02 trees | Notes are keyed by (tree, index), and Portfolio, history, receipts and /verify carry the tree. An order the notes of one tree cannot cover runs as several private actions: "This trade needs 2 private actions", then "Private action 1 of 2". |
+| F-03 re-prove | On `UnknownRoot`, A's `proveAndSubmit` rebases the same spend onto the newest root and proves again. The progress shows a quiet "Refreshing proof…" line, not an error. |
+| F-04 timelock | Trust shows the delay (10 min on devnet, 72 h on mainnet) and any `Config.pending` change: "Scheduled change: … takes effect at … at the earliest". The real one is read from the Config account with `decodeConfig`. |
+| Deposits | The deposit form shows the 1 USDC minimum. |
+
+In the demo pool, the same rules run in the browser. On devnet no market is listed yet, so the demo admin "vets" live
+markets with at least 50 USDC in the pool and more than 6 hours to run. Those carry a "Demo" tag, and the resolver
+check is not done. Trust → Demo controls can also:
+
+- roll over the note tree
+- make the next proof go stale
+- schedule a fee-cap change
+- list a market by hand
+
+## Tests and results (2 Dec 2026, after the security review round)
+
+- `npm run typecheck`: clean against the current SDK (A at ab90bf8, plus B's `program` module in the working tree).
+- `npm test`: 54 unit tests pass in 7 files.
+  - Deposit, buy, sell and withdraw with real spend_v2 proofs.
+  - Notes in two trees spent as two private actions.
+  - A stale root rebased and re-proved by A's `proveAndSubmit`, with the proof verified.
+  - An unlisted BUY and an over-cap BUY refused before any proof.
+  - Selection parity with the SDK's `selectInputs` over 300 random cases.
+  - Fee bounds and `valid_until`.
+  - The deposit transaction: the Ed25519 attestation right before `deposit`, into the active tree; the wrong wallet,
+    program or cluster refused, and an expiring attestation refused.
+  - The SDK engine's deposit end to end with a stubbed wallet and RPC.
+  - `Config.pending` read as a scheduled change.
+  - The F2 determinism refusal, receipts and viewing keys.
+- `npm run e2e`: 30 pass (desktop and mobile). Live and screenshot specs are skipped by default.
+  - Smoke: 8 pages × 2 viewports, market detail, and pause.
+  - The "Open for private trading" filter and an unlisted market.
+  - The buy cap and the capped fee label.
+  - Trust: PRD §6 rows, the residual risks and the 6 review fixes. A scheduled change appears and is dropped.
+  - Full private flow, plus notes in two trees: "This trade needs 2 private actions", "Private action 1 of 2", and
+    "Refreshing proof…".
   - Wallet edge cases: a declined signature, and a non-deterministic wallet refused.
-- `npm run e2e:live` against the local services API on devnet: 4 pass (hero holders, 300+ markets and a quote with
-  fees, the Radar dossier of `7Da24…`, Trust status).
-- Lighthouse (mobile preset; `docs/lighthouse/summary-*.json`):
+- `npm run e2e:live` against the local services API on devnet: 4 pass. On devnet every market is `listed = false`,
+  so the default view shows the demo-vetted markets. The public RPC sometimes answers 429; a second run passes.
+- Lighthouse (mobile preset; `docs/lighthouse/summary-*.json`, 2 Dec 09:41 UTC):
 
-  | Page | Data | Performance | Accessibility | Best practices | CLS |
-  | --- | --- | --- | --- | --- | --- |
-  | Landing | live API | 100 | 96 | 100 | 0 |
-  | Markets | live API | 100 | 97 | 100 | 0.003 |
-  | Landing | demo data | 100 | 96 | 100 | 0 |
-  | Markets | demo data | 92 | 97 | 100 | 0.002 |
+  | Page | Data | Performance | Accessibility | Best practices | LCP | CLS |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Landing | live API | 100 | 100 | 100 | 0.8 s | 0 |
+  | Markets | live API | 100 | 100 | 100 | 0.8 s | 0.002 |
+  | Landing | demo data | 100 | 100 | 100 | 0.8 s | 0 |
+  | Markets | demo data | 100 | 100 | 100 | 0.8 s | 0.001 |
 
-- Build: the main chunk is about 106 KB gzip. Wallet adapters, the private runtime, the prover worker and every page
-  except Landing load on demand.
+  Fixes behind these numbers:
+  - **Contrast.** The primary buttons lost their ink colour to a tailwind-merge conflict (`text-body` was read as a
+    colour). `src/lib/cn.ts` now declares the theme font sizes.
+  - **Links.** The banner links are underlined.
+  - **Markets in the main chunk.** Markets ships with Landing in the main chunk.
+  - **Later fetches.** The market list is fetched after the header's largest paint.
+  - **Wallet adapter.** It loads after the first second.
 
-Screenshots (real devnet data, demo pool) are in `docs/screenshots/`.
+  Lighthouse varies with machine load: under a load average above 40, the same build scored 82 to 86.
+- Build: the main chunk is about 118 KB gzip, with Landing and Markets. Several pieces load on demand:
+  - wallet adapters
+  - the program client (deposit and Config decoding)
+  - the private runtime
+  - the prover worker
+  - the other pages
+
+Screenshots (real devnet data, demo pool) are in `docs/screenshots/`:
+
+- 01–13: the pages and the private flow
+- 14: an unlisted market
+- 15: a split trade
+- 16: "Refreshing proof…"
+- 17: the scheduled timelock change on Trust
 
 ## What was reused from `frontend/`
 
@@ -168,10 +229,26 @@ Everything else is new.
 
 ## Depends on other workstreams
 
-- **B (program).** Deployment of `DUq696n6…Ss4i` on devnet, and its deposit instruction builder.
-  - `SdkEngine.deposit` says "Deposits are not open on this cluster yet" until then.
-  - `auto` mode switches over when `/v1/config.deployed` turns true.
+- **A (SDK).** Nothing is blocking. The app uses these from A:
+  - `selectInputs`
+  - `planTransact` with `maxFee`
+  - `proveAndSubmit`, `rebasePlan` and `isUnknownRootError`
+  - `prepareDeposit`
+  - tree-aware receipts
+
+  The local selection mirror (`src/private/selection.ts`) keeps the SDK out of the first page load. It is
+  parity-tested against A's.
+- **B (program).**
+  - Deploy `DUq696n6…Ss4i` on devnet with the review-fix interface.
+  - Commit the `program` module (`ix.deposit` with `activeTree`, `screeningInstruction`, `decodeConfig`). The web
+    reads it from the working tree today.
+  - Until deployment, `auto` mode stays on the demo pool. Live deposits and live Config reads switch on when
+    `/v1/config.deployed` turns true.
 - **C (services).**
   - A deployed API URL (`VITE_API_URL`).
-  - The relayer enabled, with a `fee_account`.
-  - Screening keys.
+  - The relayer enabled, with `fee_account` = Treasury USDC and `max_fee`.
+  - Screening keys. `/v1/screen` should keep returning `signer`, `cluster` and the 89-byte `message`.
+  - `pdas.config`, so Trust can read a scheduled change.
+  - Listing state per market. Today every devnet market is `listed = false`; the default view needs vetted or
+    curated markets.
+  - `buy_cap` on quotes.

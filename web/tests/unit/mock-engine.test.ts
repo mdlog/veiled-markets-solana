@@ -9,7 +9,7 @@ import { DataError } from '@/data/types'
 import { fromHex } from '@/lib/hex'
 import type { OnStep } from '@/private/engine'
 import { unlockKeys } from '@/private/keys'
-import { MockEngine } from '@/private/mock-engine'
+import { advanceDemoTree, MockEngine } from '@/private/mock-engine'
 import type { Prover } from '@/private/prover'
 import { V2 } from './fixtures'
 
@@ -127,4 +127,68 @@ describe('mock engine with real proofs', () => {
       code: 'deposits-paused',
     })
   })
+
+  it('spends notes in two trees as two private actions, and re-proves quietly after UnknownRoot', async () => {
+    const engine = new MockEngine(nodeProver)
+    const keys = await unlockKeys(alice.pubkey.base58, fromHex(alice.signatureHex))
+    const wallet: string = alice.pubkey.base58
+    const events: { step: string; part?: { index: number; count: number } }[] = []
+    const track: OnStep = (e) => events.push({ step: e.step, ...(e.part ? { part: e.part } : {}) })
+
+    await engine.deposit({ keys, wallet, amount: 6n * USDC }, track)
+    advanceDemoTree() // F-02: the active tree fills up; the next deposit lands in tree 1
+    await engine.deposit({ keys, wallet, amount: 6n * USDC }, track)
+    let snap = await engine.sync(keys, wallet)
+    expect(snap.trees).toEqual([0, 1])
+    expect(snap.notes.map((n) => [n.tree, n.index])).toEqual([[0, 0], [1, 0]])
+    expect(new Set(snap.history.map((h) => h.id)).size).toBe(2)
+
+    // 10 USDC needs both notes, which sit in different trees: two withdrawals, one fee each.
+    events.length = 0
+    const r = await engine.withdraw({ keys, wallet, amount: 10n * USDC, fee: 50_000n, snapshot: snap }, track)
+    expect(r.signatures).toHaveLength(2)
+    expect(r.footprint.find((l) => l.label === 'Private actions')?.value).toMatch(/^2,/)
+    expect(events.filter((e) => e.step === 'confirm').map((e) => e.part)).toEqual([
+      { index: 0, count: 2 },
+      { index: 1, count: 2 },
+    ])
+    snap = await engine.sync(keys, wallet)
+    expect(snap.balance).toBe(2n * USDC) // change of the second action
+    expect(mockChain.get().poolEvents.filter((e) => e.kind === 'withdraw').map((e) => e.amount).reduce((a, b) => a + b, 0)).toBe(
+      10_000_000 - 2 * 50_000,
+    )
+
+    // F-03: the pool moved on while the proof was built: the engine rebuilds it, shows "refresh", and succeeds.
+    mockChain.update((s) => {
+      s.staleNext = true
+    })
+    events.length = 0
+    await engine.withdraw({ keys, wallet, amount: USDC, fee: 50_000n, snapshot: snap }, track)
+    const order = events.map((e) => e.step)
+    expect(order.filter((s) => s === 'refresh')).toHaveLength(1)
+    expect(order.lastIndexOf('prove')).toBeGreaterThan(order.indexOf('refresh'))
+    expect(order[order.length - 1]).toBe('confirm')
+    expect((await engine.sync(keys, wallet)).balance).toBe(USDC)
+  }, 120_000)
+
+  it('refuses a private buy in an unlisted market or above the buy cap before any proof', async () => {
+    const engine = new MockEngine(nodeProver)
+    const keys = await unlockKeys(alice.pubkey.base58, fromHex(alice.signatureHex))
+    const wallet: string = alice.pubkey.base58
+    await engine.deposit({ keys, wallet, amount: 50n * USDC }, on)
+    const snap = await engine.sync(keys, wallet)
+    const unlisted = mockMarkets().find((m) => !m.listed && !m.curated && m.pool && !m.resolved)
+    expect(unlisted).toBeDefined()
+    steps.length = 0
+    await expect(
+      engine.trade({ keys, wallet, market: unlisted!, action: 'buy', side: 'yes', amount: 5n * USDC, minOutput: 1n, fee: 50_000n, snapshot: snap }, on),
+    ).rejects.toMatchObject({ code: 'market-unlisted' })
+    const listed = mockMarkets().find((m) => m.listed && m.pool && !m.resolved)!
+    const tiny = { ...listed, liquidity: 100 * 1_000_000 } // 10% cap = 10 USDC into the swap
+    await expect(
+      engine.trade({ keys, wallet, market: tiny, action: 'buy', side: 'yes', amount: 20n * USDC, minOutput: 1n, fee: 50_000n, snapshot: snap }, on),
+    ).rejects.toMatchObject({ code: 'buy-too-large' })
+    expect(steps).not.toContain('prove')
+  })
 })
+

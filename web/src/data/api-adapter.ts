@@ -15,6 +15,7 @@ import type {
 } from '@veiled/sdk/api/types'
 import { CONSTANTS } from '@/config'
 import { ACTION_RENT_LAMPORTS } from './fees'
+import { DEFAULT_MAX_BUY_BPS, MAX_FEE_CEILING } from './listing'
 import { poolFromPrice } from './pmamm-math'
 import { fromHex, toBase64 } from '@/lib/hex'
 import type {
@@ -31,9 +32,14 @@ import type {
   TreeLeaf,
 } from './types'
 
-const n = (s: string | null | undefined): number => (s == null || s === '' ? 0 : Number(s))
+const n = (s: string | number | null | undefined): number => (s == null || s === '' ? 0 : Number(s))
+
+/** Delay before fee or screening-key changes apply (ARCHITECTURE §12, F-04). */
+const TIMELOCK_SEC: Record<string, number> = { localnet: 0, devnet: 600, 'mainnet-beta': 72 * 3600, mainnet: 72 * 3600 }
 
 export function adaptConfig(c: ConfigResponse): ApiConfig {
+  // F-01: null before deployment (or on a program without max_fee): MAX_FEE_CEILING applies.
+  const maxFee = c.fees.max_fee != null ? n(c.fees.max_fee) : MAX_FEE_CEILING
   return {
     programId: c.program_id ?? CONSTANTS.veiledProgram,
     cluster: c.cluster,
@@ -44,8 +50,17 @@ export function adaptConfig(c: ConfigResponse): ApiConfig {
     walletCap24h: n(c.caps?.wallet_cap_24h),
     tvlCap: n(c.caps?.tvl_cap),
     tvl: n(c.caps?.tvl),
+    minDeposit: c.caps?.min_deposit != null ? n(c.caps.min_deposit) : 1_000_000,
+    maxFee: Math.min(maxFee, MAX_FEE_CEILING),
+    maxBuyBps: c.caps?.max_buy_bps ?? DEFAULT_MAX_BUY_BPS,
+    ...(c.pdas?.treasury_usdc ? { treasuryUsdc: c.pdas.treasury_usdc } : {}),
+    ...(c.pdas?.config ? { configAccount: c.pdas.config } : {}),
+    ...(c.screening_signer ? { screeningSigner: c.screening_signer } : {}),
+    ...(TIMELOCK_SEC[c.cluster] !== undefined ? { configTimelockSec: TIMELOCK_SEC[c.cluster] } : {}),
+    activeTree: c.active_tree ?? 0,
+    ...(c.max_valid_for ? { maxValidFor: c.max_valid_for } : {}),
     depositsPaused: c.deposits_paused === true,
-    // §6: the fee recipient bound into every proof must be this account.
+    // F-01: the fee recipient bound into every proof is Treasury USDC, which /v1/config names as fee_account.
     relayerFeeAccount: c.relayer.fee_account ?? '',
     alts: c.alts,
     deployed: c.deployed,
@@ -75,7 +90,11 @@ export function adaptMarket(m: MarketSummary, nowSec = Math.floor(Date.now() / 1
     winningSide: m.winning_side === 1 ? 1 : m.winning_side === 2 ? 2 : 0,
     curated: m.curated,
     registered: m.registered,
+    // F-05: only listed records (curated, or external markets the admin vetted) accept private BUYs.
+    listed: m.listed ?? m.curated,
     tradable: m.tradable,
+    ...(m.liquidity != null ? { vaultLiquidity: n(m.liquidity) } : {}),
+    ...(m.buy_cap != null ? { maxBuy: n(m.buy_cap) } : {}),
     // The API gives price and pool value, not reserves: rebuild an equivalent curve for depth and local quotes.
     ...(live ? { pool: poolFromPrice(m.price_yes, m.pool_value, m.end_ts, nowSec) } : {}),
   }
@@ -129,6 +148,9 @@ export function adaptQuote(q: QuoteResponse, market: string, side: 'yes' | 'no')
     ...(q.creates_token_account ? { createsTokenAccount: true } : {}),
     ...(q.fee_recipient ? { feeRecipient: q.fee_recipient } : {}),
     minOutput: n(q.min_output),
+    ...(q.max_fee != null ? { maxFee: n(q.max_fee) } : {}),
+    ...(q.listed !== undefined ? { listed: q.listed } : {}),
+    ...(q.buy_cap != null ? { buyCap: n(q.buy_cap) } : {}),
     avgPrice: q.avg_price ?? (out > 0 ? amountIn / out : 0),
     priceAfter: after,
     impact: sideBefore > 0 ? (sideAfter - sideBefore) / sideBefore : 0,
@@ -188,7 +210,10 @@ export function adaptHealth(h: HealthResponse): Health {
 }
 
 export function adaptTree(r: TreeResponse): TreeLeaf[] {
-  return r.leaves.map((l) => ({
+  return r.leaves.map((l) => {
+    return {
+    // F-02: a leaf is (tree, index); a response before rollover existed has no tree: the first tree.
+    tree: l.tree ?? r.tree ?? 0,
     index: l.index,
     commitment: l.commitment,
     memo: l.memo ? toBase64(fromHex(l.memo)) : '',
@@ -198,9 +223,17 @@ export function adaptTree(r: TreeResponse): TreeLeaf[] {
     side: l.side ?? 0,
     slot: l.slot,
     signature: l.signature,
-  }))
+    }
+  })
 }
 
 export function adaptScreen(s: ScreenResponse): ScreenAttestation {
-  return { address: s.address, expiresAt: s.expires_at, signature: toBase64(fromHex(s.signature)) }
+  return {
+    address: s.address,
+    expiresAt: s.expires_at,
+    signature: toBase64(fromHex(s.signature)),
+    ...(s.signer ? { signer: s.signer } : {}),
+    ...(typeof s.cluster === 'number' ? { cluster: s.cluster } : {}),
+    ...(s.message ? { message: s.message } : {}),
+  }
 }

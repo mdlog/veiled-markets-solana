@@ -16,11 +16,13 @@ function WalletRoot() {
   const [load, setLoad] = useState(false)
   useEffect(() => {
     const off = walletStore.onLoadRequest(() => setLoad(true))
+    // Not in the first second: evaluating the adapter (web3.js) is a long task that would hold back the page's
+    // largest paint on slow devices. Reaching for Connect loads it at once.
     const ric = (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback
-    const id = ric ? ric(() => setLoad(true), { timeout: 3000 }) : window.setTimeout(() => setLoad(true), 1500)
+    const id = window.setTimeout(() => (ric ? ric(() => setLoad(true), { timeout: 3000 }) : setLoad(true)), 1200)
     return () => {
       off()
-      if (!ric) clearTimeout(id)
+      clearTimeout(id)
     }
   }, [])
   return load ? (
@@ -93,7 +95,7 @@ function Banners() {
               : `Markets, prices and holders are live ${cfg?.cluster ?? 'devnet'} pm-AMM. The Veiled program is not live here yet, so `}
             {config.dataSource === 'mock' ? 'Private actions' : 'private actions'} run real proofs in your browser against a
             demo pool; nothing is sent to a cluster.{' '}
-            <Link to="/trust#limits" className="text-day underline-offset-2 hover:underline">
+            <Link to="/trust#limits" className="text-day underline underline-offset-2 hover:decoration-2">
               What this means
             </Link>
           </p>
@@ -104,7 +106,7 @@ function Banners() {
           <p className="mx-auto max-w-page px-5 py-2 text-body-sm text-ivory sm:px-8">
             <span className="font-semibold text-warn">Deposits are paused.</span> Trades and withdrawals still work; your
             balance is safe and only your wallet can withdraw it.{' '}
-            <Link to="/trust#controls" className="text-day underline-offset-2 hover:underline">
+            <Link to="/trust#controls" className="text-day underline underline-offset-2 hover:decoration-2">
               Why
             </Link>
           </p>

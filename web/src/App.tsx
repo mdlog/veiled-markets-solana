@@ -6,8 +6,9 @@ import { Button, Notice, Skeleton } from '@/components/primitives'
 import { DataError } from '@/data/types'
 import { VaultProvider } from '@/private/vault'
 import Landing from '@/pages/Landing'
+// The two entry pages ship in the main chunk: their headers paint without waiting for another request.
+import Markets from '@/pages/Markets'
 
-const Markets = lazy(() => import('@/pages/Markets'))
 const MarketDetail = lazy(() => import('@/pages/MarketDetail'))
 const Portfolio = lazy(() => import('@/pages/Portfolio'))
 const Radar = lazy(() => import('@/pages/Radar'))

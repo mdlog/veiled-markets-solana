@@ -124,3 +124,48 @@ test('a wallet that signs non-deterministically is refused, never given random k
   await expect(page.getByRole('alert')).toContainText('Phantom, Solflare or Backpack')
   await expect(page.getByTestId('private-balance')).toHaveCount(0)
 })
+
+test('notes in two trees: the trade runs as two private actions, and a stale proof refreshes quietly', async ({ page }) => {
+  test.setTimeout(180_000)
+  await installWallet(page)
+  await page.goto('/portfolio?source=mock')
+  await connect(page)
+  await page.getByRole('button', { name: 'Unlock private balance' }).click()
+  await expect(page.getByTestId('private-balance')).toHaveText('0.00 USDC')
+
+  const deposit = async (amount: string) => {
+    await page.getByRole('button', { name: 'Deposit' }).first().click()
+    const dialog = page.getByRole('dialog', { name: 'Deposit USDC' })
+    await dialog.getByLabel('Amount').fill(amount)
+    await dialog.getByRole('button', { name: 'Deposit', exact: true }).click()
+    await expect(dialog.getByRole('region', { name: 'What the chain shows' })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Close' }).click()
+  }
+  await deposit('6')
+
+  // Demo controls: the active tree fills up and the pool opens the next one; the next proof will meet UnknownRoot.
+  await nav(page, 'Trust')
+  await page.getByRole('button', { name: /Roll over the note tree/ }).click()
+  await expect(page.getByRole('button', { name: 'Roll over the note tree (now #1)' })).toBeVisible()
+  await page.getByRole('button', { name: 'Make the next proof go stale' }).click()
+
+  await nav(page, 'Portfolio')
+  await deposit('6')
+  await expect(page.getByTestId('private-balance')).toHaveText('12.00 USDC')
+  await expect(page.getByTestId('multi-tree')).toContainText('Your notes sit in trees #0 and #1')
+
+  await nav(page, 'Markets')
+  await page.getByRole('list', { name: 'Markets' }).getByRole('link').first().click()
+  await page.getByLabel('Amount (USDC)').fill('10')
+  await expect(page.getByText('This trade needs 2 private actions')).toBeVisible()
+  await expect(page.getByTestId('fee-breakdown')).toContainText('× 2')
+  await page.getByRole('button', { name: 'Buy YES privately' }).click()
+  await expect(page.getByTestId('split-progress')).toHaveText('Private action 1 of 2')
+  await expect(page.getByTestId('refreshing-proof')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByTestId('split-progress')).toHaveText('Private action 2 of 2', { timeout: 90_000 })
+  await expect(page.getByText('What only you see')).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByText(/^2, one after another/)).toBeVisible()
+  await nav(page, 'Portfolio')
+  await expect(page.getByTestId('private-balance')).toHaveText('2.00 USDC')
+})

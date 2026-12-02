@@ -31,7 +31,7 @@ import {
 } from './api-adapter'
 import { rememberMarkets } from './market-registry'
 import { mockChain } from './mock/chain'
-import { mockConfig, quoteFor, withVeiledRow } from './mock/source'
+import { mockConfig, quoteFor, withDemoListing, withVeiledRow } from './mock/source'
 import type { PoolGateway, PublicDataSource, QuoteParams } from './source'
 import {
   DataError,
@@ -60,7 +60,6 @@ const CODES: Record<string, [DataErrorCode, string]> = {
   duplicate_nullifier: ['relayer-refused', 'These notes were already spent.'],
   expired: ['relayer-refused', 'This order expired before it was sent.'],
   market_closed: ['market-expired', 'This market has stopped trading.'],
-  market_delisted: ['market-expired', 'This market was delisted from Veiled.'],
   market_not_resolved: ['market-expired', 'This market has not been resolved yet.'],
   losing_side: ['relayer-refused', 'Only the winning side can be redeemed.'],
   slippage: ['slippage', 'The price moved past your limit.'],
@@ -75,6 +74,11 @@ const CODES: Record<string, [DataErrorCode, string]> = {
   rate_limited_global: ['rate-limited', 'Too many requests right now.'],
   nullifier_rate_limited: ['rate-limited', 'Too many attempts with these notes.'],
   not_a_market: ['not-found', 'No pm-AMM market at this address.'],
+  market_delisted: ['market-unlisted', 'This market is not open for new private buys.'],
+  market_not_listed: ['market-unlisted', 'This market is not yet open for private buys.'],
+  market_unlisted: ['market-unlisted', 'This market is not yet open for private buys.'],
+  buy_too_large: ['buy-too-large', 'This buy is larger than a private buy can be in this market.'],
+  fee_too_high: ['fee-too-high', 'The relayer fee is above the program\'s fee cap.'],
   market_not_registered: ['market-not-registered', 'This market is not registered with Veiled yet.'],
   wrong_collateral: ['market-delisted', 'This market does not settle in the pool USDC.'],
   registration_budget_exhausted: ['rate-limited', 'The relayer has registered many markets just now.'],
@@ -148,7 +152,9 @@ export class ApiDataSource implements PublicDataSource {
       if (hero) summaries.push(hero.market)
     }
     const now = Math.floor(Date.now() / 1000)
-    const out = summaries.map((m) => adaptMarket(m, now))
+    const adapted = summaries.map((m) => adaptMarket(m, now))
+    // Demo pool: the demo program's own registrations and listings (the admin's vetting, played in this browser).
+    const out = (await this.demoPool()) ? adapted.map((m) => withDemoListing(m, { vet: true, nowSec: now })) : adapted
     rememberMarkets(out)
     return out
   }
@@ -166,8 +172,7 @@ export class ApiDataSource implements PublicDataSource {
     const s = mockChain.get()
     const mine = s.trades.filter((t) => t.market === address).map((t) => ({ ...t, simulated: true }))
     return {
-      ...detail,
-      registered: detail.registered || !!s.registered?.[address],
+      ...withDemoListing(detail, { vet: true }),
       trades: [...mine, ...detail.trades].sort((a, b) => b.t - a.t),
     }
   }
@@ -235,21 +240,34 @@ export class HttpPoolGateway implements PoolGateway {
   async config(): Promise<ApiConfig> {
     return adaptConfig(await call('/v1/config', () => this.api.config()))
   }
-  async treeLeaves(from: number): Promise<TreeLeaf[]> {
-    const r = await call('/v1/tree', () => this.api.tree(from))
+  /** One page of one tree's leaves (default: the active tree). */
+  async treeLeaves(from: number, tree?: number): Promise<TreeLeaf[]> {
+    const r = await call('/v1/tree', () => this.api.tree(from, undefined, tree))
     return adaptTree(r)
   }
-  async allLeaves(from = 0): Promise<TreeLeaf[]> {
-    const leaves: WireTreeLeaf[] = await call('/v1/tree', () => this.api.allLeaves(from))
-    return adaptTree({ from, leaves, next: from + leaves.length, complete: true })
+  /** Every leaf of one tree. */
+  async treeAllLeaves(tree: number): Promise<TreeLeaf[]> {
+    const leaves: WireTreeLeaf[] = await call('/v1/tree', () => this.api.allLeaves(0, undefined, tree))
+    return adaptTree({ tree, from: 0, leaves, next: leaves.length, complete: true })
+  }
+  /** Every leaf of every tree, oldest tree first (F-02: notes in closed trees stay spendable). */
+  async allLeaves(): Promise<TreeLeaf[]> {
+    const leaves: WireTreeLeaf[] = await call('/v1/tree', () => this.api.allTrees())
+    return adaptTree({ tree: 0, from: 0, leaves, next: leaves.length, complete: true })
   }
   async spentNullifiers(): Promise<Set<string>> {
     const r = await call('/v1/nullifiers', () => this.api.allNullifiers(0))
     return new Set(r.nullifiers.map((n) => n.replace(/^0x/, '').toLowerCase()))
   }
-  async treeRoot(): Promise<TreeRoot & { recentRoots: string[] }> {
-    const r = await call('/v1/tree/root', () => this.api.treeRoot())
-    return { root: r.root ?? '', nextIndex: r.next_index, recentRoots: r.recent_roots ?? [] }
+  async treeRoot(tree?: number): Promise<TreeRoot & { recentRoots: string[]; tree: number; activeTree: number }> {
+    const r = await call('/v1/tree/root', () => this.api.treeRoot(tree))
+    return {
+      root: r.root ?? '',
+      nextIndex: r.next_index,
+      recentRoots: r.recent_roots ?? [],
+      tree: r.tree ?? 0,
+      activeTree: r.active_tree ?? 0,
+    }
   }
   async screen(address: string): Promise<ScreenAttestation> {
     return adaptScreen(await call('/v1/screen', () => this.api.screen(address)))

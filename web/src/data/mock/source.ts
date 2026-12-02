@@ -28,13 +28,44 @@ export function mockConfig(): ApiConfig {
   return {
     ...MOCK_CONFIG,
     tvl: MOCK_CONFIG.tvl + chain.tvlDelta,
+    activeTree: chain.activeTree,
+    scheduledChange: chain.pending ?? null,
     depositsPaused: pausedByQuery() || chain.depositsPaused,
   }
 }
 
+/**
+ * The demo program's view of a market: registered by the demo relayer, or listed by the demo admin in this browser
+ * (Trust page → Demo controls, or the market page). A curated market is listed once registered.
+ */
+export function withDemoListing<M extends Market>(m: M, opts: { vet?: boolean; nowSec?: number } = {}): M {
+  const s = mockChain.get()
+  const registered = m.registered || !!s.registered?.[m.address]
+  const byAdmin = !!s.listed?.[m.address] || (opts.vet === true && demoVetted(m, opts.nowSec))
+  const listed = m.listed === true || byAdmin || (m.curated && registered)
+  if (registered === m.registered && listed === (m.listed === true)) return m
+  return { ...m, registered, listed, ...(listed && m.listed !== true && !m.curated ? { demoListed: true } : {}) }
+}
+
+/**
+ * The demo admin's vetting of real cluster markets (F-05), for the demo pool only: the liquidity and expiry checks
+ * (at least 50 USDC in the pool, more than six hours to run). The resolver check needs a person; the demo skips it,
+ * and the app tags these markets "Demo".
+ */
+export const DEMO_VETTING = { minPool: 50_000_000, minHoursLeft: 6 }
+export function demoVetted(m: Market, nowSec = Math.floor(Date.now() / 1000)): boolean {
+  return (
+    m.tradable !== false &&
+    !m.resolved &&
+    !!m.pool &&
+    m.liquidity >= DEMO_VETTING.minPool &&
+    m.endTs - nowSec > DEMO_VETTING.minHoursLeft * 3600
+  )
+}
+
 /** Fixture market with the mock chain's trades applied to its pool (prices move when you trade). */
 export function liveMockMarket(m: Market, nowSec = Math.floor(Date.now() / 1000)): Market {
-  if (mockChain.get().registered?.[m.address]) m = { ...m, registered: true }
+  m = withDemoListing(m)
   const resolvedTo = mockChain.get().resolutions[m.address]
   if (resolvedTo) {
     return { ...m, resolved: true, winningSide: resolvedTo, price: resolvedTo === 1 ? 1 : 0, liquidity: 0 }

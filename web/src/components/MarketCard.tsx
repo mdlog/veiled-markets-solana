@@ -1,8 +1,12 @@
 import { Link } from 'react-router-dom'
+import { openForPrivateBuy, UNLISTED_LABEL, UNLISTED_WHY } from '@/data/listing'
 import type { Market } from '@/data/types'
 import { formatUsdc } from '@/lib/format'
 import { Countdown, CuratedBadge, PricePair, ProbabilityBar, StatusBadge } from './market-bits'
-import { Skeleton } from './primitives'
+import { DemoTag, Skeleton } from './primitives'
+
+const DEMO_TITLE = "Open for private trading in this browser's demo pool: the demo admin vetted its liquidity and expiry. Not listed on chain."
+
 
 export function MarketCard({ market }: { market: Market }) {
   return (
@@ -10,8 +14,14 @@ export function MarketCard({ market }: { market: Market }) {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <StatusBadge market={market} />
         {market.curated && <CuratedBadge />}
+        {market.demoListed && <DemoTag className="ml-0" title={DEMO_TITLE} />}
         {market.tradable === false && !market.resolved && (
           <span className="font-mono text-tag uppercase text-faint" title="Its collateral is not the pool's USDC">Public only</span>
+        )}
+        {market.tradable !== false && !market.resolved && !openForPrivateBuy(market) && (
+          <span className="font-mono text-tag uppercase text-muted" title={UNLISTED_WHY} data-testid="unlisted-tag">
+            {UNLISTED_LABEL}
+          </span>
         )}
       </div>
       <h2 className="mb-4 text-heading text-ivory">

@@ -223,10 +223,10 @@ export function Overline({ children, className }: { children: ReactNode; classNa
 }
 
 /** Marks a row that comes from the in-browser demo pool, not from chain. */
-export function DemoTag({ className }: { className?: string }) {
+export function DemoTag({ className, title }: { className?: string; title?: string }) {
   return (
     <span
-      title="From the demo pool in this browser, not on chain"
+      title={title ?? 'From the demo pool in this browser, not on chain'}
       className={cn('ml-2 inline-block rounded-stamp border border-warn/40 px-1 align-middle font-mono text-tag uppercase text-warn', className)}
     >
       Demo

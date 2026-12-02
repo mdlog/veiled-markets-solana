@@ -39,6 +39,18 @@ const NEXT: Record<DataErrorCode, { title: string; next: string }> = {
   },
   'insufficient-balance': { title: 'Not enough private balance.', next: 'Deposit more or enter a smaller amount.' },
   'note-fragmented': { title: 'Your balance is split over many notes.', next: 'Use a smaller amount first.' },
+  'fee-too-high': {
+    title: 'The relayer fee is above the program\'s fee cap.',
+    next: 'Nothing was spent. Reload and try again.',
+  },
+  'buy-too-large': {
+    title: 'This buy is larger than a private buy can be in this market.',
+    next: 'Enter a smaller amount: a private buy is capped at a share of the market\'s liquidity.',
+  },
+  'market-unlisted': {
+    title: 'This market is not yet open for private buys.',
+    next: 'You can still sell or redeem shares you already hold.',
+  },
   'proof-failed': { title: 'Could not build the proof.', next: 'Nothing was sent. Reload and try again.' },
   'wallet-declined': { title: 'The wallet declined.', next: 'Approve the request in your wallet to continue.' },
   'wallet-missing-feature': {

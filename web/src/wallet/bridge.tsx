@@ -4,8 +4,13 @@
  */
 import { WalletProvider, useWallet as useAdapterWallet } from '@solana/wallet-adapter-react'
 import { WalletReadyState, type WalletName } from '@solana/wallet-adapter-base'
+import { Connection } from '@solana/web3.js'
 import { useEffect, useMemo } from 'react'
+import { config } from '@/config'
 import { KNOWN_WALLETS, walletStore, type WalletInfo } from './store'
+
+let connection: Connection | null = null
+const rpcConnection = () => (connection ??= new Connection(config.rpcUrl, 'confirmed'))
 
 function Sync() {
   const w = useAdapterWallet()
@@ -36,8 +41,9 @@ function Sync() {
       publicKey: w.connected ? publicKey : null,
       connecting: w.connecting,
       canSignMessage: !!w.signMessage,
+      canSendTransaction: w.connected && !!w.sendTransaction,
     })
-  }, [wallets, w.wallet, publicKey, w.connected, w.connecting, w.signMessage])
+  }, [wallets, w.wallet, publicKey, w.connected, w.connecting, w.signMessage, w.sendTransaction])
 
   useEffect(() => {
     walletStore.registerActions({
@@ -48,6 +54,7 @@ function Sync() {
         if (!w.signMessage) throw new Error('signMessage not supported')
         return w.signMessage(m)
       },
+      sendTransaction: (tx) => w.sendTransaction(tx, rpcConnection(), { preflightCommitment: 'confirmed' }),
     })
   }, [w])
 

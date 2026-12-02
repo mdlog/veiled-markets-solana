@@ -9,7 +9,7 @@ import { Button, DemoTag, EmptyState, Notice, RecordPanel, Skeleton, Stat, Visib
 import { HoldersSkeleton, HoldersTable } from '@/components/radar'
 import { config } from '@/config'
 import { MOCK_ADDRESSES } from '@/data/mock/fixtures'
-import { useMarkets, useRadarMarket, useRadarWallet } from '@/data/hooks'
+import { useHeroMarket, useMarkets, useRadarMarket, useRadarWallet } from '@/data/hooks'
 import { isAddress } from '@/lib/base58'
 import { explainError } from '@/lib/errors'
 import { formatShares, formatUsdc, relativeTime } from '@/lib/format'
@@ -18,8 +18,12 @@ import { useWallet } from '@/wallet/store'
 function ByMarket({ address, onPick }: { address: string | null; onPick: (a: string) => void }) {
   const { data: markets, isLoading: loadingMarkets } = useMarkets()
   const live = useMemo(() => (markets ?? []).filter((m) => !m.resolved), [markets])
-  const market =
-    markets?.find((m) => m.address === (address ?? config.heroMarket)) ?? live.find((m) => m.curated) ?? live[0]
+  const hero = useHeroMarket(address ? undefined : markets)
+  const market = address
+    ? (markets?.find((m) => m.address === address) ?? live[0])
+    : hero.isLoading
+      ? undefined
+      : (hero.market ?? live[0])
   const radar = useRadarMarket(market?.address)
   const total = radar.data?.holders.length ?? 0
 
@@ -44,6 +48,7 @@ function ByMarket({ address, onPick }: { address: string | null; onPick: (a: str
           </select>
         )}
       </div>
+      {!market && !address && hero.isLoading && <HoldersSkeleton />}
       {market && (
         <RecordPanel
           title={<Link to={`/markets/${market.address}`} className="hover:text-day">{market.name}</Link>}

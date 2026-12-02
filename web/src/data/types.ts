@@ -24,11 +24,32 @@ export interface ApiConfig {
   maxDeposit: number
   /** Per-wallet cap over 24 h, micro-USDC (A2). */
   walletCap24h: number
-  /** Total value cap, micro-USDC (A2). */
+  /** Total value cap, micro-USDC (A2), checked against what Pool USDC actually holds (F-06). */
   tvlCap: number
+  /** Pool USDC balance, micro-USDC, when the source reads it. */
   tvl: number
+  /** Smallest deposit, micro-USDC (Config.min_deposit; default 1 USDC). */
+  minDeposit: number
+  /** Most a relayer fee can be, micro-USDC (Config.max_fee, never above 1 USDC; F-01). */
+  maxFee: number
+  /** A private BUY may put at most this share of the market's liquidity into the swap, in bps (Config.max_buy_bps; F-05). */
+  maxBuyBps: number
+  /** Treasury USDC: the only account fees can go to (F-01). */
+  treasuryUsdc?: string
+  /** Delay before fee or screening-key changes take effect, seconds (F-04). */
+  configTimelockSec?: number
+  /** Tree new notes go into (F-02). */
+  activeTree?: number
+  /** Longest valid_until − now the program accepts, seconds (I-07: 3600). */
+  maxValidFor?: number
+  /** Config.screening_signer, base58: the key screening attestations are checked against. */
+  screeningSigner?: string
+  /** The program's Config account (where a scheduled change can be read). */
+  configAccount?: string
+  /** A timelocked change waiting out its delay; null when none. Demo pool only (the real one is read on chain). */
+  scheduledChange?: ScheduledChange | null
   depositsPaused: boolean
-  /** Token account the relayer's fee goes to; bound into every proof as fee_recipient (must match /v1/config). */
+  /** Fee recipient bound into every proof (/v1/config fee_account). Since F-01 this is Treasury USDC. */
   relayerFeeAccount: string
   alts: string[]
   /** The Veiled program's Config account exists on this cluster. */
@@ -84,8 +105,19 @@ export interface Market {
   /** 0 unresolved, 1 YES, 2 NO */
   winningSide: 0 | 1 | 2
   curated: boolean
-  /** Registered with the Veiled program (has a MarketRecord). Unregistered markets register on first private trade. */
+  /** Registered with the Veiled program (has a MarketRecord). */
   registered: boolean
+  /**
+   * Listed for private BUYs (F-05): curated markets, and external markets the admin vetted (resolver, liquidity,
+   * time to expiry). SELL and REDEEM never depend on it.
+   */
+  listed?: boolean
+  /** Listed only in this browser's demo pool (the demo admin's vetting), not on chain. */
+  demoListed?: boolean
+  /** Collateral in the market vault, micro-USDC, when the source reads it. */
+  vaultLiquidity?: number
+  /** Largest private BUY (USDC into the swap), micro-USDC, when the source states it. */
+  maxBuy?: number
   /** web expects: 24 h volume, micro-USDC. */
   volume24h?: number
   /** web expects: written resolution source for curated markets. */
@@ -153,6 +185,12 @@ export interface Quote {
   minOutput?: number
   /** Priced in this browser from the market's curve (no relayer to ask). */
   local?: boolean
+  /** The program's fee ceiling, micro-USDC (F-01). */
+  maxFee?: number
+  /** BUY: new buys allowed in this market (F-05); null when the relayer cannot tell (unregistered). */
+  listed?: boolean | null
+  /** BUY: the largest swap (out_amount − fee, micro-USDC) the program accepts now (F-05). */
+  buyCap?: number
   avgPrice: number
   priceAfter: number
   /** Price impact relative to the current price, as a fraction. */
@@ -227,6 +265,9 @@ export interface Health {
 
 /** GET /v1/tree?from= (item) */
 export interface TreeLeaf {
+  /** Tree id (trees roll over when full, ARCHITECTURE §12 F-02). 0 for the first tree. */
+  tree?: number
+  /** Position inside its tree. */
   index: number
   /** 32-byte commitment, hex. */
   commitment: string
@@ -259,6 +300,27 @@ export interface ScreenAttestation {
   expiresAt: number
   /** ed25519 signature, base64 */
   signature: string
+  /** The screening signer that made it (Config.screening_signer), base58. */
+  signer?: string
+  /** Cluster code bound into the message. */
+  cluster?: number
+  /** The 89-byte signed message, hex: "veiled-screen-v1" || program || subject || expires_at || cluster. */
+  message?: string
+}
+
+/**
+ * A timelocked Config change the admin proposed (§12 F-04). It sits on chain, readable by anyone, for the whole
+ * delay before the admin can apply it. Fields left out stay as they are.
+ */
+export interface ScheduledChange {
+  /** Unix seconds from which the admin can apply it. */
+  eta: number
+  minFee?: number
+  maxFee?: number
+  /** base58 */
+  screeningSigner?: string
+  /** seconds */
+  attestationMaxTtl?: number
 }
 
 /** POST /v1/relay */
@@ -290,6 +352,9 @@ export type DataErrorCode =
   | 'market-not-registered'
   | 'insufficient-balance'
   | 'note-fragmented'
+  | 'fee-too-high'
+  | 'buy-too-large'
+  | 'market-unlisted'
   | 'proof-failed'
   | 'wallet-declined'
   | 'wallet-missing-feature'

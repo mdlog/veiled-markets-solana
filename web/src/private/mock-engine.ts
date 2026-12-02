@@ -8,9 +8,11 @@
  */
 import { ACTION, CLUSTER, KIND, SIDE, USDC_ASSET } from '@veiled/sdk/constants'
 import { commitment } from '@veiled/sdk/notes'
-import { IncrementalTree } from '@veiled/sdk/tree'
-import { planTransact, prepareDeposit, withProof, type TransactArgs, type TransactPlan } from '@veiled/sdk/wallet'
-import { mockChain, type MockChainState } from '@/data/mock/chain'
+import { randomField } from '@veiled/sdk/bytes'
+import type { IncrementalTree } from '@veiled/sdk/tree'
+import { planTransact, prepareDeposit, type TransactArgs, type TransactPlan, type TransactRequest } from '@veiled/sdk/wallet'
+import { mockChain, ROOT_RING, treeLeaves, type MockChainState } from '@/data/mock/chain'
+import { assertPrivateBuy, MAX_FEE_CEILING } from '@/data/listing'
 import { MOCK_ADDRESSES } from '@/data/mock/fixtures'
 import { mockConfig } from '@/data/mock/source'
 import { applySwap, direction, quoteSwap } from '@/data/pmamm-math'
@@ -21,23 +23,36 @@ import { toBase64, toHex } from '@/lib/hex'
 import {
   type ActionResult,
   type OnStep,
+  type OwnedNote,
   type PrivateEngine,
   type PrivateSnapshot,
+  partsFor,
   planError,
+  runParts,
   scanNotes,
-  selectNotes,
+  shareOf,
+  splitLine,
   type TradeInput,
 } from './engine'
 import type { VaultKeys } from './keys'
 import { proveSpend, type Prover } from './prover'
+import { buildTree, proveAndRelay } from './sdk-compat'
+import { checkDeposit } from './deposit-tx'
 
 const hex32 = (x: bigint) => x.toString(16).padStart(64, '0')
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const randomSignature = () => encodeBase58(crypto.getRandomValues(new Uint8Array(64)))
 const now = () => Math.floor(Date.now() / 1000)
 
-function treeOf(s: Readonly<MockChainState>): IncrementalTree {
-  return IncrementalTree.fromLeaves(s.leaves.map((l) => BigInt('0x' + l.commitment)))
+function treeOf(s: Readonly<MockChainState>, id: number): IncrementalTree {
+  return buildTree(id, treeLeaves(s, id).map((l) => BigInt('0x' + l.commitment)))
+}
+
+/** Demo stand-in for the permissionless `advance_tree` (F-02): new leaves go to the next tree; old notes stay spendable. */
+export function advanceDemoTree() {
+  mockChain.update((s) => {
+    s.activeTree += 1
+  })
 }
 
 function insertPair(
@@ -46,9 +61,11 @@ function insertPair(
   right: { commitment: bigint; memo: Uint8Array; mintedAmount: number },
   meta: { action: number; market: string | null; side: number; nullifiers: string[] },
 ) {
-  const index = s.leaves.length
+  const tree = s.activeTree
+  const index = treeLeaves(s, tree).length
   const t = now()
   const leaf = (i: number, c: bigint, memo: Uint8Array, minted: number) => ({
+    tree,
     index: i,
     commitment: hex32(c),
     memo: memo.length ? toBase64(memo) : '',
@@ -58,8 +75,26 @@ function insertPair(
     t,
   })
   s.leaves.push(leaf(index, left.commitment, left.memo, 0), leaf(index + 1, right.commitment, right.memo, right.mintedAmount))
-  s.roots.push(hex32(treeOf(s).root()))
-  if (s.roots.length > 128) s.roots.splice(0, s.roots.length - 128)
+  const ring = [...(s.roots[tree] ?? []), hex32(treeOf(s, tree).root())]
+  s.roots = { ...s.roots, [tree]: ring.length > ROOT_RING ? ring.slice(ring.length - ROOT_RING) : ring }
+}
+
+interface PlanSpec {
+  action: number
+  side: number
+  market: Market | null
+  outAmount: bigint
+  minOutput: bigint
+  fee: bigint
+  recipient: string | null
+}
+
+interface Done {
+  plan: TransactPlan
+  args: TransactArgs
+  nfs: string[]
+  ms: number
+  tree: number
 }
 
 export class MockEngine implements PrivateEngine {
@@ -90,14 +125,8 @@ export class MockEngine implements PrivateEngine {
 
   async deposit(a: { keys: VaultKeys; wallet: string; amount: bigint }, on: OnStep): Promise<ActionResult> {
     const cfg = this.config()
-    if (cfg.depositsPaused) {
-      throw new DataError('deposits-paused', 'Deposits are paused by the guardian.', 'Trades and withdrawals still work.')
-    }
+    checkDeposit(cfg, a.amount)
     const amount = Number(a.amount)
-    if (amount <= 0) throw new DataError('unknown', 'Enter an amount above zero.')
-    if (amount > cfg.maxDeposit) {
-      throw new DataError('cap-exceeded', `One deposit can be at most ${formatUsdc(cfg.maxDeposit)}.`)
-    }
     const win = mockChain.get().depositorWindows[a.wallet]
     const used = win && now() - win.start < 86_400 ? win.amount : 0
     if (used + amount > cfg.walletCap24h) {
@@ -106,7 +135,6 @@ export class MockEngine implements PrivateEngine {
         `This wallet can deposit ${formatUsdc(cfg.walletCap24h - used)} more in the next 24 hours.`,
       )
     }
-    if (cfg.tvl + amount > cfg.tvlCap) throw new DataError('cap-exceeded', 'The pool is at its total deposit cap.')
 
     await this.screen(a.wallet, on)
     on({ step: 'sign', detail: 'Simulated: demo mode sends no transaction.' })
@@ -141,64 +169,117 @@ export class MockEngine implements PrivateEngine {
     }
   }
 
-  /** Select notes, plan (memos, ext, circuit inputs, args) with the SDK, then prove in the worker. */
-  private async planAndProve(
+  /** Plan one part (memos, ext, circuit inputs, args) with the SDK against its tree, then prove in the worker. */
+  private planFor(keys: VaultKeys, notes: OwnedNote[], tree: number, p: PlanSpec): TransactPlan {
+    const cfg = this.config()
+    let plan: TransactPlan
+    try {
+      const req: TransactRequest = {
+        keys,
+        tree: treeOf(mockChain.get(), tree),
+        notes,
+        action: p.action,
+        side: p.side,
+        market: p.market?.address ?? null,
+        marketId: p.market ? BigInt(p.market.marketId) : null,
+        outAmount: p.outAmount,
+        fee: p.fee,
+        minOutput: p.minOutput,
+        recipient: p.recipient,
+        programId: cfg.programId,
+        cluster: CLUSTER[cfg.cluster],
+        feeRecipient: cfg.relayerFeeAccount,
+        validUntil: BigInt(now() + 600),
+        maxFee: BigInt(cfg.maxFee),
+      }
+      plan = planTransact(req)
+    } catch (e) {
+      planError(e)
+    }
+    return plan
+  }
+
+  /**
+   * Every private action of one order: select (one part per tree when needed), then for each part plan, prove and
+   * relay, re-proving on UnknownRoot. `apply` books each part's effects on the demo chain.
+   */
+  private async run(
     keys: VaultKeys,
     snapshot: PrivateSnapshot,
-    p: {
-      action: number
-      side: number
-      market: Market | null
-      outAmount: bigint
-      minOutput: bigint
-      fee: bigint
-      recipient: string | null
-    },
+    p: PlanSpec,
     on: OnStep,
-  ): Promise<{ plan: TransactPlan; args: TransactArgs; ms: number }> {
+    apply: (d: Done, part: { amount: bigint; minOutput: bigint }) => void,
+  ): Promise<{ ms: number; count: number; signatures: string[] }> {
     on({ step: 'select' })
     const spendsShares = p.action === ACTION.SELL || p.action === ACTION.REDEEM
     const marketId = p.market ? BigInt(p.market.marketId) : null
-    const notes = selectNotes(
+    const parts = partsFor(
       snapshot.notes,
       spendsShares ? KIND.SHARES : KIND.USDC,
       spendsShares ? (marketId ?? 0n) : USDC_ASSET,
       spendsShares ? p.side : 0,
       p.outAmount,
+      p.action === ACTION.SELL ? 0n : p.fee,
     )
-    const cfg = this.config()
-    let plan: TransactPlan
-    try {
-      plan = planTransact({
-      keys,
-      tree: treeOf(mockChain.get()),
-      notes,
-      action: p.action,
-      side: p.side,
-      market: p.market?.address ?? null,
-      marketId,
-      outAmount: p.outAmount,
-      fee: p.fee,
-      minOutput: p.minOutput,
-      recipient: p.recipient,
-      programId: cfg.programId,
-      cluster: CLUSTER[cfg.cluster],
-      feeRecipient: cfg.relayerFeeAccount,
-      validUntil: BigInt(now() + 600),
+    const buy = p.action === ACTION.BUY
+    let ms = 0
+    const signatures: string[] = []
+    await runParts(parts, on, async (part, index, onPart) => {
+      if (index > 0) onPart({ step: 'select' })
+      const minOutput =
+        parts.length === 1
+          ? p.minOutput
+          : buy
+            ? shareOf(p.minOutput, part.amount - p.fee, p.outAmount - p.fee)
+            : shareOf(p.minOutput, part.amount, p.outAmount)
+      const spec = { ...p, outAmount: part.amount, minOutput }
+      const plan = this.planFor(keys, part.notes, part.tree, spec)
+      const sent = await proveAndRelay(plan, {
+        prove: (inputs) => this.prove(inputs, { onProgress: (e) => onPart({ step: e.stage, pct: e.pct }) }),
+        submit: async (args, current): Promise<Omit<Done, 'ms'>> => {
+          onPart({ step: 'relay' })
+          await pause(350)
+          const nfs = this.relay(current, args, part.tree, p.market, p.action === ACTION.BUY || p.action === ACTION.SELL)
+          return { plan: current, args, nfs, tree: part.tree }
+        },
+        latestTree: async (id) => treeOf(mockChain.get(), id),
+        retryDelayMs: 600,
+        onRefresh: (reproved) =>
+          onPart({
+            step: 'refresh',
+            detail: reproved ? 'The pool moved on while your proof was built. Nothing was spent.' : 'Waiting for the pool to catch up. Nothing was spent.',
+          }),
       })
-    } catch (e) {
-      planError(e)
-    }
-    const proof = await this.prove(plan.built.inputs, { onProgress: (e) => on({ step: e.stage, pct: e.pct }) })
-    return { plan, args: withProof(plan, proof.proof256), ms: proof.ms }
+      ms += sent.ms
+      apply({ ...sent.result, ms: sent.ms }, { amount: part.amount, minOutput })
+      signatures.push(randomSignature())
+      onPart({ step: 'confirm' })
+      await pause(150)
+    })
+    return { ms, count: parts.length, signatures }
   }
 
-  /** What the relayer checks before sending (ARCHITECTURE section 8): root known, nullifiers unused, market live. */
-  private relay(plan: TransactPlan, args: TransactArgs, market: Market | null, needsLive: boolean): string[] {
+  /** What the relayer and program check before a spend (ARCHITECTURE 8, §12): root known in its tree, nullifiers unused, market live. */
+  private relay(plan: TransactPlan, args: TransactArgs, tree: number, market: Market | null, needsLive: boolean): string[] {
     const s = mockChain.get()
+    if (s.staleNext && tree === s.activeTree) {
+      // Demo control: someone else's private action lands in this tree while the proof is built, and the program
+      // answers UnknownRoot for it (on chain: a root older than the last 2,048). The SDK rebases and re-proves.
+      mockChain.update((st) => {
+        st.staleNext = false
+        insertPair(
+          st,
+          { commitment: randomField(), memo: new Uint8Array() },
+          { commitment: randomField(), memo: new Uint8Array(), mintedAmount: 0 },
+          { action: ACTION.WITHDRAW, market: null, side: 0, nullifiers: [] },
+        )
+      })
+      throw new DataError('stale-root', 'The pool moved on while your proof was built.', 'UnknownRoot')
+    }
     const root = toHex(args.root)
-    if (s.roots.length && !s.roots.includes(root)) {
-      throw new DataError('stale-root', 'The pool moved on while your proof was built.', 'Try again; nothing was spent.')
+    const ring = s.roots[tree] ?? []
+    if (ring.length && !ring.includes(root)) {
+      throw new DataError('stale-root', 'The pool moved on while your proof was built.', 'UnknownRoot')
     }
     const nfs = [toHex(plan.nf1), toHex(plan.nf2)]
     if (nfs.some((n) => s.nullifiers.includes(n))) {
@@ -206,6 +287,9 @@ export class MockEngine implements PrivateEngine {
     }
     if (args.validUntil < BigInt(now())) {
       throw new DataError('relayer-refused', 'This order expired before it was sent.', 'Try again.')
+    }
+    if (args.fee > BigInt(Math.min(this.config().maxFee, MAX_FEE_CEILING))) {
+      throw new DataError('fee-too-high', 'The relayer fee is above the program\'s fee cap.')
     }
     if (needsLive && market && (market.resolved || market.endTs <= now())) {
       throw new DataError('market-expired', 'This market stopped trading while your proof was built.')
@@ -230,89 +314,92 @@ export class MockEngine implements PrivateEngine {
   async trade(a: TradeInput, on: OnStep): Promise<ActionResult> {
     const m = a.market
     if (!m.pool) throw new DataError('market-expired', 'This market is not trading.')
-    await this.ensureRegistered(m, on)
     const buy = a.action === 'buy'
+    // F-05: BUY only in a listed market, and at most max_buy_bps of its liquidity into the swap.
+    if (buy) assertPrivateBuy(m, this.config(), a.amount - a.fee)
+    await this.ensureRegistered(m, on)
     const side = a.side === 'yes' ? SIDE.YES : SIDE.NO
-    const { plan, args, ms } = await this.planAndProve(
+    const dir = direction(a.action, a.side)
+    const relayer = this.relayer()
+    let swapInTotal = 0
+    let gotTotal = 0
+    let proceedsTotal = 0
+    const r = await this.run(
       a.keys,
       a.snapshot,
-      {
-        action: buy ? ACTION.BUY : ACTION.SELL,
-        side,
-        market: m,
-        outAmount: a.amount,
-        minOutput: a.minOutput,
-        fee: a.fee,
-        recipient: null,
-      },
+      { action: buy ? ACTION.BUY : ACTION.SELL, side, market: m, outAmount: a.amount, minOutput: a.minOutput, fee: a.fee, recipient: null },
       on,
+      (d, part) => {
+        // The program swaps through pm-AMM. BUY: out_amount − fee USDC in; SELL: out_amount shares in, fee from proceeds.
+        const pool = mockChain.get().pools[m.address] ?? (m.pool as PoolState)
+        const swapIn = buy ? Number(part.amount - a.fee) : Number(part.amount)
+        const q = quoteSwap(pool, m.endTs, dir, swapIn)
+        // min_output bounds the pm-AMM swap output (ARCHITECTURE 5.3): shares for a buy, gross proceeds for a sell.
+        const got = buy ? q.out : q.out - Number(a.fee)
+        if (q.out < Number(part.minOutput) || got <= 0) {
+          throw new DataError(
+            'slippage',
+            'The price moved past your limit, so the trade did not happen.',
+            'Your notes were not spent. Widen the slippage or try a smaller amount.',
+          )
+        }
+        const mint = d.plan.mint
+        if (!mint) throw new Error('BUY and SELL always mint a note')
+        const minted = commitment({ kind: mint.kind, asset: mint.asset, sub: mint.sub, amount: BigInt(got), ownerBlind: mint.ownerBlind })
+        const signature = randomSignature()
+        mockChain.update((s) => {
+          s.nullifiers.push(...d.nfs)
+          insertPair(
+            s,
+            { commitment: d.plan.change.commitment, memo: d.args.changeMemo },
+            { commitment: minted, memo: d.args.newMemo, mintedAmount: got },
+            { action: buy ? 1 : 2, market: m.address, side, nullifiers: d.nfs },
+          )
+          s.pools[m.address] = applySwap(pool, m.endTs, dir, swapIn)
+          const pos = s.poolPositions[m.address] ?? { yes: 0, no: 0 }
+          pos[a.side] += buy ? got : -Number(part.amount)
+          s.poolPositions[m.address] = pos
+          s.trades.unshift({
+            market: m.address,
+            signature,
+            t: now(),
+            side: a.side,
+            direction: a.action,
+            usdc: buy ? swapIn : got,
+            shares: buy ? got : Number(part.amount),
+            trader: this.config().authority ?? MOCK_ADDRESSES.authority,
+            signer: relayer,
+            veiled: true,
+          })
+        })
+        swapInTotal += swapIn
+        gotTotal += got
+        proceedsTotal += q.out
+      },
     )
-    on({ step: 'relay' })
-    await pause(350)
-    const nfs = this.relay(plan, args, m, true)
-
-    // The program swaps through pm-AMM. BUY: out_amount − fee USDC in; SELL: out_amount shares in, fee from proceeds.
-    const dir = direction(a.action, a.side)
-    const swapIn = buy ? Number(a.amount - a.fee) : Number(a.amount)
-    const q = quoteSwap(m.pool, m.endTs, dir, swapIn)
-    // min_output bounds the pm-AMM swap output (ARCHITECTURE 5.3): shares for a buy, gross proceeds for a sell.
-    const got = buy ? q.out : q.out - Number(a.fee)
-    if (q.out < Number(a.minOutput) || got <= 0) {
-      throw new DataError(
-        'slippage',
-        'The price moved past your limit, so the trade did not happen.',
-        'Your notes were not spent. Widen the slippage or try a smaller amount.',
-      )
-    }
-    const mint = plan.mint
-    if (!mint) throw new Error('BUY and SELL always mint a note')
-    const minted = commitment({ kind: mint.kind, asset: mint.asset, sub: mint.sub, amount: BigInt(got), ownerBlind: mint.ownerBlind })
-    on({ step: 'confirm' })
-    const signature = randomSignature()
-    const relayer = this.relayer()
-    mockChain.update((s) => {
-      s.nullifiers.push(...nfs)
-      insertPair(
-        s,
-        { commitment: plan.change.commitment, memo: args.changeMemo },
-        { commitment: minted, memo: args.newMemo, mintedAmount: got },
-        { action: buy ? 1 : 2, market: m.address, side, nullifiers: nfs },
-      )
-      s.pools[m.address] = applySwap(m.pool as PoolState, m.endTs, dir, swapIn)
-      const pos = s.poolPositions[m.address] ?? { yes: 0, no: 0 }
-      pos[a.side] += buy ? got : -Number(a.amount)
-      s.poolPositions[m.address] = pos
-      s.trades.unshift({
-        market: m.address,
-        signature,
-        t: now(),
-        side: a.side,
-        direction: a.action,
-        usdc: buy ? swapIn : got,
-        shares: buy ? got : Number(a.amount),
-        trader: this.config().authority ?? MOCK_ADDRESSES.authority,
-        signer: relayer,
-        veiled: true,
-      })
-    })
     await pause(250)
+    return this.result(r, relayer, [
+      {
+        label: 'Transaction',
+        value: buy
+          ? `Veiled pool bought ${formatShares(gotTotal, a.side)} for ${formatUsdc(swapInTotal)}`
+          : `Veiled pool sold ${formatShares(Number(a.amount), a.side)} for ${formatUsdc(proceedsTotal)}`,
+      },
+      { label: 'Market', value: m.name },
+      { label: 'Signed and paid by', value: `${shortAddress(relayer, 6, 6)} (Veiled relayer)`, mono: true },
+      { label: 'Your wallet', value: 'Not in this transaction' },
+      { label: 'Outcome tokens held by', value: `Veiled pool (${a.side === 'yes' ? 'YES' : 'NO'} side)` },
+    ])
+  }
+
+  private result(r: { ms: number; count: number; signatures: string[] }, relayer: string, footprint: ActionResult['footprint']): ActionResult {
     return {
-      signature,
+      signature: r.signatures[r.signatures.length - 1] ?? randomSignature(),
+      ...(r.count > 1 ? { signatures: r.signatures } : {}),
       signer: relayer,
       simulated: true,
-      proofMs: ms,
-      footprint: [
-        {
-          label: 'Transaction',
-          value: buy
-            ? `Veiled pool bought ${formatShares(got, a.side)} for ${formatUsdc(swapIn)}`
-            : `Veiled pool sold ${formatShares(Number(a.amount), a.side)} for ${formatUsdc(q.out)}`,
-        },
-        { label: 'Market', value: m.name },
-        { label: 'Signed and paid by', value: `${shortAddress(relayer, 6, 6)} (Veiled relayer)`, mono: true },
-        { label: 'Your wallet', value: 'Not in this transaction' },
-        { label: 'Outcome tokens held by', value: `Veiled pool (${a.side === 'yes' ? 'YES' : 'NO'} side)` },
-      ],
+      proofMs: r.ms,
+      footprint: [...footprint, ...splitLine(r.count)],
     }
   }
 
@@ -327,43 +414,34 @@ export class MockEngine implements PrivateEngine {
     const shares = a.snapshot.positions.find((p) => p.marketId === m.marketId && p.side === a.side)?.shares ?? 0n
     if (shares <= a.fee) throw new DataError('insufficient-balance', 'This position is smaller than the relayer fee.')
     const side = a.side === 'yes' ? SIDE.YES : SIDE.NO
-    const { plan, args, ms } = await this.planAndProve(
+    const relayer = this.relayer()
+    const r = await this.run(
       a.keys,
       a.snapshot,
       { action: ACTION.REDEEM, side, market: m, outAmount: shares, minOutput: 0n, fee: a.fee, recipient: null },
       on,
+      (d, part) => {
+        const got = part.amount - a.fee
+        const mint = d.plan.mint
+        if (!mint) throw new Error('REDEEM always mints a note')
+        const minted = commitment({ kind: mint.kind, asset: mint.asset, sub: mint.sub, amount: got, ownerBlind: mint.ownerBlind })
+        mockChain.update((s) => {
+          s.nullifiers.push(...d.nfs)
+          insertPair(
+            s,
+            { commitment: d.plan.change.commitment, memo: d.args.changeMemo },
+            { commitment: minted, memo: d.args.newMemo, mintedAmount: Number(got) },
+            { action: 3, market: m.address, side, nullifiers: d.nfs },
+          )
+        })
+      },
     )
-    on({ step: 'relay' })
-    await pause(300)
-    const nfs = this.relay(plan, args, m, false)
-    const got = shares - a.fee
-    const mint = plan.mint
-    if (!mint) throw new Error('REDEEM always mints a note')
-    const minted = commitment({ kind: mint.kind, asset: mint.asset, sub: mint.sub, amount: got, ownerBlind: mint.ownerBlind })
-    on({ step: 'confirm' })
-    const signature = randomSignature()
-    const relayer = this.relayer()
-    mockChain.update((s) => {
-      s.nullifiers.push(...nfs)
-      insertPair(
-        s,
-        { commitment: plan.change.commitment, memo: args.changeMemo },
-        { commitment: minted, memo: args.newMemo, mintedAmount: Number(got) },
-        { action: 3, market: m.address, side, nullifiers: nfs },
-      )
-    })
-    return {
-      signature,
-      signer: relayer,
-      simulated: true,
-      proofMs: ms,
-      footprint: [
-        { label: 'Transaction', value: `Veiled pool redeemed ${formatShares(Number(shares), a.side)} at 1 USDC each` },
-        { label: 'Market', value: m.name },
-        { label: 'Signed and paid by', value: `${shortAddress(relayer, 6, 6)} (Veiled relayer)`, mono: true },
-        { label: 'Your wallet', value: 'Not in this transaction' },
-      ],
-    }
+    return this.result(r, relayer, [
+      { label: 'Transaction', value: `Veiled pool redeemed ${formatShares(Number(shares), a.side)} at 1 USDC each` },
+      { label: 'Market', value: m.name },
+      { label: 'Signed and paid by', value: `${shortAddress(relayer, 6, 6)} (Veiled relayer)`, mono: true },
+      { label: 'Your wallet', value: 'Not in this transaction' },
+    ])
   }
 
   async withdraw(
@@ -372,42 +450,36 @@ export class MockEngine implements PrivateEngine {
   ): Promise<ActionResult> {
     if (a.amount <= a.fee) throw new DataError('unknown', 'Withdraw more than the relayer fee.')
     await this.screen(a.wallet, on)
+    const relayer = this.relayer()
+    let paidTotal = 0
     // B1: planTransact refuses any recipient whose origin is not the notes' origin.
-    const { plan, args, ms } = await this.planAndProve(
+    const r = await this.run(
       a.keys,
       a.snapshot,
       { action: ACTION.WITHDRAW, side: 0, market: null, outAmount: a.amount, minOutput: 0n, fee: a.fee, recipient: a.wallet },
       on,
+      (d, part) => {
+        const paid = Number(part.amount - a.fee)
+        const signature = randomSignature()
+        mockChain.update((s) => {
+          s.nullifiers.push(...d.nfs)
+          insertPair(
+            s,
+            { commitment: d.plan.change.commitment, memo: d.args.changeMemo },
+            { commitment: 0n, memo: new Uint8Array(), mintedAmount: 0 },
+            { action: 4, market: null, side: 0, nullifiers: d.nfs },
+          )
+          s.poolEvents.unshift({ kind: 'withdraw', wallet: a.wallet, amount: paid, t: now(), signature })
+          s.tvlDelta -= paid
+        })
+        paidTotal += paid
+      },
     )
-    on({ step: 'relay' })
-    await pause(300)
-    const nfs = this.relay(plan, args, null, false)
-    on({ step: 'confirm' })
-    const signature = randomSignature()
-    const paid = Number(a.amount - a.fee)
-    const relayer = this.relayer()
-    mockChain.update((s) => {
-      s.nullifiers.push(...nfs)
-      insertPair(
-        s,
-        { commitment: plan.change.commitment, memo: args.changeMemo },
-        { commitment: 0n, memo: new Uint8Array(), mintedAmount: 0 },
-        { action: 4, market: null, side: 0, nullifiers: nfs },
-      )
-      s.poolEvents.unshift({ kind: 'withdraw', wallet: a.wallet, amount: paid, t: now(), signature })
-      s.tvlDelta -= paid
-    })
-    return {
-      signature,
-      signer: relayer,
-      simulated: true,
-      proofMs: ms,
-      footprint: [
-        { label: 'Transaction', value: `Veiled pool paid ${formatUsdc(paid)} to your wallet` },
-        { label: 'Recipient', value: a.wallet, mono: true },
-        { label: 'Visible to anyone', value: 'Your wallet and the amount. Withdrawals are public by design.' },
-        { label: 'Not visible', value: 'Which trades the money came from' },
-      ],
-    }
+    return this.result(r, relayer, [
+      { label: 'Transaction', value: `Veiled pool paid ${formatUsdc(paidTotal)} to your wallet` },
+      { label: 'Recipient', value: a.wallet, mono: true },
+      { label: 'Visible to anyone', value: 'Your wallet and the amount. Withdrawals are public by design.' },
+      { label: 'Not visible', value: 'Which trades the money came from' },
+    ])
   }
 }

@@ -12,8 +12,14 @@ import { fromBase64, fromHex } from '@/lib/hex'
 
 type Outcome =
   | { kind: 'receipt'; ok: boolean; receipt: NoteReceipt; reason?: string }
-  | { kind: 'history'; notes: { index: number; kind: number; asset: string; sub: number; amount: bigint }[]; scanned: number }
+  | { kind: 'history'; notes: { tree: number; index: number; kind: number; asset: string; sub: number; amount: bigint }[]; scanned: number }
   | { kind: 'error'; title: string; next: string }
+
+/** The tree a receipt's leaf is in: receipts gained `tree` when trees started rolling over (F-02); absent means 0. */
+export function receiptTree(r: NoteReceipt): number {
+  const t = (r as NoteReceipt & { tree?: unknown }).tree
+  return typeof t === 'number' && Number.isInteger(t) && t >= 0 ? t : 0
+}
 
 function parse(text: string): NoteReceipt | ViewingKeyExport | null {
   try {
@@ -45,9 +51,11 @@ export default function Verify() {
       }
       const sdk = await import('@veiled/sdk/wallet')
       if ('commitment' in doc) {
-        const leaf = await treeLeafAt(doc.index)
+        // Receipts name their tree since trees roll over (F-02); one without `tree` is from the first tree.
+        const tree = receiptTree(doc)
+        const leaf = await treeLeafAt(doc.index, tree)
         if (!leaf) {
-          setOut({ kind: 'receipt', ok: false, receipt: doc, reason: `There is no leaf ${doc.index} in the tree on this cluster.` })
+          setOut({ kind: 'receipt', ok: false, receipt: doc, reason: `There is no leaf ${doc.index} in tree ${tree} on this cluster.` })
           return
         }
         const ok = sdk.verifyNoteReceipt(doc, BigInt('0x' + leaf.commitment))
@@ -58,6 +66,7 @@ export default function Verify() {
         const notes = sdk.scanNotes(
           vk,
           leaves.map((l) => ({
+            tree: l.tree ?? 0,
             index: l.index,
             commitment: BigInt('0x' + l.commitment),
             memo: l.memo ? fromBase64(l.memo) : new Uint8Array(),
@@ -67,7 +76,7 @@ export default function Verify() {
         setOut({
           kind: 'history',
           scanned: leaves.length,
-          notes: notes.filter((n) => n.amount > 0n).map((n) => ({ index: n.index, kind: n.kind, asset: n.asset.toString(), sub: n.sub, amount: n.amount })),
+          notes: notes.filter((n) => n.amount > 0n).map((n) => ({ tree: n.tree ?? 0, index: n.index, kind: n.kind, asset: n.asset.toString(), sub: n.sub, amount: n.amount })),
         })
       }
     } catch (e) {
@@ -160,7 +169,9 @@ export default function Verify() {
                 </div>
                 <div>
                   <dt className="text-caption text-muted">Leaf</dt>
-                  <dd className="font-mono text-ledger text-ivory">{out.receipt.index}</dd>
+                  <dd className="font-mono text-ledger text-ivory">
+                    tree {receiptTree(out.receipt)} · leaf {out.receipt.index}
+                  </dd>
                 </div>
               </dl>
               {out.ok && <p className="mt-4 text-caption text-muted">Not shown by a receipt: whether the note has been spent since.</p>}
@@ -174,12 +185,12 @@ export default function Verify() {
               {out.notes.length > 0 ? (
                 <ul className="divide-y divide-line/60 font-mono text-ledger">
                   {out.notes.map((n) => (
-                    <li key={n.index} className="flex justify-between gap-3 py-2">
+                    <li key={`${n.tree}:${n.index}`} className="flex justify-between gap-3 py-2">
                       <span className="text-ivory">
                         {n.kind === 1 ? formatUsdc(n.amount) : `${formatShares(n.amount)} ${n.sub === 2 ? 'NO' : 'YES'}`}
                         {n.kind === 2 && <span className="ml-2 font-sans text-caption text-muted">{marketName(n.asset) ?? `market #${n.asset}`}</span>}
                       </span>
-                      <span className="text-muted">leaf {n.index}</span>
+                      <span className="text-muted">tree {n.tree} · leaf {n.index}</span>
                     </li>
                   ))}
                 </ul>

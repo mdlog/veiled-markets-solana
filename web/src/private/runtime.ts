@@ -31,8 +31,10 @@ export async function getEngine(): Promise<PrivateEngine> {
   return engines.mock
 }
 
-export function receiptFor(keys: VaultKeys, note: OwnedNote): NoteReceipt {
-  return noteReceipt(keys, keys.wallet, note)
+/** A receipt names the note's tree (trees roll over, F-02); the SDK adds it, and older SDK builds get it here. */
+export function receiptFor(keys: VaultKeys, note: OwnedNote): NoteReceipt & { tree: number } {
+  const r = noteReceipt(keys, keys.wallet, note) as NoteReceipt & { tree?: number }
+  return { ...r, tree: r.tree ?? note.tree }
 }
 
 export function viewingKeyFor(keys: VaultKeys): ViewingKeyExport {

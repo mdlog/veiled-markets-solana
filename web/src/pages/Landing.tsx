@@ -5,17 +5,14 @@ import { EyeGlyph, VeilGlyph } from '@/components/glyphs'
 import { PricePair } from '@/components/market-bits'
 import { Button, RecordPanel, Seam, SetupBadge, VisibilityTag } from '@/components/primitives'
 import { HoldersSkeleton, HoldersTable } from '@/components/radar'
-import { config, CONSTANTS } from '@/config'
-import { useMarkets, useRadarMarket } from '@/data/hooks'
+import { CONSTANTS } from '@/config'
+import { useHeroMarket, useMarkets, useRadarMarket } from '@/data/hooks'
 import { usePrivateConfig } from '@/private/mode'
 import { formatUsdc } from '@/lib/format'
 
 function RadarTeaser() {
   const { data: markets } = useMarkets()
-  const market =
-    (config.heroMarket ? markets?.find((m) => m.address === config.heroMarket) : undefined) ??
-    markets?.find((m) => m.curated && !m.resolved && m.endTs > Date.now() / 1000) ??
-    markets?.[0]
+  const { market, isLoading } = useHeroMarket(markets)
   const radar = useRadarMarket(market?.address)
   return (
     <RecordPanel
@@ -23,7 +20,7 @@ function RadarTeaser() {
       className="enter"
       actions={market && <PricePair price={market.price} className="hidden text-caption lg:inline-flex" />}
     >
-      {!market || radar.isLoading ? (
+      {!market || isLoading || radar.isLoading ? (
         <HoldersSkeleton rows={5} />
       ) : radar.data ? (
         <HoldersTable data={radar.data} market={market} limit={5} compact caption={`Top holders of ${market.name}`} />

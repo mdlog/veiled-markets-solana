@@ -41,12 +41,13 @@ export interface PublicDataSource {
 
 /** The pool's own services, used by the private engine: tree, screening, relay (ARCHITECTURE section 8). */
 export interface PoolGateway {
-  treeLeaves(from: number): Promise<TreeLeaf[]>
-  /** Every leaf from `from` on, following the indexer's pages. */
-  allLeaves(from?: number): Promise<TreeLeaf[]>
+  /** One page of one tree's leaves (default: the active tree). */
+  treeLeaves(from: number, tree?: number): Promise<TreeLeaf[]>
+  /** Every leaf of every tree (trees roll over, F-02), following the indexer's pages. */
+  allLeaves(): Promise<TreeLeaf[]>
   /** Every spent nullifier (32-byte hex), for local note scanning. */
   spentNullifiers(): Promise<Set<string>>
-  treeRoot(): Promise<TreeRoot & { recentRoots: string[] }>
+  treeRoot(tree?: number): Promise<TreeRoot & { recentRoots: string[]; tree: number; activeTree: number }>
   screen(address: string): Promise<ScreenAttestation>
   relay(req: RelayRequest): Promise<RelayResult>
 }

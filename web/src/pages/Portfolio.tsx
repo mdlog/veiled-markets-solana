@@ -35,7 +35,7 @@ function Positions({ positions, byId }: { positions: PositionView[]; byId: Map<s
     return (
       <EmptyState
         title="No positions yet"
-        body="Buy YES or NO in any market. The position lives here and nowhere else."
+        body="Buy YES or NO in any market open for private trading. The position lives here and nowhere else."
         action={<Button asChild size="sm"><Link to="/markets">Browse markets</Link></Button>}
       />
     )
@@ -88,7 +88,7 @@ function Positions({ positions, byId }: { positions: PositionView[]; byId: Map<s
 
 const KIND_LABEL: Record<HistoryEntry['kind'], string> = { deposit: 'Deposit', buy: 'Bought', sell: 'Sold', redeem: 'Redeemed', withdraw: 'Withdrew' }
 
-function History({ history, byId }: { history: HistoryEntry[]; byId: Map<string, Market> }) {
+function History({ history, byId, multiTree }: { history: HistoryEntry[]; byId: Map<string, Market>; multiTree: boolean }) {
   if (history.length === 0) return <p className="text-body-sm text-muted">Nothing yet. Your deposits and trades will be listed here, read from your own notes.</p>
   return (
     <ol className="divide-y divide-line/60">
@@ -112,7 +112,10 @@ function History({ history, byId }: { history: HistoryEntry[]; byId: Map<string,
               {(h.kind === 'buy' || h.kind === 'sell' || h.kind === 'redeem') && h.usdc > 0n && (
                 <p className="font-mono text-ledger tabular text-text">{h.kind === 'buy' ? '−' : '+'}{formatUsdc(h.usdc)}</p>
               )}
-              <p className="text-caption text-muted">{h.t ? relativeTime(h.t) : `leaf ${h.leafIndex}`}</p>
+              <p className="text-caption text-muted">
+                {h.t ? relativeTime(h.t) : `leaf ${h.leafIndex}`}
+                {multiTree && <span className="ml-1.5 font-mono text-faint">tree #{h.tree}</span>}
+              </p>
             </div>
           </li>
         )
@@ -121,7 +124,7 @@ function History({ history, byId }: { history: HistoryEntry[]; byId: Map<string,
   )
 }
 
-function Disclosure({ notes }: { notes: OwnedNote[] }) {
+function Disclosure({ notes, multiTree }: { notes: OwnedNote[]; multiTree: boolean }) {
   const vault = useVault()
   const [confirm, setConfirm] = useState(false)
   const live = notes.filter((n) => !n.spent && n.amount > 0n)
@@ -134,15 +137,17 @@ function Disclosure({ notes }: { notes: OwnedNote[] }) {
       {live.length > 0 ? (
         <ul className="mb-4 divide-y divide-line/60">
           {live.map((n) => (
-            <li key={n.index} className="flex items-center justify-between gap-3 py-2.5">
+            <li key={`${n.tree}:${n.index}`} className="flex items-center justify-between gap-3 py-2.5">
               <span className="text-body-sm text-ivory">
                 {n.kind === 1 ? formatUsdc(n.amount) : <>{formatShares(n.amount)} <SideText side={n.sub === 2 ? 'no' : 'yes'} /></>}
-                <span className="ml-2 font-mono text-caption text-muted">leaf {n.index}</span>
+                <span className="ml-2 font-mono text-caption text-muted">
+                  {multiTree || n.tree > 0 ? `tree #${n.tree} · ` : ''}leaf {n.index}
+                </span>
               </span>
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => void vault.receipt(n).then((r) => download(`veiled-receipt-leaf-${n.index}.json`, r))}
+                onClick={() => void vault.receipt(n).then((r) => download(`veiled-receipt-tree-${n.tree}-leaf-${n.index}.json`, r))}
               >
                 <Download aria-hidden className="h-3.5 w-3.5" /> Receipt
               </Button>
@@ -225,6 +230,9 @@ export default function Portfolio() {
       return s + (price === null ? 0 : Number(p.shares) * price)
     }, 0)
   }, [snap, byId])
+  // F-02: notes can sit in several trees once the first one fills up.
+  const multiTree = (snap?.trees.length ?? 0) > 1
+  const treesScanned = snap?.treeCount ?? 0
 
   return (
     <Page>
@@ -267,8 +275,15 @@ export default function Portfolio() {
                 <Button variant="secondary" onClick={() => setWithdrawOpen(true)} disabled={snap.balance === 0n}>Withdraw</Button>
               </div>
               <p className="mt-5 font-mono text-caption text-faint">
-                key {vault.keyId} · {snap.notes.filter((n) => !n.spent && n.amount > 0n).length} notes · {snap.leafCount} leaves scanned
+                key {vault.keyId} · {snap.notes.filter((n) => !n.spent && n.amount > 0n).length} notes · {snap.leafCount} leaves
+                scanned{treesScanned > 1 ? ` in ${treesScanned} trees` : ''}
               </p>
+              {multiTree && (
+                <p className="mt-2 text-caption text-muted" data-testid="multi-tree">
+                  Your notes sit in trees {snap.trees.map((t) => `#${t}`).join(' and ')}. Closed trees stay spendable; an order
+                  that needs notes from more than one runs as several private actions.
+                </p>
+              )}
             </HandPanel>
             {vault.wallet && <PublicFootprint wallet={vault.wallet} />}
           </div>
@@ -290,9 +305,9 @@ export default function Portfolio() {
               </HandPanel>
               <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
                 <HandPanel title="History">
-                  <History history={snap.history} byId={byId} />
+                  <History history={snap.history} byId={byId} multiTree={multiTree} />
                 </HandPanel>
-                <Disclosure notes={snap.notes} />
+                <Disclosure notes={snap.notes} multiTree={multiTree} />
               </div>
             </>
           )}

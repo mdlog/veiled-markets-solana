@@ -11,7 +11,9 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
       <>
         <p>
           Veiled is a pool that trades on pm-AMM for its users. Your share of it is a set of <em>notes</em>: small
-          commitments in a public Merkle tree, each with an encrypted memo only your keys can open.
+          commitments in a public Merkle tree, each with an encrypted memo only your keys can open. When a tree fills
+          up the pool opens the next one; notes in closed trees stay spendable, and one private action spends notes of
+          one tree.
         </p>
         <ol>
           <li><strong>Deposit.</strong> Your wallet sends USDC to the pool. The chain records the wallet and amount; the pool records a note bound to your wallet.</li>
@@ -19,6 +21,12 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           <li><strong>Trade.</strong> Your browser picks notes, builds a zero-knowledge proof that you own them, and hands it to the relayer. The program checks the proof, marks the notes spent, swaps on pm-AMM and adds your new notes. The relayer signs and pays; your wallet does not appear.</li>
           <li><strong>Withdraw.</strong> Same proof, but it reveals the wallet the notes came from, and the program pays only that wallet.</li>
         </ol>
+        <p>
+          <strong>Which markets.</strong> Private buys work in markets open for private trading: those Veiled curates,
+          and external pm-AMM markets Veiled has vetted for resolver, liquidity and expiry, because an external market's
+          creator resolves it. One private buy can put at most 10% of a market&apos;s liquidity into the swap. Selling
+          and redeeming shares you hold always work.
+        </p>
       </>
     ),
   },
@@ -48,7 +56,7 @@ memo        = AES-256-GCM(HKDF(sha256(signature), "memo-v2"), note)  (79 bytes)`
     body: (
       <ul>
         <li><strong>pm-AMM fee:</strong> {CONSTANTS.swapFeeBps / 100}% of the USDC side of every swap, paid to the market creator and the pm-AMM DAO, as for any trader.</li>
-        <li><strong>Relayer fee:</strong> a flat USDC amount per private action, which pays the Solana fee for you. You never need SOL.</li>
+        <li><strong>Relayer fee:</strong> a USDC amount per private action, bound into your proof and paid to the Veiled Treasury, which pays the Solana fees and rent for you. The program caps it (at most 1 USDC), and the cap can only change after a public delay. You never need SOL.</li>
         <li><strong>Deposits:</strong> a normal Solana transaction fee from your wallet.</li>
       </ul>
     ),
@@ -63,7 +71,8 @@ memo        = AES-256-GCM(HKDF(sha256(signature), "memo-v2"), note)  (79 bytes)`
 GET  /v1/markets           pm-AMM binary markets with price and liquidity
 GET  /v1/markets/:market   detail and price history
 GET  /v1/quote             expected output and fees for a trade
-GET  /v1/tree?from=        commitment tree leaves and encrypted memos
+GET  /v1/tree?tree=&from=  one tree's leaves and encrypted memos
+GET  /v1/tree/root?tree=   a tree's root, size and recent roots
 GET  /v1/screen?address=   screening attestation
 POST /v1/relay             submit a proven private action
 GET  /v1/radar/market/:m   holders by wallet

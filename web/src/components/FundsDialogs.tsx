@@ -1,6 +1,9 @@
 import { Lock } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
+import { KIND, USDC_ASSET } from '@veiled/sdk/constants'
 import { ACTION_RENT_LAMPORTS, formatSol } from '@/data/fees'
+import { boundFee, MAX_FEE_CEILING } from '@/data/listing'
+import { selectInputs } from '@/private/selection'
 import { explainError, type Explained } from '@/lib/errors'
 import { formatUsdc, fromMicro, parseAmount } from '@/lib/format'
 import type { ActionResult } from '@/private/engine'
@@ -61,6 +64,8 @@ export function DepositDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const id = useId()
   const amount = parseAmount(input)
   const over = cfg && amount !== null && amount > cfg.maxDeposit
+  // Config.min_deposit (default 1 USDC, ARCHITECTURE §12).
+  const under = cfg && amount !== null && amount > 0 && amount < cfg.minDeposit
   const busy = run.state.status === 'running'
 
   const submit = async () => {
@@ -99,8 +104,9 @@ export function DepositDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         {cfg?.depositsPaused && (
           <Notice tone="warn" title="Deposits are paused.">Trades and withdrawals still work. Try again later.</Notice>
         )}
-        <AmountField id={id} value={input} onChange={setInput} unit="USDC" hint={cfg && <span className="font-mono text-caption text-muted">max {formatUsdc(cfg.maxDeposit)}</span>} />
+        <AmountField id={id} value={input} onChange={setInput} unit="USDC" hint={cfg && <span className="font-mono text-caption text-muted">{formatUsdc(cfg.minDeposit, { unit: false })} to {formatUsdc(cfg.maxDeposit)}</span>} />
         {over && <p className="text-caption text-no">One deposit can be at most {formatUsdc(cfg.maxDeposit)}.</p>}
+        {under && <p className="text-caption text-no">One deposit must be at least {formatUsdc(cfg.minDeposit)}.</p>}
         <TwoSides
           chain={<>Your wallet deposited {amount ? formatUsdc(amount) : 'this amount'} into the Veiled pool. Deposits are public.</>}
           mine={<>A private note for {amount ? formatUsdc(amount) : 'the amount'}, readable only with your keys.</>}
@@ -108,7 +114,7 @@ export function DepositDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         <p className="text-caption text-muted">
           Your wallet is screened first, then signs one deposit transaction. Only this wallet can ever withdraw this money.
         </p>
-        <Button variant="primary" size="lg" className="w-full" disabled={!amount || !!over || busy || cfg?.depositsPaused} onClick={() => void submit()}>
+        <Button variant="primary" size="lg" className="w-full" disabled={!amount || !!over || !!under || busy || cfg?.depositsPaused} onClick={() => void submit()}>
           {busy ? 'Working…' : 'Deposit'}
         </Button>
         {run.state.status !== 'idle' && <ProofProgress steps={DEPOSIT_STEPS} state={run.state} />}
@@ -128,8 +134,16 @@ export function WithdrawDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   const run = useRun()
   const id = useId()
   const amount = parseAmount(input)
-  const fee = cfg?.minFee ?? 0
+  const fee = boundFee(cfg?.minFee, cfg)
+  const maxFee = Math.min(cfg?.maxFee ?? MAX_FEE_CEILING, MAX_FEE_CEILING)
   const balance = vault.snapshot?.balance ?? 0n
+  // F-02: one private action spends up to two notes of one tree; a larger withdrawal runs as several.
+  const selection = useMemo(() => {
+    if (!vault.snapshot || amount === null || amount <= 0) return null
+    return selectInputs(vault.snapshot.notes, { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 }, BigInt(amount), { minPart: BigInt(fee) })
+  }, [vault.snapshot, amount, fee])
+  const actions = selection?.kind === 'split' ? selection.parts.length : 1
+  const fees = fee * actions
   const tooMuch = amount !== null && BigInt(amount) > balance
   const belowFee = amount !== null && amount > 0 && amount <= fee
   const busy = run.state.status === 'running'
@@ -184,15 +198,26 @@ export function WithdrawDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         />
         {tooMuch && <p className="text-caption text-no">More than your private balance.</p>}
         {belowFee && <p className="text-caption text-no">Withdraw more than the {formatUsdc(fee)} relayer fee.</p>}
+        {amount && !tooMuch && !belowFee && selection?.kind === 'split' ? (
+          <Notice tone="info" title={`This withdrawal needs ${actions} private actions`}>
+            <span data-testid="split-notice">
+              Your notes sit in more than one tree, or in more than two notes, and one private action spends at most two
+              notes of one tree. They run one after another, each with its own relayer fee.
+            </span>
+          </Notice>
+        ) : null}
         {amount && !tooMuch && !belowFee ? (
           <dl className="space-y-1 text-body-sm">
-            <div className="flex justify-between"><dt className="text-muted">Relayer fee</dt><dd className="font-mono text-ivory">{formatUsdc(fee)}</dd></div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted">Relayer fee (capped at {formatUsdc(maxFee)})</dt>
+              <dd className="font-mono text-ivory">{actions > 1 ? `${formatUsdc(fee)} × ${actions}` : formatUsdc(fee)}</dd>
+            </div>
             <div className="flex justify-between pl-3 text-caption"><dt className="text-faint">· Network rent: 2 nullifier accounts, paid by the relayer</dt><dd className="font-mono text-muted">{formatSol(ACTION_RENT_LAMPORTS)}</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Arrives in your wallet</dt><dd className="font-mono text-ivory">{formatUsdc(amount - fee)}</dd></div>
+            <div className="flex justify-between"><dt className="text-muted">Arrives in your wallet</dt><dd className="font-mono text-ivory">{formatUsdc(Math.max(amount - fees, 0))}</dd></div>
           </dl>
         ) : null}
         <TwoSides
-          chain={<>The Veiled pool paid {amount && amount > fee ? formatUsdc(amount - fee) : 'an amount'} to your wallet. Withdrawals are public.</>}
+          chain={<>The Veiled pool paid {amount && amount > fees ? formatUsdc(amount - fees) : 'an amount'} to your wallet. Withdrawals are public.</>}
           mine={<>Which trades this money came from. Nobody else can tell.</>}
         />
         <Button variant="primary" size="lg" className="w-full" disabled={!amount || tooMuch || belowFee || busy} onClick={() => void submit()}>

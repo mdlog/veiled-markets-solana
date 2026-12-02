@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Address } from '@/components/Address'
 import { Page } from '@/components/AppShell'
 import { DepthChart, PriceChart } from '@/components/charts'
+import { openForPrivateBuy, UNLISTED_LABEL, UNLISTED_WHY } from '@/data/listing'
 import { Countdown, CuratedBadge, ProbabilityBar, SideText, StatusBadge } from '@/components/market-bits'
 import { Button, DemoTag, EmptyState, HandPanel, Notice, RecordPanel, Skeleton, Stat, Veil } from '@/components/primitives'
 import { ProofProgress, TRADE_STEPS, useRun } from '@/components/ProofProgress'
@@ -179,8 +180,18 @@ export default function MarketDetail() {
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <StatusBadge market={m} />
           {m.curated && <CuratedBadge />}
+          {m.demoListed && (
+            <span className="inline-flex items-center gap-1.5 font-mono text-tag uppercase text-muted">
+              <DemoTag className="ml-0" title="Open for private trading in this browser's demo pool: the demo admin vetted its liquidity and expiry. Not listed on chain." /> Listed in the demo pool
+            </span>
+          )}
           {m.tradable === false && !m.resolved && <span className="font-mono text-tag uppercase text-muted">Not tradable through Veiled</span>}
-          {m.tradable !== false && !m.registered && !m.resolved && (
+          {m.tradable !== false && !m.resolved && !openForPrivateBuy(m) && (
+            <span className="font-mono text-tag uppercase text-muted" title={UNLISTED_WHY} data-testid="unlisted-tag">
+              {UNLISTED_LABEL}
+            </span>
+          )}
+          {openForPrivateBuy(m) && !m.registered && !m.resolved && (
             <span className="font-mono text-tag uppercase text-muted">The relayer registers it on the first private trade</span>
           )}
         </div>
