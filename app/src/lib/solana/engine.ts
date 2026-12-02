@@ -25,7 +25,7 @@ import { proof256To128, type SpendCircuitInputs } from '@veiled/sdk/spend';
 import { scanNotes as sdkScanNotes, type OwnedNote as SdkOwnedNote } from '@veiled/sdk/wallet';
 import type { Transaction } from '@solana/web3.js';
 import type { RelayRequest as WireRelayRequest } from '@veiled/sdk/api/types';
-import { readConfig, quote as readQuote, readScreen, createApi, type ApiConfig, type ApiTreeLeaf } from './api';
+import { readConfig, quote as readQuote, readScreen, createApi, toDataError, type ApiConfig, type ApiTreeLeaf } from './api';
 import { RPC_URL, USDC_MINT, VEILED_PROGRAM } from './config';
 import { DataError } from './errors';
 import { proveSpend, type Prover } from './prover';
@@ -64,9 +64,13 @@ export interface PositionView {
   side: 'yes' | 'no';
   shares: bigint;
   notes: OwnedNote[];
+  /** Note kind: 2 pm-AMM shares (the default), 6 venue outcome shares, 3 venue LP units. */
+  kind?: number;
+  /** Venue positions: the outcome (1..4); 0 for LP units. */
+  outcome?: number;
 }
 
-export type HistoryKind = 'deposit' | 'buy' | 'sell' | 'redeem' | 'withdraw';
+export type HistoryKind = 'deposit' | 'buy' | 'sell' | 'redeem' | 'withdraw' | 'refund' | 'lp_add' | 'lp_withdraw' | 'create';
 
 export interface HistoryEntry {
   id: string;
@@ -77,6 +81,9 @@ export interface HistoryEntry {
   side?: 'yes' | 'no';
   marketId?: string;
   market?: string | null;
+  /** Venue entries: the outcome traded (1..4), and true for every venue action (kinds 3 and 6). */
+  outcome?: number;
+  venue?: boolean;
   leafIndex: number;
   tree: number;
   signature?: string;
@@ -121,8 +128,70 @@ export interface TradeInput {
   snapshot: PrivateSnapshot;
 }
 
+/** A private venue action (NEAR-PORT §2.2, actions 5–11): what the engine's `venue` method takes. */
+export type VenueAction = 'buy' | 'sell' | 'redeem' | 'refund' | 'lp_add' | 'lp_withdraw' | 'create';
+
+export interface VenueInput {
+  keys: NoteKeys;
+  wallet: string;
+  snapshot: PrivateSnapshot;
+  action: VenueAction;
+  /** The venue market: its PDA (base58), its decimal id (the notes' asset) and its question. */
+  market: { address: string; marketId: string; name: string };
+  /** 1..n for a trade, a redeem or a refund; the outcome count n (2..4) to create; 0 for LP. */
+  outcome: number;
+  /** USDC (buy, lp_add, create), shares (sell, redeem, refund) or LP units (lp_withdraw). */
+  amount: bigint;
+  /** The slippage the quote's min_output allows, in basis points (default 100). */
+  slippageBps?: number;
+  /** MKT_CREATE: the metadata already posted, its sha256 (hex) and the times the proof binds. */
+  create?: { metadata: import('@veiled/sdk/api/types').VenueMetadata; metadataHash: string; closeTs: number; resolutionDeadline: number };
+}
+
+/** The I-1 action numbers and the relayer's quote names. */
+export const VENUE_ACTION: Record<VenueAction, { action: number; quote: 'mkt_buy' | 'mkt_sell' | 'mkt_redeem' | 'mkt_refund' | 'lp_add' | 'lp_withdraw' | 'mkt_create' }> = {
+  buy: { action: ACTION.MKT_BUY, quote: 'mkt_buy' },
+  sell: { action: ACTION.MKT_SELL, quote: 'mkt_sell' },
+  redeem: { action: ACTION.MKT_REDEEM, quote: 'mkt_redeem' },
+  refund: { action: ACTION.MKT_REFUND, quote: 'mkt_refund' },
+  lp_add: { action: ACTION.LP_ADD, quote: 'lp_add' },
+  lp_withdraw: { action: ACTION.LP_WITHDRAW, quote: 'lp_withdraw' },
+  create: { action: ACTION.MKT_CREATE, quote: 'mkt_create' },
+};
+
+/** The note class a venue action spends: USDC for buy, LP add and create; the outcome's shares; or the LP units. */
+export function venueSpend(a: Pick<VenueInput, 'action' | 'market' | 'outcome'>): { kind: number; asset: bigint; sub: number } {
+  if (a.action === 'buy' || a.action === 'lp_add' || a.action === 'create') return { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
+  if (a.action === 'lp_withdraw') return { kind: KIND.LP, asset: BigInt(a.market.marketId), sub: 0 };
+  return { kind: KIND.VENUE_SHARES, asset: BigInt(a.market.marketId), sub: a.outcome };
+}
+
+/** Actions whose quote carries a price bound (min_output); redeem, refund and create bind 0. */
+export const VENUE_BOUNDED: readonly VenueAction[] = ['buy', 'sell', 'lp_add', 'lp_withdraw'];
+
+/** The footprint lines of a venue action: what the chain shows, which is never the user's wallet. */
+export function venueFootprint(a: Pick<VenueInput, 'action' | 'market' | 'amount'>, relayer: string, what: string): FootprintLine[] {
+  return [
+    { label: 'Transaction', value: what },
+    { label: 'Market', value: a.market.name },
+    { label: 'Signed and paid by', value: `${relayer.length > 20 ? `${relayer.slice(0, 6)}…${relayer.slice(-6)}` : relayer} (Veiled relayer)`, mono: true },
+    { label: 'Your wallet', value: 'Not in this transaction' },
+  ];
+}
+
+const hexBytes = (h: string): Uint8Array => Uint8Array.from(h.match(/../g) ?? [], (b) => parseInt(b, 16));
+
 const hex32 = (x: bigint) => x.toString(16).padStart(64, '0');
-const ACTION_KIND: Record<number, HistoryKind> = { 0: 'deposit', 1: 'buy', 2: 'sell', 3: 'redeem', 4: 'withdraw' };
+const ACTION_KIND: Record<number, HistoryKind> = {
+  0: 'deposit', 1: 'buy', 2: 'sell', 3: 'redeem', 4: 'withdraw',
+  5: 'buy', 6: 'sell', 7: 'redeem', 8: 'refund', 9: 'lp_add', 10: 'lp_withdraw', 11: 'create',
+};
+/** Venue note kinds: outcome shares (6) and LP units (3); their asset is the venue market id. */
+const isVenueKind = (kind: number) => kind === KIND.VENUE_SHARES || kind === KIND.LP;
+/** Actions that spend USDC notes for something else: their USDC is what the notes lost. */
+const SPENDS_USDC: readonly HistoryKind[] = ['buy', 'withdraw', 'lp_add', 'create'];
+/** Actions that pay USDC for shares or LP units: their USDC is the note they minted. */
+const PAYS_USDC: readonly HistoryKind[] = ['sell', 'redeem', 'refund', 'lp_withdraw'];
 
 // ------------------------------------------------------------------ scanning
 
@@ -149,7 +218,7 @@ export function scanNotes(
       notes.push({
         ...n,
         tree,
-        market: n.kind === KIND.SHARES ? (leaf?.market ?? marketById(n.asset.toString())) : null,
+        market: n.kind === KIND.SHARES || isVenueKind(n.kind) ? (leaf?.market ?? marketById(n.asset.toString())) : null,
         action: leaf?.action ?? 0,
         t: leaf?.t ?? 0,
       });
@@ -158,9 +227,17 @@ export function scanNotes(
   const live = notes.filter((n) => n.status !== 'spent' && n.amount > 0n);
   const balance = live.filter((n) => n.kind === KIND.USDC).reduce((s, n) => s + n.amount, 0n);
   const posMap = new Map<string, PositionView>();
-  for (const n of live.filter((x) => x.kind === KIND.SHARES)) {
-    const key = `${n.asset}:${n.sub}`;
-    const p = posMap.get(key) ?? { marketId: n.asset.toString(), market: n.market, side: (n.sub === 2 ? 'no' : 'yes') as 'yes' | 'no', shares: 0n, notes: [] };
+  for (const n of live.filter((x) => x.kind === KIND.SHARES || isVenueKind(x.kind))) {
+    const key = `${n.kind}:${n.asset}:${n.sub}`;
+    const venue = isVenueKind(n.kind);
+    const p = posMap.get(key) ?? {
+      marketId: n.asset.toString(),
+      market: n.market,
+      side: (n.sub === 2 ? 'no' : 'yes') as 'yes' | 'no',
+      shares: 0n,
+      notes: [],
+      ...(venue ? { kind: n.kind, outcome: n.sub } : {}),
+    };
     p.shares += n.amount;
     p.notes.push(n);
     posMap.set(key, p);
@@ -181,7 +258,7 @@ export function scanNotes(
       const spentInputs = (left.nullifiers ?? []).map((h) => byNullifier.get(h)).filter((n): n is OwnedNote => !!n);
       const inputTotal = spentInputs.reduce((s, n) => s + n.amount, 0n);
       const consumed = kind === 'deposit' || spentInputs.length === 0 ? 0n : inputTotal - (change?.amount ?? 0n);
-      const shareNote = kind === 'buy' ? minted : spentInputs[0];
+      const shareNote = kind === 'buy' || kind === 'lp_add' || kind === 'create' ? minted : spentInputs[0];
       const entry: HistoryEntry = {
         id: `${tree}:${left.index}`,
         t: left.t ?? 0,
@@ -190,10 +267,17 @@ export function scanNotes(
         usdc:
           kind === 'deposit'
             ? (change?.amount ?? 0n)
-            : kind === 'buy' || kind === 'withdraw'
+            : SPENDS_USDC.includes(kind)
               ? consumed
-              : (minted?.amount ?? 0n),
-        shares: kind === 'buy' ? (minted?.amount ?? 0n) : kind === 'sell' || kind === 'redeem' ? consumed : 0n,
+              : PAYS_USDC.includes(kind) && minted?.kind === KIND.USDC
+                ? minted.amount
+                : (minted?.amount ?? 0n),
+        shares:
+          kind === 'buy' || kind === 'lp_add' || kind === 'create'
+            ? (minted && minted.kind !== KIND.USDC ? minted.amount : 0n)
+            : PAYS_USDC.includes(kind)
+              ? consumed
+              : 0n,
         leafIndex: left.index,
         tree,
       };
@@ -201,6 +285,11 @@ export function scanNotes(
         entry.side = shareNote.sub === 2 ? 'no' : 'yes';
         entry.marketId = shareNote.asset.toString();
         entry.market = shareNote.market;
+      } else if (shareNote && isVenueKind(shareNote.kind)) {
+        entry.venue = true;
+        entry.marketId = shareNote.asset.toString();
+        entry.market = shareNote.market;
+        if (shareNote.kind === KIND.VENUE_SHARES) entry.outcome = shareNote.sub;
       }
       history.push(entry);
     }
@@ -626,7 +715,7 @@ export class SdkEngine {
     a: { keys: NoteKeys; wallet: string; market: TradeInput['market']; side: 'yes' | 'no'; fee: bigint; snapshot: PrivateSnapshot },
     on: OnStep,
   ): Promise<ActionResult> {
-    const sharesHeld = a.snapshot.positions.find((p) => p.marketId === a.market.marketId && p.side === a.side)?.shares ?? 0n;
+    const sharesHeld = a.snapshot.positions.find((p) => !p.kind && p.marketId === a.market.marketId && p.side === a.side)?.shares ?? 0n;
     const sent = await this.send(
       a.keys,
       a.snapshot,
@@ -650,9 +739,119 @@ export class SdkEngine {
       { label: 'Not visible', value: 'Which trades the money came from' },
     ]);
   }
+
+  /**
+   * A private venue action (actions 5–11) through `veiled::transact` into veiled_venue: the relayer quotes and signs,
+   * the proof is built here, and the user's wallet is in no transaction. MKT_CREATE goes as one action (a market is
+   * created once), and binds the metadata hash and both times through the proof.
+   */
+  async venue(a: VenueInput, on: OnStep): Promise<ActionResult> {
+    const cfg = await readConfig();
+    const feeRecipient = cfg.relayerFeeAccount;
+    if (!feeRecipient) throw new DataError('relayer-down', 'The relayer has no fee account configured.', 'Nothing was spent. Try again later.');
+    const { action, quote: quoteName } = VENUE_ACTION[a.action];
+    on({ step: 'select' });
+    const cls = venueSpend(a);
+    const parts = partsFor(a.snapshot.notes, cls.kind, cls.asset, cls.sub, a.amount);
+    if (a.action === 'create' && parts.length > 1) {
+      throw new DataError('note-fragmented', 'Creating a market spends one private action, and your balance is split over more notes than one action can combine.', 'Deposit the liquidity in one go, or make a smaller trade first to combine notes.');
+    }
+    const marketId = BigInt(a.market.marketId);
+    const sent = await runParts(parts, on, async (part, index, onPart) => {
+      if (index > 0) onPart({ step: 'select' });
+      const q = await this.api.quote({ action: quoteName, amount: part.amount, market: a.market.address, side: a.outcome, slippageBps: a.slippageBps ?? 100 }).catch((e: unknown) => {
+        throw toDataError(e, '/v1/quote');
+      });
+      if (q.fee_recipient && q.fee_recipient !== feeRecipient) {
+        throw new DataError('relayer-refused', 'The relayer quoted a different fee account than its config.', 'Nothing was spent. Reload and try again.');
+      }
+      const fee = feeFor(BigInt(q.relayer_fee), 0n, q.max_fee != null ? { maxFee: Number(q.max_fee) } : cfg);
+      if (a.action === 'buy' && q.buy_cap != null && part.amount - fee > BigInt(q.buy_cap)) {
+        throw new DataError('buy-too-large', `This buy is larger than the market takes at once: at most ${(Number(q.buy_cap) / 1e6).toFixed(2)} USDC now, after the relayer fee.`, 'Nothing was spent. Enter a smaller amount.');
+      }
+      const minOutput = VENUE_BOUNDED.includes(a.action) ? BigInt(q.min_output ?? '0') : 0n;
+      if (VENUE_BOUNDED.includes(a.action) && minOutput <= 0n) {
+        throw new DataError('relayer-refused', 'The relayer quoted no price bound for this action.', 'Nothing was spent. Reload and try again.');
+      }
+      const tree = await this.latestTree(part.tree);
+      let plan: TransactPlan;
+      try {
+        plan = planTransact({
+          keys: a.keys,
+          tree,
+          notes: part.notes,
+          action,
+          side: a.outcome,
+          market: a.market.address,
+          marketId,
+          outAmount: part.amount,
+          fee,
+          minOutput,
+          recipient: null,
+          programId: cfg.programId,
+          cluster: cfg.clusterCode ?? CLUSTER[cfg.cluster],
+          feeRecipient,
+          validUntil: validUntilFor(q.valid_until_suggested, cfg),
+          maxFee: BigInt(Math.min(cfg.maxFee || 1_000_000, 1_000_000)),
+          now: BigInt(Math.floor(Date.now() / 1000)),
+          ...(a.create
+            ? { create: { metadataHash: hexBytes(a.create.metadataHash), closeTs: BigInt(a.create.closeTs), resolutionDeadline: BigInt(a.create.resolutionDeadline) } }
+            : {}),
+        });
+      } catch (e) {
+        planError(e);
+      }
+      let ms = 0;
+      try {
+        const result = await proveAndSubmit(plan, {
+          prove: async (inputs: SpendCircuitInputs) => {
+            const pr = await this.prove(inputs, { onProgress: (e) => onPart({ step: e.stage, pct: e.pct }) });
+            ms += pr.ms;
+            return { proof128: proof256To128(pr.proof256) };
+          },
+          submit: async (args: TransactArgs, current: TransactPlan) => {
+            onPart({ step: 'relay' });
+            const wire: WireRelayRequest = { nf1: toHex(current.nf1), nf2: toHex(current.nf2), args: toRelayArgs(args), market: a.market.address };
+            try {
+              return (await this.api.relay(wire)).signature;
+            } catch (e) {
+              throw toDataError(e, '/v1/relay');
+            }
+          },
+          latestTree: (id: number) => this.latestTree(id),
+          maxAttempts: 3,
+          isUnknownRoot: (e: unknown) => e instanceof DataError && e.code === 'stale-root',
+          onRetry: (e: { reproved: boolean }) =>
+            onPart({ step: 'refresh', detail: e.reproved ? 'The pool moved on while your proof was built. Nothing was spent.' : 'Waiting for the relayer to see the newest pool state. Nothing was spent.' }),
+        });
+        onPart({ step: 'confirm' });
+        return { signature: result.result, ms, relayer: cfg.relayer ?? 'the Veiled relayer', fee };
+      } catch (e) {
+        if (e instanceof UnknownRootError) throw new DataError('stale-root', 'The pool kept moving while your proof was built.', 'Nothing was spent. Try again in a moment.');
+        if (e instanceof PlanExpiredError) throw new DataError('relayer-refused', 'This order expired before it was accepted.', 'Nothing was spent. Try again.');
+        throw toDataError(e, '/v1/relay');
+      }
+    });
+    const what = venueWhat(a, sent.reduce((s, x) => s + x.fee, 0n));
+    return this.result(sent, venueFootprint(a, (sent[0] as Sent).relayer, what));
+  }
 }
 
 const usdc = (micro: number) => `${(micro / 1_000_000).toFixed(2)} USDC`;
+
+/** What a venue action did, in words (the footprint's first line). */
+export function venueWhat(a: Pick<VenueInput, 'action' | 'amount' | 'outcome'>, fees: bigint): string {
+  const amount = (x: bigint) => `${(Number(x) / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  switch (a.action) {
+    case 'buy': return `Veiled pool bought outcome ${a.outcome} with ${usdc(Number(a.amount - fees))}`;
+    case 'sell': return `Veiled pool sold ${amount(a.amount)} shares of outcome ${a.outcome}`;
+    case 'redeem': return `Veiled pool redeemed ${amount(a.amount)} winning shares at 1 USDC each`;
+    case 'refund': return `Veiled pool refunded ${amount(a.amount)} shares of a cancelled market`;
+    case 'lp_add': return `Veiled pool added ${usdc(Number(a.amount - fees))} of liquidity`;
+    case 'lp_withdraw': return `Veiled pool withdrew ${amount(a.amount)} LP units`;
+    case 'create': return `Veiled pool created a ${a.outcome}-outcome market with ${usdc(Number(a.amount - fees))} of liquidity`;
+  }
+}
 const shares = (n: number, side: 'yes' | 'no') => `${(n / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${side.toUpperCase()}`;
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-6)}`;
 

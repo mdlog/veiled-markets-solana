@@ -3,8 +3,13 @@
 // NEAR-origin: src/lib/near/chain.ts (types and metadata helpers), src/lib/near/rpc.ts (view/cachedView).
 // On Solana the market list comes from the services API (GET /v1/markets, GET /v1/markets/:address), not a contract
 // view. pm-AMM markets are binary (YES/NO), addressed by their base58 account, and priced as one YES probability.
-// Venue markets (multi-outcome, decimal ids) are not served on this deployment: their reads throw VenueUnavailable.
+// Venue markets (veiled_venue: 2–4 outcomes, decimal ids) come from /v1/venue/* and their Market account when
+// FEATURES.venueMarkets is on (lib/solana/venue.ts); the UI id of a venue market is its decimal market id.
 import type { MarketDetail } from './types';
+import type { VenueMarketDetailResponse, VenueMarketSummary } from '@veiled/sdk/api/types';
+import { FEATURES } from './config';
+import { advance, VENUE_STATUS, voteLeader, type VenueMarketState } from './venue-advance';
+import type { VenueParams } from './venue-accounts';
 import { marketSummary, marketDetail, type ApiMarket, type ApiMarketDetail } from './api';
 import { DataError } from './errors';
 import { poolFrom, USDC_RESERVE_SCALE } from './pmamm-math';
@@ -117,6 +122,10 @@ export interface NearConfig {
   creator_fee_bps: string;
   lp_fee_bps: string;
   committee_quorum: number;
+  /** Venue: a vote's bond is at least this share of the market's collateral (bps). */
+  bond_floor_bps?: number;
+  /** Venue: the resolver's share of the protocol fees (bps). */
+  resolver_reward_bps?: number;
 }
 
 export interface MarketMetadata {
@@ -223,6 +232,97 @@ export function nearMarketOf(m: ApiMarket): NearMarket {
   };
 }
 
+/**
+ * A venue market as the UI's NearMarket: the API's summary or detail, with the resolution state of its Market account
+ * (votes, dispute, committee) at the stage the clock has reached when the account and the venue's rules are given.
+ */
+export function venueNearMarket(
+  d: VenueMarketSummary & Partial<VenueMarketDetailResponse>,
+  account?: VenueMarketState | null,
+  rules?: VenueParams | null,
+  nowSec = Math.floor(Date.now() / 1000),
+): NearMarket {
+  const live = account && rules ? advance(account, rules, nowSec) : (account ?? null);
+  const status = live?.status ?? ({ active: 1, closed: 2, resolved: 3, cancelled: 4, pending_resolution: 5, pending_finalization: 6, disputed: 7 } as Record<string, number>)[d.status] ?? 1;
+  const n = d.n;
+  const md = d.metadata;
+  const labels = md?.outcomeLabels?.length === n ? md.outcomeLabels : undefined;
+  const reserves = [0, 1, 2, 3].map((k) => d.reserves[k] ?? '0');
+  const winner = status === VENUE_STATUS.RESOLVED ? (live?.winner ?? d.winner ?? 0) : 0;
+  const counted = live ? live.votedOutcome || (live.totalVoters > 0 ? (voteLeader(live.bonds, n) ?? 0) : 0) : 0;
+  return {
+    id: d.market_id,
+    // MKT_CREATE is private: the creator is the Veiled pool, never a wallet.
+    creator: '',
+    resolver: '',
+    question_hash: d.market_id,
+    category: md?.category ?? 0,
+    num_outcomes: n,
+    deadline: String(tickOf(d.close_ts)),
+    resolution_deadline: String(tickOf(d.resolution_deadline)),
+    status,
+    created_at: String(tickOf(d.created_at)),
+    token_type: 3,
+    metadata: JSON.stringify({ q: md?.question ?? `Venue market #${d.market_id}`, d: md?.description, s: md?.resolutionSource, o: labels }),
+    reserves,
+    total_liquidity: d.collateral,
+    total_lp_shares: d.total_lp,
+    total_volume: d.volume,
+    protocol_fees: d.fees?.protocol ?? String(live?.protocolFees ?? 0n),
+    creator_fees: d.fees?.creator ?? '0',
+    tally:
+      live && live.totalVoters > 0
+        ? {
+            outcome_bonds: live.bonds.slice(0, n).map(String),
+            total_voters: live.totalVoters,
+            total_bonded: String(live.totalBonded),
+            voting_deadline: String(tickOf(live.votingDeadline)),
+            dispute_deadline: String(tickOf(live.disputeDeadline)),
+            finalized: live.tallyFinalized || status === VENUE_STATUS.PENDING_FINALIZATION || status === VENUE_STATUS.RESOLVED,
+            winning_outcome: winner || counted,
+          }
+        : null,
+    dispute:
+      live && live.disputer
+        ? {
+            disputer: live.disputer,
+            original_outcome: live.votedOutcome,
+            proposed_outcome: live.disputeOutcome,
+            dispute_bond: String(live.disputeBond),
+            disputed_at: String(tickOf(live.disputedAt)),
+            escalated_tier: live.escalationTier,
+            final_outcome: winner || live.committeeOutcome,
+            resolved_by: String(live.resolvedBy),
+            bond_claimed: live.disputeClaimed,
+          }
+        : null,
+    market_credits: d.collateral,
+    outstanding_shares: String((d.outcome_shares ?? []).reduce((s, x) => s + BigInt(x), 0n)),
+    trader_collateral: d.trader_collateral ?? '0',
+    outcome_shares: d.outcome_shares ?? [],
+    outcome_collateral: d.outcome_collateral ?? null,
+    parlay_leg: false,
+    // The creator's fees accrue to the LPs (LP_WITHDRAW pays them); there is no separate creator claim.
+    creator_fees_claimed: true,
+    trades: d.trades,
+    escalation_tier: live?.escalationTier ?? 0,
+    committee_votes: 0,
+    committee_outcome: live?.committeeOutcome ?? 0,
+    committee_finalized: ((live?.flags ?? 0) & 4) !== 0,
+    proposer: null,
+    resolver_reward: String(live?.resolverReward ?? 0n),
+  };
+}
+
+/** A venue market by decimal id or PDA, with its account's resolution state, or null. */
+export async function getVenueNearMarket(key: string): Promise<NearMarket | null> {
+  const { readVenueMarket, readVenueState, readVenueRules } = await import('./venue');
+  const d = await readVenueMarket(key);
+  if (!d) return null;
+  const [account, rules] = await Promise.all([readVenueState(d.market), readVenueRules().catch(() => null)]);
+  return venueNearMarket(d, account, rules);
+}
+
 const cache = new Map<string, { at: number; promise: Promise<unknown> }>();
 
 /** A short-lived shared read: the many components that ask for the same market make one request. */
@@ -254,12 +354,13 @@ export const getNearMarket = (id: string | number | bigint): Promise<NearMarket 
     if (isMockData() || /^\d+$/.test(key)) {
       const { markets } = await cachedRead('markets:all', 3000, () => marketSummaryList());
       const m = markets.find((x) => x.address === key || x.market_id === key);
-      return m ? nearMarketOf(m) : null;
+      if (m) return nearMarketOf(m);
+      return FEATURES.venueMarkets ? getVenueNearMarket(key) : null;
     }
     try {
       return nearMarketOf(await marketSummary(key));
     } catch (e) {
-      if (e instanceof DataError && e.code === 'not-found') return null;
+      if (e instanceof DataError && e.code === 'not-found') return FEATURES.venueMarkets ? getVenueNearMarket(key) : null;
       throw e;
     }
   });
@@ -267,13 +368,29 @@ export const getNearMarket = (id: string | number | bigint): Promise<NearMarket 
 /** Every pm-AMM market the API lists. */
 export async function listNearMarkets(): Promise<NearMarket[]> {
   const { markets } = await cachedRead('markets:all', 3000, () => marketSummaryList());
-  return markets.map(nearMarketOf);
+  const out = markets.map(nearMarketOf);
+  if (!FEATURES.venueMarkets) return out;
+  const { listVenueMarkets, readVenueState, readVenueRules } = await import('./venue');
+  // A failed venue list throws: an empty list would read as "no market is being resolved".
+  const venue = await listVenueMarkets();
+  const now = Math.floor(Date.now() / 1000);
+  // A market that has left trading is read with its Market account, so its votes, dispute and committee show.
+  const rules = venue.some((v) => v.status !== 'active' || now >= v.close_ts) ? await readVenueRules().catch(() => null) : null;
+  const rows = await Promise.all(
+    venue.map(async (v) => {
+      if (!rules || (v.status === 'active' && now < v.close_ts)) return venueNearMarket(v, null, null, now);
+      return venueNearMarket(v, await readVenueState(v.market).catch(() => null), rules, now);
+    }),
+  );
+  return [...out, ...rows];
 }
 
 async function marketSummaryList(): Promise<{ markets: ApiMarket[] }> {
   if (isMockData()) return { markets: mockMarkets().map(apiMarketOf) };
-  const { markets } = await import('./api').then((m) => m.marketList());
-  return { markets };
+  // Not `const { markets } = await import('./api').then(…)`: Rollup reads that destructuring as the module's only
+  // export in use and builds a namespace without marketList ("marketList is not a function" in the build).
+  const api = await import('./api');
+  return api.marketList();
 }
 
 /** The demo fixture as an API market (only when ?source=mock selected the demo data). */

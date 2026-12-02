@@ -282,7 +282,7 @@ export function MarketDetail() {
   }, [routeParam])
   const { wallet } = useWalletStore()
   const { addPendingBet, confirmPendingBet, removePendingBet } = useBetsStore()
-  const { markets, fetchMarkets, isLoading: marketsLoading } = useRealMarketsStore()
+  const { markets, fetchMarkets, addMarket, refreshMarket, isLoading: marketsLoading } = useRealMarketsStore()
   const { executeTransaction, pollTransactionStatus } = useAleoTransaction()
 
   // Turbo dispatch — /market/:marketId should transparently render the
@@ -293,6 +293,8 @@ export function MarketDetail() {
   const [turboSymbol, setTurboSymbol] = useState<string | null | 'loading'>('loading')
   useEffect(() => {
     if (!marketId) { setTurboSymbol(routeIsTx && !routeNotFound ? 'loading' : null); return }
+    // Turbo is off: no probe (it would ask the Aleo-era turbo mapping about every venue id).
+    if (!FEATURES.turbo) { setTurboSymbol(null); return }
     let cancelled = false
     ;(async () => {
       try {
@@ -396,6 +398,24 @@ export function MarketDetail() {
       setMarket(found)
     }
   }, [marketId, markets])
+
+  // A market the loaded list does not have yet (one created a moment ago, or a link to a newer venue market) is read
+  // on its own, once, before the page says "Market Not Found". A venue market the list has is read again when the
+  // page opens: its status moves without this tab (the clock, votes, a dispute, the admin).
+  // The guard is a ref: the store updates these reads cause re-render the page before a state update would land.
+  const lookupStarted = useRef<string | null>(null)
+  const [lookedUp, setLookedUp] = useState<string | null>(null)
+  useEffect(() => {
+    if (!marketId || marketsLoading || markets.length === 0 || lookupStarted.current === marketId) return
+    lookupStarted.current = marketId
+    const listed = markets.find(m => m.id === marketId)
+    if (listed) {
+      if (listed.venue) void refreshMarket(marketId)
+      setLookedUp(marketId)
+      return
+    }
+    addMarket(marketId).finally(() => setLookedUp(marketId))
+  }, [marketId, markets, marketsLoading, addMarket, refreshMarket])
 
   // Buys and sells the contract has counted for this market.
   const betCount = market?.totalBets ?? 0
@@ -610,10 +630,11 @@ export function MarketDetail() {
       const tokenType = (market.tokenType || 'NEAR') as 'NEAR' | 'USDCX' | 'USAD'
       const sellProgramId = getProgramIdForToken(tokenType)
       const feeConfig = await getMarketGovernanceConfig(sellProgramId)
+      // A venue sell spends a number of shares: the shares the typed amount needs (the relayer's quote sets the floor).
       const { functionName, inputs, programId } = buildSellSharesInputs(
         sellShareRecord,
         sellTokensMicro,
-        sellPreview.maxSharesUsed,
+        market.venue ? sellPreview.sharesNeeded : sellPreview.maxSharesUsed,
         tokenType,
         feeConfig,
       )
@@ -651,6 +672,8 @@ export function MarketDetail() {
           if (status === 'confirmed') {
             confirmPendingBet(sellTxId, onChainTxId)
             setSellStep('success')
+            // The pool moved: read the market again so the odds and liquidity on this page are current.
+            void refreshMarket(market.id)
           } else if (status === 'failed') {
             removePendingBet(sellTxId)
             setSellError('Transaction failed on-chain.')
@@ -737,7 +760,7 @@ export function MarketDetail() {
       )
     }
     // Still loading markets — show skeleton instead of "Not Found"
-    if (marketsLoading || markets.length === 0) {
+    if (marketsLoading || markets.length === 0 || (marketId && lookedUp !== marketId)) {
       return (
         <div className="min-h-screen bg-surface-950 flex flex-col">
           <DashboardHeader />
@@ -833,8 +856,8 @@ export function MarketDetail() {
         throw new Error('Connect your wallet before placing a trade.')
       }
 
-      if (!market.id.endsWith('field')) {
-        throw new Error('This market cannot accept trades yet. The market ID must be in blockchain field format.')
+      if (!market.venue) {
+        throw new Error('This market cannot accept trades here. Open it from the markets list and try again.')
       }
 
       if (governanceConfig.pauseState) {
@@ -881,8 +904,8 @@ export function MarketDetail() {
       let inputs: string[]
 
       {
-        // expectedShares = minShares (conservative) so record quantity <= actual shares_out
-        const expectedShares = tradePreview.minShares
+        // The quote's shares and the slippage floor: the relayer refuses a fill below minShares.
+        const expectedShares = tradePreview.sharesOut
         const result = buildBuySharesInputs(
           market.id,
           selectedOutcome,
@@ -977,6 +1000,7 @@ export function MarketDetail() {
           if (status === 'confirmed') {
             confirmPendingBet(submittedTxId, onChainTxId)
             setStep('success')
+            void refreshMarket(market.id)
           } else if (status === 'failed') {
             removePendingBet(submittedTxId)
             let diagMsg = 'Transaction failed.'
@@ -1576,7 +1600,7 @@ export function MarketDetail() {
                           <ExternalLink className="w-4 h-4" />
                         </a>
                         <p className="text-xs text-surface-500 mb-4">
-                          It may take a few seconds to appear on NearBlocks
+                          It may take a few seconds to appear on Solana Explorer
                         </p>
                       </>
                     ) : txId ? (
@@ -1701,7 +1725,7 @@ export function MarketDetail() {
                             <div className="flex items-start gap-2 p-2 rounded-lg bg-yellow-500/10 border border-yellow-500/20 mb-1">
                               <AlertCircle className="w-3.5 h-3.5 text-yellow-400 flex-shrink-0 mt-0.5" />
                               <p className="text-xs text-yellow-300 leading-relaxed">
-                                You have <strong>0 NEAR</strong>. Add testnet NEAR to your wallet to trade.
+                                You have no private balance yet. Deposit devnet USDC in Portfolio to trade.
                               </p>
                             </div>
                           )}
@@ -1717,7 +1741,7 @@ export function MarketDetail() {
                               Connect a wallet to see your available balance and submit an encrypted trade.
                             </p>
                           )}
-                          <Tooltip content="A relayer submits your proof and pays the NEAR gas, so your account never signs the trade" side="bottom">
+                          <Tooltip content="A relayer submits your proof and pays the Solana fee, so your wallet never signs the trade" side="bottom">
                             <p className="text-xs text-surface-600 cursor-help w-fit">
                               Network fee: none (the relayer pays gas)
                             </p>

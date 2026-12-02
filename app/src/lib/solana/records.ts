@@ -3,7 +3,8 @@
 //
 // NEAR-origin: src/lib/near/records.ts. On Solana the notes are the SDK's (kind 1 USDC, kind 2 pm-AMM shares, asset =
 // pm-AMM market id), and the plaintext keeps the same fields, so a page that reads `quantity:` or `outcome:` works
-// unchanged. LP, turbo and parlay notes are venue kinds this deployment does not mint.
+// unchanged. Venue shares (kind 6, asset = venue market id) read as OutcomeShare records and LP notes (kind 3) as
+// LPToken records; turbo and parlay notes are not minted on this deployment.
 import { KIND } from './config';
 import type { Note } from './private';
 
@@ -57,7 +58,7 @@ export function balanceRecord(token: number, amount: bigint, owner: string): str
 }
 
 export function noteRecord(note: Note, owner: string, tokenType: number): string | null {
-  if (note.kind === KIND.SHARE) return shareRecord(note, owner, tokenType);
+  if (note.kind === KIND.SHARE || note.kind === KIND.VENUE_SHARE) return shareRecord(note, owner, tokenType);
   if (note.kind === KIND.LP) return lpRecord(note, owner, tokenType);
   if (note.kind === KIND.TURBO) return turboRecord(note, owner);
   return null;

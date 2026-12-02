@@ -5,12 +5,14 @@
 // diagnosis asks the cluster.
 
 import { rpc } from './rpc';
-import { RPC_URL } from './config';
+import { FEATURES, RPC_URL, SECONDS_PER_TICK } from './config';
 
 export interface MarketFeesData {
   market_id: string;
   protocol_fees: bigint;
   creator_fees: bigint;
+  /** Venue markets: the LP fee pot (sells pay it). */
+  lp_fees?: bigint;
 }
 
 export interface DisputeDataResult {
@@ -21,14 +23,27 @@ export interface DisputeDataResult {
   disputed_at: bigint;
 }
 
-/** The market's fee pots: pm-AMM pays its fee to the DAO and the creator directly, so nothing accrues here. */
+/**
+ * The market's fee pots. pm-AMM pays its fee to the DAO and the creator directly, so nothing accrues; a venue market
+ * accrues protocol, creator and LP fees (the creator's and the LPs' go to the LPs through LP_WITHDRAW).
+ */
 export async function getMarketFees(marketId: string, _programId?: string): Promise<MarketFeesData | null> {
+  if (FEATURES.venueMarkets && /^\d+$/.test(marketId)) {
+    const { readVenueMarket } = await import('./venue');
+    const d = await readVenueMarket(marketId).catch(() => null);
+    if (d) return { market_id: marketId, protocol_fees: BigInt(d.fees.protocol), creator_fees: BigInt(d.fees.creator), lp_fees: BigInt(d.fees.lp) };
+  }
   return { market_id: marketId, protocol_fees: 0n, creator_fees: 0n };
 }
 
-/** A market's dispute: disputes are a venue feature that this deployment does not serve yet. */
-export async function getMarketDispute(_marketId: string, _programId?: string): Promise<DisputeDataResult | null> {
-  return null;
+/** A venue market's dispute, from its Market account (null for pm-AMM markets and undisputed ones). */
+export async function getMarketDispute(marketId: string, _programId?: string): Promise<DisputeDataResult | null> {
+  if (!FEATURES.venueMarkets || !/^\d+$/.test(marketId)) return null;
+  const { readVenueMarket, readVenueState } = await import('./venue');
+  const d = await readVenueMarket(marketId).catch(() => null);
+  const m = d ? await readVenueState(d.market) : null;
+  if (!m || !m.disputer) return null;
+  return { market_id: marketId, disputer: m.disputer, proposed_outcome: m.disputeOutcome, bond_amount: m.disputeBond, disputed_at: BigInt(Math.floor(m.disputedAt / SECONDS_PER_TICK)) };
 }
 
 /** What the cluster says about a signature this browser sent. */

@@ -8,7 +8,9 @@
 import type { MarketData, MarketResolutionData } from './market-client-types';
 import { getNearMarket, getNearHeight, type NearMarket } from './chain';
 import { PROGRAM_ID } from './market-client-types';
-import { SECONDS_PER_TICK } from './config';
+import { FEATURES, SECONDS_PER_TICK } from './config';
+import { tickOf } from './chain';
+import { requiredVoteBond, voteLeader } from './venue-advance';
 
 export const MARKET_STATUS = {
   ACTIVE: 1,
@@ -52,14 +54,42 @@ export async function getMarket(marketId: string): Promise<MarketData | null> {
   };
 }
 
-/** Resolution state: a venue feature, so there is none to read on this deployment. */
-export async function getMarketResolution(_marketId: string, _programId?: string): Promise<MarketResolutionData | null> {
-  return null;
+/**
+ * A venue market's resolution, from its Market account at the stage the clock has reached: the vote's leading or
+ * counted outcome, the window that is running (the vote's, then the dispute's), the voters and the bonds. Null for a
+ * pm-AMM market and for a venue market nobody has voted on (and that is not resolved).
+ */
+export async function getMarketResolution(marketId: string, _programId?: string): Promise<MarketResolutionData | null> {
+  if (!FEATURES.venueMarkets || !/^\d+$/.test(marketId)) return null;
+  const { readVenueMarket, readVenueLive } = await import('./venue');
+  const d = await readVenueMarket(marketId).catch(() => null);
+  if (!d) return null;
+  const live = await readVenueLive(d.market).catch(() => null);
+  if (!live) return null;
+  const m = live.state;
+  if (m.totalVoters === 0 && m.status !== MARKET_STATUS.RESOLVED) return null;
+  const counted = m.votedOutcome || (voteLeader(m.bonds, m.n) ?? 0);
+  return {
+    market_id: d.market_id,
+    winning_outcome: m.status === MARKET_STATUS.RESOLVED ? m.winner : counted,
+    resolver: '',
+    resolved_at: BigInt(tickOf(m.resolvedAt)),
+    challenge_deadline: BigInt(tickOf(m.status === MARKET_STATUS.PENDING_RESOLUTION ? m.votingDeadline : m.disputeDeadline)),
+    finalized: m.status === MARKET_STATUS.RESOLVED,
+    round: m.totalVoters,
+    proposer: '',
+    proposed_outcome: counted,
+    bond_amount: requiredVoteBond(m, live.rules),
+    total_bonded: m.totalBonded,
+  };
 }
 
-/** Whether this wallet voted: votes are a venue feature, so never yet. */
-export async function hasUserVotedOnMarket(_marketId: string, _voter: string, _programId?: string): Promise<boolean> {
-  return false;
+/** Whether this wallet has a bonded vote on a venue market (its Vote account exists until the bond is claimed). */
+export async function hasUserVotedOnMarket(marketId: string, voter: string, _programId?: string): Promise<boolean> {
+  if (!FEATURES.venueMarkets || !voter) return false;
+  const { readVenueMarket, readVenueVote } = await import('./venue');
+  const d = await readVenueMarket(marketId).catch(() => null);
+  return d ? (await readVenueVote(d.market, voter)) !== null : false;
 }
 
 /** The market list as the pages expect it. */

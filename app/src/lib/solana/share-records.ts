@@ -14,7 +14,7 @@ export interface ParsedOutcomeShare {
   quantity: bigint;
   /** A winning share redeems 1:1, so its claim units are its quantity. */
   claimUnits: bigint;
-  /** A cancelled market refunds the shares; the venue settles refunds (not served yet), so this reads 0. */
+  /** A cancelled venue market refunds the shares through MKT_REFUND (the executor reads the pro-rata amount). */
   refundAmount: bigint;
   owner?: string;
 }
@@ -25,7 +25,8 @@ export async function fetchOutcomeShareRecords(_programId: string, marketId?: st
   if (!keys) return [];
   const notes = await refreshNotes(false);
   return notes
-    .filter((n) => n.kind === 2 && n.status !== 'spent' && (marketId === undefined || n.asset.toString() === marketId))
+    // pm-AMM shares (kind 2) and venue shares (kind 6, asset = the venue market's decimal id).
+    .filter((n) => (n.kind === 2 || n.kind === 6) && n.status !== 'spent' && (marketId === undefined || n.asset.toString() === marketId))
     .map((n) => ({
       plaintext: shareRecord(n, keys.wallet, 3),
       marketId: n.asset.toString(),

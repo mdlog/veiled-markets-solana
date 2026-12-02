@@ -236,3 +236,228 @@ Fixed after looking at the screenshots:
 - Radar says "1 holder";
 - the Aleo "Import bet" button is gone from Portfolio (§1.9);
 - the landing's privacy note no longer claims an automatic top-up, which this app does not do.
+
+## Stage 2: venue (W7, branch `port/w7`, worktree `wt/w7`)
+
+Brief `briefs/w7-venue-ui.md`. The NEAR pages now drive `veiled_venue` (program
+`8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`) behind the flags. Nothing is committed. No key was read, and no
+devnet transaction was sent. The live API (`127.0.0.1:18790`) got GETs only.
+
+Turn it on with `VITE_FEATURES=venueMarkets,create,liquidity,resolution,committee` at build time
+(`parseFeatures` in `lib/solana/config.ts`). With the flags off (the default build), the app is the stage 1 app and
+smoke still checks that.
+
+### S2.1 What works
+
+All of it is checked end to end by `tests/e2e/venue-flow.spec.ts` on the demo venue (`?source=mock`), which proves
+every private action in the browser with the real Groth16 prover. The read paths also run against the live API
+(screenshots `venue-live-*.png`).
+
+- **Lists, search and categories.** `/v1/venue/markets` rows are merged into the dashboard, the lists, search and
+  the categories (`market-source.ts venueRows`). Outcome labels, descriptions and sources come from the metadata.
+- **Routing.**
+  - `/market/<decimal id>` is the NEAR MarketDetail, fed from `/v1/venue/markets/:id`.
+  - `/market/<venue PDA>` redirects to the decimal id. `MarketRoute` checks the PDA through the API.
+  - A pm-AMM address still opens `PmAmmMarket`.
+  - An id that is in neither shows the NEAR "Market Not Found".
+  - A market the loaded list does not have yet (one just created, or a deep link) is read on its own, once, before
+    "Market Not Found".
+- **Chart.** ProbabilityDonut, the pool breakdown and OddsChart use the API's prices and reserves. There is no price
+  history route, so the odds chart starts from the current prices (§S2.4).
+- **Private actions (through the engine, relayed, with the NEAR step UI; the wallet signs nothing).**
+  - MKT_BUY with the relayer's quote and slippage.
+  - MKT_SELL. The form's USDC amount is turned into the shares to spend by the quote; the minimum proceeds bound
+    the price.
+  - MKT_REDEEM and MKT_REFUND, through ClaimWinningsModal.
+  - LP_ADD and LP_WITHDRAW. The LiquidityPanel shows the protocol, creator and LP fees
+    (`data-testid="venue-pool-fees"`). It says plainly that the creator is private, so the creator fee stays in the
+    pool and is paid to the LPs when they withdraw.
+  - MKT_CREATE. The metadata is posted first (`/v1/venue/metadata`), then the market is created privately. The form
+    takes 2 to 4 outcomes (outcome editor), a category, the close time, the resolution deadline and a written
+    source. It checks the venue's minimums and windows before anything is proven: close 1 h to 366 d ahead;
+    2 × vote window + dispute window ≤ deadline − close ≤ 90 d; liquidity at least `min_liquidity` after the
+    relayer fee.
+  - Kinds 3 (LP) and 6 (venue shares) show in Portfolio and History with the market's question and outcome label
+    (`positions.ts`, `records.ts`, `share-records.ts`, `PrivateAccount.tsx`).
+- **Public, wallet-signed instructions** (`lib/solana/venue-public.ts`). Each one is built by the SDK's builders
+  (`packages/sdk/src/venue/instructions.ts`) and simulated first; a refusal is explained from the IDL's errors and
+  nothing is signed. Then it is signed by the wallet and confirmed.
+  - ResolvePanel: vote_outcome (with evidence), finalize_votes, dispute_resolution, confirm_resolution,
+    settle_market, claim_voter_bond and claim_dispute_bond.
+  - Governance's committee desk (`NearGovernance.tsx CommitteeDesk`): initiate_escalation, committee_vote_resolve,
+    finalize_committee_vote and close_committee_vote. Member buttons show only to members.
+  - Trust's demo controls play the venue admin (cancel_market), in demo mode only.
+  - ResolvePanel tells users plainly that voting and disputing are public and bonded
+    (`data-testid="venue-public-notice"`). The bond comes from the wallet's public USDC. A losing bond is lost.
+- **Live bond rule.** The panel shows the vote bond as max(`vote_bond`, ceil(collateral × `bond_floor_bps` /
+  10 000)). That is the devnet 100 bps floor; Governance shows "1 USDC, at least 1% of collateral". The dispute bond
+  is `dispute_bond_multiplier` × the bonds posted. The committee (3 members, quorum 2) is read from the Committee
+  account.
+- **Resolution reads.** These are not in the API, so the app decodes the venue accounts with the IDL
+  (`venue-accounts.ts`): Market (status, tallies, dispute, committee), Vote, Committee, CommitteeVote and
+  VenueConfig. `venue-advance.ts` applies the clock as the program does on use: vote → dispute → resolved, the
+  disputed timeout, and so on. Both have unit tests.
+- **NEAR wording** was replaced where these files were edited: ResolvePanel (NEAR amounts and gas → USDC bonds and
+  SOL fees), NearGovernance, LiquidityPanel and CreateMarket.
+
+### S2.2 Files changed, by area
+
+- **SDK.**
+  - `packages/sdk/src/venue/instructions.ts` (new): builders for the 13 public instructions.
+  - `packages/sdk/src/venue/index.ts`: the export line.
+  - `packages/sdk/test/venue-instructions.test.ts` (new).
+- **Flags.** `lib/solana/config.ts` and its test.
+  - `VITE_FEATURES` parsing.
+  - `KIND.VENUE_SHARE`.
+  - `parseFeatures` no longer freezes its result, so tests can override flags.
+- **Venue data.** All in `lib/solana/`:
+  - `venue.ts` (API reads, cached);
+  - `venue-accounts.ts` (+test) (IDL account decoding);
+  - `venue-advance.ts` (+test) (the clock);
+  - `venue-sdk.ts`;
+  - `mock/venue.ts` (the demo venue: six seeded markets in every state, and the program's rules).
+- **Engine.** In `lib/solana/`:
+  - `engine.ts` (`SdkEngine.venue`: quote, plan, prove, relay, for actions 5 to 11);
+  - `mock-engine.ts`;
+  - `executor.ts` (the NEAR function names → venue actions and public calls);
+  - `wallet-store.ts` (`sendWalletTransaction`);
+  - `wallet-records.ts` (USDC notes by asset 1; see §S2.5).
+- **Market seams.** In `lib/solana/`: `chain.ts`, `market-source.ts`, `market-client.ts`, `market-client-types.ts`,
+  `market-extras.ts`, `governance-client.ts`, `near-config.ts`, `positions.ts`, `records.ts`, `share-records.ts`
+  and `lp-records.ts`. Also `lib/store.ts` and `lib/market-store.ts` (the `venue` flag on a market).
+- **Public instructions.** `lib/solana/venue-public.ts` (new).
+- **Pages and components.**
+  - `pages/MarketRoute.tsx`, `pages/MarketDetail.tsx`, `pages/CreateMarket.tsx` and `lib/create/form.ts`.
+  - `components/ResolvePanel.tsx`, `components/LiquidityPanel.tsx` and
+    `components/governance/NearGovernance.tsx`.
+  - `components/solana/PrivateAccount.tsx` and `pages/Trust.tsx`.
+- **Tests.** `tests/e2e/venue-flow.spec.ts` (new) and `tests/e2e/venue-devnet.spec.ts` (new, opt-in, not run).
+
+### S2.3 Parity and tests
+
+```
+$ node wt/checks/app-parity.mjs wt/w7
+app-parity: 96 baseline files compared, 0 violation(s)
+```
+
+Kept lines in the NEAR files this stage edited:
+
+| File | Kept |
+|---|---|
+| MarketDetail | 97.1 % |
+| CreateMarket | 96.1 % |
+| LiquidityPanel | 98.2 % |
+| ResolvePanel | 95.4 % |
+| `lib/store.ts` | 88.1 % (ADAPT) |
+| `lib/market-store.ts` | 99.5 % |
+| `lib/create/form.ts` | 99.1 % |
+
+VotePanel and EscalationPanel are MAY_DELETE and untouched. NearGovernance is REPLACE.
+
+Tests (logs in `wt/logs/w7-*.log`):
+
+- **`npx tsc --noEmit -p .`:** clean. The two new specs also typecheck on their own.
+- **`npx vitest run`:** **163 passed in 29 files**. New this stage:
+  - `venue-accounts.test.ts` (IDL decoding of the devnet smoke market and VenueConfig);
+  - `venue-advance.test.ts` (bonds with the 1 % floor; vote → count → resolve; dispute; committee; deadline);
+  - `config.test.ts` (`VITE_FEATURES` parsing).
+- **SDK (`packages/sdk`, `npx vitest run`):** **125 passed in 10 files**, including `venue-instructions.test.ts`.
+  It checks the seeds and every builder against the IDL (program, discriminator, accounts in order, args), and the
+  refusals.
+- **`npm run build`:** exit 0.
+- **`npx playwright test flow smoke`** (default config, channel chrome): **40 passed, 0 failed (3.2 min)**. The run includes:
+  - `flow.spec.ts` (4);
+  - `smoke.spec.ts` (17 on desktop, 17 on mobile; the flags are off in that build, so this is stage 1's check);
+  - `venue-flow.spec.ts` (2), which the `flow` filter also matches.
+- **`venue-flow.spec.ts`** builds its own preview with the venue flags on (`scripts/copy-zk.mjs`, then `vite build`
+  to `node_modules/.venue-e2e-dist`, served on port 4175). It stops the preview afterwards. Set `VENUE_E2E_URL` to
+  reuse a running preview.
+  1. **Create, trade, LP, cancel, refund.** MKT_CREATE (3 outcomes) → View market → MKT_BUY 5 USDC → MKT_SELL 2 USDC
+     → LP_ADD 15 USDC with the fee box → the venue admin cancels → the LP refund (LP_WITHDRAW) → Portfolio names
+     the market. The test checks that the wallet signed nothing after the deposit.
+  2. **Vote, claim, dispute, committee.** Close Market → a public bonded vote with evidence → the windows pass →
+     "Market Resolved" → claim the 1 USDC bond → dispute a counted vote (6 USDC) → Governance: send it to the
+     committee → a member votes (`?committee=1`).
+- **`venue-devnet.spec.ts`:** opt-in, skipped without `VENUE_DEVNET_URL` and `VENUE_DEVNET_KEY`. Not run (§S2.5).
+
+### S2.4 Needed API or SDK changes
+
+1. **Price history:** `/v1/venue/markets/:id/history` (prices over time). The odds chart has only the current
+   prices.
+2. **Venue trades:** `/v1/venue/markets/:id/trades` (public pool trades and volume over time). The Activity tab
+   lists only this browser's own bets, as on NEAR. The volume and trade count come from the list's totals.
+3. **Resolution state in the API:** status advanced by the clock, tallies, votes per voter, the dispute, the
+   escalation and committee votes. The app reads them from the devnet RPC (one `getAccountInfo` per account),
+   which answers 429 under load.
+4. **Venue settings in `/v1/config`:**
+   - the vote and dispute windows, bond, bond floor and multiplier;
+   - committee quorum, minimum voters and resolver reward;
+   - the winner claim window, the minimums, `max_buy_bps` and the fees.
+
+   The app reads the VenueConfig account now.
+5. **A vote and bond lookup by wallet,** e.g. `/v1/venue/votes?voter=`. With it, Portfolio could list the bonds a
+   wallet can claim without opening each market.
+6. **Market status after the close:** a market past `close_ts` stays `active` in `/v1/venue/markets` until someone
+   sends `close_market`. The cards say "Ended" from the time, not from the status.
+7. **`app/scripts/sdk-types.mjs`** (outside this brief's paths) should emit the declarations for
+   `@veiled/sdk/venue/*`. Until then `lib/solana/venue-sdk.ts` imports the SDK's venue modules by relative path.
+
+### S2.5 Known issues
+
+- **Bugs the venue e2e found, fixed.**
+  - `wallet-records.ts spendableRecord` matched USDC notes by the NEAR token slot (3) instead of asset 1. Every
+    MarketDetail buy then said "Not enough USDC". This was stage 1 code, exercised only now.
+  - MarketDetail said "Market Not Found" for a market created after the list loaded. It kept the list's copy of a
+    market (stale status and odds after a trade or a cancellation). It now reads a venue market again when the page
+    opens and after a buy or sell.
+  - NEAR text on MarketDetail: "appear on NearBlocks", "Add testnet NEAR" and "pays the NEAR gas".
+  - `chain.ts listNearMarkets` threw "marketList is not a function" in the production build, so Governance's
+    "Markets in resolution" never loaded against the API. Rollup took `const { markets } = await
+    import('./api').then(…)` to use only a `markets` export. This was stage 1 code; mock mode skipped it.
+  - Governance swallowed failed reads. It showed "The venue has no resolution committee yet", "0 % of protocol
+    fees" and endless placeholders when devnet's RPC answered 429. A failed venue list read as "no venue markets".
+    It now says devnet could not be read, with the reason (`role="alert"`), keeps what it has, and retries every
+    20 s. `listNearMarkets` no longer turns a failed `/v1/venue/markets` into an empty list.
+  - Once that list loaded, Governance also listed the 41 expired pm-AMM markets as "Awaiting a vote … Nobody has
+    voted yet". A pm-AMM market is settled by its authority, not by votes. Governance (a venue-only route) now lists
+    venue markets only.
+  - The turbo probe asked the Aleo explorer about every decimal market id. It now runs only with `turbo` on.
+  - The venue spec's own build lacked the proving artifacts. It now runs `scripts/copy-zk.mjs` as `npm run build`
+    does.
+- **Buy cap.** A buy can take at most `max_buy_bps` (20 %) of a market's liquidity at once. The error now gives the
+  cap in USDC, but the form does not check it before submitting.
+- **The sell form takes USDC.** The venue sells shares, so the app spends the shares the quote says that amount
+  needs, and shows them.
+- **The AI source check is skipped for venue create.** `FEATURES.aiResolver` is off and the resolver URL is empty.
+  The form asks for a written source, and the market is resolved by bonded votes.
+- **CreatorFeesPanel is hidden for venue markets.** The creator is private and the creator fee goes to the LPs.
+- **The share refund on a cancelled market** (MKT_REFUND through ClaimWinningsModal) is wired but not in the e2e.
+  The e2e covers the LP refund.
+- **`PrivateStepText`** (copy worker's file) still ends with "Confirmed on NEAR."; venue trades now show it.
+- **The Governance page's older proposal section** (flag `proposals`, stage 1) still asks the NEAR RPC for
+  governance mappings and gets 404s, which it shows as empty. The venue sections above it are read from Solana.
+- **`venue-devnet.spec.ts` was not run.** It needs a funded devnet key (`VENUE_DEVNET_KEY`) and sends real
+  transactions.
+  - It does a private buy and sell on `VENUE_DEVNET_MARKET` / `VENUE_DEVNET_OUTCOME`. The default is the smoke
+    market, whose trading has closed, so point it at an open market.
+  - It checks that the wallet signed nothing and that the wallet's address is in neither transaction.
+  - One public bonded vote is opt-in (`VENUE_DEVNET_VOTE_MARKET`).
+- **A venue PDA link while the API is failing.** When `/v1/venue/markets/:pda` errors, for example the 503
+  `rpc_rate_limited` it answered during this session, MarketRoute cannot tell a venue PDA from a pm-AMM address. It
+  then opens the pm-AMM page, which shows its own error. Decimal-id links are not affected.
+- **The only live venue market** (`4009151831334233383`, the devnet smoke market) is past its close, so the live
+  screenshots show it read-only with "Close Market" as the next step.
+
+### S2.6 Screenshots (`docs/port-screens/venue-*.png`)
+
+| File | What it shows |
+|---|---|
+| `venue-market.png` | Demo: the market just created privately (3 outcomes) in the NEAR MarketDetail |
+| `venue-buy.png` | Demo: "Shares Purchased!" after a private MKT_BUY |
+| `venue-liquidity.png` | Demo: "Liquidity Added", with the pool fee box |
+| `venue-vote.png` | Demo: a public bonded vote submitted, with the public/bonded notice |
+| `venue-dispute.png` | Demo: a dispute with 2 × the bonds |
+| `venue-committee.png` | Demo: Governance's committee desk after a member's vote |
+| `venue-live-market.png` | Live API: devnet market `4009151831334233383` |
+| `venue-live-resolve.png` | Live API: its Resolve tab (Close Market next, the bond notice) |
+| `venue-live-governance.png` | Live API: Governance with devnet's venue markets and settings (committee 3/2, 1 % bond floor) |

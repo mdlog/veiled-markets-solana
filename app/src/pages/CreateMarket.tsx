@@ -21,16 +21,17 @@ import { uploadMarketMetadata, uploadImageToIPFS, isPinataAvailable } from '@/li
 import { saveIPFSCid } from '@/lib/solana/market-registry-client'
 import { savePendingMarket, updatePendingMarketTxId } from '@/lib/solana/pending-markets'
 import { devWarn } from '@/lib/logger'
-import { stashMarketMetadata } from '@/lib/solana/executor'
+import { createdMarketFor, stashMarketMetadata } from '@/lib/solana/executor'
+import { getNearConfig } from '@/lib/solana/near-config'
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
-import { PUBLIC_CALL_GAS_MICRO, ENABLED_TOKEN_KEYS, tokenLabel } from '@/lib/solana/config'
+import { PUBLIC_CALL_GAS_MICRO, ENABLED_TOKEN_KEYS, tokenLabel, FEATURES, SECONDS_PER_TICK } from '@/lib/solana/config'
 import { isChainTxId } from '@/lib/solana/config'
 import { waitForCreatedMarket } from '@/lib/solana/market-tx'
 import { nearId } from '@/lib/solana/ids'
 import { MAX_METADATA, metadataBytes } from '@/lib/solana/chain'
 import {
-  CATEGORIES, DRAFT_KEY, METADATA_OUTCOMES, RULES_PATTERN, draftToForm, initialFormData, isTemplateUnedited, normalizeDraft,
+  CATEGORIES, DRAFT_KEY, METADATA_OUTCOMES, RULES_PATTERN, draftToForm, initialFormData, isTemplateUnedited, normalizeDraft, outcomesError, outcomesOf, venueMetadataOf,
   publishBlocker, reviewBlocker, reviewFellBack, reviewFingerprint, storedMetadata, toLocalFields, type MarketFormData, type ReviewState,
 } from '@/lib/create/form'
 import { draftingAvailable, type DraftResult, type SourceCheck } from '@/lib/create/market-ai-client'
@@ -43,6 +44,16 @@ import { SourceCheckPanel } from '@/components/create/SourceCheckPanel'
 import { SizeMeter } from '@/components/create/SizeMeter'
 
 type CreateStep = 'start' | 'details' | 'timing' | 'review' | 'creating' | 'success' | 'error'
+
+/**
+ * Venue markets (veiled_venue): 2 to 4 outcomes, resolved by public bonded votes. The AI source check runs only where
+ * the AI resolver is deployed; otherwise the source is written down for the voters to check.
+ */
+const VENUE = FEATURES.venueMarkets
+const NEEDS_SOURCE_CHECK = !VENUE || FEATURES.aiResolver
+const VOTED_SOURCE: SourceCheck = { ok: true, url: '', message: 'Venue markets are resolved by bonded votes on this source.' }
+const HOUR = 3600
+const DAY = 86_400
 
 const STEP_LABELS = ['Start', 'Market details', 'Timing & liquidity', 'Review & publish']
 
@@ -277,15 +288,43 @@ export function CreateMarketPage() {
   const [created, setCreated] = useState<{ hash: string; id: string | null | undefined } | null>(null)
   const [isSlowTransaction, setIsSlowTransaction] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // Venue: the market id MKT_CREATE made (known as soon as the relayer confirms), and the venue's limits.
+  const [venueCreated, setVenueCreated] = useState<string | null>(null)
+  const [venueRules, setVenueRules] = useState<{ voteWindow: number; disputeWindow: number; minLiquidity: bigint } | null>(null)
+  useEffect(() => {
+    if (!VENUE) return
+    let alive = true
+    getNearConfig()
+      .then((c) => { if (alive) setVenueRules({ voteWindow: c.vote_window * SECONDS_PER_TICK, disputeWindow: c.dispute_window * SECONDS_PER_TICK, minLiquidity: BigInt(c.min_liquidity) }) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
+  /** Why the venue would refuse these times or this liquidity (VenueConfig and the program's bounds), or null. */
+  const venueTimingError = (closeTs: number, resolutionTs: number, liquidity: bigint): string | null => {
+    const now = Math.floor(Date.now() / 1000)
+    if (closeTs < now + HOUR) return 'Trading must stay open for at least an hour.'
+    if (closeTs > now + 366 * DAY) return 'Trading can stay open for at most 366 days.'
+    const minGap = venueRules ? 2 * venueRules.voteWindow + venueRules.disputeWindow : 0
+    if (resolutionTs - closeTs < minGap) {
+      const hours = Math.ceil(minGap / HOUR)
+      return `The resolution deadline must be at least ${hours > 1 ? `${hours} hours` : `${Math.ceil(minGap / 60)} minutes`} after trading ends (two vote windows and a dispute window).`
+    }
+    if (resolutionTs - closeTs > 90 * DAY) return 'The resolution deadline can be at most 90 days after trading ends.'
+    const minLiq = venueRules?.minLiquidity ?? 1_000_000n
+    if (liquidity < minLiq) return `Initial liquidity must be at least ${formatCredits(minLiq)} USDC.`
+    return null
+  }
   // The create transaction's id (a Solana signature once it lands): look up the market it made and show it.
   const createdTx = marketId
   useEffect(() => {
-    if (step !== 'success' || !createdTx || !isChainTxId(createdTx)) return
+    if (step !== 'success' || !createdTx) return
+    if (venueCreated) { setCreated({ hash: createdTx, id: venueCreated }); return }
+    if (!isChainTxId(createdTx)) return
     let cancelled = false
     setCreated({ hash: createdTx, id: undefined })
     waitForCreatedMarket(createdTx).then((id) => { if (!cancelled) setCreated({ hash: createdTx, id }) })
     return () => { cancelled = true }
-  }, [step, createdTx])
+  }, [step, createdTx, venueCreated])
   const createdId = created !== null && created.hash === marketId ? created.id : undefined
   // The resolver's answer for the source in the form (SourceCheckPanel); unavailable when the service can't answer.
   const [sourceCheck, setSourceCheck] = useState<{ result: SourceCheck | null; unavailable: boolean }>({ result: null, unavailable: false })
@@ -370,6 +409,19 @@ export function CreateMarketPage() {
   }
 
   const validateDetails = (): boolean => {
+    if (VENUE && !NEEDS_SOURCE_CHECK) {
+      // Venue limits (POST /v1/venue/metadata): question 1..300, 2..4 labels, rules ≤ 2000, a source of 1..500.
+      const q = formData.question.trim()
+      if (q.length < 20) { setError('Question must be at least 20 characters'); return false }
+      if (q.length > 300) { setError('Question must be at most 300 characters'); return false }
+      const oErr = outcomesError(outcomesOf(formData))
+      if (oErr) { setError(oErr); return false }
+      if (formData.description.trim().length > 2000) { setError('Keep the rules to 2,000 characters.'); return false }
+      const src = formData.resolutionSource.trim()
+      if (!src) { setError('Add the resolution source voters will check: a URL or a named source.'); return false }
+      if (src.length > 500) { setError('Keep the resolution source to 500 characters.'); return false }
+      setError(null); return true
+    }
     if (!formData.question.trim()) { setError('Please enter a market question'); return false }
     if (formData.question.trim().length < 20) { setError('Question must be at least 20 characters'); return false }
     if (formData.question.trim().length > 500) { setError('Question must be at most 500 characters'); return false }
@@ -393,6 +445,12 @@ export function CreateMarketPage() {
     if (deadline <= now) { setError('Deadline must be in the future'); return false }
     if (!formData.resolutionDeadlineDate) { setError('Please set a resolution deadline'); return false }
     if (resDeadline <= deadline) { setError('Resolution deadline must be after betting deadline'); return false }
+    if (VENUE) {
+      const liquidity = BigInt(Math.floor((parseFloat(formData.initialLiquidity) || 0) * 1_000_000))
+      const vErr = venueTimingError(Math.floor(deadline.getTime() / 1000), Math.floor(resDeadline.getTime() / 1000), liquidity)
+      if (vErr) { setError(vErr); return false }
+      setError(null); return true
+    }
     const minResMs = 6 * 60 * 60 * 1000
     if (resDeadline.getTime() - deadline.getTime() < minResMs) {
       setError('Resolution deadline must be at least 6 hours after betting deadline (3h voting + 3h dispute window)')
@@ -422,13 +480,28 @@ export function CreateMarketPage() {
   // ═══════════════════════════════════════════
   const handleCreate = async () => {
     if (isSubmitting) return
-    const blocker = publishBlocker({ metaBytes, check: checkedSource, review: reviewMsg })
+    const blocker = publishBlocker({ metaBytes, check: NEEDS_SOURCE_CHECK ? checkedSource : VOTED_SOURCE, review: reviewMsg })
     if (blocker) { setError(blocker); return }
     if (!validateTiming()) { setStep('timing'); return }
     setIsSubmitting(true); setStep('creating'); setError(null)
     try {
       const questionHash = await hashToField(formData.question)
       if (!questionHash) throw new Error('Failed to generate question hash')
+      if (VENUE) {
+        // Venue: the metadata is posted to the API, then MKT_CREATE creates the market privately: the liquidity comes
+        // from the private balance, the relayer signs, and no wallet is linked to the market.
+        const closeTs = Math.floor(new Date(`${formData.deadlineDate}T${formData.deadlineTime}`).getTime() / 1000)
+        const resolutionTs = Math.floor(new Date(`${formData.resolutionDeadlineDate}T${formData.resolutionDeadlineTime}`).getTime() / 1000)
+        const liquidity = BigInt(Math.floor((parseFloat(formData.initialLiquidity) || 0) * 1_000_000))
+        const vErr = venueTimingError(closeTs, resolutionTs, liquidity)
+        if (vErr) throw new Error(vErr)
+        stashMarketMetadata(String(questionHash), { metadata: venueMetadataOf(formData), closeTs, resolutionDeadline: resolutionTs, liquidity })
+        const result = await executeTransaction({ program: config.programId, function: 'create_market', inputs: [String(questionHash)], fee: 1.5 })
+        if (!result?.transactionId) throw new Error('No transaction ID returned')
+        setVenueCreated(createdMarketFor(String(questionHash)))
+        clearDraft(); setMarketId(result.transactionId); setStep('success'); setIsSubmitting(false)
+        return
+      }
       const currentBlock = await getCurrentBlockHeight()
       const deadlineDate = new Date(`${formData.deadlineDate}T${formData.deadlineTime}`)
       const resolutionDate = new Date(`${formData.resolutionDeadlineDate}T${formData.resolutionDeadlineTime}`)
@@ -611,7 +684,7 @@ export function CreateMarketPage() {
               {/* Header */}
               <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="mb-10">
                 <h1 className="font-display text-[2.5rem] leading-[1.1] tracking-tight text-white mb-2">Create Market</h1>
-                <p className="text-surface-400">A Yes/No market with a source the AI resolver can read</p>
+                <p className="text-surface-400">{VENUE ? 'A market with 2 to 4 outcomes, created privately and resolved by public bonded votes' : 'A Yes/No market with a source the AI resolver can read'}</p>
               </motion.div>
 
               {/* Progress bar */}
@@ -701,15 +774,40 @@ export function CreateMarketPage() {
                         </div>
                       </div>
                       <div>
-                        <label htmlFor="cm-source" className="text-sm font-medium text-white mb-2 block">Resolution source URL *</label>
-                        <input id="cm-source" type="url" inputMode="url" value={formData.resolutionSource} onChange={(e) => updateForm({ resolutionSource: e.target.value })} readOnly={templateLocked}
-                          placeholder="https://… a page or API the resolver can read" className={cn('input-field w-full', templateLocked && 'opacity-80')} autoComplete="off" spellCheck={false} />
-                        <SourceCheckPanel url={formData.resolutionSource} onResult={onSourceResult} />
+                        <label htmlFor="cm-source" className="text-sm font-medium text-white mb-2 block">{NEEDS_SOURCE_CHECK ? 'Resolution source URL *' : 'Resolution source *'}</label>
+                        <input id="cm-source" type={NEEDS_SOURCE_CHECK ? 'url' : 'text'} inputMode="url" value={formData.resolutionSource} onChange={(e) => updateForm({ resolutionSource: e.target.value })} readOnly={templateLocked}
+                          placeholder={NEEDS_SOURCE_CHECK ? 'https://… a page or API the resolver can read' : 'https://… or the named source voters will check'} className={cn('input-field w-full', templateLocked && 'opacity-80')} autoComplete="off" spellCheck={false} maxLength={NEEDS_SOURCE_CHECK ? undefined : 500} />
+                        {NEEDS_SOURCE_CHECK
+                          ? <SourceCheckPanel url={formData.resolutionSource} onResult={onSourceResult} />
+                          : <p className="text-2xs text-surface-500 mt-2">Voters check this source when they vote. Votes and disputes are public and bonded.</p>}
                       </div>
                       <ThumbnailInput
                         value={formData.thumbnailUrl}
                         onChange={(url) => updateForm({ thumbnailUrl: url })}
                       />
+                      {VENUE ? (
+                        <div data-testid="venue-outcomes">
+                          <span className="text-sm font-medium text-white mb-2 block">Outcomes *</span>
+                          <div className="space-y-2">
+                            {outcomesOf(formData).map((label, i, all) => (
+                              <div key={i} className="flex items-center gap-2">
+                                <input aria-label={`Outcome ${i + 1}`} value={(formData.outcomes ?? METADATA_OUTCOMES)[i] ?? label} maxLength={64}
+                                  onChange={(e) => { const next = [...(formData.outcomes ?? METADATA_OUTCOMES)]; next[i] = e.target.value; updateForm({ outcomes: next }) }}
+                                  className="input-field flex-1" />
+                                {all.length > 2 && (
+                                  <button type="button" onClick={() => updateForm({ outcomes: (formData.outcomes ?? METADATA_OUTCOMES).filter((_, j) => j !== i) })}
+                                    className="px-3 py-2 rounded-lg text-xs text-surface-400 hover:text-white hover:bg-white/[0.04]">Remove</button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          {outcomesOf(formData).length < 4 && (
+                            <button type="button" onClick={() => updateForm({ outcomes: [...(formData.outcomes ?? METADATA_OUTCOMES), ''] })}
+                              className="mt-2 text-xs font-medium text-brand-400 hover:text-brand-300">Add an outcome</button>
+                          )}
+                          <p className="text-2xs text-surface-500 mt-2">2 to 4 outcomes that cover every case; exactly one of them wins.</p>
+                        </div>
+                      ) : (
                       <div>
                         <span className="text-sm font-medium text-white mb-2 block">Outcomes</span>
                         <div className="flex items-center gap-2">
@@ -718,6 +816,7 @@ export function CreateMarketPage() {
                         </div>
                         <p className="text-2xs text-surface-500 mt-2">Every market is Yes/No: write the question so that Yes and No cover every case.</p>
                       </div>
+                      )}
                       <div>
                         <label className="text-sm font-medium text-white mb-3 block">Betting Token</label>
                         <div className="grid grid-cols-2 gap-3">
@@ -752,21 +851,23 @@ export function CreateMarketPage() {
                       <div>
                         <label className="text-sm font-medium text-white mb-2 block">Resolution Deadline *</label>
                         <p className="text-[10px] text-surface-500 mb-1">Must be resolved by this time. If not, it can be cancelled for refunds.</p>
-                        <p className="text-[10px] text-yellow-400/80 mb-3">Must be at least 6 hours after betting deadline (3h voting + 3h dispute)</p>
+                        <p className="text-[10px] text-yellow-400/80 mb-3">{VENUE
+                          ? `Must leave room for two vote windows and a dispute window${venueRules ? ` (${Math.ceil((2 * venueRules.voteWindow + venueRules.disputeWindow) / 60)} min)` : ''}, and be at most 90 days after the betting deadline`
+                          : 'Must be at least 6 hours after betting deadline (3h voting + 3h dispute)'}</p>
                         <div className="grid grid-cols-2 gap-3">
-                          <input type="date" value={formData.resolutionDeadlineDate} onChange={(e) => updateForm({ resolutionDeadlineDate: e.target.value })} min={minResDate} className="input-field" />
-                          <input type="time" value={formData.resolutionDeadlineTime} onChange={(e) => updateForm({ resolutionDeadlineTime: e.target.value })} className="input-field" />
+                          <input type="date" aria-label="Resolution deadline date" value={formData.resolutionDeadlineDate} onChange={(e) => updateForm({ resolutionDeadlineDate: e.target.value })} min={minResDate} className="input-field" />
+                          <input type="time" aria-label="Resolution deadline time" value={formData.resolutionDeadlineTime} onChange={(e) => updateForm({ resolutionDeadlineTime: e.target.value })} className="input-field" />
                         </div>
                         {formData.deadlineDate && formData.resolutionDeadlineDate && (() => {
                           const dl = new Date(`${formData.deadlineDate}T${formData.deadlineTime}`)
                           const rd = new Date(`${formData.resolutionDeadlineDate}T${formData.resolutionDeadlineTime}`)
                           const diffMs = rd.getTime() - dl.getTime()
-                          const minMs = 6 * 60 * 60 * 1000
+                          const minMs = VENUE ? (venueRules ? (2 * venueRules.voteWindow + venueRules.disputeWindow) * 1000 : 0) : 6 * 60 * 60 * 1000
                           if (diffMs > 0 && diffMs < minMs) {
                             const minTime = new Date(dl.getTime() + minMs)
                             const minTimeStr = minTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                             const minDateStr = minTime.toLocaleDateString([], { month: 'short', day: 'numeric' })
-                            return <p className="text-xs text-no-400 mt-2">Too close — resolution must be after {minDateStr} {minTimeStr} (6h after betting deadline)</p>
+                            return <p className="text-xs text-no-400 mt-2">Too close — resolution must be after {minDateStr} {minTimeStr} ({VENUE ? 'two vote windows and a dispute window' : '6h'} after betting deadline)</p>
                           }
                           if (diffMs > 0 && diffMs >= minMs) {
                             const hours = Math.floor(diffMs / (60 * 60 * 1000))
@@ -780,11 +881,13 @@ export function CreateMarketPage() {
                         <label className="text-sm font-medium text-white mb-2 block">Initial Liquidity ({tokenLabel(formData.tokenType)}) *</label>
                         <div className="relative">
                           <DollarSign className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
-                          <input type="number" value={formData.initialLiquidity} onChange={(e) => updateForm({ initialLiquidity: e.target.value })} placeholder="10" min="1" className="input-field pl-10 text-lg font-semibold" />
+                          <input type="number" aria-label="Initial liquidity" value={formData.initialLiquidity} onChange={(e) => updateForm({ initialLiquidity: e.target.value })} placeholder="10" min="1" className="input-field pl-10 text-lg font-semibold" />
                         </div>
                         <p className="text-2xs text-surface-500 mt-2">
                           Seeds the AMM pool. Split equally across outcomes.
-                          {formData.tokenType === 'NEAR'
+                          {VENUE
+                            ? ` Comes from your private balance (at least ${formatCredits(venueRules?.minLiquidity ?? 10_000_000n)} USDC after the relayer fee); you get the LP position, privately.`
+                            : formData.tokenType === 'NEAR'
                             ? ' Uses public NEAR balance; private credits cannot be used here.'
                             : ` Uses public ${tokenLabel(formData.tokenType)} balance, plus 1.5 public NEAR for the network fee.`}
                         </p>
@@ -815,13 +918,13 @@ export function CreateMarketPage() {
                         {[
                           { label: 'Question', value: formData.question },
                           { label: 'Category', value: `${selectedCategory?.emoji} ${selectedCategory?.name}` },
-                          { label: 'Outcomes', value: METADATA_OUTCOMES.join(', ') },
+                          { label: 'Outcomes', value: outcomesOf(formData).join(', ') },
                           { label: 'Token', value: tokenLabel(formData.tokenType) },
                           { label: 'Liquidity', value: `${formData.initialLiquidity} ${tokenLabel(formData.tokenType)}` },
                           { label: 'Betting Ends', value: deadline?.toLocaleString() || 'Not set' },
                           { label: 'Resolution', value: resolutionDeadline?.toLocaleString() || 'Not set' },
                           { label: 'Resolution source', value: formData.resolutionSource || 'Not specified' },
-                          { label: 'Creator', value: `${wallet.address?.slice(0, 12)}...${wallet.address?.slice(-6)}` },
+                          { label: 'Creator', value: VENUE ? 'Private: the Veiled pool creates it, not your wallet' : `${wallet.address?.slice(0, 12)}...${wallet.address?.slice(-6)}` },
                         ].map((item) => (
                           <div key={item.label} className="flex items-start justify-between gap-4">
                             <span className="text-xs text-surface-500 flex-shrink-0">{item.label}</span>
@@ -852,7 +955,7 @@ export function CreateMarketPage() {
                             <span className="text-xs text-surface-300 leading-relaxed">
                               The value that decides this market appears in the source text shown in step 2.
                               <span className="block text-surface-500 mt-1">
-                                The AI resolver votes only from that page. Changing the question, rules, source or a time clears this tick.
+                                {VENUE ? 'Voters decide from that source with public bonded votes.' : 'The AI resolver votes only from that page.'} Changing the question, rules, source or a time clears this tick.
                               </span>
                             </span>
                           </label>
@@ -877,7 +980,7 @@ export function CreateMarketPage() {
                   <motion.div key="creating" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="glass-card p-12 text-center">
                     <Loader2 className="w-12 h-12 text-brand-400 animate-spin mx-auto mb-4" />
                     <h3 className="text-xl font-display font-bold text-white mb-2">Creating Market...</h3>
-                    <p className="text-surface-400">Please confirm the transaction in your wallet.</p>
+                    <p className="text-surface-400">{VENUE ? 'Posting the market details, then building the proof in this browser: your wallet signs nothing.' : 'Please confirm the transaction in your wallet.'}</p>
                     {isSlowTransaction && (
                       <div className="mt-4 p-3 rounded-lg bg-brand-400/[0.06] border border-brand-400/[0.1]">
                         <p className="text-sm text-brand-300">
@@ -918,7 +1021,7 @@ export function CreateMarketPage() {
                         <Check className="w-5 h-5 text-yes-400 flex-shrink-0 mt-0.5" />
                         <div>
                           <p className="text-sm font-medium text-yes-200">Market #{nearId(createdId)} is live.</p>
-                          <p className="text-xs text-surface-400 mt-1">It is on NEAR now, and anyone can trade it from its page.</p>
+                          <p className="text-xs text-surface-400 mt-1">It is live now, and anyone can trade it privately from its page.</p>
                         </div>
                       </div>
                     ) : createdId === null ? (
@@ -933,14 +1036,14 @@ export function CreateMarketPage() {
                       <div className="p-4 rounded-xl bg-brand-400/[0.06] border border-brand-400/[0.1] mb-6 text-left flex items-start gap-3" role="status">
                         <Loader2 className="w-5 h-5 text-brand-400 flex-shrink-0 mt-0.5 animate-spin" />
                         <div>
-                          <p className="text-sm font-medium text-brand-300">Confirming the market on NEAR...</p>
+                          <p className="text-sm font-medium text-brand-300">Confirming the market on chain...</p>
                           <p className="text-xs text-surface-400 mt-1">This usually takes a few seconds.</p>
                         </div>
                       </div>
                     )}
                     <div className="flex gap-3">
                       {createdId && (
-                        <button onClick={() => navigate(`/market/${marketId}`)} className="flex-1 btn-primary">View market</button>
+                        <button onClick={() => navigate(`/market/${/^\d+$/.test(createdId) ? createdId : marketId}`)} className="flex-1 btn-primary">View market</button>
                       )}
                       <button onClick={() => navigate('/dashboard')} className={createdId ? 'flex-1 btn-secondary' : 'btn-primary w-full'}>Back to Markets</button>
                     </div>

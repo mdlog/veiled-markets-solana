@@ -34,7 +34,14 @@ import {
   shareOf,
   splitLine,
   type TradeInput,
+  type VenueInput,
+  VENUE_ACTION,
+  VENUE_BOUNDED,
+  venueFootprint,
+  venueSpend,
+  venueWhat,
 } from './engine'
+import { mockVenueExecute, mockVenueQuote } from './mock/venue'
 import type { NoteKeys } from './private'
 
 export interface PrivateEngine {
@@ -44,6 +51,8 @@ export interface PrivateEngine {
   trade(a: TradeInput, on: OnStep): Promise<ActionResult>;
   redeem(a: { keys: NoteKeys; wallet: string; market: TradeInput['market']; side: 'yes' | 'no'; fee: bigint; snapshot: PrivateSnapshot }, on: OnStep): Promise<ActionResult>;
   withdraw(a: { keys: NoteKeys; wallet: string; amount: bigint; fee: bigint; snapshot: PrivateSnapshot }, on: OnStep): Promise<ActionResult>;
+  /** A private venue action (actions 5–11, NEAR-PORT §4.1): same steps and result as a trade. */
+  venue(a: VenueInput, on: OnStep): Promise<ActionResult>;
 }
 import { proveSpend, type Prover } from './prover'
 import { buildTree, proveAndRelay } from './sdk-compat'
@@ -423,7 +432,7 @@ export class MockEngine implements PrivateEngine {
     const winner: Side | null = m.winningSide === 1 ? 'yes' : m.winningSide === 2 ? 'no' : null
     if (!m.resolved || !winner) throw new DataError('unknown', 'This market has not been resolved yet.')
     if (winner !== a.side) throw new DataError('unknown', 'Only the winning side can be redeemed; this side settled at 0.')
-    const shares = a.snapshot.positions.find((p) => p.marketId === m.marketId && p.side === a.side)?.shares ?? 0n
+    const shares = a.snapshot.positions.find((p) => !p.kind && p.marketId === m.marketId && p.side === a.side)?.shares ?? 0n
     if (shares <= a.fee) throw new DataError('insufficient-balance', 'This position is smaller than the relayer fee.')
     const side = a.side === 'yes' ? SIDE.YES : SIDE.NO
     const relayer = this.relayer()
@@ -493,5 +502,112 @@ export class MockEngine implements PrivateEngine {
       { label: 'Visible to anyone', value: 'Your wallet and the amount. Withdrawals are public by design.' },
       { label: 'Not visible', value: 'Which trades the money came from' },
     ])
+  }
+
+  /**
+   * A private venue action on the demo venue: the real selection, plan and Groth16 proof, then the demo relayer's
+   * checks and the venue's own rules (mock/venue.ts). The venue gets `out_amount − fee` USDC on a buy, an LP add and a
+   * create; on the others the fee comes out of the USDC it pays.
+   */
+  async venue(a: VenueInput, on: OnStep): Promise<ActionResult> {
+    const cfg = this.config()
+    const fee = BigInt(cfg.minFee)
+    const { action } = VENUE_ACTION[a.action]
+    const spendsUsdc = a.action === 'buy' || a.action === 'lp_add' || a.action === 'create'
+    on({ step: 'select' })
+    const cls = venueSpend(a)
+    const parts = partsFor(a.snapshot.notes, cls.kind, cls.asset, cls.sub, a.amount, spendsUsdc ? fee : 0n)
+    if (a.action === 'create' && parts.length > 1) {
+      throw new DataError('note-fragmented', 'Creating a market spends one private action, and your balance is split over more notes than one action can combine.', 'Deposit the liquidity in one go, or make a smaller trade first to combine notes.')
+    }
+    const relayer = this.relayer()
+    const quoteAction = { buy: 'buy', sell: 'sell', redeem: 'redeem', refund: 'refund', lp_add: 'lp_add', lp_withdraw: 'lp_withdraw', create: 'lp_add' } as const
+    let ms = 0
+    const signatures: string[] = []
+    let fees = 0n
+    await runParts(parts, on, async (part, index, onPart) => {
+      if (index > 0) onPart({ step: 'select' })
+      const venueAmount = spendsUsdc ? part.amount - fee : part.amount
+      if (venueAmount <= 0n) throw new DataError('unknown', 'The amount must be larger than the relayer fee.')
+      const minOutput =
+        VENUE_BOUNDED.includes(a.action)
+          ? BigInt(mockVenueQuote({ market: a.market.address, action: quoteAction[a.action], amount: venueAmount, outcome: a.outcome, slippageBps: a.slippageBps ?? 100 }).min_output)
+          : 0n
+      const exec = (signature: string, dryRun: boolean) =>
+        mockVenueExecute({
+          action: a.action,
+          market: a.market.address,
+          outcome: a.outcome,
+          amount: venueAmount,
+          minOutput,
+          signature,
+          dryRun,
+          ...(a.create ? { create: { metadata: a.create.metadata, closeTs: a.create.closeTs, resolutionDeadline: a.create.resolutionDeadline } } : {}),
+        })
+      // The relayer simulates before it signs: a refusal costs nothing and no proof.
+      exec('', true)
+      let plan: TransactPlan
+      try {
+        plan = planTransact({
+          keys: a.keys,
+          tree: treeOf(mockChain.get(), part.tree),
+          notes: part.notes,
+          action,
+          side: a.outcome,
+          market: a.market.address,
+          marketId: BigInt(a.market.marketId),
+          outAmount: part.amount,
+          fee,
+          minOutput,
+          recipient: null,
+          programId: cfg.programId,
+          cluster: CLUSTER[cfg.cluster],
+          feeRecipient: cfg.relayerFeeAccount,
+          validUntil: BigInt(now() + 600),
+          maxFee: BigInt(cfg.maxFee),
+          now: BigInt(now()),
+          ...(a.create
+            ? { create: { metadataHash: Uint8Array.from(a.create.metadataHash.match(/../g) ?? [], (b) => parseInt(b, 16)), closeTs: BigInt(a.create.closeTs), resolutionDeadline: BigInt(a.create.resolutionDeadline) } }
+            : {}),
+        })
+      } catch (e) {
+        planError(e)
+      }
+      const sent = await proveAndRelay(plan, {
+        prove: (inputs) => this.prove(inputs, { onProgress: (e) => onPart({ step: e.stage, pct: e.pct }) }),
+        submit: async (args, current): Promise<Omit<Done, 'ms'>> => {
+          onPart({ step: 'relay' })
+          await pause(350)
+          const nfs = this.relay(current, args, part.tree, null, false)
+          return { plan: current, args, nfs, tree: part.tree }
+        },
+        latestTree: async (id) => treeOf(mockChain.get(), id),
+        retryDelayMs: 600,
+        onRefresh: (reproved) =>
+          onPart({ step: 'refresh', detail: reproved ? 'The pool moved on while your proof was built. Nothing was spent.' : 'Waiting for the pool to catch up. Nothing was spent.' }),
+      })
+      ms += sent.ms
+      const signature = randomSignature()
+      const done = exec(signature, false)
+      const got = spendsUsdc ? done.minted : done.usdcOut - fee
+      if (got <= 0n) throw new DataError('unknown', 'This would pay less than the relayer fee, so nothing was sent.')
+      const mint = sent.result.plan.mint
+      if (!mint) throw new Error('every venue action mints a note')
+      const minted = commitment({ kind: mint.kind, asset: mint.asset, sub: mint.sub, amount: got, ownerBlind: mint.ownerBlind })
+      mockChain.update((s) => {
+        s.nullifiers.push(...sent.result.nfs)
+        insertPair(
+          s,
+          { commitment: sent.result.plan.change.commitment, memo: sent.result.args.changeMemo },
+          { commitment: minted, memo: sent.result.args.newMemo, mintedAmount: Number(got) },
+          { action, market: a.market.address, side: a.outcome, nullifiers: sent.result.nfs },
+        )
+      })
+      fees += fee
+      signatures.push(signature)
+      onPart({ step: 'confirm' })
+      await pause(150)
+    })
+    return this.result({ ms, count: parts.length, signatures }, relayer, venueFootprint(a, relayer, venueWhat(a, fees)))
   }
 }

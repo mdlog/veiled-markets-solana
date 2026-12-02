@@ -110,6 +110,8 @@ export interface Market {
   maxBuy?: number
   tradable?: boolean
   pool?: import('./solana/types').PoolState
+  /** A venue market (veiled_venue, 2–4 outcomes): `address` is its Market PDA, `id` its decimal market id. */
+  venue?: boolean
 }
 
 export interface SharePosition {

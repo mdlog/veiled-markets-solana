@@ -6,7 +6,7 @@
 
 import { readConfig } from './api';
 import type { MarketGovernanceConfig } from '../aleo-client-types';
-import { VEILED_PROGRAM } from './config';
+import { FEATURES, VEILED_PROGRAM } from './config';
 
 export type { MarketGovernanceConfig };
 
@@ -22,9 +22,26 @@ export const DEFAULT_MARKET_GOVERNANCE_CONFIG: MarketGovernanceConfig = {
   pauseState: false,
 };
 
-/** The settings a trade is checked against, from the program's config. */
+/**
+ * The settings a trade is checked against. With venue markets on, the venue's VenueConfig: its fees, minimum trade
+ * and liquidity, and its trading pause; otherwise the Veiled program's config.
+ */
 export async function getMarketGovernanceConfig(_programId?: string): Promise<MarketGovernanceConfig> {
   try {
+    if (FEATURES.venueMarkets) {
+      const { readVenueRules } = await import('./venue');
+      const v = await readVenueRules().catch(() => null);
+      if (v) {
+        return {
+          protocolFeeBps: BigInt(v.protocolFeeBps),
+          creatorFeeBps: BigInt(v.creatorFeeBps),
+          lpFeeBps: BigInt(v.lpFeeBps),
+          minTradeAmount: v.minTrade,
+          minLiquidity: v.minLiquidity,
+          pauseState: (v.paused & 1) !== 0,
+        };
+      }
+    }
     const cfg = await readConfig();
     return { ...DEFAULT_MARKET_GOVERNANCE_CONFIG, pauseState: cfg.depositsPaused, minTradeAmount: 1n };
   } catch {
