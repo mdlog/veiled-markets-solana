@@ -20,6 +20,7 @@ ADMIN=$(solana-keygen pubkey "$E2E_DIR/admin.json")
 args=(
   --ledger "$E2E_DIR/ledger" --reset --quiet
   --rpc-port "$E2E_RPC_PORT" --faucet-port "$E2E_FAUCET_PORT" --bind-address 127.0.0.1
+  --gossip-port "$E2E_GOSSIP_PORT" --dynamic-port-range "$E2E_DYNAMIC_PORTS"
   --mint "$ADMIN"
   --bpf-program GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y "$E2E_PROGRAMS/pm_amm.so"
   --bpf-program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA "$E2E_PROGRAMS/spl_token.so"

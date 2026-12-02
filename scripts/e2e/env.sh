@@ -5,6 +5,9 @@ export REPO
 export E2E_DIR="${E2E_DIR:-/media/mdlog/mdlog/build-cache/veiled-solana/c/e2e}"
 export E2E_RPC_PORT="${E2E_RPC_PORT:-18899}"          # websocket = port + 1
 export E2E_FAUCET_PORT="${E2E_FAUCET_PORT:-19900}"
+# Gossip and the dynamic range default to 8000 / 8000-10000; separate them so two harness instances can run at once.
+export E2E_GOSSIP_PORT="${E2E_GOSSIP_PORT:-18000}"
+export E2E_DYNAMIC_PORTS="${E2E_DYNAMIC_PORTS:-18001-18040}"
 export E2E_RPC="http://127.0.0.1:${E2E_RPC_PORT}"
 export E2E_API_PORT="${E2E_API_PORT:-18787}"
 export E2E_API="http://127.0.0.1:${E2E_API_PORT}"
