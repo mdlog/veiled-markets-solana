@@ -12,7 +12,7 @@ import { commitment, inner as innerOf, nullifier, origin as originOf, ownerBlind
 import { type BuildSpendRequest, type BuiltSpend, type SpendCircuitInputs, type SpendNoteInput, proof256To128 } from './spend.js';
 import type { IncrementalTree } from './tree.js';
 import { PublicKey } from '@solana/web3.js';
-import { assetIdFromHash, marketPda, packCreateTimes, roundId, turboRoundPda } from './venue/ids.js';
+import { assetIdFromHash, marketPda, packCreateTimes, parlayGlobalsPda, roundId, ticketId, ticketPda, turboRoundPda } from './venue/ids.js';
 import { TURBO_MIN_TRADE } from './venue/turbo.js';
 
 /** What a memo holder can see: decrypt memos and rebuild commitments, but not spend or compute nullifiers. */
@@ -316,6 +316,27 @@ export interface TransactRequest {
    * is never bet into, or claimed from, another round than the one the user picked.
    */
   round?: { symbol: string; openTs: bigint };
+  /**
+   * PARLAY_BUY only: the slip, 2..4 legs `(marketId, outcome 1..4)` in order. The ticket is `sha256(legs ‖ nf1)` with
+   * nf1 the first input's nullifier (known before the proof: P(sk, commitment)), so the planner derives it: `market`
+   * becomes the Ticket PDA and `marketId` its asset id (pass null, or exactly those), `recipient` the outcomes
+   * (byte i = leg i) and `side` the leg count (pass it, or 0). `minOutput` is the minimum payout (slippage).
+   * The transaction must pass `[parlayGlobalsPda(), marketPda(leg 1), …]` after transact's accounts (`remaining`).
+   */
+  parlay?: { legs: readonly { marketId: bigint; outcome: number }[] };
+}
+
+/** PARLAY_BUY's ticket, as the planner derived it (TransactPlan.parlay). */
+export interface PlannedTicket {
+  /** sha256(legs ‖ nf1). */
+  ticketId: Uint8Array;
+  /** The Ticket PDA (`ext.market`). */
+  ticket: PublicKey;
+  /** The kind-5 note's asset: assetIdFromHash(ticketId). */
+  assetId: bigint;
+  legs: { marketId: bigint; outcome: number }[];
+  /** The remaining accounts `transact` needs: the parlay globals, then each leg market in order. */
+  remaining: PublicKey[];
 }
 
 /** TransactArgs of `transact` (ARCHITECTURE §5.3), minus the proof. Byte fields are 32-byte big-endian. */
@@ -333,7 +354,7 @@ export interface TransactArgsDraft {
   revealOrigin: number;
   originOut: Uint8Array;
   validUntil: bigint;
-  /** 32 bytes; all zero unless WITHDRAW. */
+  /** 32 bytes; all zero unless WITHDRAW (the wallet), MKT_CREATE (the metadata hash) or PARLAY_BUY (the outcomes). */
   recipient: Uint8Array;
   newMemo: Uint8Array;
   changeMemo: Uint8Array;
@@ -356,6 +377,8 @@ export interface TransactPlan {
   change: { kind: number; asset: bigint; sub: number; amount: bigint; blinding: bigint; commitment: bigint };
   /** The class of the note the program mints as the right leaf (amount known only after the swap). */
   mint: { kind: number; asset: bigint; sub: number; blinding: bigint; ownerBlind: bigint } | null;
+  /** PARLAY_BUY: the ticket the legs and nf1 derive. */
+  parlay?: PlannedTicket;
 }
 
 /** What rebasePlan needs to re-prove a plan: only planTransact creates entries (review I-02, see rebasePlan). */
@@ -365,11 +388,11 @@ interface PlanState {
 }
 const planStates = new WeakMap<TransactPlan, PlanState>();
 
-/** Actions 14–15 (parlay) are known codes the planner does not plan yet (NEAR-PORT §2.2). */
+/** A known action code the planner does not plan. Every action 1–15 is planned now; kept for callers that catch it. */
 export class UnsupportedAction extends Error {
   readonly code = 'UnsupportedAction' as const;
   constructor(readonly action: number) {
-    super(`action ${action} is not supported by planTransact yet (parlay planning is not implemented)`);
+    super(`action ${action} is not supported by planTransact`);
     this.name = 'UnsupportedAction';
   }
 }
@@ -377,7 +400,9 @@ export class UnsupportedAction extends Error {
 const VENUE_MARKET_ACTIONS: readonly number[] = [ACTION.MKT_BUY, ACTION.MKT_SELL, ACTION.MKT_REDEEM, ACTION.MKT_REFUND, ACTION.LP_ADD, ACTION.LP_WITHDRAW, ACTION.MKT_CREATE];
 /** Turbo (§2.2): TURBO_BET spends USDC for a kind-4 stake note `(4, round asset id, side)`; TURBO_CLAIM spends it. */
 const TURBO_ACTIONS: readonly number[] = [ACTION.TURBO_BET, ACTION.TURBO_CLAIM];
-const UNSUPPORTED_ACTIONS: readonly number[] = [ACTION.PARLAY_BUY, ACTION.PARLAY_CLAIM];
+/** Parlays (§2.2): PARLAY_BUY spends USDC for a kind-5 ticket note `(5, ticket asset id, 0)`; PARLAY_CLAIM spends it. */
+const PARLAY_ACTIONS: readonly number[] = [ACTION.PARLAY_BUY, ACTION.PARLAY_CLAIM];
+const UNSUPPORTED_ACTIONS: readonly number[] = [];
 
 const nowSeconds = (): bigint => BigInt(Math.floor(Date.now() / 1000));
 
@@ -389,11 +414,25 @@ export function planTransact(req: TransactRequest): TransactPlan {
   const { keys, action } = req;
   const withdraw = action === ACTION.WITHDRAW;
   if (UNSUPPORTED_ACTIONS.includes(action)) throw new UnsupportedAction(action);
-  if (![ACTION.BUY, ACTION.SELL, ACTION.REDEEM, ACTION.WITHDRAW, ...VENUE_MARKET_ACTIONS, ...TURBO_ACTIONS].includes(action as 1)) {
+  if (![ACTION.BUY, ACTION.SELL, ACTION.REDEEM, ACTION.WITHDRAW, ...VENUE_MARKET_ACTIONS, ...TURBO_ACTIONS, ...PARLAY_ACTIONS].includes(action as 1)) {
     throw new Error(`unknown action ${action}`);
   }
   const turbo = TURBO_ACTIONS.includes(action);
   const venue = VENUE_MARKET_ACTIONS.includes(action);
+  const parlayBuy = action === ACTION.PARLAY_BUY;
+  const parlayClaim = action === ACTION.PARLAY_CLAIM;
+  if (req.parlay !== undefined && !parlayBuy) throw new Error('`parlay` is only for PARLAY_BUY');
+  const legs = parlayBuy ? (req.parlay?.legs ?? null) : null;
+  if (parlayBuy) {
+    if (legs === null) throw new Error('PARLAY_BUY needs `parlay` (the legs)');
+    if (legs.length < 2 || legs.length > 4) throw new Error('a parlay has 2..4 legs');
+    for (const [i, l] of legs.entries()) {
+      if (!Number.isInteger(l.outcome) || l.outcome < 1 || l.outcome > 4) throw new Error('a leg outcome must be 1..4');
+      if (l.marketId < 0n || l.marketId > U64_MAX) throw new Error('a leg marketId must be a u64');
+      if (legs.slice(0, i).some((o) => o.marketId === l.marketId)) throw new Error('two legs on the same market');
+    }
+    if (req.side !== 0 && req.side !== legs.length) throw new Error('side must be the leg count (or 0) for PARLAY_BUY');
+  }
   if (withdraw) {
     if (req.side !== 0) throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
   } else if (action === ACTION.MKT_CREATE) {
@@ -402,12 +441,16 @@ export function planTransact(req: TransactRequest): TransactPlan {
     if (req.side !== 0) throw new Error('side must be 0 for LP_ADD / LP_WITHDRAW');
   } else if (turbo) {
     if (req.side !== 1 && req.side !== 2) throw new Error('side must be 1 (UP) or 2 (DOWN) for TURBO_BET / TURBO_CLAIM');
+  } else if (parlayBuy) {
+    // checked above with the legs
+  } else if (parlayClaim) {
+    if (req.side !== 0) throw new Error('side must be 0 for PARLAY_CLAIM');
   } else if (venue) {
     if (!Number.isInteger(req.side) || req.side < 1 || req.side > 4) throw new Error('side must be an outcome (1..4) for this venue action');
   } else if (req.side !== 1 && req.side !== 2) {
     throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
   }
-  if (!withdraw && (req.marketId === null || req.marketId < 0n || req.marketId > U64_MAX)) throw new Error('marketId (u64) required');
+  if (!withdraw && !parlayBuy && (req.marketId === null || req.marketId < 0n || req.marketId > U64_MAX)) throw new Error('marketId (u64) required');
   // Amount rule (ARCHITECTURE §12). BUY/REDEEM/WITHDRAW: out_amount > fee (same unit). SELL: out_amount > 0 (shares)
   // and the proceeds must exceed the fee; the program checks the real proceeds, here min_output > fee guards it.
   // Either way at least one real input is spent, which binds pk and origin (circuits/NOTES.md #1).
@@ -435,6 +478,13 @@ export function planTransact(req: TransactRequest): TransactPlan {
     // does not exceed the fee (AmountTooSmall), so a stake below the fee pays only on a winning, uneven pool.
     if (req.outAmount <= 0n) throw new Error('outAmount must be positive');
     if (req.minOutput !== 0n) throw new Error('minOutput must be 0 for TURBO_BET / TURBO_CLAIM');
+  } else if (parlayClaim) {
+    // A claim spends the whole ticket note: the venue pays only `amount_in = payout` (NEAR ERR_AMOUNT). The USDC
+    // proceeds (payout less the win fee, or the stake back) must exceed the relayer fee; the program checks them.
+    if (req.outAmount <= 0n) throw new Error('outAmount must be positive');
+    if (req.minOutput !== 0n) throw new Error('minOutput must be 0 for PARLAY_CLAIM');
+    const total = req.notes.reduce((a, n) => a + n.amount, 0n);
+    if (req.outAmount !== total) throw new Error('PARLAY_CLAIM spends the whole ticket note (outAmount = the notes\' total)');
   } else if (action === ACTION.TURBO_BET) {
     // The relayer fee comes off first; the venue then needs at least its minimum trade (TURBO_MIN_TRADE).
     if (req.outAmount - req.fee < TURBO_MIN_TRADE) throw new Error(`outAmount less the fee must be at least ${TURBO_MIN_TRADE} (the venue's minimum bet)`);
@@ -442,7 +492,8 @@ export function planTransact(req: TransactRequest): TransactPlan {
   } else if (req.outAmount <= req.fee) {
     throw new Error('outAmount must exceed the fee');
   }
-  const marketId = req.marketId ?? 0n;
+  let marketId = req.marketId ?? 0n;
+  let market = req.market;
   let createRecipient: Uint8Array | null = null;
   let minOutput = req.minOutput;
   if (action === ACTION.MKT_CREATE) {
@@ -470,8 +521,10 @@ export function planTransact(req: TransactRequest): TransactPlan {
   }
   const usdcClass: NoteClass = { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
   const spends: NoteClass =
-    action === ACTION.BUY || withdraw || action === ACTION.MKT_BUY || action === ACTION.LP_ADD || action === ACTION.MKT_CREATE || action === ACTION.TURBO_BET
+    action === ACTION.BUY || withdraw || action === ACTION.MKT_BUY || action === ACTION.LP_ADD || action === ACTION.MKT_CREATE || action === ACTION.TURBO_BET || parlayBuy
       ? usdcClass
+      : parlayClaim
+        ? { kind: KIND.PARLAY, asset: marketId, sub: 0 }
       : action === ACTION.TURBO_CLAIM
         ? { kind: KIND.TURBO, asset: marketId, sub: req.side }
         : action === ACTION.LP_WITHDRAW
@@ -496,8 +549,35 @@ export function planTransact(req: TransactRequest): TransactPlan {
       throw new Error('withdrawals go only to the wallet the notes came from (origin mismatch)');
     }
   }
+  // PARLAY_BUY: the ticket is sha256(legs ‖ nf1), nf1 = P(sk, commitment) of the first input, so it is known now.
+  let parlay: PlannedTicket | undefined;
+  let parlayRecipient: Uint8Array | null = null;
+  if (parlayBuy && legs !== null) {
+    const nf1 = bigIntToBytes(nullifier(keys.sk, req.notes[0]!.commitment), 32);
+    const tid = ticketId(legs, nf1);
+    const assetId = assetIdFromHash(tid);
+    const ticket = ticketPda(tid);
+    if (req.marketId !== null && req.marketId !== assetId) throw new Error('marketId must be the ticket asset id (or null) for PARLAY_BUY');
+    if (req.market !== null && !ticket.equals(new PublicKey(pubkeyBytes(req.market)))) {
+      throw new Error('market must be the ticket PDA (or null) for PARLAY_BUY');
+    }
+    marketId = assetId;
+    market = ticket;
+    parlayRecipient = new Uint8Array(32);
+    legs.forEach((l, i) => { parlayRecipient![i] = l.outcome; });
+    parlay = {
+      ticketId: tid,
+      ticket,
+      assetId,
+      legs: legs.map((l) => ({ marketId: l.marketId, outcome: l.outcome })),
+      remaining: [parlayGlobalsPda(), ...legs.map((l) => marketPda(l.marketId))],
+    };
+  }
+  const side = parlayBuy && legs !== null ? legs.length : req.side;
   const mintClass: NoteClass | null =
-    action === ACTION.BUY
+    parlayBuy
+      ? { kind: KIND.PARLAY, asset: marketId, sub: 0 }
+      : action === ACTION.BUY
       ? { kind: KIND.SHARES, asset: marketId, sub: req.side }
       : action === ACTION.MKT_BUY
         ? { kind: KIND.VENUE_SHARES, asset: marketId, sub: req.side }
@@ -522,12 +602,12 @@ export function planTransact(req: TransactRequest): TransactPlan {
     programId: req.programId,
     cluster: req.cluster,
     action,
-    side: req.side,
-    market: withdraw ? null : req.market,
+    side,
+    market: withdraw ? null : market,
     minOutput,
     fee: req.fee,
     feeRecipient: req.feeRecipient,
-    recipient: withdraw ? req.recipient : createRecipient,
+    recipient: withdraw ? req.recipient : createRecipient ?? parlayRecipient,
     validUntil,
     newMemo,
     changeMemo,
@@ -550,6 +630,9 @@ export function planTransact(req: TransactRequest): TransactPlan {
   };
   const built = buildSpendCore(request, blindings);
   const b32 = (x: bigint) => bigIntToBytes(x, 32);
+  if (parlay && built.nullifiers[0] !== nullifier(keys.sk, req.notes[0]!.commitment)) {
+    throw new Error('internal: the spend\'s nf1 is not the one the ticket id was derived from');
+  }
   const plan: TransactPlan = {
     built,
     ext,
@@ -562,19 +645,20 @@ export function planTransact(req: TransactRequest): TransactPlan {
       changeCommitment: b32(built.changeCommitment),
       outAmount: req.outAmount,
       action,
-      side: req.side,
+      side,
       minOutput,
       fee: req.fee,
       mintOwnerBlind: b32(built.mintOwnerBlind),
       revealOrigin: withdraw ? 1 : 0,
       originOut: b32(built.inputs.originOut),
       validUntil,
-      recipient: withdraw && req.recipient !== null ? pubkeyBytes(req.recipient) : createRecipient ?? new Uint8Array(32),
+      recipient: withdraw && req.recipient !== null ? pubkeyBytes(req.recipient) : createRecipient ?? parlayRecipient ?? new Uint8Array(32),
       newMemo,
       changeMemo,
     },
     change: { ...spends, amount: changeAmount, blinding: cb, commitment: built.changeCommitment },
     mint: mintClass ? { ...mintClass, blinding: mb, ownerBlind: built.mintOwnerBlind } : null,
+    ...(parlay ? { parlay } : {}),
   };
   planStates.set(plan, { request, blindings });
   return plan;

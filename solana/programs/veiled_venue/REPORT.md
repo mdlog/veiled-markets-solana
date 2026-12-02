@@ -530,3 +530,197 @@ What `venue_resolution.rs` covers:
 - On devnet the committee is operator keys (NEAR-PORT N-21). That must be disclosed.
 - The IDL was not regenerated (`--no-idl`). The SDK and indexer need the new instructions, events and accounts from
   it.
+
+# Parlays (Stage 4, NEAR-PORT N-33 to N-38)
+
+Combined bets of 2–4 legs against a house pool, ported from NEAR `parlay.rs` and bought and claimed privately
+through `veiled` (actions 14 and 15). Everything parlay-specific is in `src/parlay/` (`constants.rs`, `math.rs`,
+`state.rs`, `events.rs`, `execute.rs`, `instructions.rs`). The shared files changed only as the brief allows:
+- `lib.rs`: `pub mod parlay`, and eight instructions appended at the end of `#[program]`;
+- `instructions/execute.rs`: one match arm, 14 | 15 → `parlay::execute::execute_parlay`. `lp_add` now also takes
+  the slot (see K-1 below);
+- `market_ops.rs`: `lp_add` calls `m.snapshot(slot)` before it moves the reserves;
+- `constants.rs`: `PAUSE_PARLAY = 16`, included in `PAUSE_ALL`;
+- `errors.rs`: 22 variants appended after `VoteInProgress` (6091): `ParlayDisabled` (6092) … `ParlayTicketOpen` (6113);
+- `state.rs`: `Market.parlay_leg: bool` and `Market.parlay_leg_cap_bps: u16`, carved from `reserved` (35 → 32 bytes).
+  `Market` stays 472 B and `VenueConfig` 526 B.
+
+## Accounts and rent (devnet: (128 + bytes) × 2,575 lamports)
+
+| Account | Seeds | Bytes | Rent | Payer |
+|---|---|---|---|---|
+| ParlayGlobals | `["parlay"]` | 110 | 0.00061 SOL | admin, once (`init_parlay`) |
+| Ticket | `["ticket", ticket_id]` | 218 | 0.00089 SOL | the relayer (`execute`'s payer), per ticket; returned by `close_ticket` |
+
+- `ParlayGlobals`: `enabled`, `pool`, `exposure`, `fees` (the win-fee pot for Treasury), `min_stake`, `max_payout`,
+  `fee_bps`, `default_leg_cap_bps`, `max_combined_odds_bps`, `tickets`, `active_tickets`, 32 reserved bytes.
+- `Ticket`: `asset_id: u64` first after the discriminator (the low 63 bits of big-endian bytes 24..32 of the id, the
+  SDK's `assetIdFromHash`), where `Market.id` sits, so `veiled`'s `market_id_of` reads it unchanged. Then the id,
+  bump, `n`, four `(market_id, outcome, odds_bps)` legs, `stake`, `payout`, `combined_odds_bps`, the `fee_bps` it was
+  bought at, `status`, `claimed`, created/settled times, the creation slot, the rent `payer`, 16 reserved bytes.
+- `ticket_id = sha256(id_1 u64 LE ‖ outcome_1 ‖ … ‖ id_n LE ‖ outcome_n ‖ nf1)`, `nf1` = the buy's first nullifier.
+- The ticket is created by the handler with the top-up, allocate and assign pattern (not Anchor `init`), so lamports
+  sent to its predictable address cannot block the buy (`parlay_buy_survives_a_prefunded_ticket_address`, venue
+  alone and through `veiled`).
+- Every account is loaded through owner, discriminator and the PDA re-derived from its stored seeds and bump; a wrong
+  account is `ParlayBadGlobals`, `ParlayBadTicket` or `MarketMismatch` (never a raw cast).
+
+## Instructions
+
+| Instruction | Who | What |
+|---|---|---|
+| `init_parlay(params)` | admin | Creates `ParlayGlobals` (once). |
+| `set_parlay_config(params)` | admin | `min_stake > 0`, `max_payout > 0`, `fee_bps ≤ 1,000`, `10,000 < max_combined_odds_bps ≤ 10,000,000`, `1 ≤ default_leg_cap_bps ≤ 10,000`, `enabled`. Else `BadConfig`. |
+| `fund_parlay_pool(amount)` | admin | From the admin's own USDC account into the vault (vault delta checked); `pool += amount`. |
+| `withdraw_parlay_pool(amount)` | admin | To `TREASURY_USDC` only; `0 < amount ≤ pool` and the pool left must hold 110 % of the exposure (`ParlayPoolReserved`). |
+| `withdraw_parlay_fees` | admin | Sweeps the whole fee pot to `TREASURY_USDC`. |
+| `set_parlay_leg(approved, cap_bps)` | admin | Approves a market as a leg; `cap_bps ≤ 10,000`, 0 = the default cap. |
+| `execute` 14 PARLAY_BUY | `veiled` | Below. Refused under `PAUSE_PARLAY` or while disabled. |
+| `execute` 15 PARLAY_CLAIM | `veiled` | Below. Never pausable. |
+| `settle_ticket` | anyone | Settles an ACTIVE ticket from its legs (writable, in order): LOST frees its exposure, CANCELLED keeps only the stake owed. |
+| `close_ticket` | anyone | Once the ticket is claimed or LOST, closes it; the rent goes to the stored payer only. |
+
+Events: `ParlayPlaced`, `ParlaySettled` (ticket, legs, leg states, stake, payout, status, paid, fee, pool, exposure),
+`ParlayConfigSet`, `ParlayPoolChanged`, `ParlayLegSet`, `TicketClosed`.
+
+## PARLAY_BUY and PARLAY_CLAIM
+
+- **Accounts.** `execute`'s `market` is the Ticket. The remaining accounts are `[ParlayGlobals (writable), leg 1 … n]`.
+  Buy legs may be read-only: a leg must be ACTIVE and before its close time, when `advance` has nothing to write.
+  Claim and `settle_ticket` legs are writable (each is settled on use and written back).
+- **Buy.** `amount_in` = stake, `side` = n (2–4), `min_output` = minimum payout, `extra = nf1 ‖ outcome_1 … outcome_n`.
+  Order: pause, enabled, `stake ≥ min_stake`, n, `extra` length, leg count; per leg: the market (PDA), not a duplicate,
+  approved, ACTIVE and `now < close_ts`; then the pricing checks in the SDK's order (outcome, leg odds, combined odds,
+  slippage, max payout, pool capacity, leg cap). The ticket account must be the PDA of the id the venue computes from
+  the leg accounts' ids, the outcomes and `nf1` (`ParlayBadTicket`), and empty and system-owned
+  (`ParlayTicketExists`). Then `pool += stake`, `exposure += payout`, and `minted = payout` (the kind-5 note).
+- **Claim.** `amount_in` must be the whole payout (`ParlayWrongAmount`: a split ticket note claims nothing), side 0,
+  `min_output` 0, no `extra`. An ACTIVE ticket is settled on use: a lost leg is `TicketLost` (final even while
+  another leg is pending), a pending one `ParlayNotFinal`. WON pays `payout − fee` and keeps the fee in the pot
+  (`pool −= payout`, `exposure −= payout`, `fees += fee`). CANCELLED pays the stake back, no fee. Once
+  (`ParlayAlreadyClaimed`). A ticket settled by `settle_ticket` is claimed with or without its legs.
+- **Settlement rule** (NEAR `settle_status`): any leg lost → LOST; else any pending → ACTIVE; else any cancelled →
+  CANCELLED; else WON. A leg is cancelled when its market is (by the admin, or past its resolution deadline: the
+  claim's settle on use writes that cancellation).
+
+## Through `veiled` (actions 14 and 15)
+
+| Action | Spends | Mints | Leg binding |
+|---|---|---|---|
+| 14 PARLAY_BUY | `(1, 1, 0)` USDC | `(5, ticket asset_id, 0)`, amount = payout | `recipient` byte i = outcome of leg i (1–4), the rest 0; `side` = n (2–4); `ext.market` = the Ticket PDA |
+| 15 PARLAY_CLAIM | `(5, asset_id, 0)`, the whole note | `(1, 1, 0)` USDC: what the pool measured, less the relayer fee | `recipient` 0, `side` 0, `min_output` 0 |
+
+- The proof binds `ext.market` (the ticket), `recipient` (outcomes), `side` (n), `min_output` (minimum payout) and
+  `nf1`. Before the CPI, `veiled` reads each leg's id (`market_id_of`), recomputes `sha256(legs ‖ nf1)` and requires
+  the ticket account to be its PDA (`ParlayTicketMismatch`), so a relayer can swap no leg, outcome or order. After the
+  CPI it checks the created ticket is the venue's and its asset is that id's.
+- The remaining accounts must all be owned by the venue (V1, `BadVenueAccount`): exactly `1 + n` for 14, 1–5 for 15.
+- The relayer fee is USDC only (F4): out of `out_amount` before the venue for 14 (`stake = out_amount − fee`), out of
+  the measured proceeds for 15 (they must exceed it). V3/V4 measure the pool and the vault as for 5–13.
+- Only MKT_CREATE and PARLAY_BUY may carry a non-zero `recipient` among 5–15. `TransactArgs` and every existing
+  layout are unchanged; `tests/tests/transact.rs` now uses action 16 as "an action this program does not know".
+
+## K-1
+
+Legs are priced on `snap_reserves` when `snap_slot` is the current slot, else on the live reserves. `Market::snapshot`
+runs on MKT_BUY, MKT_SELL and now LP_ADD, so a trade or an LP add earlier in the same slot moves neither a leg's odds
+nor its depth (the leg cap) for a parlay bought in that slot (`k1_*` tests: refused in the add's slot, accepted the
+next). Market creation sets the snapshot to the opening reserves.
+
+## Pricing and payout (NEAR integer for integer)
+
+- `odds_i = Σ_k (W / r_k) × 10,000 / (W / r_i)` with `W = 10^30`, `r` floored at 1; above 1× and at most 100×
+  (`MAX_LEG_ODDS` 1,000,000 bps). Combined: fold `acc × odds / 10,000`, at most `max_combined_odds_bps` (default and
+  ceiling 1,000×). `payout = stake × combined / 10,000`, at most `max_payout`.
+- Capacity: `(pool + stake) × 10,000 ≥ (exposure + payout) × 11,000` (`SAFETY_BPS`).
+- Leg cap: `payout × 10,000 ≤ min_i(depth_i × cap_i)`, `depth = n × min(reserves)`, `cap_i` = the market's
+  `parlay_leg_cap_bps` or the default (100 bps = 1 %).
+- Fee: `floor(payout × fee_bps / 10,000)`, default 200 bps, on wins only. Every quantity is `u128`, checked, floored.
+- `math.rs` is pure and is the SDK twin (`packages/sdk/src/venue/parlay.ts`) step for step; the shared vectors
+  (`packages/sdk/test/vectors/parlay.json`, 30 buys covering every refusal plus claims and settlements, generated
+  from `parlay.ts`) are replayed by vitest, by the venue's host math and by PARLAY_BUY on LiteSVM.
+
+### Deviations from NEAR (the safer choice where the brief was open)
+- **The fee is fixed at buy** (`Ticket.fee_bps`). NEAR read the current fee at claim, so a later fee change could
+  reprice a ticket already sold. The fee is capped at 10 %.
+- **Funding is admin-only**, from the admin's own USDC account. NEAR let anyone fund.
+- **Per-market leg caps** (`set_parlay_leg`) on top of NEAR's single cap; the bound is the tightest leg's
+  `depth × cap`. With no per-market cap this is NEAR's `cap × depth of the thinnest leg`. The SDK twin takes an
+  optional `capBps` per leg.
+- **Approved legs only** (`Market.parlay_leg`); NEAR accepted any active market.
+- **The fee pot is separate** (`fees`), swept to Treasury by `withdraw_parlay_fees`; it is not pool capital.
+- **Withdrawals go to `TREASURY_USDC` only** and leave 110 % of the exposure.
+- **`close_ticket`** returns a finished ticket's rent to the relayer that paid it (NEAR stored tickets in a map).
+- **Checked subtraction** everywhere NEAR saturated: an underflow is an error, never a silent zero.
+- **A LOST ticket's claim is refused** (`TicketLost`), as NEAR; settlement to LOST is permissionless.
+
+## Solvency
+
+After every step the tests check `vault = Σ market books (credits, fee pots, bonds, resolver reward) + parlay pool +
+parlay fees`, and `pool ≥ exposure` (a buy keeps the pool at 110 % of the exposure; every payout is at least its
+stake, as combined odds are above 1×). Through `veiled` they also check that every unclaimed ticket's kind-5 note is
+unspent and worth its payout, and that the exposure is exactly what the open tickets owe (ACTIVE or WON: the payout;
+CANCELLED: the stake; LOST: nothing).
+
+## Residual risks
+- **An unclaimed WON ticket locks its payout in the exposure forever** (as on NEAR): there is no expiry, so the pool
+  cannot withdraw it. A sweep after a long timeout would need a policy decision (the note holder's funds).
+- The pool takes the house side: a run of winning tickets can drain it down to what the 110 % rule and the leg caps
+  allow. The caps bound one ticket, not the sum of tickets on one leg.
+- The relayer pays a ticket's rent (0.00089 SOL) and gets it back only via `close_ticket` after the claim or a loss.
+- `veiled_venue.so` grew by 167,912 bytes (see below); a devnet upgrade must extend the program data first.
+- The IDL was not regenerated (`--no-idl`); clients need the new instructions, events and accounts from it.
+
+## Tests
+
+`bash scripts/build.sh --no-idl && bash scripts/test.sh`: **201 passed, 0 failed** (the 179 before this stage plus
+22 new; the one compiler warning, `venue_market.rs` `lp_add` unused, is in the base):
+- `parlay_venue.rs`, 17 venue-only tests: account sizes and rent; NEAR's behaviour (0.2 at 4× pays 0.8, 0.3 refused,
+  0.25 exactly at the cap); every buy refusal moving nothing (unapproved and re-unapproved legs, leg count 1 and 5,
+  duplicates, outcomes 0 and 3, min stake, slippage, leg odds, combined odds, max payout, disabled, `PAUSE_PARLAY`
+  and `PAUSE_ALL` (not `PAUSE_TRADING`), wrong ticket, wrong or missing globals, a non-market leg, too many or too few
+  leg accounts, `extra` length, an existing ticket, a closed, resolved or cancelled leg); pool capacity at exactly
+  110 %; the prefunded ticket address (below and above the rent); K-1 for a trade and for an LP add; claims (win with
+  the fee to the pot, lost, cancelled, cancelled + lost, cancelled via `settle_ticket`, deadline cancel on use, not
+  final, wrong amount, wrong leg order or count, `BadExtra`, double claim, never paused); `settle_ticket`;
+  `close_ticket`; fund and withdraw limits; the fee sweep; config and leg bounds and admin checks; the twin vectors on
+  the host math and on chain.
+- `parlay_transact.rs`, 5 through-`veiled` tests: buy → resolve → claim (the note, ticket, fee and relayer fee, a
+  claim before final, the replay refused by its nullifier); a swapped leg, outcome or order (`ParlayTicketMismatch`,
+  or `InvalidProof` when the ticket is swapped to match), leg count and outcome bytes, missing or foreign leg and
+  globals accounts (V1), the venue program (V5), a taken ticket address (V1), a claim against another ticket (V2);
+  lost and cancelled tickets; the prefunded ticket address; 4-leg CU and size.
+- `venue_market.rs` `reserved_space_is_zero_and_sizes_are_fixed` also checks the two carved fields and the zero tail.
+- Venue unit tests (`cargo test --lib`): 19 passed, 6 of them parlay math (NEAR's odds and behaviour numbers,
+  per-leg caps, settlement, claims, the ticket id preimage).
+- SDK: `npx tsc --noEmit` clean; `npx vitest run` **107 passed** (10 files), with `venue-parlay-vectors.test.ts`
+  and the parlay cases in `venue-planner.test.ts`.
+
+## Compute and size
+
+| Action (through `veiled`) | CU (incl. CPIs) | v0 + 2 ALT size (B) |
+|---|---|---|
+| PARLAY_BUY, 4 legs | 241,776 | 992 |
+| PARLAY_CLAIM, 4 legs, settled on use | 240,774 | 992 |
+| PARLAY_CLAIM, 2 legs, settled on use | 228,022 | 1,352 legacy |
+
+The ALTs are the global one and `[VENUE, VENUE_CONFIG, VENUE_VAULT, ParlayGlobals, the legs]`; the ticket is a static
+key. Like actions 5–13, a legacy `transact` for 14 or 15 is over 1,232 bytes, so it needs the v0 transaction.
+
+## Binaries
+
+- `veiled_venue.so`: **1,020,416 bytes** (base 852,504: +167,912). A first deploy needs about 2.63 SOL of program-data
+  rent on devnet; an upgrade of a 852,504-byte deploy must extend by at least 167,912 bytes (about 0.43 SOL).
+- `veiled.so`: **724,352 bytes** (base 714,968: +9,384).
+
+## SDK
+
+`planTransact` plans 14 and 15 (`UNSUPPORTED_ACTIONS` is empty; `UnsupportedAction` stays exported). For 14, a
+`parlay: { legs: [{ marketId, outcome }] }` option (2–4 legs, outcomes 1–4, no market twice) derives `nf1 =
+P(sk, commitment of the first note)`, the ticket id, its PDA (`ext.market`) and its asset id (`marketId`); given ones
+must match. `recipient` holds the outcomes, `side` the leg count, `minOutput` the minimum payout; it spends USDC and
+mints `(5, asset, 0)`. The plan carries `parlay` (ticket id, PDA, asset, legs, and the remaining accounts
+`[parlayGlobalsPda(), marketPda(leg) …]`), and `rebasePlan` keeps the same ticket. For 15: side 0, `minOutput` 0,
+`outAmount` = the whole note; it spends `(5, marketId, 0)` and mints USDC. `encodeExt` allows a non-zero `recipient`
+only for WITHDRAW, MKT_CREATE and PARLAY_BUY (outcomes 1–4 in bytes `[0, side)`, the rest zero). The SDK README line
+"Actions 12–15 … reject" is stale (outside this brief's files).

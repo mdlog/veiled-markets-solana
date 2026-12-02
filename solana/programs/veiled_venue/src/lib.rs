@@ -15,11 +15,13 @@ pub mod market_ops;
 pub mod state;
 pub mod token;
 pub mod turbo;
+pub mod parlay;
 
 pub use constants::*;
 pub use errors::VenueError;
 pub use instructions::*;
 pub use turbo::instructions::*;
+pub use parlay::instructions::*;
 pub use state::{Committee, CommitteeVote, Market, TimelockedUpdate, VenueConfig, Vote};
 
 declare_id!("8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos");
@@ -203,5 +205,47 @@ pub mod veiled_venue {
     /// A committee member, once the market is final: close their CommitteeVote for its rent.
     pub fn close_committee_vote(ctx: Context<CloseCommitteeVote>) -> Result<()> {
         instructions::committee::handle_close_committee_vote(ctx)
+    }
+
+    // ---- parlays (src/parlay; the private PARLAY_BUY / PARLAY_CLAIM run through `execute`) ----
+
+    /// Admin, once: create the parlay globals `["parlay"]` (empty pool).
+    pub fn init_parlay(ctx: Context<InitParlay>, params: ParlayParams) -> Result<()> {
+        parlay::instructions::handle_init_parlay(ctx, params)
+    }
+
+    /// Admin: replace the pool's settings (open tickets keep their payout and fee).
+    pub fn set_parlay_config(ctx: Context<SetParlayConfig>, params: ParlayParams) -> Result<()> {
+        parlay::instructions::handle_set_parlay_config(ctx, params)
+    }
+
+    /// Admin: USDC from the admin's token account into the vault, booked to the parlay pool.
+    pub fn fund_parlay_pool(ctx: Context<FundParlayPool>, amount: u64) -> Result<()> {
+        parlay::instructions::handle_fund_parlay_pool(ctx, amount)
+    }
+
+    /// Admin: pool USDC above 110 % of the exposure to `veiled`'s Treasury USDC.
+    pub fn withdraw_parlay_pool(ctx: Context<WithdrawParlayPool>, amount: u64) -> Result<()> {
+        parlay::instructions::handle_withdraw_parlay_pool(ctx, amount)
+    }
+
+    /// Admin: the parlay win fees to `veiled`'s Treasury USDC.
+    pub fn withdraw_parlay_fees(ctx: Context<WithdrawParlayPool>) -> Result<()> {
+        parlay::instructions::handle_withdraw_parlay_fees(ctx)
+    }
+
+    /// Admin: approve or withdraw a market as a parlay leg, with its payout cap (bps of depth, 0 = default).
+    pub fn set_parlay_leg(ctx: Context<SetParlayLeg>, approved: bool, cap_bps: u16) -> Result<()> {
+        parlay::instructions::handle_set_parlay_leg(ctx, approved, cap_bps)
+    }
+
+    /// Anyone: settle an active ticket from its leg markets (remaining accounts, in order) and release its exposure.
+    pub fn settle_ticket(ctx: Context<SettleTicket>) -> Result<()> {
+        parlay::instructions::handle_settle_ticket(ctx)
+    }
+
+    /// Anyone: close a claimed or lost ticket, the rent back to its payer.
+    pub fn close_ticket(ctx: Context<CloseTicket>) -> Result<()> {
+        parlay::instructions::handle_close_ticket(ctx)
     }
 }

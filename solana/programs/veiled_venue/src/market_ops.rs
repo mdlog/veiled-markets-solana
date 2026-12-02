@@ -222,13 +222,15 @@ pub fn sell(m: &mut Market, cfg: &VenueConfig, outcome: u8, shares: u64, min_out
 }
 
 /// Adds `amount` USDC of liquidity (NEAR `act_add_liquidity`), minting LP units.
-pub fn lp_add(m: &mut Market, cfg: &VenueConfig, amount: u64, min_lp: u64) -> Result<u64> {
+pub fn lp_add(m: &mut Market, cfg: &VenueConfig, amount: u64, min_lp: u64, slot: u64) -> Result<u64> {
     require!(m.is_active(), VenueError::MarketNotActive);
     require!(amount >= cfg.min_liquidity, VenueError::BelowMinLiquidity);
     let added = veiled_fpmm::add_liquidity(m.reserves_u128(), m.n, m.total_lp as u128, amount as u128)
         .map_err(fpmm_err)?;
     let lp = width(added.lp_shares)?;
     require!(lp > 0 && lp >= min_lp, VenueError::Slippage);
+    // K-1: the depth a parlay leg is capped on is the slot's opening depth, like its odds.
+    m.snapshot(slot);
     m.set_reserves(added.reserves)?;
     m.total_lp = add(m.total_lp, lp)?;
     m.market_credits = add(m.market_credits, amount)?;

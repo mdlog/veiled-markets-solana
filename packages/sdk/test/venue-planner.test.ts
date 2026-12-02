@@ -1,12 +1,17 @@
-// planTransact for venue actions 5-13 (§2.2): spent/minted note kinds, amount rules, side semantics,
-// reveal_origin = 0 and recipient = default; actions 14-15 (parlay) reject with UnsupportedAction.
+// planTransact for venue actions 5-15 (§2.2): spent/minted note kinds, amount rules, side semantics,
+// reveal_origin = 0 and recipient = default, except MKT_CREATE (metadata hash) and PARLAY_BUY (the outcomes).
 import { describe, expect, it } from 'vitest';
+import { bigIntToBytes } from '../src/bytes.js';
 import { ACTION, KIND } from '../src/constants.js';
-import { commitment, ownerBlindFor } from '../src/notes.js';
+import { encodeExt } from '../src/ext.js';
+import { commitment, nullifier, ownerBlindFor } from '../src/notes.js';
 import { IncrementalTree } from '../src/tree.js';
-import { type OwnedNote, UnsupportedAction, planTransact, scanNotes } from '../src/wallet.js';
+import { type OwnedNote, planTransact, rebasePlan, scanNotes } from '../src/wallet.js';
 import { FIXTURE_NOW, chainLeaves, common, fx, keysFor, spentNullifiers } from './helpers.js';
-import { assetIdFromHash, marketIdFromMetadata, marketPda, metadataHash, packCreateTimes, roundId, turboRoundPda, unpackCreateTimes } from '../src/venue/ids.js';
+import {
+  assetIdFromHash, marketIdFromMetadata, marketPda, metadataHash, packCreateTimes, parlayGlobalsPda, roundId, ticketId,
+  ticketPda, turboRoundPda, unpackCreateTimes,
+} from '../src/venue/ids.js';
 
 const alice = keysFor('alice');
 const MARKET_ID = 424_242n;
@@ -34,7 +39,7 @@ function plan(action: number, side: number, notes: readonly OwnedNote[], tree: I
   });
 }
 
-describe('venue planner (actions 5-11)', () => {
+describe('venue planner (actions 5-15)', () => {
   it('MKT_BUY spends USDC (1) and mints venue shares (6) with side = outcome', () => {
     const inputs = usdcNotes.filter((n) => n.kind === 1 && n.status === 'unspent' && n.amount >= 1_000_000n).slice(0, 1);
     const p = plan(ACTION.MKT_BUY, 3, inputs, usdcTree, { minOutput: 500n });
@@ -183,18 +188,105 @@ describe('venue planner (actions 5-11)', () => {
     expect(() => claim(2, usdc)).toThrow(/is not a 4:/);
   });
 
-  it('actions 14-15 (parlay) reject with the typed UnsupportedAction error', () => {
+  it('PARLAY_BUY derives the ticket from the legs and nf1, binds the outcomes (recipient) and the leg count (side)', () => {
+    const inputs = usdcNotes.filter((n) => n.kind === 1 && n.status === 'unspent' && n.amount >= 1_000_000n).slice(0, 1);
+    const legs = [{ marketId: 11n, outcome: 2 }, { marketId: 12n, outcome: 1 }, { marketId: 13n, outcome: 4 }];
+    type Over = Partial<{ legs: typeof legs; side: number; marketId: bigint | null; market: ReturnType<typeof marketPda> | null; action: number; minOutput: bigint }>;
+    const buy = (o: Over = {}) =>
+      planTransact({
+        ...common(alice, usdcTree), notes: inputs, action: o.action ?? ACTION.PARLAY_BUY, side: o.side ?? 0,
+        market: o.market === undefined ? null : o.market, marketId: o.marketId === undefined ? null : o.marketId,
+        outAmount: 1_000_000n, fee: 100_000n, minOutput: o.minOutput ?? 3_000_000n, recipient: null, now: FIXTURE_NOW,
+        parlay: { legs: o.legs ?? legs },
+      });
+    const p = buy();
+    // nf1 is the first input's nullifier, known before the proof: P(sk, commitment).
+    const nf1 = bigIntToBytes(nullifier(alice.sk, inputs[0]!.commitment), 32);
+    expect(Array.from(p.nf1)).toEqual(Array.from(nf1));
+    const tid = ticketId(legs, nf1);
+    const asset = assetIdFromHash(tid);
+    expect(p.parlay?.ticketId).toEqual(tid);
+    expect(p.parlay?.assetId).toBe(asset);
+    expect(p.parlay?.ticket.equals(ticketPda(tid))).toBe(true);
+    expect(p.parlay?.remaining.map((k) => k.toBase58())).toEqual([parlayGlobalsPda(), marketPda(11n), marketPda(12n), marketPda(13n)].map((k) => k.toBase58()));
+    expect(p.ext.market).toEqual(ticketPda(tid));
+    expect(p.mint).toMatchObject({ kind: KIND.PARLAY, asset, sub: 0 });
+    expect(p.change).toMatchObject({ kind: KIND.USDC, asset: 1n, sub: 0 });
+    expect(p.args).toMatchObject({ action: 14, side: 3, minOutput: 3_000_000n, revealOrigin: 0 });
+    expect(Array.from(p.args.recipient)).toEqual([2, 1, 4, ...new Array(29).fill(0)]);
+    expect(p.args.originOut.every((b) => b === 0)).toBe(true);
+    // The side and the given ids may also be passed explicitly, if they are the derived ones.
+    expect(buy({ side: 3, marketId: asset, market: ticketPda(tid) }).parlay?.assetId).toBe(asset);
+    // Another order, outcome or leg is another ticket and another ext hash.
+    const swapped = buy({ legs: [legs[1]!, legs[0]!, legs[2]!] });
+    expect(swapped.parlay?.ticketId).not.toEqual(tid);
+    expect(swapped.extDataHash).not.toBe(p.extDataHash);
+    expect(buy({ legs: [legs[0]!, legs[1]!, { marketId: 13n, outcome: 3 }] }).parlay?.assetId).not.toBe(asset);
+    expect(buy({ legs: [legs[0]!, legs[1]!, { marketId: 14n, outcome: 4 }] }).parlay?.assetId).not.toBe(asset);
+    // Refusals.
+    expect(() => buy({ legs: [legs[0]!] })).toThrow(/2\.\.4 legs/);
+    expect(() => buy({ legs: [...legs, { marketId: 14n, outcome: 1 }, { marketId: 15n, outcome: 1 }] })).toThrow(/2\.\.4 legs/);
+    expect(() => buy({ legs: [legs[0]!, { marketId: 12n, outcome: 5 }] })).toThrow(/outcome must be 1\.\.4/);
+    expect(() => buy({ legs: [legs[0]!, { marketId: 12n, outcome: 0 }] })).toThrow(/outcome must be 1\.\.4/);
+    expect(() => buy({ legs: [legs[0]!, { marketId: 11n, outcome: 1 }] })).toThrow(/same market/);
+    expect(() => buy({ side: 2 })).toThrow(/leg count/);
+    expect(() => buy({ marketId: asset + 1n })).toThrow(/ticket asset id/);
+    expect(() => buy({ market: marketPda(11n) })).toThrow(/ticket PDA/);
+    expect(() => buy({ action: ACTION.MKT_BUY, side: 1, marketId: MARKET_ID, market })).toThrow(/only for PARLAY_BUY/);
+    expect(() => planTransact({
+      ...common(alice, usdcTree), notes: inputs, action: ACTION.PARLAY_BUY, side: 2, market: null, marketId: null,
+      outAmount: 1_000_000n, fee: 100_000n, minOutput: 0n, recipient: null, now: FIXTURE_NOW,
+    })).toThrow(/needs `parlay`/);
+    // A re-proof against a newer root keeps the ticket (same nullifiers, same ext).
+    const tree2 = IncrementalTree.fromLeaves([...fx.tree.leaves.map(BigInt), 7n, 8n], { id: 0 });
+    const rebased = rebasePlan(p, tree2);
+    expect(rebased.parlay?.ticketId).toEqual(tid);
+    expect(rebased.extDataHash).toBe(p.extDataHash);
+  });
+
+  it('encodeExt: recipient is non-zero only for WITHDRAW, MKT_CREATE and PARLAY_BUY (the outcomes)', () => {
+    const inputs = usdcNotes.filter((n) => n.kind === 1 && n.status === 'unspent' && n.amount >= 1_000_000n).slice(0, 1);
+    const p = planTransact({
+      ...common(alice, usdcTree), notes: inputs, action: ACTION.PARLAY_BUY, side: 2, market: null, marketId: null,
+      outAmount: 1_000_000n, fee: 100_000n, minOutput: 0n, recipient: null, now: FIXTURE_NOW,
+      parlay: { legs: [{ marketId: 1n, outcome: 1 }, { marketId: 2n, outcome: 2 }] },
+    });
+    expect(() => encodeExt(p.ext)).not.toThrow();
+    const r = (bytes: number[]) => { const b = new Uint8Array(32); b.set(bytes); return b; };
+    expect(() => encodeExt({ ...p.ext, recipient: r([1, 2, 3]) })).toThrow(/outcomes \(1\.\.4\)/);
+    expect(() => encodeExt({ ...p.ext, recipient: r([1, 5]) })).toThrow(/outcomes \(1\.\.4\)/);
+    expect(() => encodeExt({ ...p.ext, recipient: r([1]) })).toThrow(/outcomes \(1\.\.4\)/);
+    expect(() => encodeExt({ ...p.ext, side: 5 })).toThrow(/leg count/);
+    expect(() => encodeExt({ ...p.ext, action: ACTION.MKT_BUY, side: 1 })).toThrow(/unless WITHDRAW, MKT_CREATE or PARLAY_BUY/);
+    expect(() => encodeExt({ ...p.ext, action: ACTION.PARLAY_CLAIM, side: 0 })).toThrow(/unless WITHDRAW, MKT_CREATE or PARLAY_BUY/);
+  });
+
+  it('PARLAY_CLAIM spends the whole kind-5 ticket note and mints USDC', () => {
+    const tid = ticketId([{ marketId: 1n, outcome: 1 }, { marketId: 2n, outcome: 2 }], new Uint8Array(32).fill(7));
+    const asset = assetIdFromHash(tid);
+    const { note, tree } = craftedNote(KIND.PARLAY, asset, 0, 8_000_000n);
+    const claim = (o: Partial<{ side: number; outAmount: bigint; minOutput: bigint; notes: readonly OwnedNote[] }> = {}) =>
+      planTransact({
+        ...common(alice, tree), notes: o.notes ?? [note], action: ACTION.PARLAY_CLAIM, side: o.side ?? 0,
+        market: ticketPda(tid), marketId: asset, outAmount: o.outAmount ?? 8_000_000n, fee: 100_000n,
+        minOutput: o.minOutput ?? 0n, recipient: null, now: FIXTURE_NOW,
+      });
+    const p = claim();
+    expect(p.change).toMatchObject({ kind: KIND.PARLAY, asset, sub: 0, amount: 0n });
+    expect(p.mint).toMatchObject({ kind: KIND.USDC, asset: 1n, sub: 0 });
+    expect(p.args).toMatchObject({ action: 15, side: 0, minOutput: 0n, outAmount: 8_000_000n });
+    expect(p.args.recipient.every((b) => b === 0)).toBe(true);
+    expect(p.parlay).toBeUndefined();
+    expect(() => claim({ side: 1 })).toThrow(/side must be 0/);
+    expect(() => claim({ outAmount: 7_999_999n })).toThrow(/whole ticket note/);
+    expect(() => claim({ minOutput: 1n })).toThrow(/minOutput must be 0/);
+    const other = craftedNote(KIND.PARLAY, asset + 1n, 0, 8_000_000n);
+    expect(() => claim({ notes: [other.note] })).toThrow(/is not a 5:/);
+  });
+
+  it('every action 1-15 is planned now; an unknown one is refused', () => {
     const inputs = usdcNotes.filter((n) => n.kind === 1).slice(0, 1);
-    for (const action of [ACTION.PARLAY_BUY, ACTION.PARLAY_CLAIM]) {
-      try {
-        plan(action, 1, inputs, usdcTree);
-        expect.unreachable();
-      } catch (e) {
-        expect(e).toBeInstanceOf(UnsupportedAction);
-        expect((e as UnsupportedAction).code).toBe('UnsupportedAction');
-        expect((e as UnsupportedAction).action).toBe(action);
-      }
-    }
+    expect(() => plan(16, 1, inputs, usdcTree)).toThrow(/unknown action 16/);
     expect(() => plan(99, 1, inputs, usdcTree)).toThrow(/unknown action 99/);
   });
 });
