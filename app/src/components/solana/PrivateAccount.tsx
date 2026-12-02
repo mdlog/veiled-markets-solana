@@ -5,7 +5,7 @@
 // app's design system. The NEAR app read its positions from bet records in browser storage; these are read from the
 // notes themselves, so they are the same in any browser the wallet unlocks.
 import { Download, FileKey2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 import { formatCents, formatShares, formatUsdc, relativeTime } from '@/lib/solana/format'
@@ -14,6 +14,8 @@ import type { HistoryEntry, OwnedNote, PositionView } from '@/lib/solana/engine'
 import { useMarkets, useRadarWallet } from '@/lib/solana/market-hooks'
 import type { Market } from '@/lib/solana/types'
 import { useVault } from '@/lib/solana/vault'
+import { FEATURES } from '@/lib/solana/config'
+import { listVenueMarkets, venueDisplay } from '@/lib/solana/venue'
 import { Dialog } from './Dialog'
 import { SideText } from './market-bits'
 import { Skeleton } from './primitives'
@@ -42,7 +44,39 @@ function Card({ title, children, className, label }: { title: string; children: 
   )
 }
 
-function Positions({ positions, byId }: { positions: PositionView[]; byId: Map<string, Market> }) {
+/** A venue market as Portfolio names it: its question, outcome labels and prices (kinds 3 and 6 carry its id). */
+export interface VenueName {
+  id: string
+  name: string
+  labels: string[]
+  prices: number[]
+}
+
+/** The venue markets by decimal id, for naming venue notes (empty while the venue flag is off). */
+export function useVenueNames(): Map<string, VenueName> {
+  const [names, setNames] = useState<Map<string, VenueName>>(new Map())
+  useEffect(() => {
+    if (!FEATURES.venueMarkets) return
+    let live = true
+    listVenueMarkets()
+      .then((list) => {
+        if (!live) return
+        setNames(new Map(list.map((m) => {
+          const d = venueDisplay(m)
+          return [m.market_id, { id: m.market_id, name: d.question, labels: d.labels, prices: m.prices }]
+        })))
+      })
+      .catch(() => undefined)
+    return () => { live = false }
+  }, [])
+  return names
+}
+
+/** "Outcome label" for a venue share note, "LP units" for an LP note. */
+const venueSide = (v: VenueName | undefined, outcome: number | undefined) =>
+  !outcome ? 'LP units' : (v?.labels[outcome - 1] ?? `Outcome ${outcome}`)
+
+function Positions({ positions, byId, venues }: { positions: PositionView[]; byId: Map<string, Market>; venues: Map<string, VenueName> }) {
   if (positions.length === 0) {
     return (
       <p className="text-sm text-surface-400">
@@ -66,6 +100,21 @@ function Positions({ positions, byId }: { positions: PositionView[]; byId: Map<s
         </thead>
         <tbody>
           {positions.map((p) => {
+            if (p.kind) {
+              const v = venues.get(p.marketId)
+              const price = p.outcome ? (v?.prices[p.outcome - 1] ?? null) : null
+              return (
+                <tr key={`${p.kind}:${p.marketId}:${p.outcome}`} className="border-b border-white/[0.04] align-top">
+                  <th scope="row" className="py-3 pr-3 font-normal">
+                    <Link to={`/market/${p.marketId}`} className="text-sm text-white hover:text-brand-300">{v?.name ?? `Venue market #${p.marketId}`}</Link>
+                  </th>
+                  <td className="py-3 pr-3 text-sm text-surface-200">{venueSide(v, p.outcome)}</td>
+                  <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-white">{formatShares(p.shares)}</td>
+                  <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-surface-300">{price === null ? 'n/a' : formatCents(price)}</td>
+                  <td className="py-3 text-right font-mono text-sm tabular-nums text-white">{price === null ? 'n/a' : formatUsdc(Number(p.shares) * price)}</td>
+                </tr>
+              )
+            }
             const m = byId.get(p.marketId)
             const price = priceOf(m, p.side)
             const settled = m?.resolved
@@ -97,31 +146,42 @@ function Positions({ positions, byId }: { positions: PositionView[]; byId: Map<s
   )
 }
 
-const KIND_LABEL: Record<HistoryEntry['kind'], string> = { deposit: 'Deposit', buy: 'Bought', sell: 'Sold', redeem: 'Redeemed', withdraw: 'Withdrew' }
+const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
+  deposit: 'Deposit', buy: 'Bought', sell: 'Sold', redeem: 'Redeemed', withdraw: 'Withdrew',
+  refund: 'Refunded', lp_add: 'Added liquidity', lp_withdraw: 'Withdrew liquidity', create: 'Created market',
+}
+/** Entries that moved USDC into or out of a position: the amount is shown on the right. */
+const TRADE_KINDS: readonly HistoryEntry['kind'][] = ['buy', 'sell', 'redeem', 'refund', 'lp_add', 'lp_withdraw', 'create']
+const PAID_IN: readonly HistoryEntry['kind'][] = ['buy', 'lp_add', 'create']
 
-function History({ history, byId, multiTree }: { history: HistoryEntry[]; byId: Map<string, Market>; multiTree: boolean }) {
+function History({ history, byId, multiTree, venues }: { history: HistoryEntry[]; byId: Map<string, Market>; multiTree: boolean; venues: Map<string, VenueName> }) {
   if (history.length === 0) return <p className="text-sm text-surface-400">Nothing yet. Your deposits and trades will be listed here, read from your own notes.</p>
   return (
     <ol className="divide-y divide-white/[0.04]">
       {history.map((h) => {
-        const m = h.marketId ? byId.get(h.marketId) : undefined
+        const m = h.marketId && !h.venue ? byId.get(h.marketId) : undefined
+        const v = h.venue && h.marketId ? venues.get(h.marketId) : undefined
         return (
           <li key={h.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3">
             <div className="min-w-0">
               <p className="text-sm text-white">
                 {KIND_LABEL[h.kind]}{' '}
-                {h.side && h.shares > 0n && (
+                {!h.venue && h.side && h.shares > 0n && (
                   <>
                     {formatShares(h.shares)} <SideText side={h.side} />
                   </>
                 )}
+                {h.venue && h.shares > 0n && (
+                  <>{formatShares(h.shares)} {venueSide(v, h.outcome)}</>
+                )}
                 {(h.kind === 'deposit' || h.kind === 'withdraw') && formatUsdc(h.usdc)}
               </p>
               {m && <p className="truncate text-xs text-surface-500">{m.name}</p>}
+              {h.venue && <p className="truncate text-xs text-surface-500">{v?.name ?? `Venue market #${h.marketId}`}</p>}
             </div>
             <div className="text-right">
-              {(h.kind === 'buy' || h.kind === 'sell' || h.kind === 'redeem') && h.usdc > 0n && (
-                <p className="font-mono text-sm tabular-nums text-surface-300">{h.kind === 'buy' ? '−' : '+'}{formatUsdc(h.usdc)}</p>
+              {TRADE_KINDS.includes(h.kind) && h.usdc > 0n && (
+                <p className="font-mono text-sm tabular-nums text-surface-300">{PAID_IN.includes(h.kind) ? '−' : '+'}{formatUsdc(h.usdc)}</p>
               )}
               <p className="text-xs text-surface-500">
                 {h.t ? relativeTime(h.t) : `leaf ${h.leafIndex}`}
@@ -150,7 +210,7 @@ function Disclosure({ notes, multiTree }: { notes: OwnedNote[]; multiTree: boole
           {live.map((n) => (
             <li key={`${n.tree}:${n.index}`} className="flex items-center justify-between gap-3 py-2.5">
               <span className="text-sm text-white">
-                {n.kind === 1 ? formatUsdc(n.amount) : <>{formatShares(n.amount)} <SideText side={n.sub === 2 ? 'no' : 'yes'} /></>}
+                {n.kind === 1 ? formatUsdc(n.amount) : n.kind === 3 ? <>{formatShares(n.amount)} LP units</> : n.kind === 6 ? <>{formatShares(n.amount)} shares, outcome {n.sub}</> : <>{formatShares(n.amount)} <SideText side={n.sub === 2 ? 'no' : 'yes'} /></>}
                 <span className="ml-2 font-mono text-xs text-surface-500">
                   {multiTree || n.tree > 0 ? `tree #${n.tree} · ` : ''}leaf {n.index}
                 </span>
@@ -249,17 +309,18 @@ export function PrivateAccount() {
   const vault = useVault()
   const { markets } = useMarkets()
   const byId = useMemo(() => new Map((markets ?? []).map((m) => [m.marketId, m])), [markets])
+  const venues = useVenueNames()
   const snap = vault.snapshot
   if (vault.status !== 'ready' || !snap) return null
   const multiTree = snap.trees.length > 1
   return (
     <div className="space-y-6 mb-8">
       <Card title="Private positions" label="Private positions">
-        <Positions positions={snap.positions} byId={byId} />
+        <Positions positions={snap.positions} byId={byId} venues={venues} />
       </Card>
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Private history">
-          <History history={snap.history} byId={byId} multiTree={multiTree} />
+          <History history={snap.history} byId={byId} multiTree={multiTree} venues={venues} />
         </Card>
         <Disclosure notes={snap.notes} multiTree={multiTree} />
       </div>

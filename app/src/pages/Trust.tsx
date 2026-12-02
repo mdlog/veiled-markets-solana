@@ -9,7 +9,10 @@ import { Address } from '@/components/solana/Address';
 import { Button, Notice, RecordPanel, SetupBadge, Skeleton, Stat } from '@/components/solana/primitives';
 import { DashboardHeader } from '@/components/DashboardHeader';
 import { Footer } from '@/components/Footer';
-import { API_URL, RPC_URL, SETUP_LEVEL, VEILED_PROGRAM, ZK_WASM_URL } from '@/lib/solana/config';
+import { API_URL, FEATURES, RPC_URL, SETUP_LEVEL, VEILED_PROGRAM, ZK_WASM_URL } from '@/lib/solana/config';
+import { mockVenueMarkets, mockVenuePublic } from '@/lib/solana/mock/venue';
+import { invalidateVenue } from '@/lib/solana/venue';
+import { invalidateReads } from '@/lib/solana/chain';
 import { ACTION_RENT_LAMPORTS, formatSol } from '@/lib/solana/fees';
 import { useHealth, useMarkets } from '@/lib/solana/market-hooks';
 import { readConfig } from '@/lib/solana/api';
@@ -216,6 +219,19 @@ function DemoControls() {
   const chainState = useMockChain();
   const apply = (fn: Parameters<typeof mockChain.update>[0]) => mockChain.update(fn);
   const awaiting = (markets ?? []).filter((m) => !m.resolved && m.endTs <= Date.now() / 1000);
+  // Venue markets the admin can still cancel (no bonded vote yet): the demo plays the venue admin.
+  const cancellable = FEATURES.venueMarkets && chainState ? mockVenueMarkets().filter((v) => v.status === 'active' || v.status === 'closed') : [];
+  const [venueError, setVenueError] = useState<string | null>(null);
+  const cancelVenue = (market: string) => {
+    setVenueError(null);
+    try {
+      mockVenuePublic(market, 'venue-admin', { name: 'cancel_market' }, { admin: true });
+      invalidateVenue();
+      invalidateReads();
+    } catch (e) {
+      setVenueError(e instanceof Error ? e.message : String(e));
+    }
+  };
   return (
     <RecordPanel title="Demo controls" tag={false}>
       <p className="mb-4 text-sm text-surface-200">
@@ -230,6 +246,12 @@ function DemoControls() {
             <span className="max-w-[16rem] truncate text-xs text-surface-400" title={m.name}>{m.name}</span>
             <Button size="sm" variant="ghost" className="text-yes-400" onClick={() => apply((s) => { s.resolutions[m.address] = 1; })}>Resolve YES</Button>
             <Button size="sm" variant="ghost" className="text-no-400" onClick={() => apply((s) => { s.resolutions[m.address] = 2; })}>Resolve NO</Button>
+          </span>
+        ))}
+        {cancellable.map((v) => (
+          <span key={v.market} className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-white/10 px-2 py-1" data-testid="venue-admin-cancel">
+            <span className="max-w-[16rem] truncate text-xs text-surface-400" title={v.metadata?.question ?? v.market_id}>{v.metadata?.question ?? `Venue market #${v.market_id}`}</span>
+            <Button size="sm" variant="ghost" className="text-no-400" onClick={() => cancelVenue(v.market)}>Cancel (venue admin)</Button>
           </span>
         ))}
         <Button size="sm" variant="secondary" onClick={() => apply((s) => { s.activeTree += 1; })}>
@@ -255,6 +277,7 @@ function DemoControls() {
           Reset demo pool
         </Button>
       </div>
+      {venueError && <Notice tone="error" title="The venue refused">{venueError}</Notice>}
     </RecordPanel>
   );
 }

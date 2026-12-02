@@ -1,6 +1,6 @@
 // Config and feature flags: Solana devnet addresses, explorer links and the §4.3 flags.
 import { describe, expect, it } from 'vitest';
-import { AI_RESOLVER_URL, API_URL, CLUSTER, FEATURES, PMAMM_PROGRAM, RELAYER_URL, TOKEN, TURBO_ORACLE_URL, USDC_MINT, VEILED_PROGRAM } from './config';
+import { AI_RESOLVER_URL, API_URL, BUILDABLE_FEATURES, CLUSTER, FEATURES, KIND, PMAMM_PROGRAM, RELAYER_URL, TOKEN, TURBO_ORACLE_URL, USDC_MINT, VEILED_PROGRAM, parseFeatures } from './config';
 import { explorerTx, explorerAddress } from './explorer';
 
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -31,6 +31,52 @@ describe('FEATURES flags (§4.3)', () => {
     for (const [key, value] of Object.entries(FEATURES)) {
       if (key !== 'pmamm') expect(value, key).toBe(false);
     }
+  });
+});
+
+describe('VITE_FEATURES', () => {
+  it('keeps every venue flag off when the build lists nothing', () => {
+    for (const value of [undefined, null, '', ' , ']) {
+      const f = parseFeatures(value);
+      expect(f.pmamm).toBe(true);
+      for (const flag of BUILDABLE_FEATURES) expect(f[flag], flag).toBe(false);
+    }
+  });
+
+  it('turns on the listed venue flags, trimming spaces', () => {
+    const f = parseFeatures(' venueMarkets, create ,liquidity,resolution,committee');
+    for (const flag of BUILDABLE_FEATURES) expect(f[flag], flag).toBe(true);
+    expect(f.pmamm).toBe(true);
+  });
+
+  it('turns on only what is listed', () => {
+    const f = parseFeatures('venueMarkets,resolution');
+    expect(f.venueMarkets).toBe(true);
+    expect(f.resolution).toBe(true);
+    expect(f.create).toBe(false);
+    expect(f.liquidity).toBe(false);
+    expect(f.committee).toBe(false);
+  });
+
+  it('cannot turn on turbo, parlays, proposals or the AI resolver, and ignores unknown names', () => {
+    const f = parseFeatures('turbo,parlays,proposals,aiResolver,nonsense,VENUEMARKETS');
+    expect(f.turbo).toBe(false);
+    expect(f.parlays).toBe(false);
+    expect(f.proposals).toBe(false);
+    expect(f.aiResolver).toBe(false);
+    expect(f.venueMarkets).toBe(false);
+    expect('nonsense' in f).toBe(false);
+  });
+
+  it('returns a fresh object and leaves the defaults alone', () => {
+    const a = parseFeatures('create');
+    expect(a).not.toBe(parseFeatures('create'));
+    expect(parseFeatures('').create).toBe(false);
+  });
+
+  it('numbers venue shares as kind 6 and LP as kind 3', () => {
+    expect(KIND.VENUE_SHARE).toBe(6);
+    expect(KIND.LP).toBe(3);
   });
 });
 

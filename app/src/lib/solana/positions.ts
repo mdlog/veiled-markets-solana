@@ -54,8 +54,9 @@ export function chainPositions(
 ): Bet[] {
   const groups = new Map<string, Note[]>();
   for (const n of notes) {
-    if (n.kind !== KIND.SHARE || n.status !== 'unspent' || n.amount === 0n) continue;
-    const key = `${n.asset}:${n.sub}`;
+    if ((n.kind !== KIND.SHARE && n.kind !== KIND.VENUE_SHARE) || n.status !== 'unspent' || n.amount === 0n) continue;
+    // Venue shares (kind 6) name their venue market by its decimal id, which is also its UI id.
+    const key = n.kind === KIND.VENUE_SHARE ? `venue:${n.asset}:${n.sub}` : `${n.asset}:${n.sub}`;
     groups.set(key, [...(groups.get(key) ?? []), n]);
   }
   const local = bets.filter((b) => !b.recovered);
@@ -63,8 +64,9 @@ export function chainPositions(
 
   const out: Bet[] = [];
   for (const all of groups.values()) {
-    const { asset, sub } = all[0];
-    const marketId = idOf(asset) ?? aleoId(asset);
+    const { asset, sub, kind } = all[0];
+    const venue = kind === KIND.VENUE_SHARE;
+    const marketId = venue ? asset.toString() : (idOf(asset) ?? aleoId(asset));
     const outcome = outcomeKey(sub);
     const here = local.filter((b) => b.marketId === marketId && b.outcome === outcome);
     const group = unaccounted(
@@ -75,7 +77,7 @@ export function chainPositions(
     if (!group.length) continue;
     const shares = group.reduce((s, n) => s + n.amount, 0n);
     // Solana notes carry no cost in their memo: the cost basis comes from this browser's bet records.
-    const id = `chain:${asset}:${sub}`;
+    const id = venue ? `chain:venue:${asset}:${sub}` : `chain:${asset}:${sub}`;
     const bet: Bet = {
       id,
       marketId,
@@ -87,7 +89,7 @@ export function chainPositions(
       placedAt: Date.now(),
       status: 'active',
       type: 'buy',
-      tokenType: tokenOf(asset),
+      tokenType: venue ? 'USDCX' : tokenOf(asset),
       recovered: true,
       costUnknown: true,
     };

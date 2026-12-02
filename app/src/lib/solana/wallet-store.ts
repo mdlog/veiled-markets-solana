@@ -141,18 +141,18 @@ export async function signMessage(message: Uint8Array): Promise<Uint8Array> {
 }
 
 /** The deposit transaction: the one transaction Veiled ever asks the wallet to sign. */
-export async function sendWalletTransaction(tx: Transaction): Promise<string> {
+export async function sendWalletTransaction(tx: Transaction, what = 'deposit'): Promise<string> {
   const a = await ready();
   if (!state.publicKey) throw new DataError('wallet-declined', 'Connect a wallet first.');
   if (!state.canSendTransaction) {
-    throw new DataError('wallet-missing-feature', 'This wallet cannot send transactions, which a deposit needs.', 'Use Phantom, Solflare, Backpack or MetaMask.');
+    throw new DataError('wallet-missing-feature', `This wallet cannot send transactions, which a ${what} needs.`, 'Use Phantom, Solflare, Backpack or MetaMask.');
   }
   try {
     return await a.sendTransaction(tx);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (/reject|declin|denied|cancel/i.test(msg)) throw new DataError('wallet-declined', 'You declined the deposit, so nothing moved.', msg);
-    throw new DataError('unknown', 'The wallet could not send the deposit. Nothing moved.', msg);
+    if (/reject|declin|denied|cancel/i.test(msg)) throw new DataError('wallet-declined', `You declined the ${what}, so nothing moved.`, msg);
+    throw new DataError('unknown', `The wallet could not send the ${what}. Nothing moved.`, msg);
   }
 }
 

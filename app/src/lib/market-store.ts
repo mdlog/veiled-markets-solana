@@ -194,6 +194,7 @@ async function transformMarketData(
         startTs: market.startTs,
         endTs: market.endTs,
         maxBuy: market.buyCap != null ? Number(market.buyCap) : undefined,
+        venue: market.venue === true,
     }
 }
 

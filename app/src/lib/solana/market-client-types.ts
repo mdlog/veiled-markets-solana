@@ -31,6 +31,8 @@ export interface MarketData {
   endTs?: number;
   startTs?: number;
   buyCap?: string | null;
+  /** A venue market (veiled_venue): `address` is its Market PDA. */
+  venue?: boolean;
 }
 
 export interface MarketResolutionData {

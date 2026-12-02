@@ -4,3 +4,4 @@ export * as math from './math.js';
 export * as ids from './ids.js';
 export * as turbo from './turbo.js';
 export * as parlay from './parlay.js';
+export * as instructions from './instructions.js';

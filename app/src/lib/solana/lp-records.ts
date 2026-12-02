@@ -1,8 +1,7 @@
 // The LP notes a wallet holds, in the shape the liquidity panel reads.
 //
 // NEAR-origin: fetchLPTokenRecords and ParsedLPToken of src/lib/credits-record.ts. On Solana an LP position is a
-// kind-3 note (NEAR-PORT §2.2), minted by the venue's LP_ADD action: a venue feature this deployment does not serve
-// yet, so there are none to find. The shape stays so the panel compiles behind FEATURES.liquidity.
+// kind-3 note (NEAR-PORT §2.2, asset = the venue market's decimal id), minted by the venue's LP_ADD and MKT_CREATE.
 import { lpRecord } from './records';
 import { cachedKeys, refreshNotes } from './private';
 
@@ -15,7 +14,7 @@ export interface ParsedLPToken {
   owner: string | null;
 }
 
-/** The unspent LP notes of a market (none until the venue's LP actions are live). */
+/** The unspent LP notes of a venue market. */
 export async function fetchLPTokenRecords(_programId: string, marketId: string): Promise<ParsedLPToken[]> {
   const keys = cachedKeys();
   if (!keys) return [];

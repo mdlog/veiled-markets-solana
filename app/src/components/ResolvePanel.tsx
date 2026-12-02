@@ -38,6 +38,7 @@ import { config } from '@/lib/config'
 import { getNearMarket, type NearMarket } from '@/lib/solana/chain'
 import { getNearConfig, getNearVote, getVoteEvidence } from '@/lib/solana/near-config'
 import { currentAccountId } from '@/lib/solana/wallet-store'
+import { isMockData } from '@/lib/solana/mode'
 import { PUBLIC_CALL_GAS_MICRO } from '@/lib/solana/config'
 import { formatWindow } from '@/lib/solana/governance'
 import { stepChip, type ResolveStep } from '@/lib/solana/resolve-steps'
@@ -50,17 +51,23 @@ interface ResolvePanelProps {
 }
 
 
-// Resolution rules of the NEAR deployment. The panel reads the live values from get_config, and the executor
-// attaches the on-chain bond amounts itself, so these defaults only cover the first render.
+// Resolution rules of the venue (VenueConfig). The panel reads the live values, and the venue program takes the
+// on-chain bond amounts itself, so these defaults only cover the first render.
 interface ResolutionRules {
   voteBond: bigint
   minVoters: number
   disputeMultiplier: bigint
   /** Ticks the committee has to decide a dispute before the market is cancelled. */
   disputedTimeout: number
+  /** A vote's bond is at least this share of the market's collateral (bps). */
+  bondFloorBps: number
 }
-const DEFAULT_RULES: ResolutionRules = { voteBond: 100_000n, minVoters: 1, disputeMultiplier: 3n, disputedTimeout: 0 }
-const nearAmount = (micro: bigint) => `${Number(micro) / 1_000_000} NEAR`
+const DEFAULT_RULES: ResolutionRules = { voteBond: 1_000_000n, minVoters: 1, disputeMultiplier: 2n, disputedTimeout: 0, bondFloorBps: 100 }
+const nearAmount = (micro: bigint) => `${Number(micro) / 1_000_000} USDC`
+const solAmount = (microSol: bigint) => `${Number(microSol) / 1_000_000} SOL`
+const gasText = (call: string, microSol: bigint) =>
+  `${call} is signed by your wallet and needs about ${solAmount(PUBLIC_CALL_GAS_MICRO)} for the network fee and account rent, ` +
+  `but your wallet holds ${solAmount(microSol)}.`
 const MAX_EVIDENCE = 300
 
 /** A vote's evidence as a link when it is a plain http(s) URL; anything else is shown as text. */
@@ -159,7 +166,7 @@ async function inspectVoterBondReceiptsForMarket(
     return true
   }
 
-  // NEAR: votes are public contract state, so the bond "receipt" is the account's get_vote entry.
+  // Solana: votes are public venue state, so the bond "receipt" is the wallet's Vote account on the market.
   const account = await currentAccountId().catch(() => null)
   if (account) {
     const vote = await getNearVote(marketId, account)
@@ -179,7 +186,7 @@ async function inspectVoterBondReceiptsForMarket(
       votedOutcome: vote.outcome,
       owner: account,
     }
-    devLog(`${logPrefix} NEAR vote for ${marketId}: outcome ${vote.outcome}, claimed ${vote.claimed}`)
+    devLog(`${logPrefix} Venue vote for ${marketId}: outcome ${vote.outcome}, claimed ${vote.claimed}`)
     return vote.claimed ? { unspent: null, spent: receipt } : { unspent: receipt, spent: null }
   }
 
@@ -255,6 +262,8 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
   const [currentBlock, setCurrentBlock] = useState<bigint>(0n)
   const [bondIndicator, setBondIndicator] = useState<BondIndicatorState>({ status: 'idle', receipt: null })
 
+  // Demo mode (and the demo venue, ?source=mock) simulates the bonds, so the wallet's real balances are not checked.
+  const demoBalances = wallet.isDemoMode || isMockData()
   const tokenSymbol = getTokenSymbol(market.tokenType)
   const tokenTypeStr: 'NEAR' | 'USDCX' | 'USAD' = market.tokenType === 'USDCX' ? 'USDCX'
     : market.tokenType === 'USAD' ? 'USAD' : 'NEAR'
@@ -289,6 +298,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
           minVoters: c.min_voters,
           disputeMultiplier: BigInt(c.dispute_bond_multiplier),
           disputedTimeout: c.disputed_timeout,
+          bondFloorBps: Number((c as { bond_floor_bps?: number }).bond_floor_bps ?? DEFAULT_RULES.bondFloorBps),
         })
       })
       .catch(() => {})
@@ -367,11 +377,16 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
     }
   }, [resolution, rules.voteBond])
 
+  // A vote's bond: the vote bond, or 1 % (bond_floor_bps) of the market's collateral when that is more.
+  const collateral = BigInt(nearMarket?.market_credits ?? market.totalLiquidity ?? 0n)
+  const bondFloor = (collateral * BigInt(rules.bondFloorBps) + 9_999n) / 10_000n
+  const voteBondNow = rules.voteBond > bondFloor ? rules.voteBond : bondFloor
+
   // The dispute bond the contract requires: dispute_bond_multiplier × the bonds already posted. Without tally data,
   // the smallest legal dispute (the minimum number of voters, each posting the vote bond).
   const minChallengeBond = roundInfo
     ? BigInt(roundInfo.totalBonded) * rules.disputeMultiplier
-    : rules.voteBond * BigInt(rules.minVoters) * rules.disputeMultiplier
+    : voteBondNow * BigInt(rules.minVoters) * rules.disputeMultiplier
 
   // Challenge window countdown
   const challengeInfo = useMemo(() => {
@@ -389,10 +404,11 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
   }, [resolution, currentBlock])
 
   const needsPrivateAleoBond = currentStep === 'submit' || currentStep === 'challenge'
-  // A bond is paid in the private balance: it must hold the vote bond before a vote or dispute.
+  // A bond is paid from the wallet's public USDC (not the private balance): it must hold the bond before a vote or dispute.
   const shieldNeedsPrivateBondSync = needsPrivateAleoBond
-    && !wallet.isDemoMode
-    && wallet.balance.private < rules.voteBond
+    && !demoBalances
+    && wallet.connected
+    && wallet.balance.usdcxPublic < (currentStep === 'challenge' ? minChallengeBond : voteBondNow)
 
   const refreshShieldPrivateBalance = async () => {
     try {
@@ -454,7 +470,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
           setBondIndicator({
             status: 'missing',
             receipt: null,
-            message: 'This wallet does not have a VoterBondReceipt for this market.',
+            message: 'This wallet has no unclaimed vote on this market.',
           })
           return
         }
@@ -586,18 +602,15 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
       }
 
       const publicFeeRequired = PUBLIC_CALL_GAS_MICRO
-      if (!wallet.isDemoMode && wallet.balance.public < publicFeeRequired) {
-        throw new Error(
-          `Insufficient public NEAR for gas. vote_outcome needs about 0.01 NEAR for gas, ` +
-          `but only ${Number(wallet.balance.public) / 1_000_000} NEAR is public in your wallet.`
-        )
+      if (!demoBalances && wallet.balance.public < publicFeeRequired) {
+        throw new Error(gasText('A vote', wallet.balance.public))
       }
 
-      // A vote is a public call: the bond is attached from the wallet's NEAR balance.
-      if (!wallet.isDemoMode && wallet.balance.public < rules.voteBond + publicFeeRequired) {
+      // A vote is a public call: the bond comes from the wallet's public USDC and the vote is visible to everyone.
+      if (!demoBalances && wallet.balance.usdcxPublic < voteBondNow) {
         throw new Error(
-          `Voting attaches a ${nearAmount(rules.voteBond)} bond from your wallet, plus about 0.01 NEAR for gas. ` +
-          `Your wallet holds ${nearAmount(wallet.balance.public)}.`
+          `Voting posts a ${nearAmount(voteBondNow)} bond from your wallet's public USDC. ` +
+          `Your wallet holds ${nearAmount(wallet.balance.usdcxPublic)}.`
         )
       }
 
@@ -663,20 +676,17 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
       }
 
       const publicFeeRequired = PUBLIC_CALL_GAS_MICRO
-      if (!wallet.isDemoMode && wallet.balance.public < publicFeeRequired) {
-        throw new Error(
-          `Insufficient public NEAR for gas. dispute_resolution needs about 0.01 NEAR for gas, ` +
-          `but only ${Number(wallet.balance.public) / 1_000_000} NEAR is public in your wallet.`
-        )
+      if (!demoBalances && wallet.balance.public < publicFeeRequired) {
+        throw new Error(gasText('A dispute', wallet.balance.public))
       }
 
-      // A dispute is a public call: the executor attaches the bond the contract requires from the wallet.
+      // A dispute is a public call: the venue takes the bond it requires from the wallet's public USDC.
       const bondAmount = minChallengeBond
-      if (!wallet.isDemoMode && wallet.balance.public < bondAmount + publicFeeRequired) {
+      if (!demoBalances && wallet.balance.usdcxPublic < bondAmount) {
         throw new Error(
-          `Disputing attaches a ${nearAmount(bondAmount)} bond from your wallet ` +
-          `(${rules.disputeMultiplier.toString()}× the bonds already posted), plus about 0.01 NEAR for gas. ` +
-          `Your wallet holds ${nearAmount(wallet.balance.public)}.`
+          `Disputing posts a ${nearAmount(bondAmount)} bond from your wallet's public USDC ` +
+          `(${rules.disputeMultiplier.toString()}× the bonds already posted). ` +
+          `Your wallet holds ${nearAmount(wallet.balance.usdcxPublic)}.`
         )
       }
 
@@ -705,11 +715,8 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
     setError(null)
     try {
       const publicFeeRequired = PUBLIC_CALL_GAS_MICRO
-      if (!wallet.isDemoMode && wallet.balance.public < publicFeeRequired) {
-        throw new Error(
-          `Insufficient public NEAR for gas. cancel_market needs about 0.01 NEAR for gas, ` +
-          `but only ${Number(wallet.balance.public) / 1_000_000} NEAR is public in your wallet.`
-        )
+      if (!demoBalances && wallet.balance.public < publicFeeRequired) {
+        throw new Error(gasText('Cancelling', wallet.balance.public))
       }
 
       const inputs = buildCancelMarketInputs(market.id)
@@ -738,8 +745,8 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
     setIsSubmitting(true)
     setError(null)
     try {
-      if (!wallet.isDemoMode && wallet.balance.public < PUBLIC_CALL_GAS_MICRO) {
-        throw new Error(`This call needs about 0.01 NEAR for gas, but your wallet holds ${nearAmount(wallet.balance.public)}.`)
+      if (!demoBalances && wallet.balance.public < PUBLIC_CALL_GAS_MICRO) {
+        throw new Error(gasText('This call', wallet.balance.public))
       }
       const result = await executeTransaction({
         program: marketProgramId,
@@ -790,9 +797,9 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
         setBondIndicator({
           status: 'missing',
           receipt: null,
-          message: 'This wallet does not have a VoterBondReceipt for this market.',
+          message: 'This wallet has no unclaimed vote on this market.',
         })
-        throw new Error('No VoterBondReceipt for this market was found in your wallet. If you voted from another wallet, already claimed, or only have receipts from other NEAR markets, this claim will fail.')
+        throw new Error('This wallet has no unclaimed vote on this market. If you voted from another wallet or already claimed, switch wallets or refresh.')
       }
 
       if (
@@ -908,6 +915,17 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
 
       {/* Content */}
       <div className="p-6">
+        {/* Resolution is public: say so before anyone signs. */}
+        {!transactionId && currentStep !== 'done' && (
+          <div data-testid="venue-public-notice" className="flex items-start gap-2 p-3 mb-4 rounded-lg bg-brand-500/5 border border-brand-500/20">
+            <AlertCircle className="w-4 h-4 text-brand-300 flex-shrink-0 mt-0.5" />
+            <p className="text-xs text-surface-300">
+              Voting and disputing are public and bonded: your wallet signs them, anyone can see which wallet voted or
+              disputed and for what, and the bond ({nearAmount(voteBondNow)} to vote) comes from your wallet's public USDC.
+              A bond on the losing side is lost. Your trades and positions stay private.
+            </p>
+          </div>
+        )}
         {/* Transaction success */}
         {transactionId ? (
           <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="text-center">
@@ -1064,7 +1082,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
               {roundInfo && (
                 <div className="flex justify-between text-xs text-surface-500">
                   <span>Total Bonded</span>
-                  <span className="text-white font-mono">{Number(roundInfo.totalBonded) / 1_000_000} NEAR</span>
+                  <span className="text-white font-mono">{Number(roundInfo.totalBonded) / 1_000_000} USDC</span>
                 </div>
               )}
               <button
@@ -1086,7 +1104,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                 ) : !wallet.address ? (
                   <><Shield className="w-4 h-4" /><span>Connect Wallet</span></>
                 ) : (
-                  <><Coins className="w-4 h-4" /><span>Claim {nearAmount(rules.voteBond)} Bond</span></>
+                  <><Coins className="w-4 h-4" /><span>Claim {nearAmount(myVote ? BigInt(myVote.bond) : voteBondNow)} Bond</span></>
                 )}
               </button>
             </div>
@@ -1162,10 +1180,10 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                   <div className="flex items-start gap-3 p-4 rounded-xl bg-yellow-500/5 border border-yellow-500/20">
                     <Shield className="w-5 h-5 text-yellow-400 mt-0.5 flex-shrink-0" />
                     <div className="flex-1">
-                      <p className="text-sm font-medium text-yellow-300">Shield private bond not detected yet</p>
+                      <p className="text-sm font-medium text-yellow-300">Not enough public USDC for the bond</p>
                       <p className="text-xs text-surface-400 mt-1">
-                        vote_outcome needs a private NEAR bond record. If Shield has not finished syncing `credits.aleo`,
-                        clicking submit will stop before the wallet confirmation popup appears.
+                        A vote posts a {nearAmount(voteBondNow)} bond from your wallet's public USDC, not from your private
+                        balance. Add USDC to this wallet, then refresh.
                       </p>
                       <button
                         onClick={refreshShieldPrivateBalance}
@@ -1173,9 +1191,9 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                         className="mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-yellow-500/10 border border-yellow-500/30 text-yellow-300 text-xs font-medium hover:bg-yellow-500/15 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         {balanceStatus === 'refreshing' ? (
-                          <><Loader2 className="w-3.5 h-3.5 animate-spin" /><span>Refreshing Shield balance...</span></>
+                          <><Loader2 className="w-3.5 h-3.5 animate-spin" /><span>Refreshing balance...</span></>
                         ) : (
-                          <><Clock className="w-3.5 h-3.5" /><span>Refresh Private NEAR</span></>
+                          <><Clock className="w-3.5 h-3.5" /><span>Refresh balance</span></>
                         )}
                       </button>
                     </div>
@@ -1195,7 +1213,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-surface-400">Total Bonded</span>
-                      <span className="text-white font-mono">{Number(roundInfo.totalBonded) / 1_000_000} NEAR</span>
+                      <span className="text-white font-mono">{Number(roundInfo.totalBonded) / 1_000_000} USDC</span>
                     </div>
                     {challengeInfo && (
                       <div className="flex justify-between text-sm">
@@ -1278,7 +1296,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
 
                 <button onClick={handleSubmitOutcome} disabled={isSubmitting || !selectedOutcome}
                   className={cn('w-full flex items-center justify-center gap-2 btn-primary', !selectedOutcome && 'opacity-50 cursor-not-allowed')}>
-                  {isSubmitting ? <><Loader2 className="w-5 h-5 animate-spin" /><span>Confirm in Wallet...</span></> : <><Gavel className="w-5 h-5" /><span>{selectedOutcome ? `Vote: ${outcomeLabels[selectedOutcome - 1]} Wins (${nearAmount(rules.voteBond)} bond)` : 'Select Outcome'}</span></>}
+                  {isSubmitting ? <><Loader2 className="w-5 h-5 animate-spin" /><span>Confirm in Wallet...</span></> : <><Gavel className="w-5 h-5" /><span>{selectedOutcome ? `Vote: ${outcomeLabels[selectedOutcome - 1]} Wins (${nearAmount(voteBondNow)} bond)` : 'Select Outcome'}</span></>}
                 </button>
               </div>
             )}
@@ -1290,10 +1308,10 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                   <div className="flex items-start gap-3 p-4 rounded-xl bg-yellow-500/5 border border-yellow-500/20">
                     <Shield className="w-5 h-5 text-yellow-400 mt-0.5 flex-shrink-0" />
                     <div className="flex-1">
-                      <p className="text-sm font-medium text-yellow-300">Shield private dispute bond not detected yet</p>
+                      <p className="text-sm font-medium text-yellow-300">Not enough public USDC for the dispute bond</p>
                       <p className="text-xs text-surface-400 mt-1">
-                        dispute_resolution needs a private NEAR bond record. If Shield has not finished syncing `credits.aleo`,
-                        clicking dispute will stop before the wallet confirmation popup appears.
+                        A dispute posts a {nearAmount(minChallengeBond)} bond from your wallet's public USDC, not from your
+                        private balance. Add USDC to this wallet, then refresh.
                       </p>
                       <button
                         onClick={refreshShieldPrivateBalance}
@@ -1301,9 +1319,9 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                         className="mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-yellow-500/10 border border-yellow-500/30 text-yellow-300 text-xs font-medium hover:bg-yellow-500/15 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         {balanceStatus === 'refreshing' ? (
-                          <><Loader2 className="w-3.5 h-3.5 animate-spin" /><span>Refreshing Shield balance...</span></>
+                          <><Loader2 className="w-3.5 h-3.5 animate-spin" /><span>Refreshing balance...</span></>
                         ) : (
-                          <><Clock className="w-3.5 h-3.5" /><span>Refresh Private NEAR</span></>
+                          <><Clock className="w-3.5 h-3.5" /><span>Refresh balance</span></>
                         )}
                       </button>
                     </div>
@@ -1329,7 +1347,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-surface-400">Total Bonded</span>
-                      <span className="text-white font-mono">{Number(roundInfo.totalBonded) / 1_000_000} NEAR</span>
+                      <span className="text-white font-mono">{Number(roundInfo.totalBonded) / 1_000_000} USDC</span>
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-surface-400">Dispute Deadline</span>
@@ -1431,7 +1449,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                     <div className="flex justify-between text-sm">
                       <span className="text-surface-400">Total voter bond</span>
                       <span className="text-white font-mono">
-                        {Number(roundInfo.totalBonded) / 1_000_000} NEAR
+                        {Number(roundInfo.totalBonded) / 1_000_000} USDC
                       </span>
                     </div>
                     <div className="flex justify-between text-sm">
@@ -1492,7 +1510,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-surface-400">Total Bonded</span>
-                      <span className="text-white font-mono">{Number(roundInfo.totalBonded) / 1_000_000} NEAR</span>
+                      <span className="text-white font-mono">{Number(roundInfo.totalBonded) / 1_000_000} USDC</span>
                     </div>
                   </div>
                 )}

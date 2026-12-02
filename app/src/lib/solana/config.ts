@@ -5,7 +5,7 @@
 //   - the one collateral is USDC (mUSDC on devnet), so the token slots collapse to a single USDC slot;
 //   - there is no NEAR token, no USAD slot and no NEAR Connect account: the wallet is a Solana wallet (base58);
 //   - explorer links point at Solana Explorer with ?cluster=devnet;
-//   - FEATURES gains one flag per NEAR feature group that Solana does not serve yet (all false in this stage).
+//   - FEATURES gains one flag per NEAR feature group; all false unless the build lists them in VITE_FEATURES.
 const env = import.meta.env as Record<string, string | undefined>;
 
 /** The cluster this build talks to. */
@@ -80,8 +80,11 @@ export const SECONDS_PER_TICK = 4;
  */
 export const TOKEN = { USDCX: 3 } as const;
 export type TokenId = (typeof TOKEN)[keyof typeof TOKEN];
-/** Note kinds (ARCHITECTURE §3 and NEAR-PORT §2.2): 1 USDC, 2 pm-AMM shares; 3-6 are venue kinds (not served yet). */
-export const KIND = { BALANCE: 1, SHARE: 2, LP: 3, TURBO: 4, PARLAY: 5 } as const;
+/**
+ * Note kinds (ARCHITECTURE §3 and NEAR-PORT §2.2): 1 USDC, 2 pm-AMM shares, 3 venue LP (asset = venue market id),
+ * 4 turbo, 5 parlay, 6 venue outcome shares (asset = venue market id, sub = outcome 1..4).
+ */
+export const KIND = { BALANCE: 1, SHARE: 2, LP: 3, TURBO: 4, PARLAY: 5, VENUE_SHARE: 6 } as const;
 
 export const TOKEN_SYMBOL: Record<number, string> = { 3: 'USDC' };
 /** Internal key of an on-chain token slot: the app's own name for the USDC slot. */
@@ -103,24 +106,46 @@ export const GAS_MAX = 300_000_000_000_000n;
 export const PUBLIC_CALL_GAS_MICRO = 10_000n;
 
 /**
- * What the app can do on this deployment. Every NEAR feature group Solana does not serve yet is false here, so its
- * routes, nav entries and tabs do not render (NEAR-PORT §4.3). A flag is flipped only after its devnet e2e passes.
+ * What the app can do on this deployment. Every NEAR feature group is false by default, so its routes, nav entries and
+ * tabs do not render (NEAR-PORT §4.3). A build turns a group on with VITE_FEATURES, a comma list of flag names (e.g.
+ * `VITE_FEATURES=venueMarkets,create,liquidity,resolution,committee`), once its devnet e2e passes.
  */
-export const FEATURES = {
+const DEFAULT_FEATURES = {
   /** pm-AMM markets: the market list, market pages, private BUY/SELL/REDEEM. */
   pmamm: true,
-  /** Venue markets (veiled_venue): decimal market ids, LP, resolution, committee. */
+  /** Venue markets (veiled_venue): decimal market ids, private venue trades, the venue's own pages. */
   venueMarkets: false,
+  /** Creating a venue market (MKT_CREATE, private, with the creator's liquidity). */
   create: false,
+  /** Venue liquidity (LP_ADD / LP_WITHDRAW, kind-3 notes). */
   liquidity: false,
+  /** Venue resolution: bonded votes, disputes, finalisation and bond claims (public, wallet-signed). */
   resolution: false,
+  /** The resolution committee's escalation and votes (public, wallet-signed). */
   committee: false,
   turbo: false,
   parlays: false,
   proposals: false,
   aiResolver: false,
-} as const;
-export type FeatureFlag = keyof typeof FEATURES;
+};
+export type FeatureFlag = keyof typeof DEFAULT_FEATURES;
+
+/**
+ * The flags a build may turn on. Turbo, parlays, proposals and the AI resolver wait for their programs and services
+ * (the keeper, the parlay program), so VITE_FEATURES cannot turn them on yet.
+ */
+export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['venueMarkets', 'create', 'liquidity', 'resolution', 'committee'];
+
+/** The flags for a VITE_FEATURES value: the defaults, with each listed buildable flag turned on. Unknown names are ignored. */
+export function parseFeatures(list: string | undefined | null): Readonly<Record<FeatureFlag, boolean>> {
+  const on = new Set((list ?? '').split(',').map((s) => s.trim()).filter(Boolean));
+  const out: Record<FeatureFlag, boolean> = { ...DEFAULT_FEATURES };
+  for (const flag of BUILDABLE_FEATURES) if (on.has(flag)) out[flag] = true;
+  // Read-only by type only: the component tests wrap FEATURES in a Proxy to flip a flag, which a frozen object refuses.
+  return out;
+}
+
+export const FEATURES = parseFeatures(env.VITE_FEATURES);
 
 /**
  * Turbo rounds and the AI resolver are venue features that Solana does not serve yet (§4.3). Their service URLs stay

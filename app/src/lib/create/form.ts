@@ -2,6 +2,7 @@
 // and time fields, and which fields an AI review covers. Every new market is Yes/No.
 import { MAX_METADATA, type MarketMetadata } from '../solana/chain';
 import type { MarketDraft, MarketReview, ReviewRequest, SourceCheck } from './market-ai-client';
+import type { VenueMetadata } from '@veiled/sdk/api/types';
 
 export type MarketOrigin = 'manual' | 'template' | 'ai';
 
@@ -33,6 +34,8 @@ export interface MarketFormData {
   origin: MarketOrigin;
   /** The template's own text, to tell whether it is still unedited. */
   templateText: { question: string; description: string; resolutionSource: string } | null;
+  /** Venue markets: 2 to 4 outcome labels, outcome 1 first (unset: Yes/No). */
+  outcomes?: string[];
 }
 
 export const initialFormData: MarketFormData = {
@@ -54,13 +57,41 @@ export const initialFormData: MarketFormData = {
 /** The outcomes every new market stores: outcome 1 is Yes, outcome 2 is No. */
 export const METADATA_OUTCOMES = ['Yes', 'No'];
 
+/** The form's outcome labels, trimmed: its own 2 to 4 when it has them, else Yes/No. */
+export function outcomesOf(f: Pick<MarketFormData, 'outcomes'>): string[] {
+  const own = (f.outcomes ?? []).map((o) => o.trim());
+  return own.length >= 2 && own.length <= 4 ? own : METADATA_OUTCOMES;
+}
+
+/** Why a venue market's outcome labels would be refused (2..4 distinct labels of 1..64 characters), or null. */
+export function outcomesError(labels: string[]): string | null {
+  if (labels.length < 2 || labels.length > 4) return 'A market has 2 to 4 outcomes.';
+  if (labels.some((l) => l.length === 0)) return 'Name every outcome.';
+  if (labels.some((l) => l.length > 64)) return 'Keep each outcome to 64 characters.';
+  if (new Set(labels.map((l) => l.toLowerCase())).size !== labels.length) return 'Each outcome needs a different name.';
+  return null;
+}
+
+/** The metadata a venue market is created with (POST /v1/venue/metadata, then MKT_CREATE binds its hash). */
+export function venueMetadataOf(f: MarketFormData): VenueMetadata {
+  const image = f.thumbnailUrl.trim();
+  return {
+    question: f.question.trim(),
+    outcomeLabels: outcomesOf(f),
+    description: f.description.trim(),
+    category: f.category,
+    resolutionSource: f.resolutionSource.trim(),
+    ...(/^(https|ipfs):\/\//.test(image) && image.length <= 512 ? { imageUrl: image } : {}),
+  };
+}
+
 /** The metadata the page stores with the market: what the size meter measures and the source check covered. */
 export function storedMetadata(f: MarketFormData): MarketMetadata {
   return {
     question: f.question.trim(),
     description: f.description.trim() || undefined,
     resolutionSource: f.resolutionSource.trim() || undefined,
-    outcomeLabels: METADATA_OUTCOMES,
+    outcomeLabels: outcomesOf(f),
     thumbnailUrl: f.thumbnailUrl || undefined,
   };
 }
@@ -102,6 +133,9 @@ export function normalizeDraft(raw: unknown): MarketFormData | null {
     thumbnailUrl: str(r.thumbnailUrl, i.thumbnailUrl),
     origin,
     templateText: origin === 'template' ? templateText : null,
+    ...(Array.isArray(r.outcomes) && r.outcomes.length >= 2 && r.outcomes.length <= 4 && r.outcomes.every((o) => typeof o === 'string')
+      ? { outcomes: r.outcomes as string[] }
+      : {}),
   };
 }
 

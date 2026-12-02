@@ -1,12 +1,20 @@
-// The governance page on NEAR: how a market's result is decided, which markets are being resolved now, and the
-// settings the contract runs with. Everything shown is read from the contract. Proposals and resolver staking
-// belong to the Aleo product and have no panel here.
+// The governance page: how a venue market's result is decided, which markets are being resolved now, the
+// resolution committee's desk (FEATURES.committee) and the settings the venue runs with. Everything shown is read
+// from the chain (the venue's VenueConfig, Market and Committee accounts). Proposals and resolver staking belong to
+// the Aleo product and have no panel here.
+//
+// NEAR-origin: the NEAR governance page; on Solana the votes, disputes and committee votes are public instructions
+// the wallet signs (lib/solana/venue-public.ts, through the executor).
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, ArrowUpRight, Coins, Scale, ShieldAlert, Vote, type LucideIcon } from 'lucide-react'
+import { AlertCircle, ArrowRight, ArrowUpRight, Coins, Gavel, Loader2, Scale, ShieldAlert, Vote, type LucideIcon } from 'lucide-react'
 import { decodeMetadata, getNearHeight, listNearMarkets, type NearConfig, type NearMarket } from '@/lib/solana/chain'
 import { getGovernanceValues, getNearConfig, getResolverRewardBps } from '@/lib/solana/near-config'
-import { accountUrl, TOKEN_SYMBOL, VEILED_CONTRACT } from '@/lib/solana/config'
+import { accountUrl, FEATURES, TOKEN_SYMBOL, VEILED_CONTRACT } from '@/lib/solana/config'
+import { isVenueId, readVenueCommittee, readVenueCommitteeVote, readVenueMarket } from '@/lib/solana/venue'
+import type { VenueCommittee } from '@/lib/solana/venue-accounts'
+import { useAleoTransaction } from '@/hooks/useAleoTransaction'
+import { useWalletStore } from '@/lib/store'
 import {
   formatWindow,
   microToUnits,
@@ -24,6 +32,9 @@ const sectionTitle = 'font-display text-[1.375rem] leading-tight tracking-tight 
 
 const tokens = microToUnits
 
+/** The venue's markets only: a pm-AMM market (keyed by its address) is settled by its authority, never by votes. */
+const venueMarkets = (markets: NearMarket[]) => markets.filter((m) => isVenueId(m.id))
+
 /** How often the markets and the contract's clock are read again, so stages move without a reload. */
 const REFRESH_MS = 20_000
 
@@ -32,16 +43,23 @@ export function NearGovernance() {
   const [paused, setPaused] = useState<boolean | null>(null)
   const [rewardBps, setRewardBps] = useState<number | null>(null)
   const [chain, setChain] = useState<{ markets: NearMarket[]; height: bigint } | null>(null)
+  // A failed read of devnet (the RPC or the API), shown instead of empty or zero values; the page keeps retrying.
+  const [readError, setReadError] = useState<string | null>(null)
 
   useEffect(() => {
     let alive = true
-    getNearConfig().then((c) => alive && setConfig(c)).catch(() => {})
-    getGovernanceValues().then((g) => alive && setPaused(g.paused)).catch(() => {})
-    getResolverRewardBps().then((b) => alive && setRewardBps(b)).catch(() => {})
-    const load = () =>
-      Promise.all([listNearMarkets(), getNearHeight()])
-        .then(([markets, height]) => alive && setChain({ markets, height }))
-        .catch(() => {})
+    // Settings and markets are read together each time (the settings reads are cached), so one failed read shows the
+    // error and the next good round clears it.
+    const load = async () => {
+      const [c, g, r, m, h] = await Promise.allSettled([getNearConfig(), getGovernanceValues(), getResolverRewardBps(), listNearMarkets(), getNearHeight()])
+      if (!alive) return
+      if (c.status === 'fulfilled') setConfig(c.value)
+      if (g.status === 'fulfilled') setPaused(g.value.paused)
+      if (r.status === 'fulfilled') setRewardBps(r.value)
+      if (m.status === 'fulfilled' && h.status === 'fulfilled') setChain({ markets: venueMarkets(m.value), height: h.value })
+      const failed = [c, g, r, m, h].find((x): x is PromiseRejectedResult => x.status === 'rejected')
+      setReadError(failed ? (failed.reason instanceof Error ? failed.reason.message : String(failed.reason)) : null)
+    }
     void load()
     const timer = window.setInterval(() => !document.hidden && void load(), REFRESH_MS)
     return () => {
@@ -58,8 +76,8 @@ export function NearGovernance() {
         <div>
           <h1 className="font-display text-[2rem] leading-[1.15] tracking-tight text-white">Governance</h1>
           <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-surface-400">
-            How a market's result is decided on NEAR, which markets are being resolved now, and the settings the
-            contract runs with.
+            How a market's result is decided, which markets are being resolved now, and the settings the venue runs
+            with. Votes, disputes and committee votes are public and signed by your wallet; trading stays private.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -82,10 +100,20 @@ export function NearGovernance() {
           >
             {VEILED_CONTRACT}
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
-            <span className="sr-only">(opens NearBlocks in a new tab)</span>
+            <span className="sr-only">(opens Solana Explorer in a new tab)</span>
           </a>
         </div>
       </header>
+
+      {readError && (
+        <div role="alert" className="flex items-start gap-3 rounded-xl border border-no-500/20 bg-no-500/10 p-4">
+          <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-no-400" />
+          <p className="text-sm text-no-300">
+            Devnet could not be read just now, so some values below are missing ({readError}). This page tries again
+            every {REFRESH_MS / 1000} seconds.
+          </p>
+        </div>
+      )}
 
       <section aria-labelledby="gov-now">
         <h2 id="gov-now" className="sr-only">
@@ -106,11 +134,13 @@ export function NearGovernance() {
         </h2>
         <ol className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <Step n={1} icon={Vote} title="Vote">
-            When trading closes, anyone can vote for an outcome by posting a bond of{' '}
-            <V>{config ? `${tokens(config.vote_bond)} NEAR` : null}</V>. Voting stays open for{' '}
+            When trading closes, anyone can vote for an outcome from their wallet by posting a public bond of{' '}
+            <V>{config ? `${tokens(config.vote_bond)} USDC` : null}</V>, or{' '}
+            <V>{config?.bond_floor_bps !== undefined ? percentOfBps(config.bond_floor_bps) : null}</V> of the market's
+            collateral when that is more. Voting stays open for{' '}
             <V>{config ? formatWindow(config.vote_window) : null}</V> and needs at least{' '}
             <V>{config ? `${config.min_voters} ${config.min_voters === 1 ? 'voter' : 'voters'}` : null}</V>. The outcome
-            with the most bonded NEAR leads. Its first voter is the market's resolver, paid their bond back plus{' '}
+            with the most bonded USDC leads. Its first voter is the market's resolver, paid their bond back plus{' '}
             <V>{rewardBps !== null ? percentOfBps(rewardBps) : null}</V> of the market's protocol fees when it settles.
           </Step>
           <Step n={2} icon={ShieldAlert} title="Dispute window">
@@ -120,7 +150,7 @@ export function NearGovernance() {
             challenge, the result is final when the window ends: nobody has to confirm it.
           </Step>
           <Step n={3} icon={Scale} title="Committee">
-            A disputed market goes to the committee. An outcome with{' '}
+            Anyone can send a disputed market to the committee. An outcome with{' '}
             <V>{config ? `${config.committee_quorum} votes` : null}</V> and no tie settles it, with no further call. Without
             a decision after <V>{config ? formatWindow(config.disputed_timeout) : null}</V>, the market is cancelled and
             every position and bond is refunded.
@@ -141,12 +171,21 @@ export function NearGovernance() {
         <ResolutionList chain={chain} config={config} />
       </section>
 
+      {FEATURES.committee && (
+        <section aria-labelledby="gov-committee">
+          <h2 id="gov-committee" className={sectionTitle}>
+            Committee
+          </h2>
+          <CommitteeDesk chain={chain} onChange={() => void Promise.all([listNearMarkets(), getNearHeight()]).then(([markets, height]) => setChain({ markets: venueMarkets(markets), height }))} />
+        </section>
+      )}
+
       <section aria-labelledby="gov-settings">
         <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
           <h2 id="gov-settings" className={sectionTitle}>
             Contract settings
           </h2>
-          <p className="text-xs text-surface-500">Read from the contract. Only its owner can change them.</p>
+          <p className="text-xs text-surface-500">Read from the venue's config. Only its admin can change them.</p>
         </div>
         <div className="mt-5 grid gap-3 lg:grid-cols-3">
           <Settings
@@ -160,9 +199,9 @@ export function NearGovernance() {
           <Settings
             title="Limits"
             rows={[
-              ['Smallest trade', config && `${tokens(config.min_trade)} NEAR or USDC`],
-              ['Smallest market liquidity', config && `${tokens(config.min_liquidity)} NEAR or USDC`],
-              ['Vote bond', config && `${tokens(config.vote_bond)} NEAR`],
+              ['Smallest trade', config && `${tokens(config.min_trade)} USDC`],
+              ['Smallest market liquidity', config && `${tokens(config.min_liquidity)} USDC`],
+              ['Vote bond', config && `${tokens(config.vote_bond)} USDC${config.bond_floor_bps ? `, at least ${percentOfBps(config.bond_floor_bps)} of collateral` : ''}`],
               ['Dispute bond', config && `${config.dispute_bond_multiplier}× the vote's bonds`],
             ]}
           />
@@ -182,8 +221,8 @@ export function NearGovernance() {
       </section>
 
       <p className="border-t border-white/[0.06] pt-6 text-xs leading-relaxed text-surface-500">
-        Governance proposals and resolver staking are part of the Aleo product and are not deployed on NEAR. The
-        settings above are the testnet's: the windows are short, so a market nobody disputes resolves{' '}
+        Governance proposals and resolver staking are part of the Aleo product and are not deployed on Solana. The
+        settings above are devnet's: the windows are short, so a market nobody disputes resolves{' '}
         {config ? formatWindow(config.vote_window + config.dispute_window) : 'soon'} after its first vote.
       </p>
     </div>
@@ -279,7 +318,7 @@ function ResolutionList({ chain, config }: { chain: { markets: NearMarket[]; hei
                       {STAGE[stage].label}
                     </span>
                     <span className="font-mono text-xs text-surface-500">
-                      #{market.id} · {TOKEN_SYMBOL[market.token_type] ?? 'NEAR'}
+                      #{market.id} · {TOKEN_SYMBOL[market.token_type] ?? 'USDC'}
                     </span>
                   </div>
                   <p className="mt-2 text-[15px] font-medium leading-snug text-white">{meta.question ?? `Market #${market.id}`}</p>
@@ -359,6 +398,141 @@ function Settings({ title, rows }: { title: string; rows: Array<[string, string 
           </div>
         ))}
       </dl>
+    </div>
+  )
+}
+
+/**
+ * The committee's desk: disputed markets, sending one to the committee (anyone), the members' votes (public, signed by
+ * the member's wallet), counting them once the quorum is reached (anyone) and closing a member's vote afterwards.
+ */
+function CommitteeDesk({ chain, onChange }: { chain: { markets: NearMarket[]; height: bigint } | null; onChange: () => void }) {
+  const { wallet } = useWalletStore()
+  const { executeTransaction } = useAleoTransaction()
+  const [committee, setCommittee] = useState<VenueCommittee | null | undefined>(undefined)
+  const [readError, setReadError] = useState<string | null>(null)
+  const [myVotes, setMyVotes] = useState<Record<string, number | null>>({})
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [done, setDone] = useState<string | null>(null)
+
+  const disputed = useMemo(() => (chain?.markets ?? []).filter((m) => m.status === 7 || (m.dispute && m.escalation_tier >= 2)), [chain])
+  const member = !!wallet.address && !!committee?.members.includes(wallet.address)
+
+  useEffect(() => {
+    let alive = true
+    readVenueCommittee()
+      .then((c) => { if (alive) { setCommittee(c); setReadError(null) } })
+      .catch((e: unknown) => { if (alive) { setCommittee(undefined); setReadError(e instanceof Error ? e.message : String(e)) } })
+    return () => { alive = false }
+  }, [wallet.address, done])
+
+  useEffect(() => {
+    if (!member || !wallet.address) { setMyVotes({}); return }
+    let alive = true
+    void Promise.all(
+      disputed.map(async (m) => {
+        const d = await readVenueMarket(m.id).catch(() => null)
+        return [m.id, d ? await readVenueCommitteeVote(d.market, wallet.address!).catch(() => null) : null] as const
+      }),
+    ).then((rows) => alive && setMyVotes(Object.fromEntries(rows)))
+    return () => { alive = false }
+  }, [member, wallet.address, disputed, done])
+
+  const run = async (key: string, fn: string, marketId: string, outcome?: number) => {
+    setBusy(key)
+    setError(null)
+    setDone(null)
+    try {
+      if (!wallet.connected) throw new Error('Connect your wallet first: committee actions are signed by your wallet.')
+      const result = await executeTransaction({ program: VEILED_CONTRACT, function: fn, inputs: [`${marketId}field`, ...(outcome ? [`${outcome}u8`] : [])], fee: 1.5 })
+      if (!result?.transactionId) throw new Error('No transaction ID returned from wallet')
+      setDone(result.transactionId)
+      onChange()
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'The committee action failed')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const button = 'inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50'
+
+  return (
+    <div className={cn(card, 'mt-5')} data-testid="committee-desk">
+      <div className="border-b border-white/[0.06] p-4 sm:px-6">
+        <p className="text-sm text-surface-400">
+          {readError
+            ? `The committee could not be read from devnet right now (${readError}). Reload in a moment.`
+            : committee === undefined
+            ? 'Reading the committee...'
+            : committee === null
+              ? 'The venue has no resolution committee yet.'
+              : `${committee.members.length} members, ${committee.quorum} votes decide. `}
+          {committee && (member ? 'Your wallet is a member: your committee votes are public and signed by it.' : 'Only members vote; anyone can send a dispute to the committee or count its votes.')}
+        </p>
+      </div>
+      {error && (
+        <div className="m-4 flex items-start gap-3 rounded-xl border border-no-500/20 bg-no-500/10 p-4 sm:mx-6">
+          <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-no-400" />
+          <div className="flex-1">
+            <p className="text-sm font-medium text-no-400">Action Failed</p>
+            <p className="mt-1 text-sm text-surface-400">{error}</p>
+          </div>
+        </div>
+      )}
+      {done && <p className="mx-4 mt-4 font-mono text-xs text-yes-300 sm:mx-6">Signed: {done.slice(0, 20)}...</p>}
+      {!chain ? (
+        <div className="h-16 animate-pulse rounded-xl bg-white/[0.03] m-4" aria-busy="true" />
+      ) : disputed.length === 0 ? (
+        <p className="px-6 py-10 text-center text-sm text-surface-500">No market is in dispute right now.</p>
+      ) : (
+        <ul className="divide-y divide-white/[0.05]">
+          {disputed.map((m) => {
+            const meta = decodeMetadata(m.metadata)
+            const label = (o: number) => meta.outcomeLabels?.[o - 1] ?? `Outcome ${o}`
+            const atCommittee = m.escalation_tier >= 2
+            const mine = myVotes[m.id]
+            return (
+              <li key={m.id} className="flex flex-col gap-3 p-4 sm:px-6 sm:py-5" data-testid={`committee-market-${m.id}`}>
+                <p className="text-[15px] font-medium leading-snug text-white">{meta.question ?? `Market #${m.id}`}</p>
+                <p className="text-sm text-surface-400">
+                  Voted {m.dispute ? label(m.dispute.original_outcome) : '—'}, disputed for {m.dispute ? label(m.dispute.proposed_outcome) : '—'}.
+                  {m.committee_finalized ? ` The committee decided ${label(m.committee_outcome)}.` : atCommittee ? ' With the committee.' : ' Not yet sent to the committee.'}
+                  {mine ? ` Your vote: ${label(mine)}.` : ''}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {!atCommittee && (
+                    <button type="button" disabled={busy !== null} onClick={() => run(`esc-${m.id}`, 'initiate_escalation', m.id)} className={cn(button, 'border-purple-400/30 text-purple-200 hover:bg-purple-400/10')}>
+                      {busy === `esc-${m.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Scale className="h-3.5 w-3.5" />}
+                      Send to committee
+                    </button>
+                  )}
+                  {atCommittee && !m.committee_finalized && member && !mine &&
+                    Array.from({ length: m.num_outcomes }, (_, i) => i + 1).map((o) => (
+                      <button key={o} type="button" disabled={busy !== null} onClick={() => run(`vote-${m.id}-${o}`, 'committee_vote_resolve', m.id, o)} className={cn(button, 'border-brand-400/30 text-brand-200 hover:bg-brand-400/10')}>
+                        {busy === `vote-${m.id}-${o}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Gavel className="h-3.5 w-3.5" />}
+                        Vote {label(o)}
+                      </button>
+                    ))}
+                  {atCommittee && !m.committee_finalized && (
+                    <button type="button" disabled={busy !== null} onClick={() => run(`fin-${m.id}`, 'finalize_committee_vote', m.id)} className={cn(button, 'border-white/[0.1] text-surface-200 hover:border-white/20')}>
+                      {busy === `fin-${m.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Vote className="h-3.5 w-3.5" />}
+                      Count committee votes
+                    </button>
+                  )}
+                  {m.committee_finalized && member && mine && (
+                    <button type="button" disabled={busy !== null} onClick={() => run(`close-${m.id}`, 'close_committee_vote', m.id)} className={cn(button, 'border-white/[0.1] text-surface-200 hover:border-white/20')}>
+                      {busy === `close-${m.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Coins className="h-3.5 w-3.5" />}
+                      Close my committee vote
+                    </button>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </div>
   )
 }

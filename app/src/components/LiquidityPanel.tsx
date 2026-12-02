@@ -13,6 +13,7 @@ import { calculateAddLiquidityQuote, type AMMReserves } from '@/lib/amm'
 import { fetchLPTokenRecords, type ParsedLPToken } from '@/lib/solana/lp-records'
 import { getNearMarket, type NearMarket } from '@/lib/solana/chain'
 import { addLiquidityOutlook, lpWithdrawAmount } from '@/lib/solana/lp-math'
+import { getMarketFees, type MarketFeesData } from '@/lib/solana/market-extras'
 import { TransactionLink } from './TransactionLink'
 
 interface LiquidityPanelProps {
@@ -52,12 +53,20 @@ export function LiquidityPanel({ market }: LiquidityPanelProps) {
   // The contract's own view of the market: positions, credits and fees the LP math needs.
   const [nearMarket, setNearMarket] = useState<NearMarket | null>(null)
 
+  // Venue markets: the fees accrued so far (the creator's and the LPs' stay in the pool and are paid to its LPs).
+  const [fees, setFees] = useState<MarketFeesData | null>(null)
+
   useEffect(() => {
     let cancelled = false
     const load = () => {
       getNearMarket(market.id)
         .then((m) => { if (!cancelled) setNearMarket(m) })
         .catch(() => {})
+      if (market.venue) {
+        getMarketFees(market.id)
+          .then((f) => { if (!cancelled) setFees(f) })
+          .catch(() => {})
+      }
     }
     load()
     const intervalId = window.setInterval(load, 15_000)
@@ -135,6 +144,8 @@ export function LiquidityPanel({ market }: LiquidityPanelProps) {
 
   const tokenSymbol = getTokenSymbol(market.tokenType)
   const lpFeePercent = Number(governanceConfig.lpFeeBps) / 100
+  const creatorFeePercent = Number(governanceConfig.creatorFeeBps) / 100
+  const protocolFeePercent = Number(governanceConfig.protocolFeeBps) / 100
 
   // v20: Use total reserves (sum of AMM reserves) for LP calculations
   const totalReserves = (market.yesReserve ?? 0n) + (market.noReserve ?? 0n)
@@ -457,13 +468,24 @@ export function LiquidityPanel({ market }: LiquidityPanelProps) {
                       </span>
                     </div>
                     <p className="text-xs text-surface-500 mt-2">
-                      Paid into your private balance. Winning shares not yet redeemed and unclaimed creator fees stay set aside.
+                      Paid into your private balance. Winning shares not yet redeemed stay set aside{market.venue ? '; the pool\'s creator and LP fees are included' : ' and unclaimed creator fees stay set aside'}.
+                    </p>
+                  </div>
+                )}
+
+                {/* Venue: positions are private notes, so the panel cannot tell who created the market. */}
+                {market.venue && wallet.connected && lpFetchedRef.current && !isFetchingLP && lpTokens.length === 0 && (
+                  <div className="flex items-start gap-2.5 p-3 rounded-lg bg-yellow-500/10 border border-yellow-500/20">
+                    <Info className="w-4 h-4 text-yellow-400 flex-shrink-0 mt-0.5" />
+                    <p className="text-xs text-yellow-300/90 leading-relaxed">
+                      Your private balance holds no LP position in this market. An LP position is a private note: the
+                      account that added liquidity or created the market withdraws it.
                     </p>
                   </div>
                 )}
 
                 {/* Non-creator notice */}
-                {!isCreator && wallet.connected && (
+                {!market.venue && !isCreator && wallet.connected && (
                   <div className="flex items-start gap-2.5 p-3 rounded-lg bg-yellow-500/10 border border-yellow-500/20">
                     <Info className="w-4 h-4 text-yellow-400 flex-shrink-0 mt-0.5" />
                     <p className="text-xs text-yellow-300/90 leading-relaxed">
@@ -606,8 +628,26 @@ export function LiquidityPanel({ market }: LiquidityPanelProps) {
                   <p className="text-xs text-surface-400">
                     LPs earn the {lpFeePercent.toFixed(2)}% LP fee on every sell, in proportion to their share, and carry the
                     outcome risk of the pool. Liquidity stays locked until the market is resolved or cancelled.
+                    {market.venue && ` Trades also pay a ${creatorFeePercent.toFixed(2)}% creator fee and a ${protocolFeePercent.toFixed(2)}% protocol fee. The creator is private, so the creator fee stays in the pool with the LP fee and both are paid to the LPs when they withdraw.`}
                   </p>
                 </div>
+
+                {market.venue && fees && (
+                  <div className="p-3 rounded-lg bg-white/[0.02] border border-white/[0.06] space-y-1.5" data-testid="venue-pool-fees">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-surface-400">Creator fees in the pool</span>
+                      <span className="text-white font-mono">{formatCredits(fees.creator_fees)} {tokenSymbol}</span>
+                    </div>
+                    <div className="flex justify-between text-xs">
+                      <span className="text-surface-400">LP fees in the pool</span>
+                      <span className="text-white font-mono">{formatCredits(fees.lp_fees ?? 0n)} {tokenSymbol}</span>
+                    </div>
+                    <div className="flex justify-between text-xs">
+                      <span className="text-surface-400">Protocol fees (treasury)</span>
+                      <span className="text-white font-mono">{formatCredits(fees.protocol_fees)} {tokenSymbol}</span>
+                    </div>
+                  </div>
+                )}
 
                 <button
                   onClick={handleAddLiquidity}
