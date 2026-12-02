@@ -329,8 +329,10 @@ const negative = {};
 {
   const e = structuredClone(buy);
   e.args.proof = flip(buy.args.proof, 255); // last byte of C.y
+  // Only the 256-byte form is corrupted; there is no snarkjs form of a corrupted point.
+  e.snarkjsProof = null;
   e.insert = null;
-  e.description = 'BUY with one bit of proof point C flipped. Must fail (invalid point or failed pairing).';
+  e.description = 'BUY with one bit of proof point C flipped in args.proof (snarkjsProof is null: only the on-chain bytes are corrupted). Must fail (invalid point or failed pairing).';
   negative.bad_proof = { ...e, expect: 'reject: proof does not verify', proofVerifies: false };
 }
 {

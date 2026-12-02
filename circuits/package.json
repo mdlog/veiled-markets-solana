@@ -5,7 +5,7 @@
   "description": "spend_v2 circuit for Veiled Markets on Solana: build, tests, fixtures and Phase-2 ceremony tooling",
   "scripts": {
     "build": "bash scripts/build.sh",
-    "test": "node --test --test-concurrency=1 test/",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "fixtures": "node scripts/gen-fixtures.mjs",
     "ceremony": "node ceremony/ceremony.mjs"
   },
@@ -13,6 +13,8 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@iden3/binfileutils": "0.0.12",
+    "blake2b-wasm": "2.4.0",
     "circomlib": "2.0.5",
     "circomlibjs": "0.1.7",
     "snarkjs": "0.7.5"

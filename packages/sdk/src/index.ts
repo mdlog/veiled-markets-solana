@@ -23,4 +23,4 @@ export { encodeExt, extDataHash } from './ext.js';
 export { IncrementalTree } from './tree.js';
 export { buildSpendInputs, createWorkerProver, proofTo256 } from './spend.js';
 export { proveSpend, verifySpendProof } from './prover.js';
-export { planTransact, scanNotes, selectNotes, withProof } from './wallet.js';
+export { planTransact, prepareDeposit, scanNotes, selectNotes, withProof } from './wallet.js';

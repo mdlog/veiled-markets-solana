@@ -125,6 +125,8 @@ export interface NoteClass {
   sub: number;
 }
 
+const U64_MAX = (1n << 64n) - 1n;
+
 const sameClass = (n: NoteClass, c: NoteClass) => n.kind === c.kind && n.asset === c.asset && n.sub === c.sub;
 
 /** Unspent, non-zero notes of one class, largest first. */
@@ -158,6 +160,39 @@ export function balances(notes: readonly OwnedNote[]): Map<string, bigint> {
     m.set(k, (m.get(k) ?? 0n) + n.amount);
   }
   return m;
+}
+
+// ------------------------------------------------------------------ deposits
+
+export interface DepositPlan {
+  /** `deposit(amount, inner, memo)` arguments. */
+  amount: bigint;
+  inner: bigint;
+  innerBytes: Uint8Array;
+  memo: Uint8Array;
+  blinding: bigint;
+  /** The leaf the program will insert: P(1, 1, 0, amount, P(inner, origin(depositor))). */
+  commitment: bigint;
+}
+
+/** Arguments for a public deposit into the private balance from the keys' origin wallet. */
+export function prepareDeposit(keys: ViewingKeys, amount: bigint, opts: { blinding?: bigint; iv?: Uint8Array } = {}): DepositPlan {
+  if (amount <= 0n || amount > U64_MAX) throw new RangeError('amount must be a positive u64');
+  const blinding = opts.blinding ?? randomField();
+  const innerValue = innerOf(keys.pk, blinding);
+  const memo = encryptMemo(
+    keys.memoKey,
+    { kind: KIND.USDC, asset: USDC_ASSET, sub: 0, amount, blinding },
+    opts.iv ? { iv: opts.iv } : {},
+  );
+  return {
+    amount,
+    inner: innerValue,
+    innerBytes: bigIntToBytes(innerValue, 32),
+    memo,
+    blinding,
+    commitment: commitment({ kind: KIND.USDC, asset: USDC_ASSET, sub: 0, amount, ownerBlind: ownerBlind(innerValue, keys.origin) }),
+  };
 }
 
 // ------------------------------------------------------------------ planning one private action
@@ -226,8 +261,6 @@ export interface TransactPlan {
   mint: { kind: number; asset: bigint; sub: number; blinding: bigint; ownerBlind: bigint } | null;
 }
 
-const U64_MAX = (1n << 64n) - 1n;
-
 /** Builds memos, extDataHash, circuit inputs and transact arguments for one private action. */
 export function planTransact(req: TransactRequest): TransactPlan {
   const { keys, action } = req;
@@ -235,8 +268,8 @@ export function planTransact(req: TransactRequest): TransactPlan {
   if (![ACTION.BUY, ACTION.SELL, ACTION.REDEEM, ACTION.WITHDRAW].includes(action as 1 | 2 | 3 | 4)) throw new Error(`unknown action ${action}`);
   if (withdraw ? req.side !== 0 : req.side !== 1 && req.side !== 2) throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
   if (!withdraw && (req.marketId === null || req.marketId < 0n || req.marketId > U64_MAX)) throw new Error('marketId (u64) required');
-  if (req.outAmount <= 0n) throw new Error('outAmount must be positive');
-  if (action !== ACTION.SELL && req.outAmount <= req.fee) throw new Error('outAmount must exceed the fee');
+  // The program requires out_amount > fee for every action (which also rules out a spend of two dummies).
+  if (req.fee < 0n || req.outAmount <= req.fee) throw new Error('outAmount must exceed the fee');
   const marketId = req.marketId ?? 0n;
   const spends: NoteClass =
     action === ACTION.BUY || withdraw

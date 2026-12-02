@@ -1,5 +1,5 @@
 // Web Worker entry: proves spend_v2 off the main thread. Load it as a module worker and talk to it with
-// `createWorkerProver` (src/prover.ts). The worker never sees anything the page did not send it; the page sends
+// `createWorkerProver` (src/spend.ts, re-exported by src/prover.ts). The worker never sees anything the page did not send it; the page sends
 // the circuit inputs (which include sk) and receives the proof.
 import { type ProverRequest, type ProverResponse, deserializeInputs, proveSpend } from './prover.js';
 
