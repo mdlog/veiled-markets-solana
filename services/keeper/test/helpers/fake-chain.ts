@@ -122,15 +122,20 @@ export class FakeChain implements Chain, Sender {
   async putConfig(paused = 0): Promise<void> {
     const types = (this.venue.idl.types ?? []) as Array<{ name: string; type: { fields?: Array<{ name: string }> } }>;
     const pending = Object.fromEntries((types.find((t) => t.name === 'TimelockedUpdate')?.type.fields ?? []).map((f) => [f.name, null]));
+    // Sized from the IDL, so the fixture follows VenueConfig as later stages carve fields out of `reserved`.
+    const cfgFields = (types.find((t) => t.name === 'VenueConfig')?.type.fields ?? []) as Array<{ name: string; type: unknown }>;
+    const reservedLen = (cfgFields.find((f) => f.name === 'reserved')?.type as { array?: [unknown, number] } | undefined)?.array?.[1] ?? 0;
+    const later = Object.fromEntries(cfgFields.filter((f) => f.name === 'bond_floor_bps').map((f) => [f.name, 0]));
     const k = () => Keypair.generate().publicKey;
     const data = await this.venue.coder.accounts.encode('VenueConfig', {
+      ...later,
       version: 1, cluster: 1, bump: 255, vault_bump: 255,
       admin: this.admin, pending_admin: PublicKey.default, guardian: k(), caller_authority: k(), usdc_mint: k(),
       vault: this.vault, trading_closer: k(),
       protocol_fee_bps: 50, creator_fee_bps: 50, lp_fee_bps: 100, min_trade: bn(100_000), min_liquidity: bn(10_000_000),
       max_buy_bps: 2_000, paused, vote_window: bn(1_800), dispute_window: bn(1_800), disputed_timeout: bn(86_400),
       vote_bond: bn(1_000_000), min_voters: 3, dispute_bond_multiplier: 3, committee_quorum: 2, resolver_reward_bps: 5_000,
-      winner_claim_priority: bn(0), pending_eta: bn(0), pending, reserved: new Array(128).fill(0),
+      winner_claim_priority: bn(0), pending_eta: bn(0), pending, reserved: new Array(reservedLen).fill(0),
     });
     this.accounts.set(this.venue.config.toBase58(), { owner: this.venue.programId, data: Uint8Array.from(data), lamports: 1 });
   }
