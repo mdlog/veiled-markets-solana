@@ -1,4 +1,4 @@
-import { animate, motion, useInView, useReducedMotion } from 'framer-motion'
+import { animate, motion, useInView, useMotionValue, useReducedMotion, useTransform } from 'framer-motion'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
@@ -135,16 +135,19 @@ export function Rule() {
 export function GrowBar({ pct, className }: { pct: number; className?: string }) {
   const reduce = useReducedMotion()
   const width = `${Math.max(2, pct)}%`
+  // The fill animates as a number shown as a percentage width. A string width animation that a navigation cuts off
+  // before its keyframes resolve has no start value in framer-motion 11 and throws (a tile clicked as it appears).
+  const ref = useRef<HTMLDivElement>(null)
+  const inView = useInView(ref, IN_VIEW)
+  const fill = useMotionValue(0)
+  const fillWidth = useTransform(fill, (v) => `${v}%`)
+  useEffect(() => {
+    if (reduce || !inView) return
+    const controls = animate(fill, Math.max(2, pct), { duration: 1.1, ease: EASE, delay: 0.2 })
+    return () => controls.stop()
+  }, [inView, pct, reduce, fill])
   if (reduce) return <div className={cn('h-full rounded-full', className)} style={{ width }} />
-  return (
-    <motion.div
-      className={cn('h-full rounded-full', className)}
-      initial={{ width: '0%' }}
-      whileInView={{ width }}
-      viewport={IN_VIEW}
-      transition={{ duration: 1.1, ease: EASE, delay: 0.2 }}
-    />
-  )
+  return <motion.div ref={ref} className={cn('h-full rounded-full', className)} style={{ width: fillWidth }} />
 }
 
 /** A number that counts up to its value the first time it is seen. */

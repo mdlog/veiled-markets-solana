@@ -1,18 +1,23 @@
 import { useEffect, useState } from 'react'
-import { useMarketTx } from './lib/near/market-tx'
+import { useMarketTx } from './lib/solana/market-tx'
 import { Routes, Route, Navigate, useLocation, useNavigationType } from 'react-router-dom'
-import { useWallet } from '@provablehq/aleo-wallet-adaptor-react'
-import { Landing, Dashboard, MyBets, History, MarketDetail, Governance, CreateMarketPage, TermsOfService, PrivacyPolicy, RiskDisclosure, CookiesPolicy, HowItWorks, FAQ, Docs, BrandKit, BugBounty } from './pages'
+import { useWallet } from '@/lib/solana/wallet-react'
+import { Landing, Dashboard, MyBets, History, Governance, CreateMarketPage, TermsOfService, PrivacyPolicy, RiskDisclosure, CookiesPolicy, HowItWorks, FAQ, Docs, BrandKit, BugBounty } from './pages'
+import { MarketRoute } from './pages/MarketRoute'
+import { Radar } from './pages/Radar'
+import { Trust } from './pages/Trust'
+import { Verify } from './pages/Verify'
+import { VaultProvider } from './lib/solana/vault'
 import { MyParlays } from './pages/MyParlays'
 import { VerifyTurbo } from './pages/VerifyTurbo'
 import { Turbo } from './pages/Turbo'
 import { TurboDetail } from './pages/TurboDetail'
 import { useWalletStore } from './lib/store'
-import { initializeMarketIds } from './lib/aleo-client'
+import { initializeMarketIds } from './lib/solana/market-registry-client'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { MobileNav } from './components/MobileNav'
 import { ParlaySlip } from './components/ParlaySlip'
-import { FEATURES } from './lib/near/config'
+import { FEATURES } from './lib/solana/config'
 
 // Protected Route Component
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -85,6 +90,7 @@ function App() {
 
   return (
     <ErrorBoundary>
+      <VaultProvider>
       <ScrollToTop />
       <Routes>
         {/* Landing Page - shown when not connected */}
@@ -110,15 +116,17 @@ function App() {
           }
         />
 
-        {/* My Parlays Page */}
-        <Route
-          path="/my-parlays"
-          element={
-            <ProtectedRoute>
-              <MyParlays />
-            </ProtectedRoute>
-          }
-        />
+        {/* My Parlays Page: a venue feature, shown only when FEATURES.parlays is on */}
+        {FEATURES.parlays && (
+          <Route
+            path="/my-parlays"
+            element={
+              <ProtectedRoute>
+                <MyParlays />
+              </ProtectedRoute>
+            }
+          />
+        )}
 
         {/* History Page */}
         <Route
@@ -130,32 +138,45 @@ function App() {
           }
         />
 
-        {/* Market Detail Page */}
+        {/* Market Detail Page: a pm-AMM address opens PmAmmMarket; a decimal (venue) id opens the NEAR page, which
+            shows its own not-found state because the venue is not served yet. */}
         <Route
           path="/market/:marketId"
-          element={<MarketDetail />}
+          element={<MarketRoute />}
         />
+
+        {/* Radar, Trust and Verify, ported from web/ */}
+        <Route path="/radar" element={<Radar />} />
+        <Route path="/trust" element={<Trust />} />
+        <Route path="/verify" element={<Verify />} />
 
         {/* The Settings page is gone; its private balance panel lives on Portfolio. */}
         <Route path="/settings" element={<Navigate to="/portfolio" replace />} />
+        {/* My bets is the Portfolio page (MyBets). */}
+        <Route path="/my-bets" element={<Navigate to="/portfolio" replace />} />
 
-        {/* Governance Page — accessible without wallet for viewing */}
-        <Route
-          path="/governance"
-          element={
-            <Governance />
-          }
-        />
+        {/* Governance Page — accessible without wallet for viewing. Dispute escalation and the committee are a venue
+            feature (FEATURES.committee), so the route renders only when that flag is on. */}
+        {FEATURES.committee && (
+          <Route
+            path="/governance"
+            element={
+              <Governance />
+            }
+          />
+        )}
 
-        {/* Create Market Page */}
-        <Route
-          path="/create"
-          element={
-            <ProtectedRoute>
-              <CreateMarketPage />
-            </ProtectedRoute>
-          }
-        />
+        {/* Create Market Page: a venue feature, shown only when FEATURES.create is on */}
+        {FEATURES.create && (
+          <Route
+            path="/create"
+            element={
+              <ProtectedRoute>
+                <CreateMarketPage />
+              </ProtectedRoute>
+            }
+          />
+        )}
 
         {/* Resource Pages */}
         <Route path="/how-it-works" element={<HowItWorks />} />
@@ -167,10 +188,10 @@ function App() {
         <Route path="/brand-kit" element={<BrandKit />} />
         <Route path="/bug-bounty" element={<BugBounty />} />
 
-        {/* Veiled Turbo — rolling market detail + index + verify */}
-        <Route path="/turbo" element={<Turbo />} />
-        <Route path="/turbo/:symbol" element={<TurboDetail />} />
-        <Route path="/verify/turbo/:marketId" element={<VerifyTurbo />} />
+        {/* Veiled Turbo — rolling market detail + index + verify: a venue feature (FEATURES.turbo) */}
+        {FEATURES.turbo && <Route path="/turbo" element={<Turbo />} />}
+        {FEATURES.turbo && <Route path="/turbo/:symbol" element={<TurboDetail />} />}
+        {FEATURES.turbo && <Route path="/verify/turbo/:marketId" element={<VerifyTurbo />} />}
 
         {/* Legal Pages */}
         <Route path="/terms" element={<TermsOfService />} />
@@ -187,6 +208,7 @@ function App() {
 
       {/* Mobile bottom navigation — hidden on md+ */}
       <MobileNav />
+      </VaultProvider>
     </ErrorBoundary>
   )
 }

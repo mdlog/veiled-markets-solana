@@ -1,7 +1,7 @@
 // The create page's call to the resolver's source check. If the service cannot answer, the page must say so and
 // keep Next locked: checkSourceRemote throws CheckServiceUnavailable, never hangs or returns a guess.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AI_RESOLVER_URL } from '../near/config';
+import { AI_RESOLVER_URL } from '../solana/config';
 import {
   AiBadRequest,
   AiUnavailable,

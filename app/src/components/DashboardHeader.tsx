@@ -1,3 +1,4 @@
+import { explorerAddress } from '@/lib/solana/explorer'
 import { motion } from 'framer-motion'
 import {
   Shield,
@@ -17,21 +18,30 @@ import {
   Vote,
   Bell,
   Ticket,
+  Activity,
+  ShieldCheck,
+  Eye,
 } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { useWallet } from '@provablehq/aleo-wallet-adaptor-react'
+import { useWallet } from '@/lib/solana/wallet-react'
 import { useWalletStore } from '@/lib/store'
+import { FEATURES } from '@/lib/solana/config'
 import { cn, shortenAddress, formatCredits } from '@/lib/utils'
 import { AccountAvatar } from './AccountAvatar'
 
+// The nav entries, each with the feature flag that shows it (NEAR-PORT §4.3: a flagged feature's entry does not
+// render). Radar, Trust and Verify are web's pages, ported into this app.
 const baseNavItems = [
-  { name: 'Markets', href: '/dashboard', icon: LayoutDashboard, adminOnly: false },
-  { name: 'Portfolio', href: '/portfolio', icon: TrendingUp, adminOnly: false },
-  { name: 'Parlays', href: '/my-parlays', icon: Ticket, adminOnly: true },
-  { name: 'Create', href: '/create', icon: Plus, adminOnly: false },
-  { name: 'Govern', href: '/governance', icon: Vote, adminOnly: false },
-]
+  { name: 'Markets', href: '/dashboard', icon: LayoutDashboard, adminOnly: false, flag: null },
+  { name: 'Radar', href: '/radar', icon: Activity, adminOnly: false, flag: null },
+  { name: 'Portfolio', href: '/portfolio', icon: TrendingUp, adminOnly: false, flag: null },
+  { name: 'Parlays', href: '/my-parlays', icon: Ticket, adminOnly: true, flag: 'parlays' },
+  { name: 'Create', href: '/create', icon: Plus, adminOnly: false, flag: 'create' },
+  { name: 'Govern', href: '/governance', icon: Vote, adminOnly: false, flag: 'committee' },
+  { name: 'Trust', href: '/trust', icon: ShieldCheck, adminOnly: false, flag: null },
+  { name: 'Verify', href: '/verify', icon: Eye, adminOnly: false, flag: null },
+] as const
 
 export function DashboardHeader() {
   const navigate = useNavigate()
@@ -44,7 +54,8 @@ export function DashboardHeader() {
   const [refreshing, setRefreshing] = useState(false)
   const [scrolled, setScrolled] = useState(false)
 
-  const navItems = baseNavItems.filter(item => !item.adminOnly)
+  // A flagged feature's entry shows only when its flag is on (NEAR-PORT §4.3).
+  const navItems = baseNavItems.filter((item) => !item.adminOnly && (item.flag === null || FEATURES[item.flag]))
 
   useEffect(() => setShowMobileMenu(false), [location.pathname])
 
@@ -240,7 +251,7 @@ export function DashboardHeader() {
                   </span>
                   <div className="h-4 w-px bg-white/[0.06]" />
                   <span className="text-xs text-surface-400 tabular-nums">
-                    {formatCredits(totalBalance, 1)} NEAR
+                    {formatCredits(totalBalance, 1)} SOL
                   </span>
                   <ChevronDown className={cn(
                     'w-3.5 h-3.5 text-surface-500 transition-transform duration-200',
@@ -270,7 +281,7 @@ export function DashboardHeader() {
                           Demo Mode
                         </div>
                         <p className="text-xs text-surface-400">
-                          Connect a real wallet for actual transactions on NEAR.
+                          Connect a real wallet for actual transactions on Solana devnet.
                         </p>
                       </div>
                     )}
@@ -279,12 +290,7 @@ export function DashboardHeader() {
                     <div className="p-3 border-b border-white/[0.04]">
                       <div className="flex items-center justify-between mb-1.5">
                         <p className="text-2xs text-surface-500 uppercase tracking-wider font-semibold">
-                          {wallet.walletType === 'puzzle' && '🧩 Puzzle'}
-                          {wallet.walletType === 'leo' && (providerWallet?.adapter?.name || 'NEAR Wallet')}
-                          {wallet.walletType === 'shield' && '🛡️ Shield'}
-                          {wallet.walletType === 'fox' && '🦊 Fox'}
-                          {wallet.walletType === 'soter' && '🛡️ Soter'}
-                          {wallet.walletType === 'demo' && '🎮 Demo'}
+                          {providerWallet?.adapter?.name || 'Solana Wallet'}
                         </p>
                         <span className={cn(
                           'text-2xs font-semibold px-2 py-0.5 rounded-md uppercase tracking-wider',
@@ -312,7 +318,7 @@ export function DashboardHeader() {
                       }}>
                       <div className="flex items-center justify-between mb-2">
                         <div>
-                          <p className="text-xs text-surface-400 font-medium">Total NEAR Balance</p>
+                          <p className="text-xs text-surface-400 font-medium">Total Balance</p>
                           <p className="text-[10px] text-surface-500 mt-0.5">{balanceUpdatedLabel}</p>
                         </div>
                         <button onClick={handleRefreshBalance} disabled={isRefreshingBalance} className="p-1 rounded-md hover:bg-white/[0.04] transition-colors disabled:opacity-50">
@@ -320,7 +326,7 @@ export function DashboardHeader() {
                         </button>
                       </div>
                       <p className="text-2xl font-display font-bold text-white mb-3 tabular-nums">
-                        {formatCredits(totalBalance)} <img src="/near-logo.svg" alt="NEAR" className="w-4 h-4 rounded-full inline-block ml-1" />
+                        {formatCredits(totalBalance)} <img src="/sol-logo.svg" alt="SOL" className="w-4 h-4 rounded-full inline-block ml-1" />
                       </p>
                       {showPartialBalanceHint && (
                         <p className="text-[10px] text-surface-400 mb-3 leading-relaxed">
@@ -334,19 +340,9 @@ export function DashboardHeader() {
                       )}
                       <div className="pt-3 space-y-1.5 border-t border-white/[0.04]">
                         <div className="flex justify-between items-center">
-                          <p className="text-xs text-surface-500">Public</p>
-                          <p className="text-sm font-medium text-surface-200 tabular-nums">{formatCredits(wallet.balance.public)} <img src="/near-logo.svg" alt="" className="w-3.5 h-3.5 rounded-full inline-block ml-0.5" /></p>
+                          <p className="text-xs text-surface-500">Public (SOL)</p>
+                          <p className="text-sm font-medium text-surface-200 tabular-nums">{formatCredits(wallet.balance.public)} <img src="/sol-logo.svg" alt="" className="w-3.5 h-3.5 rounded-full inline-block ml-0.5" /></p>
                         </div>
-                        {wallet.balance.private > 0n ? (
-                          <div className="flex justify-between items-center">
-                            <p className="text-xs text-surface-500">Private</p>
-                            <p className="text-sm font-medium text-surface-200 tabular-nums">{formatCredits(wallet.balance.private)} <img src="/near-logo.svg" alt="" className="w-3.5 h-3.5 rounded-full inline-block ml-0.5" /></p>
-                          </div>
-                        ) : wallet.walletType === 'shield' ? (
-                          <p className="text-2xs text-surface-500 mt-1.5 leading-relaxed">
-                            Private NEAR balance has not been detected from Shield yet. Try refresh after Shield finishes syncing records.
-                          </p>
-                        ) : null}
                         <div className="flex justify-between items-center">
                           <p className="text-xs text-surface-500">USDC (Public)</p>
                           <p className="text-sm font-medium text-surface-200 tabular-nums">{formatCredits(wallet.balance.usdcxPublic)} <img src="/usdc-logo.svg" alt="" className="w-3.5 h-3.5 rounded-full inline-block ml-0.5" /></p>
@@ -366,7 +362,7 @@ export function DashboardHeader() {
                         Private balance
                       </Link>
                       {!wallet.isDemoMode && (
-                        <a href={`https://testnet.nearblocks.io/address/${wallet.address}`}
+                        <a href={explorerAddress(wallet.address ?? '')}
                           target="_blank" rel="noopener noreferrer"
                           className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs text-surface-300 hover:text-white hover:bg-white/[0.04] transition-colors">
                           <ExternalLink className="w-4 h-4" />

@@ -6,11 +6,14 @@ import { cn } from '@/lib/utils'
 import type { Market } from '@/lib/store'
 import { btnPrimary, btnSecondary, btnLg, Container, CountUp, EASE, Stagger, StaggerItem } from './shared'
 import { formatPct, LINKS, useProtocolFacts, type LaunchApp } from './data'
+import { FEATURES } from '@/lib/solana/config'
+import { formatUsdc } from '@/lib/solana/format'
 import { HeroOrrery } from './HeroOrrery'
 
 const PROOF_POINTS = [
   { icon: ShieldCheck, text: 'Groth16 proofs' },
-  { icon: Activity, text: 'Pyth-priced Turbo' },
+  // Turbo rounds are a venue feature (FEATURES.turbo); without them the point is the market maker the trades use.
+  FEATURES.turbo ? { icon: Activity, text: 'Pyth-priced Turbo' } : { icon: Activity, text: 'pm-AMM markets' },
   { icon: Code2, text: 'MIT open source' },
 ]
 
@@ -46,9 +49,9 @@ export function Hero({ app, markets, loading }: { app: LaunchApp; markets: Marke
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-yes-400 opacity-60" />
               <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-yes-400" />
             </span>
-            Live on NEAR testnet
+            Live on Solana devnet
             <ArrowUpRight className="h-3.5 w-3.5 text-[#8b919e]" aria-hidden />
-            <span className="sr-only">(opens the contract on NearBlocks in a new tab)</span>
+            <span className="sr-only">(opens the program on Solana Explorer in a new tab)</span>
           </motion.a>
 
           <h1
@@ -74,8 +77,8 @@ export function Hero({ app, markets, loading }: { app: LaunchApp; markets: Marke
           </h1>
 
           <motion.p {...rise(0.34)} className="mt-7 max-w-[34rem] text-[18px] leading-[1.65] text-[#c4c8d0]">
-            Veiled Markets is a prediction market on NEAR. Trades run through a zero-knowledge note pool, so prices
-            and pools stay public, but nobody can see which account holds which position.
+            Veiled Markets is a private way to trade prediction markets on Solana. Trades run through a zero-knowledge
+            note pool, so prices and pools stay public, but nobody can see which wallet holds which position.
           </motion.p>
 
           <motion.div {...rise(0.44)} className="mt-9 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -93,6 +96,7 @@ export function Hero({ app, markets, loading }: { app: LaunchApp; markets: Marke
             </p>
           )}
 
+          {FEATURES.turbo ? (
           <motion.p {...rise(0.52)} className="mt-5 text-[14px] text-[#8b919e]">
             New here?{' '}
             <Link to="/turbo" className="font-medium text-[#f3efe6] underline decoration-brand-400/50 underline-offset-4 hover:decoration-brand-300">
@@ -100,6 +104,15 @@ export function Hero({ app, markets, loading }: { app: LaunchApp; markets: Marke
             </Link>{' '}
             without connecting a wallet.
           </motion.p>
+          ) : (
+          <motion.p {...rise(0.52)} className="mt-5 text-[14px] text-[#8b919e]">
+            New here?{' '}
+            <Link to="/radar" className="font-medium text-[#f3efe6] underline decoration-brand-400/50 underline-offset-4 hover:decoration-brand-300">
+              See what Radar finds on chain
+            </Link>{' '}
+            without connecting a wallet.
+          </motion.p>
+          )}
 
           <motion.ul
             {...rise(0.6)}
@@ -155,14 +168,16 @@ function FactsStrip({ openMarkets }: { openMarkets: number | null }) {
   const facts = useProtocolFacts()
   const items: { value: ReactNode; label: string }[] = [
     { value: openMarkets === null ? '—' : <CountUp to={openMarkets} />, label: 'Markets open now' },
-    { value: <CountUp to={5} format={(n) => `${Math.round(n)} min`} />, label: 'Turbo rounds on BTC, ETH, SOL' },
+    FEATURES.turbo
+      ? { value: <CountUp to={5} format={(n) => `${Math.round(n)} min`} />, label: 'Turbo rounds on BTC, ETH, SOL' }
+      : { value: facts.relayerMaxFee === null ? '—' : formatUsdc(facts.relayerMaxFee, { unit: false }), label: 'Most the relayer can charge per private action (USDC)' },
     {
       value: facts.notes === null ? '—' : <CountUp to={facts.notes} format={(n) => Math.round(n).toLocaleString('en-US')} />,
       label: 'Notes in the private pool',
     },
     {
-      value: facts.feePct === null ? '—' : <CountUp to={facts.feePct} format={(n) => formatPct(Math.round(n * 10) / 10)} />,
-      label: facts.lpFeePct === null ? 'Fee per buy' : `Fee per buy; sells add ${formatPct(facts.lpFeePct)} for LPs`,
+      value: <CountUp to={facts.feePct} format={(n) => formatPct(Math.round(n * 10) / 10)} />,
+      label: 'pm-AMM fee per buy or sell',
     },
   ]
 

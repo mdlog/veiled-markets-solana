@@ -1,0 +1,50 @@
+// API mapping: wire responses from @veiled/sdk become the domain shapes the UI reads.
+import { describe, expect, it } from 'vitest';
+import { adaptConfig, adaptMarketDetail, adaptQuote, adaptRadarMarket } from './api';
+
+// Wire fixtures are the minimal SDK shapes these adapters read; cast through unknown (no `any`).
+const wire = <T,>(v: unknown): T => v as T;
+
+describe('adaptConfig', () => {
+  it('maps fees, caps and the pause flag, capping the relayer fee', () => {
+    const cfg = adaptConfig(wire({
+      program_id: 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i', cluster: 'devnet', usdc_mint: 'mint', pmamm_program: 'pm',
+      fees: { min_fee: '100', max_fee: '9000000' }, relayer: { min_fee: '50', fee_account: 'feeacct', enabled: true, paused: false },
+      caps: { max_deposit: '1000', wallet_cap_24h: '2000', tvl_cap: '3000', tvl: '400', max_buy_bps: 1000 },
+      deposits_paused: true, deployed: true, alts: [],
+    }));
+    expect(cfg.programId).toBe('DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i');
+    expect(cfg.minFee).toBe(100);
+    expect(cfg.maxFee).toBe(1_000_000);
+    expect(cfg.depositsPaused).toBe(true);
+    expect(cfg.configTimelockSec).toBe(600);
+  });
+});
+
+describe('adaptMarketDetail', () => {
+  it('maps the market, history and swap sides', () => {
+    const d = adaptMarketDetail(wire({
+      market: { address: 'addr', market_id: '7', name: 'Q?', authority: 'auth', yes_mint: 'y', no_mint: 'n', vault: 'v', start_ts: 1, end_ts: 2, status: 'live', resolved: false, winning_side: 0, price_yes: 0.4, liquidity: '10', pool_value: 10, tradable: true, registered: true, curated: true },
+      history: [{ ts: 5, price_yes: 0.5 }],
+      swaps: [{ signature: 'sig', direction: 'UsdcToYes', amount_in: '100', amount_out: '200', trader: 'tr' }],
+    }));
+    expect(d.market.price_yes).toBe(0.4);
+    expect(d.market.listed).toBe(true);
+    expect(d.history).toEqual([{ ts: 5, price_yes: 0.5 }]);
+    expect(d.swaps[0].signature).toBe('sig');
+  });
+});
+
+describe('adaptQuote and adaptRadarMarket', () => {
+  it('maps quote fees and radar holders by side', () => {
+    const q = adaptQuote(wire({ action: 'buy', amount: '100', expected_output: '200', pmamm_fee: '2', relayer_fee: '3', min_output: '190', avg_price: 0.5, price_before: 0.4, price_after: 0.42 }), 'mkt', 'yes');
+    expect(q.out).toBe(200);
+    expect(q.poolFee).toBe(2);
+    expect(q.relayerFee).toBe(3);
+    const r = adaptRadarMarket(wire({ market: 'mkt', updated_at: 9, holders: [
+      { owner: 'a', side: 1, amount: '5' }, { owner: 'a', side: 2, amount: '7' }, { owner: 'b', side: 1, amount: '3', label: 'veiled_pool' },
+    ] }));
+    expect(r.holders[0]).toMatchObject({ owner: 'a', yes: 5, no: 7 });
+    expect(r.holders.find((h) => h.owner === 'b')?.label).toBe('veiled-pool');
+  });
+});

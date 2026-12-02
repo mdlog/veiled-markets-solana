@@ -3,6 +3,7 @@ import { ArrowRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { btnLg, btnPrimary, btnSecondary, Container, Eyebrow, Reveal, Stagger, StaggerItem } from './shared'
 import type { LaunchApp } from './data'
+import { FEATURES } from '@/lib/solana/config'
 
 export function FinalCta({ app }: { app: LaunchApp }) {
   return (
@@ -29,7 +30,7 @@ export function FinalCta({ app }: { app: LaunchApp }) {
               </StaggerItem>
               <StaggerItem>
               <p className="mx-auto mt-6 max-w-xl text-[17px] leading-relaxed text-[#c4c8d0]">
-                Connect Meteor Wallet on NEAR testnet and place your first private trade in a few minutes.
+                Connect Phantom, Solflare, Backpack or MetaMask on Solana devnet and place your first private trade in a few minutes.
               </p>
               </StaggerItem>
               <StaggerItem>
@@ -38,9 +39,16 @@ export function FinalCta({ app }: { app: LaunchApp }) {
                   {app.connecting ? 'Connecting…' : 'Launch app'}
                   <ArrowRight className="h-4 w-4" aria-hidden />
                 </button>
+                {/* Turbo is a venue feature (FEATURES.turbo); without it the second way in is Radar, no wallet needed. */}
+                {FEATURES.turbo ? (
                 <Link to="/turbo" className={cn(btnSecondary, btnLg)}>
                   Try Turbo first
                 </Link>
+                ) : (
+                <Link to="/radar" className={cn(btnSecondary, btnLg)}>
+                  Look at Radar first
+                </Link>
+                )}
               </div>
               </StaggerItem>
             </Stagger>

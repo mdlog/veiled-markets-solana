@@ -1,0 +1,517 @@
+// The services API (the relayer, the indexer, markets and Radar) for the Veiled program on Solana.
+//
+// NEAR-origin: web/src/data/http.ts (the client and the market/source calls), web/src/data/api-adapter.ts (wire →
+// domain) and web/src/data/types.ts (the domain types this app reads). The NEAR app talked to its contract over
+// JSON-RPC views instead; on Solana the record is served by services/api (docs/solana/ARCHITECTURE.md §8).
+// The SDK's API client and wire types (ARCHITECTURE §8). Type-only imports vanish at build time; the client is a value.
+import { ApiClientError, VeiledApi } from '@veiled/sdk/api/client';
+import type {
+  ActionName,
+  ConfigResponse,
+  HealthResponse,
+  MarketDetailResponse,
+  MarketSummary,
+  QuoteResponse,
+  RadarMarketResponse,
+  RadarWalletResponse,
+  ScreenResponse,
+  TreeResponse,
+} from '@veiled/sdk/api/types';
+import { API_URL, USDC_MINT, VEILED_PROGRAM } from './config';
+import { DataError } from './errors';
+
+// ------------------------------------------------------------------ domain types the UI reads
+
+export interface ApiConfig {
+  programId: string;
+  cluster: 'devnet' | 'mainnet' | 'localnet';
+  usdcMint: string;
+  pmAmmProgram: string;
+  minFee: number;
+  maxDeposit: number;
+  walletCap24h: number;
+  tvlCap: number;
+  tvl: number;
+  minDeposit: number;
+  maxFee: number;
+  maxBuyBps: number;
+  treasuryUsdc?: string;
+  configTimelockSec?: number;
+  activeTree?: number;
+  maxValidFor?: number;
+  screeningSigner?: string;
+  configAccount?: string;
+  depositsPaused: boolean;
+  relayerFeeAccount: string;
+  alts: string[];
+  deployed: boolean;
+  relayerEnabled: boolean;
+  clusterCode?: number;
+  authority?: string;
+  relayer?: string;
+  /** A timelocked change waiting out its delay; null when none. Demo pool only (the real one is read on chain). */
+  scheduledChange?: import('./types').ScheduledChange | null;
+}
+
+export interface ApiMarket {
+  address: string;
+  market_id: string;
+  name: string;
+  authority: string;
+  yes_mint: string;
+  no_mint: string;
+  vault: string;
+  start_ts: number;
+  end_ts: number;
+  status: string;
+  resolved: boolean;
+  winning_side: 0 | 1 | 2;
+  price_yes: number;
+  price_no: number;
+  liquidity: string;
+  pool_value: number;
+  seconds_left: number;
+  tradable: boolean;
+  registered: boolean;
+  curated: boolean;
+  listed: boolean;
+  buy_cap: string | null;
+}
+
+export interface ApiPricePoint {
+  ts: number;
+  price_yes: number;
+}
+
+export interface ApiSwap {
+  signature: string;
+  ts?: number;
+  direction: string;
+  amount_in: string | number;
+  amount_out: string | number;
+  trader: string;
+}
+
+export interface ApiMarketDetail {
+  market: ApiMarket;
+  history: ApiPricePoint[];
+  swaps: ApiSwap[];
+}
+
+export interface ApiHealth {
+  indexerLagSlots: number;
+  relayerBalanceSol: number;
+  lastRelayAt: number | null;
+  rpc: 'ok' | 'degraded' | 'down';
+}
+
+export interface ApiRadarHolder {
+  owner: string;
+  label?: 'veiled-pool' | 'creator' | 'dao' | 'amm';
+  yes: number;
+  no: number;
+  lastActive?: number;
+}
+
+export interface ApiRadarMarket {
+  market: string;
+  holders: ApiRadarHolder[];
+  readAt: number;
+  partial?: boolean;
+}
+
+export interface ApiRadarPosition {
+  market: string;
+  marketId: string;
+  name: string;
+  side: 'yes' | 'no';
+  amount: number;
+  price: number;
+  value: number;
+  status?: string;
+}
+
+export interface ApiPublicPoolEvent {
+  kind: 'deposit' | 'withdraw';
+  wallet: string;
+  amount: number;
+  t: number;
+  signature: string;
+}
+
+export interface ApiRadarWallet {
+  wallet: string;
+  positions: ApiRadarPosition[];
+  unrecognised: number;
+  poolEvents: ApiPublicPoolEvent[];
+  readAt: number;
+}
+
+export interface ApiTreeLeaf {
+  tree?: number;
+  index: number;
+  commitment: string;
+  memo: string;
+  mintedAmount: number;
+  action: number;
+  market: string | null;
+  side: number;
+  slot: number;
+  t?: number;
+  nullifiers?: string[];
+  signature?: string;
+}
+
+export interface ApiTreeRoot {
+  root: string;
+  nextIndex: number;
+  recentRoots: string[];
+  tree: number;
+  activeTree: number;
+}
+
+export interface ApiScreenAttestation {
+  address: string;
+  expiresAt: number;
+  /** base64 ed25519 signature */
+  signature: string;
+  signer?: string;
+  cluster?: number;
+  /** the 89-byte signed message, hex */
+  message?: string;
+}
+
+// ------------------------------------------------------------------ client
+
+/** Server codes the UI has its own wording for. */
+const CODES: Record<string, [DataError['code'], string]> = {
+  screening_refused: ['screening-refused', 'Screening refused this address.'],
+  deposits_paused: ['deposits-paused', 'Deposits are paused.'],
+  fee_too_low: ['relayer-refused', 'The relayer fee went up while your proof was built.'],
+  unknown_root: ['stale-root', 'The pool moved on while your proof was built.'],
+  nullifier_spent: ['relayer-refused', 'These notes were already spent.'],
+  duplicate_nullifier: ['relayer-refused', 'These notes were already spent.'],
+  expired: ['relayer-refused', 'This order expired before it was sent.'],
+  market_closed: ['market-expired', 'This market has stopped trading.'],
+  market_not_resolved: ['market-expired', 'This market has not been resolved yet.'],
+  losing_side: ['relayer-refused', 'Only the winning side can be redeemed.'],
+  slippage: ['slippage', 'The price moved past your limit.'],
+  invalid_proof: ['relayer-refused', 'The relayer could not verify this proof.'],
+  origin_mismatch: ['relayer-refused', 'Money can only go back to the wallet it came from.'],
+  relayer_disabled: ['relayer-down', 'The relayer is not running on this server.'],
+  relayer_paused: ['relayer-down', 'The relayer is paused.'],
+  relayer_busy: ['relayer-down', 'The relayer is busy.'],
+  relayer_underfunded: ['relayer-down', 'The relayer is low on SOL.'],
+  rpc_rate_limited: ['rate-limited', 'The Solana RPC is rate limiting the Veiled API.'],
+  rate_limited: ['rate-limited', 'Too many requests right now.'],
+  rate_limited_global: ['rate-limited', 'Too many requests right now.'],
+  nullifier_rate_limited: ['rate-limited', 'Too many attempts with these notes.'],
+  not_a_market: ['not-found', 'No pm-AMM market at this address.'],
+  market_delisted: ['market-unlisted', 'This market is not open for new private buys.'],
+  market_not_listed: ['market-unlisted', 'This market is not yet open for private buys.'],
+  market_unlisted: ['market-unlisted', 'This market is not yet open for private buys.'],
+  buy_too_large: ['buy-too-large', 'This buy is larger than a private buy can be in this market.'],
+  fee_too_high: ['fee-too-high', "The relayer fee is above the program's fee cap."],
+  market_not_registered: ['market-not-registered', 'This market is not registered with Veiled yet.'],
+  wrong_collateral: ['market-delisted', 'This market does not settle in the pool USDC.'],
+  registration_budget_exhausted: ['rate-limited', 'The relayer has registered many markets just now.'],
+  markets_unavailable: ['network', 'The market list is still loading on the server.'],
+};
+
+/** The SDK's error shape: its class, or anything else carrying a status and a code. */
+const apiErrorOf = (e: unknown): ApiClientError | null => {
+  if (e instanceof ApiClientError) return e;
+  const o = e as { status?: unknown; code?: unknown; message?: unknown } | null;
+  return o && typeof o.status === 'number' && typeof o.code === 'string'
+    ? (Object.assign(e as object, { name: 'ApiClientError' }) as ApiClientError)
+    : null;
+};
+
+/** ApiClientError (or anything else) → DataError, keeping the server's message as the detail. */
+export function toDataError(e: unknown, path = ''): DataError {
+  if (e instanceof DataError) return e;
+  const err = apiErrorOf(e);
+  if (err) {
+    const known = CODES[err.code];
+    if (known) return new DataError(known[0], known[1], err.message);
+    if (err.status === 0) return new DataError('network', 'Could not reach the Veiled API.', err.message);
+    if (err.status === 429) return new DataError('rate-limited', 'Too many requests right now.', err.message);
+    if (err.status === 404) return new DataError('not-found', 'Not found.', `${path} ${err.message}`.trim());
+    if (path.startsWith('/v1/relay')) {
+      return err.status >= 500
+        ? new DataError('relayer-down', 'The relayer is unavailable.', err.message)
+        : new DataError('relayer-refused', 'The relayer refused this transaction.', err.message);
+    }
+    return new DataError('network', `The Veiled API answered ${err.status}.`, `${err.code}: ${err.message}`);
+  }
+  return new DataError('network', 'Could not reach the Veiled API.', String(e));
+}
+
+async function call<T>(path: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    throw toDataError(e, path);
+  }
+}
+
+export function createApi(baseUrl = API_URL, timeoutMs = 15_000): VeiledApi {
+  return new VeiledApi({ baseUrl, timeoutMs });
+}
+
+/** The shared client for the public reads. */
+const api = createApi();
+
+// ------------------------------------------------------------------ wire → domain
+
+const n = (s: string | number | null | undefined): number => (s == null || s === '' ? 0 : Number(s));
+
+/** Delay before fee or screening-key changes apply (ARCHITECTURE §12, F-04). */
+const TIMELOCK_SEC: Record<string, number> = { localnet: 0, devnet: 600, mainnet: 72 * 3600, 'mainnet-beta': 72 * 3600 };
+
+export function adaptConfig(c: ConfigResponse): ApiConfig {
+  const maxFee = c.fees.max_fee != null ? n(c.fees.max_fee) : 1_000_000;
+  return {
+    programId: c.program_id ?? VEILED_PROGRAM,
+    cluster: (c.cluster as ApiConfig['cluster']) ?? 'devnet',
+    usdcMint: c.usdc_mint ?? USDC_MINT,
+    pmAmmProgram: c.pmamm_program,
+    minFee: Math.max(n(c.fees.min_fee), n(c.relayer.min_fee)),
+    maxDeposit: n(c.caps?.max_deposit),
+    walletCap24h: n(c.caps?.wallet_cap_24h),
+    tvlCap: n(c.caps?.tvl_cap),
+    tvl: n(c.caps?.tvl),
+    minDeposit: c.caps?.min_deposit != null ? n(c.caps.min_deposit) : 1_000_000,
+    maxFee: Math.min(maxFee, 1_000_000),
+    maxBuyBps: c.caps?.max_buy_bps ?? 1_000,
+    ...(c.pdas?.treasury_usdc ? { treasuryUsdc: c.pdas.treasury_usdc } : {}),
+    ...(c.pdas?.config ? { configAccount: c.pdas.config } : {}),
+    ...(c.screening_signer ? { screeningSigner: c.screening_signer } : {}),
+    ...(TIMELOCK_SEC[c.cluster] !== undefined ? { configTimelockSec: TIMELOCK_SEC[c.cluster] } : {}),
+    activeTree: c.active_tree ?? 0,
+    ...(c.max_valid_for ? { maxValidFor: c.max_valid_for } : {}),
+    depositsPaused: c.deposits_paused === true,
+    relayerFeeAccount: c.relayer.fee_account ?? '',
+    alts: c.alts ?? [],
+    deployed: c.deployed,
+    relayerEnabled: c.relayer.enabled && !c.relayer.paused,
+    clusterCode: c.cluster_code,
+    authority: c.pdas?.authority,
+    ...(c.relayer.fee_payer ? { relayer: c.relayer.fee_payer } : {}),
+  };
+}
+
+const plainMarket = (m: MarketSummary): ApiMarket => ({
+  address: m.address,
+  market_id: m.market_id,
+  name: m.name,
+  authority: m.authority,
+  yes_mint: m.yes_mint,
+  no_mint: m.no_mint,
+  vault: m.vault,
+  start_ts: m.start_ts,
+  end_ts: m.end_ts,
+  status: m.status,
+  resolved: m.resolved,
+  winning_side: m.winning_side === 1 ? 1 : m.winning_side === 2 ? 2 : 0,
+  price_yes: m.price_yes,
+  price_no: m.price_no ?? 1 - m.price_yes,
+  liquidity: String(m.liquidity ?? 0),
+  pool_value: m.pool_value,
+  seconds_left: m.seconds_left ?? Math.max(0, m.end_ts - Math.floor(Date.now() / 1000)),
+  tradable: m.tradable,
+  registered: m.registered,
+  curated: m.curated,
+  listed: m.listed ?? m.curated,
+  buy_cap: m.buy_cap,
+});
+
+export function adaptMarketDetail(r: MarketDetailResponse): ApiMarketDetail {
+  return {
+    market: plainMarket(r.market),
+    history: (r.history ?? []).map((p) => ({ ts: p.ts, price_yes: p.price_yes })),
+    swaps: (r.swaps ?? []).map((s) => ({
+      signature: s.signature,
+      ...(s.ts != null ? { ts: s.ts } : {}),
+      direction: s.direction,
+      amount_in: s.amount_in,
+      amount_out: s.amount_out,
+      trader: s.trader,
+    })),
+  };
+}
+
+export function adaptQuote(q: QuoteResponse, market: string, side: 'yes' | 'no') {
+  const amountIn = n(q.amount);
+  const out = n(q.expected_output);
+  const before = q.price_before ?? 0;
+  const after = q.price_after ?? before;
+  const sideBefore = side === 'yes' ? before : 1 - before;
+  const sideAfter = side === 'yes' ? after : 1 - after;
+  return {
+    market,
+    action: q.action === 'sell' ? ('sell' as const) : ('buy' as const),
+    side,
+    amountIn,
+    out,
+    poolFee: n(q.pmamm_fee),
+    relayerFee: n(q.relayer_fee),
+    networkRentLamports: q.network_rent_lamports != null ? n(q.network_rent_lamports) : 1_900_000,
+    ...(q.network_fee_lamports != null ? { networkTxLamports: n(q.network_fee_lamports) } : {}),
+    ...(q.network_cost_usdc != null ? { networkFee: n(q.network_cost_usdc) } : {}),
+    ...(q.creates_token_account ? { createsTokenAccount: true } : {}),
+    ...(q.fee_recipient ? { feeRecipient: q.fee_recipient } : {}),
+    minOutput: n(q.min_output),
+    ...(q.max_fee != null ? { maxFee: n(q.max_fee) } : {}),
+    ...(q.listed !== undefined ? { listed: q.listed } : {}),
+    ...(q.buy_cap != null ? { buyCap: n(q.buy_cap) } : {}),
+    avgPrice: q.avg_price ?? (out > 0 ? amountIn / out : 0),
+    priceAfter: after,
+    impact: sideBefore > 0 ? (sideAfter - sideBefore) / sideBefore : 0,
+  };
+}
+
+const LABELS: Record<string, ApiRadarHolder['label']> = {
+  veiled_pool: 'veiled-pool',
+  market_creator: 'creator',
+  pm_amm_dao: 'dao',
+};
+
+export function adaptRadarMarket(r: RadarMarketResponse): ApiRadarMarket {
+  const byOwner = new Map<string, ApiRadarHolder>();
+  for (const h of r.holders) {
+    const row: ApiRadarHolder = byOwner.get(h.owner) ?? { owner: h.owner, yes: 0, no: 0 };
+    if (h.side === 1) row.yes += n(h.amount);
+    else row.no += n(h.amount);
+    const label = h.label ? LABELS[h.label] : undefined;
+    if (label) row.label = label;
+    byOwner.set(h.owner, row);
+  }
+  return {
+    market: r.market,
+    holders: [...byOwner.values()].sort((a, b) => b.yes + b.no - (a.yes + a.no)),
+    readAt: r.updated_at,
+  };
+}
+
+export function adaptRadarWallet(r: RadarWalletResponse, marketIds: Map<string, string> = new Map()): ApiRadarWallet {
+  return {
+    wallet: r.wallet,
+    positions: r.positions.map((p) => ({
+      market: p.market,
+      marketId: marketIds.get(p.market) ?? '',
+      status: p.status,
+      name: p.name,
+      side: p.side === 1 ? 'yes' : 'no',
+      amount: n(p.amount),
+      price: p.price,
+      value: Math.round(p.value_usdc * 1_000_000),
+    })),
+    unrecognised: 0,
+    poolEvents: [],
+    readAt: r.updated_at,
+  };
+}
+
+export function adaptHealth(h: HealthResponse): ApiHealth {
+  return {
+    indexerLagSlots: h.indexer.lag_slots ?? 0,
+    relayerBalanceSol: h.relayer.balance_sol ?? 0,
+    lastRelayAt: h.relayer.last_relay?.at ?? null,
+    rpc: h.rpc.ok ? (h.status === 'ok' ? 'ok' : 'degraded') : 'down',
+  };
+}
+
+export function adaptTree(r: TreeResponse): ApiTreeLeaf[] {
+  return r.leaves.map((l) => ({
+    tree: l.tree ?? r.tree ?? 0,
+    index: l.index,
+    commitment: l.commitment,
+    memo: l.memo ?? '',
+    mintedAmount: n(l.minted_amount),
+    action: l.action,
+    market: l.market,
+    side: l.side ?? 0,
+    slot: l.slot,
+    ...(l.signature ? { signature: l.signature } : {}),
+  }));
+}
+
+export function adaptScreen(s: ScreenResponse): ApiScreenAttestation {
+  return {
+    address: s.address,
+    // The API sends the signature as hex; wallets and the Ed25519 program take bytes.
+    signature: toBase64(fromHex(s.signature)),
+    expiresAt: s.expires_at,
+    signer: s.signer,
+    cluster: s.cluster,
+    message: s.message,
+  };
+}
+
+const fromHex = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
+const toBase64 = (b: Uint8Array): string => btoa(String.fromCharCode(...b));
+
+// ------------------------------------------------------------------ public reads
+
+export const readConfig = (): Promise<ApiConfig> => call('/v1/config', async () => adaptConfig(await api.config()));
+
+/** How many ended markets the list carries (the API sorts them newest first). */
+const ENDED_LIMIT = { expired: 40, resolved: 60 };
+
+export async function marketList(): Promise<{ markets: ApiMarket[] }> {
+  const [live, expired, resolved] = await Promise.all([
+    call('/v1/markets', () => api.markets({ status: 'live' })),
+    call('/v1/markets', () => api.markets({ status: 'expired', limit: ENDED_LIMIT.expired })).catch(() => null),
+    call('/v1/markets', () => api.markets({ status: 'resolved', limit: ENDED_LIMIT.resolved })).catch(() => null),
+  ]);
+  const summaries: MarketSummary[] = [...live.markets, ...(expired?.markets ?? []), ...(resolved?.markets ?? [])];
+  return { markets: summaries.map(plainMarket) };
+}
+
+export async function marketSummary(address: string): Promise<ApiMarket> {
+  return call(`/v1/markets/${address}`, async () => plainMarket((await api.market(address)).market));
+}
+
+export async function marketDetail(address: string): Promise<ApiMarketDetail> {
+  return call(`/v1/markets/${address}`, async () => adaptMarketDetail(await api.market(address)));
+}
+
+/** The SDK's quote fields plus this app's adapted ones (the domain `side`, the fee split, the buy cap). */
+export interface ApiQuote extends Omit<QuoteResponse, 'side' | 'listed'> {
+  side: 'yes' | 'no';
+  market: string;
+  amountIn: number;
+  out: number;
+  poolFee: number;
+  relayerFee: number;
+  networkRentLamports: number;
+  networkTxLamports?: number;
+  networkFee?: number;
+  createsTokenAccount?: boolean;
+  feeRecipient?: string;
+  maxFee?: number;
+  listed?: boolean | null;
+  buyCap?: number;
+  minOutput?: number;
+  /** Priced in this browser from the market's curve (no relayer to ask). */
+  local?: boolean;
+  avgPrice: number;
+  priceAfter: number;
+  impact: number;
+}
+
+/** The relayer's quote for one action, with this app's domain fields (the fee, the cap, the impact). */
+export async function quote(q: { action: ActionName; amount: bigint; market?: string; side?: 1 | 2; slippageBps?: number; recipient?: string }): Promise<ApiQuote> {
+  const r = await call('/v1/quote', () => api.quote(q));
+  const adapted = adaptQuote(r, q.market ?? '', q.side === 2 ? 'no' : 'yes');
+  return {
+    ...r,
+    ...adapted,
+  };
+}
+
+export const readHealth = (): Promise<ApiHealth> => call('/v1/health', async () => adaptHealth(await api.health()));
+export const readScreen = (address: string): Promise<ApiScreenAttestation> => call('/v1/screen', async () => adaptScreen(await api.screen(address)));
+export const readRadarMarket = (address: string): Promise<ApiRadarMarket> => call(`/v1/radar/market/${address}`, async () => adaptRadarMarket(await api.radarMarket(address)));
+export const readRadarWallet = (wallet: string): Promise<ApiRadarWallet> => call(`/v1/radar/wallet/${wallet}`, async () => adaptRadarWallet(await api.radarWallet(wallet)));

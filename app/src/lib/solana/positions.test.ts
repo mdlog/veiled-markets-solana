@@ -1,0 +1,53 @@
+// Recovered positions from share notes: a note names its market by the pm-AMM market_id (asset), and the UI id (and
+// /market/<id>) is the market's address, so the store passes the mapping it read from the market list.
+import { describe, expect, it, vi } from 'vitest';
+
+// positions.ts imports the store only for its types; the store module itself is not under test.
+vi.mock('../store', () => ({}));
+
+import { KIND } from './config';
+import { chainPositions } from './positions';
+import type { Note } from './private';
+
+const ADDRESS = 'EhJ6UBkL2Tqco8f5qFyjfB6zqmDyFg9AKiTEtgKVhE6L';
+
+const note = (o: Partial<Note>): Note => ({
+  tree: 0,
+  index: 0,
+  commitment: 1n,
+  kind: KIND.SHARE,
+  asset: 880012n,
+  sub: 1,
+  amount: 34_030_000n,
+  blinding: 7n,
+  nullifier: 9n,
+  status: 'unspent',
+  minted: true,
+  market: null,
+  ...o,
+});
+
+describe('chainPositions', () => {
+  it('lists unspent share notes as a position on the market address the list maps their market_id to', () => {
+    const notes = [note({}), note({ index: 1, commitment: 2n, amount: 1_000_000n })];
+    const [bet, ...rest] = chainPositions(notes, [], () => 'USDCX', (asset) => (asset === 880012n ? ADDRESS : undefined));
+    expect(rest).toHaveLength(0);
+    expect(bet.marketId).toBe(ADDRESS);
+    expect(bet.outcome).toBe('yes');
+    expect(bet.sharesReceived).toBe(35_030_000n);
+    expect(bet.tokenType).toBe('USDCX');
+    expect(bet.recovered).toBe(true);
+    expect(bet.costUnknown).toBe(true);
+  });
+
+  it('keeps the decimal id when no market in the list carries it', () => {
+    const [bet] = chainPositions([note({ sub: 2 })], [], () => undefined);
+    expect(bet.marketId).toBe('880012');
+    expect(bet.outcome).toBe('no');
+  });
+
+  it('ignores balance notes, spent notes and empty notes', () => {
+    const notes = [note({ kind: KIND.BALANCE, asset: 1n }), note({ status: 'spent' }), note({ amount: 0n })];
+    expect(chainPositions(notes, [], () => 'USDCX', () => ADDRESS)).toEqual([]);
+  });
+});

@@ -18,11 +18,6 @@ import { useAleoTransaction } from '@/hooks/useAleoTransaction'
 import { cn, getTokenSymbol } from '@/lib/utils'
 import { devLog, devWarn } from '@/lib/logger'
 import {
-  buildCloseMarketInputs,
-  buildCancelMarketInputs,
-  buildSubmitOutcomeInputs as buildVoteOutcomeInputs,
-  buildChallengeOutcomeInputs as buildDisputeInputs,
-  buildFinalizeOutcomeInputs as buildFinalizeVotesInputs,
   getMarket,
   getMarketResolution,
   getCurrentBlockHeight,
@@ -30,14 +25,22 @@ import {
   MARKET_STATUS,
   type MarketResolutionData,
   getProgramIdForMarket,
-} from '@/lib/aleo-client'
+} from '@/lib/solana/market-client'
+import {
+  buildCancelMarketInputs,
+  buildChallengeOutcomeInputs as buildDisputeInputs,
+  buildCloseMarketInputs,
+  buildFinalizeVotesInputs,
+  buildSubmitOutcomeInputs as buildVoteOutcomeInputs,
+} from '@/lib/solana/venue-inputs'
 import { TransactionLink } from './TransactionLink'
 import { config } from '@/lib/config'
-import { getNearConfig, getNearMarket, getNearVote, getVoteEvidence, type NearMarket } from '@/lib/near/chain'
-import { currentAccountId } from '@/lib/near/near-wallet'
-import { PUBLIC_CALL_GAS_MICRO } from '@/lib/near/config'
-import { formatWindow } from '@/lib/near/governance'
-import { stepChip, type ResolveStep } from '@/lib/near/resolve-steps'
+import { getNearMarket, type NearMarket } from '@/lib/solana/chain'
+import { getNearConfig, getNearVote, getVoteEvidence } from '@/lib/solana/near-config'
+import { currentAccountId } from '@/lib/solana/wallet-store'
+import { PUBLIC_CALL_GAS_MICRO } from '@/lib/solana/config'
+import { formatWindow } from '@/lib/solana/governance'
+import { stepChip, type ResolveStep } from '@/lib/solana/resolve-steps'
 import { VoteOutcomeText } from './VoteOutcomeText'
 
 interface ResolvePanelProps {
@@ -108,7 +111,7 @@ function parseVoterBondReceipt(text: string): ParsedVoterBondReceipt | null {
 
   const marketMatch = plaintext.match(/market_id:\s*([0-9]+field)/)
   const outcomeMatch = plaintext.match(/voted_outcome:\s*(\d+)u8/)
-  const ownerMatch = plaintext.match(/owner:\s*(aleo1[a-z0-9]+)/)
+  const ownerMatch = plaintext.match(/owner:\s*([1-9A-HJ-NP-Za-km-z]{32,44})/)
 
   if (!marketMatch || !outcomeMatch) return null
 
@@ -386,8 +389,8 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
   }, [resolution, currentBlock])
 
   const needsPrivateAleoBond = currentStep === 'submit' || currentStep === 'challenge'
-  const shieldNeedsPrivateBondSync = wallet.walletType === 'shield'
-    && needsPrivateAleoBond
+  // A bond is paid in the private balance: it must hold the vote bond before a vote or dispute.
+  const shieldNeedsPrivateBondSync = needsPrivateAleoBond
     && !wallet.isDemoMode
     && wallet.balance.private < rules.voteBond
 
@@ -522,8 +525,8 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
       }
 
       const [onChainMarket, onChainResolution, onChainBlock] = await Promise.all([
-        getMarket(market.id, marketProgramId),
-        getMarketResolution(market.id, marketProgramId),
+        getMarket(market.id),
+        getMarketResolution(market.id),
         getCurrentBlockHeight(),
       ])
 
@@ -631,8 +634,8 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
       // is only valid when market is in STATUS_PENDING_FINALIZATION (6). Calling it
       // during PENDING_RESOLUTION (5, voting phase) always rejects on-chain.
       const [onChainMarket, onChainTally, onChainBlock] = await Promise.all([
-        getMarket(market.id, marketProgramId),
-        getMarketResolution(market.id, marketProgramId),
+        getMarket(market.id),
+        getMarketResolution(market.id),
         getCurrentBlockHeight(),
       ])
       if (!onChainMarket) {

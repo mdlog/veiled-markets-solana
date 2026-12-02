@@ -1,7 +1,10 @@
 // The owner asked for the Turbo chart on the dashboard without grid lines: the faint price lines across the plot and
-// the square grid printed behind the hero card both go.
+// the square grid printed behind the hero card both go. Turbo is a venue feature (FEATURES.turbo, off on Solana for
+// now): with it off, the hero slides through the live pm-AMM markets instead, and "New Market" (FEATURES.create) is
+// not offered.
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { Market } from '@/lib/store';
 
 vi.hoisted(() => {
   const data = new Map<string, string>();
@@ -18,6 +21,17 @@ vi.hoisted(() => {
 vi.mock('@/hooks/useGlobalTicker', () => ({
   useLiveCountdown: (_deadline?: number, fallback?: string) => fallback ?? '1d 0h 0m',
 }));
+// Each test sets the flags it describes.
+const flags = vi.hoisted(() => ({ turbo: false, create: false }));
+vi.mock('@/lib/solana/config', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/solana/config')>();
+  return {
+    ...real,
+    FEATURES: new Proxy(real.FEATURES, {
+      get: (t, k) => (k === 'turbo' || k === 'create' ? flags[k] : t[k as keyof typeof t]),
+    }),
+  };
+});
 // The live Turbo view streams prices from the oracle; only what the hero asks of it is under test.
 const rollingViewProps: Record<string, unknown>[] = [];
 vi.mock('./TurboRollingView', () => ({
@@ -29,18 +43,69 @@ vi.mock('./TurboRollingView', () => ({
 
 import { DashboardHero } from './DashboardHero';
 
-const renderHero = () =>
+const renderHero = (markets: Market[] = []) =>
   renderToStaticMarkup(
-    <DashboardHero markets={[]} activityFeed={[]} onCreateMarket={() => {}} onMarketClick={() => {}} />,
+    <DashboardHero markets={markets} activityFeed={[]} onCreateMarket={() => {}} onMarketClick={() => {}} />,
   );
+
+const pmAmmMarket: Market = {
+  id: 'EhJ6UBkL2Tqco8f5qFyjfB6zqmDyFg9AKiTEtgKVhE6L',
+  address: 'EhJ6UBkL2Tqco8f5qFyjfB6zqmDyFg9AKiTEtgKVhE6L',
+  question: 'Will the Fed cut rates at the 16 Dec FOMC meeting?',
+  category: 0,
+  numOutcomes: 2,
+  outcomeLabels: ['Yes', 'No'],
+  deadline: 1_000n,
+  resolutionDeadline: 2_000n,
+  status: 1,
+  yesReserve: 3_000_000n,
+  noReserve: 3_000_000n,
+  reserve3: 0n,
+  reserve4: 0n,
+  totalLiquidity: 6_000_000n,
+  totalLPShares: 6_000_000n,
+  outcomePrices: [0.71, 0.29],
+  outcomePercentages: [71, 29],
+  outcomePayouts: [1.4, 3.4],
+  totalVolume: 0n,
+  totalBets: 0,
+  totalYesIssued: 0n,
+  totalNoIssued: 0n,
+  timeRemaining: '14d 1h 0m',
+  deadlineTimestamp: Date.now() + 14 * 86_400_000,
+  tokenType: 'USDCX',
+};
 
 describe('DashboardHero Turbo chart', () => {
   it('asks the Turbo chart to leave out its grid lines', () => {
-    rollingViewProps.length = 0;
-    renderHero();
+    flags.turbo = true;
+    try {
+      rollingViewProps.length = 0;
+      renderHero();
 
-    expect(rollingViewProps).toHaveLength(1);
-    expect(rollingViewProps[0].showGrid).toBe(false);
+      expect(rollingViewProps).toHaveLength(1);
+      expect(rollingViewProps[0].showGrid).toBe(false);
+    } finally {
+      flags.turbo = false;
+    }
+  });
+
+  it('with Turbo off, slides through the live pm-AMM markets instead of a Turbo round', () => {
+    rollingViewProps.length = 0;
+    const html = renderHero([pmAmmMarket]);
+
+    expect(rollingViewProps).toHaveLength(0);
+    expect(html).toContain('Will the Fed cut rates at the 16 Dec FOMC meeting?');
+  });
+
+  it('offers "New Market" only when creating markets is on', () => {
+    expect(renderHero()).not.toContain('New Market');
+    flags.create = true;
+    try {
+      expect(renderHero()).toContain('New Market');
+    } finally {
+      flags.create = false;
+    }
   });
 
   it('prints no square grid behind the hero card', () => {

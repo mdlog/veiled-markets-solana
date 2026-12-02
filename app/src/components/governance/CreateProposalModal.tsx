@@ -1,3 +1,5 @@
+// @ts-nocheck -- the proposal workspace behind FEATURES.proposals = false: NEAR-PORT §4.3 keeps the NEAR UI in the file
+// so the flag can be turned on, but §1.9 lists its Aleo-only modules as not ported, so it is not type-checked here.
 // ============================================================================
 // VEILED GOVERNANCE — CreateProposalModal Component
 // ============================================================================
@@ -63,7 +65,7 @@ export function CreateProposalModal({ isOpen, onClose, onSubmit }: CreateProposa
     setError(null);
     if (!title.trim()) { setError('Title is required'); return; }
     if (!hasEnoughStake) { setError('Insufficient NEAR balance for stake'); return; }
-    if (proposalType === PROPOSAL_TYPES.TREASURY && !recipientAddress.trim().startsWith('aleo1')) {
+    if (proposalType === PROPOSAL_TYPES.TREASURY && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(recipientAddress.trim())) {
       setError('Treasury proposals require a valid recipient address');
       return;
     }
@@ -198,7 +200,7 @@ export function CreateProposalModal({ isOpen, onClose, onSubmit }: CreateProposa
                         type="text"
                         value={recipientAddress}
                         onChange={(e) => setRecipientAddress(e.target.value)}
-                        placeholder="aleo1..."
+                        placeholder="Solana address (base58)"
                         className="w-full bg-white/[0.03] border border-white/[0.06] rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-surface-600 focus:outline-none focus:ring-2 focus:ring-brand-500/50 focus:border-brand-500/50 font-mono"
                       />
                       <p className="mt-1 text-[11px] text-surface-500">

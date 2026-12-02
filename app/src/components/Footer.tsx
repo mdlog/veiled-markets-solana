@@ -1,9 +1,13 @@
 import { Github, Twitter, MessageCircle, Globe, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { FEATURES } from '@/lib/solana/config'
 
 const footerRoutes: Record<string, string> = {
   // Protocol (wired to in-app routes where they exist)
   'Markets': '/dashboard',
+  'Radar': '/radar',
+  'Trust & Safety': '/trust',
+  'Verify a disclosure': '/verify',
   'Turbo': '/turbo',
   'Governance': '/governance',
   // Resources
@@ -36,7 +40,7 @@ export function Footer() {
               <span className="font-display text-lg text-white">Veiled Markets</span>
             </div>
             <p className="text-sm text-surface-400 leading-relaxed max-w-xs">
-              Privacy-preserving prediction market built on NEAR. Predict freely, bet privately.
+              Privacy-preserving prediction market built on Solana. Predict freely, bet privately.
             </p>
             <div className="flex items-center gap-3 mt-6">
               {[
@@ -63,7 +67,8 @@ export function Footer() {
           {[
             {
               title: 'Protocol',
-              links: ['Markets', 'Turbo', 'Governance'],
+              // Turbo and Governance are venue features: listed only when their FEATURES flag is on.
+              links: ['Markets', 'Radar', 'Trust & Safety', 'Verify a disclosure', ...(FEATURES.turbo ? ['Turbo'] : []), ...(FEATURES.committee ? ['Governance'] : [])],
             },
             {
               title: 'Resources',
@@ -115,14 +120,14 @@ export function Footer() {
         {/* Bottom bar */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-16 pt-8 border-t border-white/[0.04]">
           <p className="text-xs text-surface-600">
-            © 2026 Veiled Markets. Built on NEAR.
+            © 2026 Veiled Markets. Built on Solana.
           </p>
           <div className="flex items-center gap-6">
             <div className="flex items-center gap-2">
               <div className="w-1.5 h-1.5 rounded-full bg-yes-400 animate-pulse" />
               <span className="text-xs text-surface-500">All systems operational</span>
             </div>
-            <span className="text-xs text-surface-600">Testnet</span>
+            <span className="text-xs text-surface-600">Devnet</span>
           </div>
         </div>
       </div>

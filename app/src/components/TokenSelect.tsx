@@ -2,22 +2,20 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Check, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { ENABLED_TOKEN_KEYS, tokenLabel } from '@/lib/near/config'
+import { ENABLED_TOKEN_KEYS, tokenLabel } from '@/lib/solana/config'
 
 type TokenKey = (typeof ENABLED_TOKEN_KEYS)[number]
 
-/** Official marks: NEAR's logomark, and the USDC icon Circle publishes in its token contract's ft_metadata. */
+/** The USDC mark (the one collateral on Solana). */
 export const TOKEN_LOGO: Record<TokenKey, string> = {
-  NEAR: '/near-logo.svg',
   USDCX: '/usdc-logo.svg',
 }
 
 const TOKEN_NAME: Record<TokenKey, string> = {
-  NEAR: 'NEAR Protocol',
-  USDCX: 'USD Coin (Circle)',
+  USDCX: 'USD Coin',
 }
 
-const asKey = (token?: string | null): TokenKey => (token === 'USDCX' ? 'USDCX' : 'NEAR')
+const asKey = (_token?: string | null): TokenKey => 'USDCX'
 
 export function TokenIcon({ token, className }: { token?: string | null; className?: string }) {
   const key = asKey(token)

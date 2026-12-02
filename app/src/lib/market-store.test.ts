@@ -4,11 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const reader = vi.hoisted(() => ({ fetchAllMarkets: vi.fn() }));
 
-vi.mock('./aleo-client', () => ({
+vi.mock('./solana/market-source', () => ({
   fetchAllMarkets: reader.fetchAllMarkets,
   getCurrentBlockHeight: async () => 100n,
   fetchMarketById: vi.fn(),
-  getProgramIdForMarket: () => 'veiled_markets_v37.aleo',
+  getProgramIdForMarket: () => 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i',
   initializeMarketIds: async () => {},
   getQuestionText: () => 'Will it rain in Jakarta tomorrow?',
   getOutcomeLabels: () => null,
@@ -25,7 +25,7 @@ import { useRealMarketsStore } from './market-store';
 
 const row = (parlayLeg: boolean) => ({
   market: {
-    id: '933field', creator: 'alice.testnet', resolver: 'alice.testnet', question_hash: '77field', category: 7,
+    id: '933field', creator: 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i', resolver: 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i', question_hash: '77field', category: 7,
     num_outcomes: 2, deadline: 1_000n, resolution_deadline: 2_000n, status: 1, created_at: 1n, token_type: 1,
     parlay_leg: parlayLeg,
   },

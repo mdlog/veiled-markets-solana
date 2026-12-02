@@ -1,3 +1,5 @@
+// @ts-nocheck -- the proposal workspace behind FEATURES.proposals = false: NEAR-PORT §4.3 keeps the NEAR UI in the file
+// so the flag can be turned on, but §1.9 lists its Aleo-only modules as not ported, so it is not type-checked here.
 // ============================================================================
 // VEILED GOVERNANCE — useGovernance Hook
 // ============================================================================
@@ -44,8 +46,8 @@ import {
   getQuestionText,
   MARKET_STATUS,
   TOKEN_SYMBOLS,
-} from '../lib/aleo-client';
-import { findVoteLocks } from '../lib/record-scanner';
+} from '../lib/solana/venue-governance-reads';
+import { findVoteLocks } from '../lib/solana/parlay-helpers-support';
 
 // 60s poll instead of 30s — heavy fetch (block height + supply + config +
 // proposals + rewards + vote locks + escalations + committee members + all

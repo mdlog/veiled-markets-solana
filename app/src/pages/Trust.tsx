@@ -1,0 +1,385 @@
+// Trust & Safety: the trust model, the compliance controls, the security review fixes, the ceremony, what is not
+// audited, the known limits, and the live status (with any scheduled, timelocked change).
+//
+// NEAR-origin: web/src/pages/Trust.tsx, re-skinned in this app's design system. Every row is a fact about this
+// deployment; the ceremony line reads the circuit MANIFEST the prover uses.
+import { useEffect, useState } from 'react';
+import { useQuery } from '@/lib/solana/use-query';
+import { Address } from '@/components/solana/Address';
+import { Button, Notice, RecordPanel, SetupBadge, Skeleton, Stat } from '@/components/solana/primitives';
+import { DashboardHeader } from '@/components/DashboardHeader';
+import { Footer } from '@/components/Footer';
+import { API_URL, RPC_URL, SETUP_LEVEL, VEILED_PROGRAM, ZK_WASM_URL } from '@/lib/solana/config';
+import { ACTION_RENT_LAMPORTS, formatSol } from '@/lib/solana/fees';
+import { useHealth, useMarkets } from '@/lib/solana/market-hooks';
+import { readConfig } from '@/lib/solana/api';
+import { usePrivateConfig, usePrivateMode } from '@/lib/solana/mode';
+import { mockChain } from '@/lib/solana/mock/chain';
+import { formatUsdc, relativeTime } from '@/lib/solana/format';
+import { DEFAULT_MAX_BUY_BPS } from '@/lib/solana/listing';
+import { describeChange, readScheduledChange, whenChange } from '@/lib/solana/scheduled';
+import type { ScheduledChange } from '@/lib/solana/types';
+
+/** The trust model, as the PRD states it. */
+const TRUST: [string, string, string, string][] = [
+  ['Public / explorers', 'Deposits and withdrawals (wallet, amount); every pool trade (market, side, amount, time)', 'Correlate by timing if a user trades right after depositing', 'Link a trade or a position to a wallet'],
+  ['Relayer', 'Same as public, plus request metadata (IP)', 'Delay or refuse to relay', 'Change the action, amount, fee or recipient (bound by the proof); steal funds'],
+  ['Admin multisig', 'Same as public', 'Pause deposits, list/delist markets for new buys, change caps; change fees or the screening key only after a public timelock (72 h on mainnet); upgrade the program; resolve curated markets', 'Freeze withdrawals instantly; take more than the capped fee; send fees anywhere but Treasury; spend user notes'],
+  ['Screening service', 'Depositing/withdrawing wallet', "Refuse an attestation for a specific wallet (this can block that wallet's exit: the compliance trade-off)", 'See positions'],
+  ['Market creator (external markets)', 'Same as public', 'Resolve its market; trade against the pool like any counterparty', 'Touch notes; it can win your stake only the way any counterparty can, which is why external markets are vetted before listing'],
+  ['User', 'Own notes', 'Disclose any note or full history', 'Send value to another person inside the pool'],
+];
+
+const CONTROLS: [string, string, string][] = [
+  ['A1', 'Screened deposits', 'Every deposit carries a signed screening attestation for the depositing wallet, bound to this program and cluster and checked on chain (Range risk API; a deny list on devnet).'],
+  ['A2', 'Caps', 'A minimum and a maximum per deposit, a per-wallet cap over 24 hours, and a pool cap measured on the USDC the pool actually holds, all enforced on chain.'],
+  ['A3', 'Screened exits', 'Every withdrawal needs an attestation for the recipient wallet.'],
+  ['A4', 'Pause deposits only', 'The guardian can pause deposits. Trades, redemptions and withdrawals can never be paused.'],
+  ['A5', 'Selective disclosure', 'A receipt for any single note, or a viewing key for your full history, verifiable against the chain.'],
+  ['B1', 'Origin-bound notes', 'Value never changes owner inside the pool. A withdrawal can only pay the wallet that deposited, enforced by the proof.'],
+];
+
+/** What the 2 Dec 2026 program review changed (ARCHITECTURE §12). */
+const REVIEW_FIXES: [string, string, string][] = [
+  ['F-01', 'Capped fees, to Treasury only', "Every relayer fee is bound into the proof, is paid only to the Veiled Treasury, and can never exceed the on-chain cap of at most 1 USDC."],
+  ['F-04', 'Timelocked changes', 'Fee limits and the screening key change only after a public delay: 72 hours on mainnet, 10 minutes on devnet. Anyone can see a pending change before it applies.'],
+  ['F-05', 'Vetted markets, capped buys', "Private buys only in Veiled-curated markets and in external markets the admin vetted. One private buy can put at most 10% of the market's liquidity into the swap. Selling and redeeming never depend on listing."],
+  ['F-02', 'Trees roll over', 'When the note tree fills up, the pool opens the next one. Notes in closed trees stay spendable; the app finds them in every tree.'],
+  ['F-03', 'Proofs survive busy pools', 'Each tree remembers its last 2,048 roots. If the pool moves on while your proof is built, the app rebuilds it and sends it again; nothing is spent in between.'],
+  ['F-06', 'A pool cap that measures the pool', 'The deposit cap reads the USDC the pool holds, so trading losses and fees cannot block deposits.'],
+];
+
+/** Known limits and residual risks. */
+const LIMITS: [string, string][] = [
+  ['Small anonymity set at launch', 'Privacy grows with the number of people using the pool. With few users, a position is hidden among few.'],
+  ['Pooled settlement is all-or-nothing per market', "The pool claims a resolved market's winnings for every private holder at once. If that claim fails, no private winner of that market can redeem until it succeeds."],
+  ['An unresolved market locks its shares', 'A market that expires and is never resolved locks its shares until it resolves.'],
+  ['Timing correlation', 'If you deposit and trade a minute later while nobody else is active, an observer can guess. Wait, and vary amounts.'],
+  ['Unaudited program', 'The program, circuit and relayer have not had an external audit.'],
+  ['Devnet only', 'No real money. Mainnet is gated on the ceremony, an audit and legal review.'],
+  ['Counterparties can win your stake', 'Trading on any market can move value to the other side economically, as it would without Veiled. B1 holds per note: value never changes owner inside the pool.'],
+  ['Screening can block an exit', "The screening service can refuse a specific wallet's attestation, and with it that wallet's withdrawal. This is the compliance trade-off of screened exits."],
+];
+
+interface Manifest {
+  constraints: number;
+  setup: string;
+  setupNote?: string;
+  contributions?: { index: number; name: string; hash: string }[];
+  sha256: Record<string, string>;
+}
+
+function Ceremony() {
+  const manifest = useQuery<Manifest>(['zk-manifest'], async () => (await (await fetch('/zk/MANIFEST.json')).json()) as Manifest, { staleTime: Infinity });
+  const state = SETUP_LEVEL;
+  return (
+    <section id="ceremony" aria-labelledby="ceremony-h" className="scroll-mt-24">
+      <RecordPanel title={<span id="ceremony-h">Trusted setup</span>}>
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <SetupBadge />
+          <span className="text-sm text-white">{state === 'ceremony' ? 'Multi-party ceremony complete' : 'Ceremony not yet run'}</span>
+        </div>
+        <p className="mb-5 max-w-3xl text-sm text-surface-200">
+          Groth16 proofs need a proving key made in a setup. The key shipped here comes from a multi-party phase-2 ceremony with a Solana slot-hash beacon (one honest contributor is enough). The
+          transcript is in <span className="font-mono text-xs">circuits/ceremony/</span>. It is for devnet: mainnet use also needs an audit.
+        </p>
+        {manifest.isLoading ? (
+          <Skeleton className="h-20 w-full" />
+        ) : manifest.data ? (
+          <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat label="Contributors" value={manifest.data.contributions?.length ?? 'n/a'} />
+            <Stat label="Constraints" value={manifest.data.constraints.toLocaleString('en-US')} />
+            <Stat label="Proving key sha256" value={<span title={manifest.data.sha256['spend_v2_final.zkey']}>{manifest.data.sha256['spend_v2_final.zkey']?.slice(0, 16)}…</span>} />
+            <Stat label="Circuit wasm sha256" value={<span title={manifest.data.sha256['spend_v2.wasm']}>{manifest.data.sha256['spend_v2.wasm']?.slice(0, 16)}…</span>} />
+          </dl>
+        ) : (
+          <p className="text-xs text-surface-400">The setup manifest could not be loaded.</p>
+        )}
+        <p className="mt-4 text-xs text-surface-400">
+          Your browser downloads exactly these files to build proofs ({ZK_WASM_URL.replace(/\/zk\/.*$/, '/zk/')}). Check them:{' '}
+          <a className="text-sky-300 hover:underline" href="/zk/MANIFEST.json">MANIFEST.json</a>,{' '}
+          <a className="text-sky-300 hover:underline" href="/zk/verification_key.json">verification_key.json</a>.
+        </p>
+      </RecordPanel>
+    </section>
+  );
+}
+
+function timelockLabel(sec: number | undefined): string {
+  if (sec === undefined) return 'Timelocked';
+  if (sec === 0) return 'Immediate (localnet)';
+  if (sec >= 3600) return `${Math.round(sec / 3600)} h`;
+  return `${Math.round(sec / 60)} min`;
+}
+
+/** The timelocked change waiting out its delay: the demo admin's in demo mode, Config.pending on chain otherwise. */
+function useScheduledChange(configAccount?: string) {
+  const mode = usePrivateMode();
+  const cfg = usePrivateConfig();
+  const [change, setChange] = useState<ScheduledChange | null>(null);
+  const [known, setKnown] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let live = true;
+    if (mode === 'mock') {
+      setChange(cfg?.scheduledChange ?? null);
+      setKnown(!!cfg);
+      setFailed(false);
+      return;
+    }
+    readScheduledChange(RPC_URL, configAccount ?? '').then(
+      (c) => {
+        if (!live) return;
+        setChange(c);
+        setKnown(true);
+      },
+      () => live && setFailed(true),
+    );
+    const id = setInterval(() => setTick((t) => t + 1), 60_000);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [mode, cfg, configAccount, tick]);
+  return { change, known, failed };
+}
+
+function ScheduledChangeRow({ timelock, minFee, maxFee, configAccount }: { timelock: string; minFee: number; maxFee: number; configAccount?: string }) {
+  const { change, known, failed } = useScheduledChange(configAccount);
+  return (
+    <div className="mt-6 border-t border-white/10 pt-4 text-sm" data-testid="scheduled-change">
+      {change ? (
+        <p className="text-surface-200">
+          <span className="font-medium text-warn">Scheduled change:</span> {describeChange(change, { minFee, maxFee }).join('; ')}, {whenChange(change)}. Until then the current values apply, and anyone can read the change on chain before it does.
+        </p>
+      ) : (
+        <p className="text-surface-400">
+          {known ? (
+            'No change scheduled.'
+          ) : failed ? (
+            <>The RPC did not answer, so scheduled changes could not be read just now{configAccount ? <> (they are in the Config account <Address value={configAccount} copy={false} />)</> : null}.</>
+          ) : (
+            'Reading scheduled changes…'
+          )}{' '}
+          A change to the fee bounds, the screening key or the attestation lifetime is published on chain and shown here {timelock === 'Immediate (localnet)' ? 'before it applies' : `${timelock} before it can apply`}.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Status() {
+  const [live, setLive] = useState<Awaited<ReturnType<typeof readConfig>> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const cfg = usePrivateConfig();
+  const mode = usePrivateMode();
+  const health = useHealth();
+  useEffect(() => {
+    readConfig().then(
+      (c) => {
+        setLive(c);
+        setLoading(false);
+      },
+      () => setLoading(false),
+    );
+  }, []);
+  return (
+    <RecordPanel title="System status">
+      {loading || !cfg || !live ? (
+        <Skeleton className="h-24 w-full" />
+      ) : (
+        <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <Stat label={`Veiled program on ${live.cluster}`} value={live.deployed ? <span className="text-yes-400">Deployed</span> : <span className="text-warn">Not deployed yet</span>} sub={<Address value={live.programId} copy={false} />} />
+          <Stat label="Relayer" value={live.relayerEnabled ? <span className="text-yes-400">Running</span> : <span className="text-warn">Off</span>} sub={live.relayerFeeAccount ? <>fees to Treasury <Address value={live.relayerFeeAccount} copy={false} /></> : 'no fee account yet'} />
+          <Stat label="Private actions" value={mode === 'sdk' ? <span className="text-yes-400">Live</span> : <span className="text-warn">Demo pool</span>} sub={mode === 'sdk' ? 'proofs go to the relayer' : 'real proofs, simulated pool'} />
+          <Stat label="Deposits" value={cfg.depositsPaused ? <span className="text-warn">Paused</span> : <span className="text-yes-400">Open</span>} sub="Withdrawals are always open" />
+          <Stat label="Pool total" value={formatUsdc(cfg.tvl, { compact: true })} sub={`cap ${formatUsdc(cfg.tvlCap, { compact: true })}`} />
+          <Stat label="Per deposit / per wallet 24 h" value={`${formatUsdc(cfg.maxDeposit, { unit: false })} / ${formatUsdc(cfg.walletCap24h, { unit: false })}`} sub={`USDC; at least ${formatUsdc(cfg.minDeposit)} per deposit`} />
+          <Stat label="Relayer fee" value={`${formatUsdc(cfg.minFee, { unit: false })} to ${formatUsdc(cfg.maxFee)}`} sub={`minimum to cap per action, paid to Treasury; covers ${formatSol(ACTION_RENT_LAMPORTS)} of nullifier rent`} />
+          <Stat label="Private buy cap" value={`${((cfg.maxBuyBps ?? DEFAULT_MAX_BUY_BPS) / 100).toFixed(0)}%`} sub="of a market's liquidity per buy" />
+          <Stat label="Fee and key changes" value={timelockLabel(cfg.configTimelockSec)} sub="public delay before they apply" />
+          <Stat label="Active note tree" value={`#${cfg.activeTree ?? 0}`} sub="closed trees stay spendable" />
+          <Stat label="RPC" value={health.data?.rpc ?? (health.error ? 'unreachable' : '…')} />
+          <Stat label="Indexer lag" value={health.data ? `${health.data.indexerLagSlots} slots` : '…'} />
+          <Stat label="Last relay" value={health.data?.lastRelayAt ? relativeTime(health.data.lastRelayAt) : 'none yet'} />
+        </dl>
+      )}
+      {cfg && live && <ScheduledChangeRow timelock={timelockLabel(cfg.configTimelockSec)} minFee={cfg.minFee} maxFee={cfg.maxFee} configAccount={live.configAccount} />}
+    </RecordPanel>
+  );
+}
+
+function DemoControls() {
+  const { markets } = useMarkets();
+  const cfg = usePrivateConfig();
+  const chainState = useMockChain();
+  const apply = (fn: Parameters<typeof mockChain.update>[0]) => mockChain.update(fn);
+  const awaiting = (markets ?? []).filter((m) => !m.resolved && m.endTs <= Date.now() / 1000);
+  return (
+    <RecordPanel title="Demo controls" tag={false}>
+      <p className="mb-4 text-sm text-surface-200">
+        In demo mode you play the guardian, the admin multisig and the rest of the pool. These change only the simulated pool in this browser.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant={cfg?.depositsPaused ? 'primary' : 'secondary'} onClick={() => apply((s) => { s.depositsPaused = !s.depositsPaused; })}>
+          {cfg?.depositsPaused ? 'Resume deposits' : 'Pause deposits (guardian)'}
+        </Button>
+        {awaiting.map((m) => (
+          <span key={m.address} className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-white/10 px-2 py-1">
+            <span className="max-w-[16rem] truncate text-xs text-surface-400" title={m.name}>{m.name}</span>
+            <Button size="sm" variant="ghost" className="text-yes-400" onClick={() => apply((s) => { s.resolutions[m.address] = 1; })}>Resolve YES</Button>
+            <Button size="sm" variant="ghost" className="text-no-400" onClick={() => apply((s) => { s.resolutions[m.address] = 2; })}>Resolve NO</Button>
+          </span>
+        ))}
+        <Button size="sm" variant="secondary" onClick={() => apply((s) => { s.activeTree += 1; })}>
+          Roll over the note tree (now #{chainState.activeTree})
+        </Button>
+        <Button
+          size="sm"
+          variant={chainState.staleNext ? 'primary' : 'secondary'}
+          onClick={() => apply((s) => { s.staleNext = !s.staleNext; })}
+          title="The next private action meets UnknownRoot once and is re-proved"
+        >
+          {chainState.staleNext ? 'Next proof will go stale' : 'Make the next proof go stale'}
+        </Button>
+        <Button
+          size="sm"
+          variant={chainState.pending ? 'primary' : 'secondary'}
+          onClick={() => apply((s) => { s.pending = s.pending ? null : { eta: Math.floor(Date.now() / 1000) + (cfg?.configTimelockSec ?? 600), maxFee: 500_000 }; })}
+          title="The admin proposes a lower relayer fee cap; it waits out the public delay"
+        >
+          {chainState.pending ? 'Drop the scheduled change (admin)' : 'Schedule a fee cap change (admin)'}
+        </Button>
+        <Button size="sm" variant="danger" onClick={() => mockChain.reset()}>
+          Reset demo pool
+        </Button>
+      </div>
+    </RecordPanel>
+  );
+}
+
+/** The demo chain's state, re-rendering when it changes. */
+function useMockChain() {
+  const [state, setState] = useState(mockChain.get());
+  useEffect(() => mockChain.subscribe(() => setState(mockChain.get())), []);
+  return state;
+}
+
+export function Trust() {
+  const mode = usePrivateMode();
+  return (
+    <div className="min-h-screen bg-surface-950 flex flex-col">
+      <DashboardHeader />
+      <main className="flex-1 pt-20 pb-20 md:pb-0">
+        <div className="mx-auto w-full max-w-[1240px] px-5 pt-8 sm:px-8">
+          <header className="mb-8 max-w-3xl">
+            <p className="mb-3 font-mono text-xs uppercase tracking-wider text-surface-400">What we promise and what we don&apos;t</p>
+            <h1 className="font-display text-4xl text-white">Trust &amp; Safety</h1>
+            <p className="mt-4 text-base text-surface-200">
+              Veiled hides which wallet holds which position. It does not hide that money entered or left, and it is not a way to move money between people.
+            </p>
+          </header>
+          <div className="space-y-6">
+            <section aria-labelledby="model-h">
+              <h2 id="model-h" className="mb-4 text-xl text-white">Trust model</h2>
+              <div className="overflow-x-auto rounded-xl border border-white/10">
+                <table className="w-full min-w-[760px] text-left text-sm">
+                  <caption className="sr-only">Who sees what, who can do what, who cannot</caption>
+                  <thead className="bg-surface-900">
+                    <tr className="font-mono text-xs uppercase tracking-wider text-surface-400">
+                      <th scope="col" className="px-4 py-3 font-semibold">Party</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">Sees</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">Can</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">Cannot</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {TRUST.map(([p, sees, can, cannot]) => (
+                      <tr key={p} className="border-t border-white/10 align-top">
+                        <th scope="row" className="px-4 py-3 font-semibold text-white">{p}</th>
+                        <td className="px-4 py-3 text-surface-200">{sees}</td>
+                        <td className="px-4 py-3 text-surface-200">{can}</td>
+                        <td className="px-4 py-3 text-white">{cannot}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section id="controls" aria-labelledby="controls-h" className="scroll-mt-24">
+              <h2 id="controls-h" className="mb-4 text-xl text-white">Compliance controls</h2>
+              <ul className="grid gap-3 md:grid-cols-2">
+                {CONTROLS.map(([id, name, rule]) => (
+                  <li key={id} className="panel flex gap-4 p-4">
+                    <span className="font-mono text-xs text-brand-300">{id}</span>
+                    <div>
+                      <p className="text-base text-white">{name}</p>
+                      <p className="mt-1 text-sm text-surface-200">{rule}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section id="review" aria-labelledby="review-h" className="scroll-mt-24">
+              <h2 id="review-h" className="mb-2 text-xl text-white">Security review fixes</h2>
+              <p className="mb-4 max-w-3xl text-sm text-surface-200">
+                An internal review of the program on 2 December 2026 found one critical, one high, three medium and one low issue. It found no way to steal notes,
+                double-spend or drain the pool, but the fee and market paths could move value between people. These rules answer every finding.
+              </p>
+              <ul className="grid gap-3 md:grid-cols-2" data-testid="review-fixes">
+                {REVIEW_FIXES.map(([id, name, rule]) => (
+                  <li key={id} className="panel flex gap-4 p-4">
+                    <span className="font-mono text-xs text-brand-300">{id}</span>
+                    <div>
+                      <p className="text-base text-white">{name}</p>
+                      <p className="mt-1 text-sm text-surface-200">{rule}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <Ceremony />
+
+            <RecordPanel title="Audit">
+              <p className="text-sm text-surface-200">
+                <span className="font-semibold text-warn">Not audited.</span> The program, the spend circuit and the relayer have had an internal review (above) and tests only. An external audit is a condition for mainnet.
+              </p>
+            </RecordPanel>
+
+            <section id="limits" aria-labelledby="limits-h" className="scroll-mt-24">
+              <h2 id="limits-h" className="mb-4 text-xl text-white">Known limits and residual risks</h2>
+              <ul className="divide-y divide-white/10 rounded-xl border border-white/10">
+                {LIMITS.map(([k, v]) => (
+                  <li key={k} className="grid gap-1 p-4 sm:grid-cols-[16rem_1fr]">
+                    <p className="font-semibold text-white">{k}</p>
+                    <p className="text-sm text-surface-200">{v}</p>
+                  </li>
+                ))}
+                {mode === 'mock' && (
+                  <li className="grid gap-1 p-4 sm:grid-cols-[16rem_1fr]">
+                    <p className="font-semibold text-warn">Demo mode (this build)</p>
+                    <p className="text-sm text-surface-200">
+                      The keys, notes, encryption and zero-knowledge proofs are real and run in your browser. The pool, relayer and screening are simulated in this browser until
+                      the Veiled program is deployed and the relayer is on.
+                    </p>
+                  </li>
+                )}
+              </ul>
+            </section>
+
+            <Status />
+            {mode === 'mock' ? <DemoControls /> : <Notice tone="info" title="Live mode">Controls belong to the guardian and the admin multisig on chain.</Notice>}
+            <p className="text-xs text-surface-500">
+              Program <Address value={VEILED_PROGRAM} copy={false} /> · API <span className="font-mono">{API_URL || '/v1 on this site'}</span>
+            </p>
+          </div>
+        </div>
+      </main>
+      <Footer />
+    </div>
+  );
+}

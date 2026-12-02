@@ -5,21 +5,14 @@ import { type Market, useWalletStore } from '@/lib/store'
 import { useAleoTransaction } from '@/hooks/useAleoTransaction'
 import { useMarketGovernanceConfig } from '@/hooks/useMarketGovernanceConfig'
 import { cn, formatCredits, getTokenSymbol } from '@/lib/utils'
-import { GAS_RESERVE_MICRO } from '@/lib/near/wallet-records'
-import {
-  buildAddLiquidityInputs,
-  buildWithdrawLpResolvedInputs,
-  buildClaimLpRefundInputs,
-  formatTimeRemaining,
-  getCurrentBlockHeight,
-  MARKET_STATUS,
-  getProgramIdForToken,
-} from '@/lib/aleo-client'
+import { GAS_RESERVE_MICRO } from '@/lib/solana/wallet-records'
+import { formatTimeRemaining, getCurrentBlockHeight, MARKET_STATUS, getProgramIdForToken } from '@/lib/solana/market-client'
+import { buildAddLiquidityInputs, buildClaimLpRefundInputs, buildWithdrawLpResolvedInputs } from '@/lib/solana/lp-inputs'
 import { useWinnerClaimPriority } from '@/hooks/useWinnerClaimPriority'
 import { calculateAddLiquidityQuote, type AMMReserves } from '@/lib/amm'
-import { fetchLPTokenRecords, type ParsedLPToken } from '@/lib/credits-record'
-import { getNearMarket, type NearMarket } from '@/lib/near/chain'
-import { addLiquidityOutlook, lpWithdrawAmount } from '@/lib/near/lp-math'
+import { fetchLPTokenRecords, type ParsedLPToken } from '@/lib/solana/lp-records'
+import { getNearMarket, type NearMarket } from '@/lib/solana/chain'
+import { addLiquidityOutlook, lpWithdrawAmount } from '@/lib/solana/lp-math'
 import { TransactionLink } from './TransactionLink'
 
 interface LiquidityPanelProps {

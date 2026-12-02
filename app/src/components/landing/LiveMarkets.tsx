@@ -8,9 +8,18 @@ import { useTurboPriceSource } from '@/hooks/useTurboPriceSource'
 import type { Market } from '@/lib/store'
 import { Container, GrowBar, Reveal, SectionHeading, Stagger, StaggerItem } from './shared'
 import { formatClock, formatPct, formatUsd, useTurboBoard, type LaunchApp, type TurboRow } from './data'
-import { useMarketPath } from '@/lib/near/market-tx'
+import { useMarketPath } from '@/lib/solana/market-tx'
+import { FEATURES } from '@/lib/solana/config'
+import { usePrivateConfig } from '@/lib/solana/mode'
+import { formatUsdc } from '@/lib/solana/format'
 
 const MAX_TILES = 4
+
+const POOL_STEPS = [
+  'Deposit USDC from your wallet into the Veiled pool.',
+  'Trade privately: your browser proves, a relayer submits, the pool trades.',
+  'Withdraw to the same wallet whenever you choose.',
+]
 
 const TURBO_STEPS = [
   'A round opens at the live price.',
@@ -40,8 +49,8 @@ export function LiveMarkets({
           id="markets-title"
           index="01"
           eyebrow="Live markets"
-          title="Real markets, trading on NEAR now."
-          lead="Prices come from the on-chain market maker and move as people trade. Open any market to see its chart and rules. You can look around without a wallet."
+          title="Real markets, trading on Solana devnet now."
+          lead="Prices come from pm-AMM, the on-chain market maker, and move as people trade. Open any market to see its chart and rules. You can look around without a wallet."
         />
 
         <div className="mt-14 grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
@@ -54,7 +63,7 @@ export function LiveMarkets({
               </div>
             ) : failed ? (
               <div className="flex h-full min-h-[232px] flex-col items-start justify-center rounded-2xl border border-white/[0.08] bg-white/[0.02] p-8">
-                <p className="text-[16px] text-[#f3efe6]">We could not reach NEAR testnet just now.</p>
+                <p className="text-[16px] text-[#f3efe6]">We could not reach Solana devnet just now.</p>
                 <button
                   type="button"
                   onClick={() => void retry()}
@@ -66,7 +75,7 @@ export function LiveMarkets({
             ) : shown.length === 0 ? (
               <div className="flex h-full min-h-[232px] flex-col items-start justify-center rounded-2xl border border-white/[0.08] bg-white/[0.02] p-8">
                 <p className="text-[16px] text-[#f3efe6]">No market is open right now.</p>
-                <p className="mt-2 text-[14px] text-[#8b919e]">Turbo rounds open every five minutes. Try one on the right.</p>
+                {FEATURES.turbo && <p className="mt-2 text-[14px] text-[#8b919e]">Turbo rounds open every five minutes. Try one on the right.</p>}
               </div>
             ) : (
               <Stagger as="ul" gap={0.1} className="grid gap-4 sm:grid-cols-2">
@@ -90,7 +99,8 @@ export function LiveMarkets({
           </div>
 
           <Reveal from="right" delay={0.15}>
-            <TurboBoard />
+            {/* Turbo is a venue feature (FEATURES.turbo); without it the column shows the pool every private trade uses. */}
+            {FEATURES.turbo ? <TurboBoard /> : <PoolBoard />}
           </Reveal>
         </div>
       </Container>
@@ -143,6 +153,56 @@ function MarketTile({ market }: { market: Market }) {
         </span>
       </div>
     </Link>
+  )
+}
+
+/** The Veiled pool's public numbers, read from the program's config (/v1/config, or the demo pool). */
+function PoolBoard() {
+  const cfg = usePrivateConfig()
+  const rows: [string, string][] = [
+    ['In the pool', cfg ? formatUsdc(cfg.tvl) : '—'],
+    ['Pool cap', cfg ? formatUsdc(cfg.tvlCap) : '—'],
+    ['Largest deposit', cfg ? formatUsdc(cfg.maxDeposit) : '—'],
+    ['Relayer fee', cfg ? `${formatUsdc(cfg.minFee, { unit: false })} to ${formatUsdc(cfg.maxFee)}` : '—'],
+    ['Deposits', cfg ? (cfg.depositsPaused ? 'Paused by the guardian' : 'Open') : '—'],
+  ]
+
+  return (
+    <div className="flex h-full flex-col rounded-2xl border border-brand-400/20 bg-[linear-gradient(180deg,rgba(201,168,76,0.06),rgba(12,14,19,0.9)_45%)] p-5 sm:p-6">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-brand-300">Veiled pool</p>
+          <h3 className="mt-2 text-[19px] font-semibold text-[#f3efe6]">The pool every private trade uses</h3>
+        </div>
+        <span className="mt-0.5 shrink-0 rounded-full border border-white/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[#8b919e]">
+          {cfg?.cluster ?? 'devnet'}
+        </span>
+      </div>
+      <dl className="mt-5 divide-y divide-white/[0.06] border-y border-white/[0.06]">
+        {rows.map(([k, v]) => (
+          <div key={k} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3.5">
+            <dt className="text-[13.5px] text-[#c4c8d0]">{k}</dt>
+            <dd className="text-right font-mono text-[13px] tabular-nums text-[#f3efe6]">{v}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <ol className="mt-6 space-y-3 text-[14px] leading-snug text-[#c4c8d0]">
+        {POOL_STEPS.map((step, i) => (
+          <li key={step} className="flex gap-3">
+            <span className="pt-px font-mono text-[11px] text-brand-300">0{i + 1}</span>
+            {step}
+          </li>
+        ))}
+      </ol>
+
+      <Link
+        to="/trust"
+        className="mt-auto inline-flex items-center gap-1.5 pt-5 text-[14px] font-medium text-brand-300 hover:text-brand-200"
+      >
+        Who sees what: Trust &amp; Safety <ArrowRight className="h-4 w-4" aria-hidden />
+      </Link>
+    </div>
   )
 }
 

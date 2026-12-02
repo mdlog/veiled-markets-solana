@@ -9,6 +9,7 @@ import { getMarketThumbnail, isContainThumbnail, thumbnailFallback } from '@/lib
 import { Tooltip } from '@/components/ui/Tooltip'
 import { StatusBadge, getStatusVariant } from '@/components/ui/StatusBadge'
 import { getMarketOutcomeSummaries } from '@/lib/market-outcomes'
+import { VenueTags } from '@/components/solana/VenueTags'
 
 const OUTCOME_COLORS = [
   { text: 'text-yes-400', bar: 'bg-yes-500', bg: 'bg-yes-500/10', border: 'border-yes-500/20' },
@@ -133,6 +134,8 @@ export function MarketRow({
                             )}
                         </div>
                     </div>
+                    {/* Solana: the pm-AMM venue, listing state, private-buy cap and fee ceiling. */}
+                    <VenueTags market={market} className="mb-2" />
 
                     <h3 className="text-base font-semibold text-white group-hover:text-brand-300 transition-colors mb-1.5 leading-snug">
                         {market.question}

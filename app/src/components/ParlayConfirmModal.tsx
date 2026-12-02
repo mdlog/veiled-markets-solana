@@ -18,9 +18,9 @@ import {
   formatParlayAmount,
   getParlayFundingRoute,
 } from '@/lib/parlay-helpers'
-import { placeParlay, quoteParlay } from '@/lib/near/parlay'
-import { tokenOfType } from '@/lib/near/programs'
-import { tokenLabel } from '@/lib/near/config'
+import { placeParlay, quoteParlay } from '@/lib/solana/parlay'
+import { tokenOfType } from '@/lib/solana/programs'
+import { tokenLabel } from '@/lib/solana/config'
 import { TransactionLink } from './TransactionLink'
 
 interface ParlayConfirmModalProps {

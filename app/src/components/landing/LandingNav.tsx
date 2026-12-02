@@ -5,10 +5,12 @@ import { ArrowRight, Menu, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { btnPrimary, btnSm, Container } from './shared'
 import type { LaunchApp } from './data'
+import { FEATURES } from '@/lib/solana/config'
 
+// Turbo is a venue feature: its entry shows only when FEATURES.turbo is on (NEAR-PORT §4.3).
 const NAV: { label: string; href: string; route?: boolean }[] = [
   { label: 'Markets', href: '#markets' },
-  { label: 'Turbo', href: '/turbo', route: true },
+  ...(FEATURES.turbo ? [{ label: 'Turbo', href: '/turbo', route: true }] : []),
   { label: 'Privacy', href: '#privacy' },
   { label: 'How it works', href: '#how' },
   { label: 'FAQ', href: '#faq' },

@@ -12,23 +12,23 @@ import { config } from '@/lib/config'
 import { cn, formatCredits } from '@/lib/utils'
 import { useAleoTransaction } from '@/hooks/useAleoTransaction'
 import {
-  hashToField, getCurrentBlockHeight, getTransactionUrl,
-  getMappingValue,
+  hashToField, getCurrentBlockHeight, getTransactionUrl, getMappingValue,
   registerQuestionText, registerOutcomeLabels, registerMarketTransaction, setMarketThumbnailUrl,
-  waitForMarketCreation, savePendingMarket, updatePendingMarketTxId,
-} from '@/lib/aleo-client'
+  waitForMarketCreation, getMarket,
+} from '@/lib/solana/market-registry-client'
 import { registerMarketInRegistry, isSupabaseAvailable } from '@/lib/supabase'
 import { uploadMarketMetadata, uploadImageToIPFS, isPinataAvailable } from '@/lib/ipfs'
-import { saveIPFSCid, getMarket } from '@/lib/aleo-client'
+import { saveIPFSCid } from '@/lib/solana/market-registry-client'
+import { savePendingMarket, updatePendingMarketTxId } from '@/lib/solana/pending-markets'
 import { devWarn } from '@/lib/logger'
-import { stashMarketMetadata } from '@/lib/near/executor'
+import { stashMarketMetadata } from '@/lib/solana/executor'
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
-import { PUBLIC_CALL_GAS_MICRO, ENABLED_TOKEN_KEYS, tokenLabel } from '@/lib/near/config'
-import { isChainTxId, isNearTxHash } from '@/lib/near/config'
-import { waitForCreatedMarket } from '@/lib/near/market-tx'
-import { nearId } from '@/lib/near/ids'
-import { MAX_METADATA, metadataBytes } from '@/lib/near/chain'
+import { PUBLIC_CALL_GAS_MICRO, ENABLED_TOKEN_KEYS, tokenLabel } from '@/lib/solana/config'
+import { isChainTxId } from '@/lib/solana/config'
+import { waitForCreatedMarket } from '@/lib/solana/market-tx'
+import { nearId } from '@/lib/solana/ids'
+import { MAX_METADATA, metadataBytes } from '@/lib/solana/chain'
 import {
   CATEGORIES, DRAFT_KEY, METADATA_OUTCOMES, RULES_PATTERN, draftToForm, initialFormData, isTemplateUnedited, normalizeDraft,
   publishBlocker, reviewBlocker, reviewFellBack, reviewFingerprint, storedMetadata, toLocalFields, type MarketFormData, type ReviewState,
@@ -273,18 +273,19 @@ export function CreateMarketPage() {
   const [formData, setFormData] = useState<MarketFormData>(initialFormData)
   const [error, setError] = useState<string | null>(null)
   const [marketId, setMarketId] = useState<string | null>(null)
-  // The market a NEAR create transaction made: undefined while it is looked up, null when it did not show.
+  // The market a create transaction made: undefined while it is looked up, null when it did not show.
   const [created, setCreated] = useState<{ hash: string; id: string | null | undefined } | null>(null)
   const [isSlowTransaction, setIsSlowTransaction] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  // On NEAR the wallet returns once the create transaction has run: look up the market it made and show it.
+  // The create transaction's id (a Solana signature once it lands): look up the market it made and show it.
+  const createdTx = marketId
   useEffect(() => {
-    if (step !== 'success' || !isNearTxHash(marketId)) return
+    if (step !== 'success' || !createdTx || !isChainTxId(createdTx)) return
     let cancelled = false
-    setCreated({ hash: marketId, id: undefined })
-    waitForCreatedMarket(marketId).then((id) => { if (!cancelled) setCreated({ hash: marketId, id }) })
+    setCreated({ hash: createdTx, id: undefined })
+    waitForCreatedMarket(createdTx).then((id) => { if (!cancelled) setCreated({ hash: createdTx, id }) })
     return () => { cancelled = true }
-  }, [step, marketId])
+  }, [step, createdTx])
   const createdId = created !== null && created.hash === marketId ? created.id : undefined
   // The resolver's answer for the source in the form (SourceCheckPanel); unavailable when the service can't answer.
   const [sourceCheck, setSourceCheck] = useState<{ result: SourceCheck | null; unavailable: boolean }>({ result: null, unavailable: false })
@@ -724,7 +725,7 @@ export function CreateMarketPage() {
                             <button key={t} onClick={() => updateForm({ tokenType: t })}
                               className={cn('p-3 rounded-xl text-center transition-all', formData.tokenType === t ? 'bg-brand-400/[0.12] border border-brand-400/[0.2]' : 'bg-white/[0.02] border border-white/[0.04] hover:bg-white/[0.04]')}>
                               <span className="text-lg font-semibold text-white block">{tokenLabel(t)}</span>
-                              <span className="text-2xs text-surface-400">{t === 'NEAR' ? 'Native' : 'Circle stablecoin'}</span>
+                              <span className="text-2xs text-surface-400">The pool's collateral</span>
                             </button>
                           ))}
                         </div>
@@ -880,7 +881,7 @@ export function CreateMarketPage() {
                     {isSlowTransaction && (
                       <div className="mt-4 p-3 rounded-lg bg-brand-400/[0.06] border border-brand-400/[0.1]">
                         <p className="text-sm text-brand-300">
-                          {wallet.walletType === 'shield' ? 'Shield Wallet is processing... This may take 30-60 seconds.' : 'Generating zero-knowledge proof. This can take 30-60 seconds.'}
+                          Generating zero-knowledge proof. This can take 30-60 seconds.
                         </p>
                       </div>
                     )}
@@ -904,7 +905,7 @@ export function CreateMarketPage() {
                         </a>
                       )}
                     </div>
-                    {!isNearTxHash(marketId) ? (
+                    {!isChainTxId(marketId) ? (
                       <div className="p-4 rounded-xl bg-brand-400/[0.06] border border-brand-400/[0.1] mb-6 text-left flex items-start gap-3">
                         <Loader2 className="w-5 h-5 text-brand-400 flex-shrink-0 mt-0.5 animate-spin" />
                         <div>

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { ArrowLeft, ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 import { Footer } from '../components/Footer'
+import { FEATURES, PMAMM_PROGRAM, VEILED_PROGRAM } from '@/lib/solana/config'
 
 interface FAQItem {
   question: string
@@ -24,7 +25,7 @@ const faqs: FAQItem[] = [
   {
     category: 'General',
     question: 'Which wallets are supported?',
-    answer: 'Meteor Wallet on NEAR testnet. Your keys stay in your wallet. The app asks you to sign one message (no fee) to unlock your private balance.',
+    answer: 'Phantom, Solflare, Backpack or MetaMask on Solana devnet. Your keys stay in your wallet. The app asks you to sign one message (no fee) to unlock your private balance.',
   },
   {
     category: 'General',
@@ -181,6 +182,60 @@ const faqs: FAQItem[] = [
 
 const categories = ['General', 'Trading', 'Markets', 'Liquidity', 'Privacy & Security', 'Governance', 'Turbo Markets']
 
+/**
+ * Solana: the answers whose facts changed with the chain (network, program, wallet, token, fees, pm-AMM), and the
+ * venue's categories and questions (LP, the committee, Turbo, parlays, bonded resolution), which show only while their
+ * FEATURES flag is on (NEAR-PORT §4.3).
+ */
+const SOLANA_ANSWERS: Record<string, string> = {
+  'What is Veiled Markets?':
+    'Veiled Markets is a privacy-preserving prediction market on Solana. Your balance and your positions are private notes inside the Veiled program. Every trade carries a zero-knowledge proof and is submitted by a relayer, so no trade is linked to your wallet. The markets are pm-AMM markets on Solana; the Veiled pool trades on them for you.',
+  'What network does Veiled Markets run on?': `Solana devnet. The Veiled program is ${VEILED_PROGRAM}, and the markets are pm-AMM's (${PMAMM_PROGRAM}). Devnet tokens have no monetary value. Veiled Markets ran on NEAR testnet and Aleo testnet before.`,
+  'Is Veiled Markets custodial?':
+    'No one but you can spend your funds. Deposits sit in the Veiled program as notes, and spending a note needs a proof made from your note key. The relayer only submits proofs and cannot change or redirect them, or take more than the fee the proof binds. A withdrawal always goes back to the wallet that deposited.',
+  'How do I place a bet?':
+    'Connect your wallet, unlock your private balance with one signature, and deposit USDC on Portfolio. Then open a market, choose YES or NO, enter an amount and confirm. Your browser makes a zero-knowledge proof and the relayer submits the trade, so your wallet approves nothing for it. pm-AMM sets how many shares you receive.',
+  'What tokens can I use?':
+    'USDC. On devnet it is mUSDC, pm-AMM\'s test dollar: once your private balance is unlocked, "Get test mUSDC" on Portfolio asks the devnet faucet for some. A deposit also needs a little devnet SOL for its transaction fee; private actions need none.',
+  'What fees are charged?':
+    'pm-AMM charges a 2% swap fee on the USDC side of every buy and sell, split between the pm-AMM DAO and the market\'s creator. The relayer pays the Solana fees and the rent of two nullifier accounts for each private action and charges for them in USDC, never more than the 1 USDC cap the program enforces.',
+  'What is slippage?':
+    'Slippage is the difference between the expected price and the actual price you receive. Larger trades relative to pool liquidity cause higher slippage along pm-AMM\'s price curve, and a private buy is capped at 10% of a market\'s liquidity. The trade panel shows the estimate and the cap before you confirm.',
+  'Can I sell my shares before the market resolves?':
+    'Yes. You can sell your shares back to pm-AMM, privately, at any time while the market is open. What you receive depends on the pool\'s current state, and a sell also pays pm-AMM\'s 2% fee. Selling works even on a market that is not yet open for private buys.',
+  'How are markets created?':
+    'Every market here is a pm-AMM market on Solana. Curated markets are created by Veiled. External markets are anyone\'s pm-AMM markets; they open for private buys once Veiled vets their resolver, liquidity and time to expiry, and until then you can still sell or redeem shares in them. Creating a market from this app is part of the venue release.',
+  'How are markets resolved?':
+    'Each pm-AMM market is resolved on chain by its authority: Veiled\'s admin multisig for curated markets, the creator for an external market. That is why external markets are vetted before they open for private buys.',
+  'How do I claim my winnings?':
+    'After the market resolves, open its market page and redeem your winning shares. They are redeemed privately through the relayer, and the payout goes into your private balance. Withdraw it to the wallet that deposited from the Private balance panel on Portfolio.',
+  'How is my privacy protected?':
+    'Your balance and positions are notes: commitments in a Merkle tree inside the Veiled program. Spending a note needs a zero-knowledge proof (Groth16) that your browser makes, and a relayer submits it. Public: deposits, withdrawals, and each trade\'s market, outcome and amount, because pm-AMM is public. Private: which wallet holds which position.',
+  'What happens if I lose my private keys?':
+    'Your note key comes from a message your wallet signs, so your wallet recovers your notes on any device. If you lose access to your Solana wallet, you lose your notes as well. The key stays in the tab\'s memory only; a wallet that cannot sign messages, or signs the same message differently each time, cannot unlock a private balance. Always back up your wallet.',
+}
+const VENUE_CATEGORIES: Record<string, boolean> = {
+  Liquidity: FEATURES.liquidity,
+  Governance: FEATURES.committee,
+  'Turbo Markets': FEATURES.turbo,
+}
+const VENUE_QUESTIONS: Record<string, boolean> = {
+  'Can I combine multiple markets into a parlay?': FEATURES.parlays,
+  'Can trading end before the deadline?': FEATURES.resolution,
+  'What happens if a market is disputed?': FEATURES.resolution,
+  'What happens if a market is cancelled?': FEATURES.resolution,
+}
+const VENUE_ANSWERS = new Set(['How are markets created?', 'How are markets resolved?'])
+const shownCategory = (cat: string) => VENUE_CATEGORIES[cat] ?? true
+const onThisDeployment = (items: FAQItem[]): FAQItem[] =>
+  items
+    .filter((f) => shownCategory(f.category) && (VENUE_QUESTIONS[f.question] ?? true))
+    .map((f) => {
+      const venueOn = f.question === 'How are markets created?' ? FEATURES.create : FEATURES.resolution
+      const answer = VENUE_ANSWERS.has(f.question) && venueOn ? undefined : SOLANA_ANSWERS[f.question]
+      return answer ? { ...f, answer } : f
+    })
+
 function FAQAccordion({ item }: { item: FAQItem }) {
   const [open, setOpen] = useState(false)
 
@@ -209,7 +264,7 @@ function FAQAccordion({ item }: { item: FAQItem }) {
 export function FAQ() {
   const [activeCategory, setActiveCategory] = useState('General')
 
-  const filtered = faqs.filter((f) => f.category === activeCategory)
+  const filtered = onThisDeployment(faqs).filter((f) => f.category === activeCategory)
 
   return (
     <div className="min-h-screen bg-surface-950 text-surface-300">
@@ -228,7 +283,7 @@ export function FAQ() {
 
         {/* Category tabs */}
         <div className="flex flex-wrap gap-2 mb-10">
-          {categories.map((cat) => (
+          {categories.filter(shownCategory).map((cat) => (
             <button
               key={cat}
               onClick={() => setActiveCategory(cat)}

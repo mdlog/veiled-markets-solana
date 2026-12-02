@@ -8,6 +8,7 @@ import { parlayLegBlocker } from '@/lib/parlay-store'
 import { StatusBadge, getStatusVariant } from '@/components/ui/StatusBadge'
 import { getMarketThumbnail, isContainThumbnail, thumbnailFallback } from '@/lib/market-thumbnails'
 import { getMarketOutcomeSummaries } from '@/lib/market-outcomes'
+import { VenueTags } from '@/components/solana/VenueTags'
 
 function MarketThumb({ url, question, category, size = 'md' }: { url: string; question: string; category: number; size?: 'sm' | 'md' | 'lg' }) {
   const useContain = isContainThumbnail(url)
@@ -114,6 +115,9 @@ export function MarketCard({
 
         {/* Question + Thumbnail */}
         <MarketThumb url={getMarketThumbnail(market.question, market.category, market.thumbnailUrl)} question={market.question} category={market.category} />
+
+        {/* Solana: the pm-AMM venue, listing state, private-buy cap and fee ceiling. */}
+        <VenueTags market={market} className="-mt-1 mb-3" />
 
         {/* Description snippet */}
         {market.description && (

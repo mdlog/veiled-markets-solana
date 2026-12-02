@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { Loader2, RefreshCw, AlertCircle, Check, Coins } from 'lucide-react'
 import { useWalletStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
+import { VenueUnavailableError } from '@/lib/solana/errors'
 import { formatParlayAmount } from '@/lib/parlay-helpers'
-import { ENABLED_TOKEN_KEYS, TOKEN, VEILED_CONTRACT, YOCTO_PER_MICRO, tokenAccount, tokenLabel } from '@/lib/near/config'
-import { getParlayPool, parlayErrorText, type NearParlayPool } from '@/lib/near/parlay'
-import { callContract } from '@/lib/near/near-wallet'
-import { invalidateViews } from '@/lib/near/rpc'
+import { ENABLED_TOKEN_KEYS, TOKEN, tokenLabel } from '@/lib/solana/config'
+import { getParlayPool, parlayErrorText, type NearParlayPool } from '@/lib/solana/parlay'
+
+import { invalidateViews } from '@/lib/solana/rpc'
 import { TransactionLink } from './TransactionLink'
 
 type PoolKey = (typeof ENABLED_TOKEN_KEYS)[number]
@@ -28,7 +29,7 @@ export function ParlayPoolAdmin() {
   const [pool, setPool] = useState<NearParlayPool | null>(null)
   const [loading, setLoading] = useState(false)
   const [fundAmount, setFundAmount] = useState('')
-  const [selected, setSelected] = useState<PoolKey>('NEAR')
+  const [selected, setSelected] = useState<PoolKey>('USDCX')
   const [funding, setFunding] = useState(false)
   const [txId, setTxId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -59,19 +60,10 @@ export function ParlayPoolAdmin() {
     setError(null)
     setTxId(null)
     try {
-      const token = TOKEN[selected]
-      const r = token === TOKEN.NEAR
-        ? await callContract({ method: 'fund_parlay_pool', args: { token }, deposit: micro * YOCTO_PER_MICRO, gas: 30_000_000_000_000n })
-        : await callContract({
-            contractId: tokenAccount(token)!,
-            method: 'ft_transfer_call',
-            args: { receiver_id: VEILED_CONTRACT, amount: micro.toString(), msg: JSON.stringify({ fund_parlay_pool: {} }) },
-            deposit: 1n,
-            gas: 100_000_000_000_000n,
-          })
-      setTxId(r.txHash)
-      setFundAmount('')
-      await refresh()
+      // Funding the house pool is a venue admin action (veiled_venue): not served on this deployment.
+      void selected
+      void micro
+      throw new VenueUnavailableError('Funding the parlay pool')
     } catch (err) {
       setError(parlayErrorText(err))
     } finally {
