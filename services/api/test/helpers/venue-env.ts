@@ -1,6 +1,7 @@
-// The venue (NEAR-PORT §2.1–2.3) for the relayer tests: Market, VenueConfig, TurboRound, TurboFeed and Committee
-// accounts encoded with the venue IDL coder (as the program stores them), a fake RPC that serves them (honouring the
-// discriminator filter of getProgramAccounts), and real spend proofs for actions 5–13 made with the SDK planner and
+// The venue (NEAR-PORT §2.1–2.3) for the relayer tests: Market, VenueConfig, TurboRound, TurboFeed, Committee,
+// ParlayGlobals and Ticket accounts encoded with the venue IDL coder (as the program stores them), a fake RPC that
+// serves them at a slot (honouring the memcmp filters of getProgramAccounts and `withContext`), and real spend proofs
+// for actions 5–15 made with the SDK planner and
 // prover (the fixture program, cluster 3, fee recipient = Treasury USDC), so the relayer's ext hash, public signals and
 // Groth16 check run for real.
 import BN from 'bn.js';
@@ -17,7 +18,7 @@ import { DEFAULT_VENUE_PROGRAM_ID } from '../../src/config.js';
 import type { RelayerOptions } from '../../src/relayer/relayer.js';
 import { VenueProgram } from '../../src/venue/program.js';
 import { VenueState } from '../../src/venue/state.js';
-import { assetIdFromHash, roundId, VENUE_IDL, type RelayRequest } from '../../src/sdk.js';
+import { assetIdFromHash, parlayAssetId, parlayTicketId, roundId, VENUE_IDL, type RelayRequest } from '../../src/sdk.js';
 import { turboBettingDeadline } from '../../src/venue/program.js';
 import { fx, PROGRAM_ID, REPO } from './fixtures.js';
 import { program } from './program.js';
@@ -342,6 +343,100 @@ export async function encodeCommittee(members: PublicKey[], quorum: number): Pro
   return venueProgram.coder.accounts.encode('Committee', zeroStruct('Committee', { version: 1, bump: 255, quorum, members, updated_at: bn(NOW - 1_000) }));
 }
 
+// ---- parlays ----
+
+export interface GlobalsFields {
+  enabled: boolean;
+  pool: bigint;
+  exposure: bigint;
+  fees: bigint;
+  minStake: bigint;
+  maxPayout: bigint;
+  feeBps: number;
+  defaultLegCapBps: number;
+  maxCombinedOddsBps: bigint;
+  tickets: bigint;
+  activeTickets: bigint;
+}
+
+/** NEAR's defaults (min stake 0.1 USDC, 2 % win fee, 1 % leg cap, 1,000× combined) with a 500 USDC pool. */
+export const globalsFields = (over: Partial<GlobalsFields> = {}): GlobalsFields => ({
+  enabled: true,
+  pool: 500_000_000n,
+  exposure: 0n,
+  fees: 0n,
+  minStake: 100_000n,
+  maxPayout: 100_000_000_000n,
+  feeBps: 200,
+  defaultLegCapBps: 100,
+  maxCombinedOddsBps: 10_000_000n,
+  tickets: 0n,
+  activeTickets: 0n,
+  ...over,
+});
+
+export async function encodeGlobals(g: GlobalsFields): Promise<Buffer> {
+  return venueProgram.coder.accounts.encode('ParlayGlobals', zeroStruct('ParlayGlobals', {
+    bump: PublicKey.findProgramAddressSync([Buffer.from('parlay')], venueProgram.programId)[1],
+    enabled: g.enabled,
+    pool: bn(g.pool),
+    exposure: bn(g.exposure),
+    fees: bn(g.fees),
+    min_stake: bn(g.minStake),
+    max_payout: bn(g.maxPayout),
+    fee_bps: g.feeBps,
+    default_leg_cap_bps: g.defaultLegCapBps,
+    max_combined_odds_bps: bn(g.maxCombinedOddsBps),
+    tickets: bn(g.tickets),
+    active_tickets: bn(g.activeTickets),
+  }));
+}
+
+export interface TicketFields {
+  legs: { marketId: bigint; outcome: number; oddsBps: bigint }[];
+  nf1: Uint8Array;
+  stake: bigint;
+  payout: bigint;
+  combinedOddsBps: bigint;
+  feeBps: number;
+  status: number;
+  claimed: boolean;
+  createdTs: number;
+  createdSlot: number;
+  settledTs: number;
+}
+
+/** A ticket's id, asset id and PDA from its legs and nf1 (venue `ticket_id`, `asset_id`, `ticket_address`). */
+export function ticketKeys(legs: readonly { marketId: bigint; outcome: number }[], nf1: Uint8Array): { id: Uint8Array; assetId: bigint; address: PublicKey } {
+  const id = parlayTicketId(legs, nf1);
+  return { id, assetId: parlayAssetId(id), address: venueProgram.ticketPda(id) };
+}
+
+export async function encodeTicket(t: TicketFields): Promise<Buffer> {
+  const { id, assetId } = ticketKeys(t.legs, t.nf1);
+  const legs = [0, 1, 2, 3].map((i) => {
+    const l = t.legs[i];
+    return { market_id: bn(l?.marketId ?? 0n), outcome: l?.outcome ?? 0, odds_bps: bn(l?.oddsBps ?? 0n) };
+  });
+  return venueProgram.coder.accounts.encode('Ticket', zeroStruct('Ticket', {
+    asset_id: bn(assetId),
+    ticket_id: [...id],
+    bump: PublicKey.findProgramAddressSync([Buffer.from('ticket'), Buffer.from(id)], venueProgram.programId)[1],
+    n: t.legs.length,
+    legs,
+    stake: bn(t.stake),
+    payout: bn(t.payout),
+    combined_odds_bps: bn(t.combinedOddsBps),
+    fee_bps: t.feeBps,
+    status: t.status,
+    claimed: t.claimed,
+    created_ts: bn(t.createdTs),
+    created_slot: bn(t.createdSlot),
+    settled_ts: bn(t.settledTs),
+    payer: Keypair.generate().publicKey,
+  }));
+}
+
 /** `Program data:` payload of a venue `emit!`. */
 export function venueEventData(name: string, data: Record<string, unknown>): string {
   const ev = (venueProgram.coder as unknown as { types: { encode(n: string, d: unknown): Buffer } }).types.encode(name, data);
@@ -353,6 +448,8 @@ export function venueEventData(name: string, data: Record<string, unknown>): str
 export interface VenueChain {
   accounts: Map<string, { owner: PublicKey; data: Buffer }>;
   rentCalls: number[];
+  /** The slot every read answers at (K-1 compares it with a market's snap_slot). */
+  slot: number;
 }
 
 export interface VenueEnv extends Env {
@@ -364,29 +461,38 @@ export interface VenueEnv extends Env {
   setConfig(c: ConfigFields): Promise<void>;
   /** Stores a TurboRound at its PDA and returns that address. */
   setRound(f: RoundFields): Promise<PublicKey>;
+  /** Stores ParlayGlobals at `["parlay"]`. */
+  setGlobals(g: GlobalsFields): Promise<void>;
+  /** Stores a Ticket at the PDA of its legs and nf1 and returns that address. */
+  setTicket(t: TicketFields): Promise<PublicKey>;
 }
 
 export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<VenueEnv> {
-  const chain: VenueChain = { accounts: new Map(), rentCalls: [] };
+  const chain: VenueChain = { accounts: new Map(), rentCalls: [], slot: 1_000 };
+  const info = (k: PublicKey) => {
+    const a = chain.accounts.get(k.toBase58());
+    return a ? { owner: a.owner, data: a.data, lamports: 1, executable: false } : null;
+  };
   const rpc = {
-    getAccountInfo: async (k: PublicKey) => {
-      const a = chain.accounts.get(k.toBase58());
-      return a ? { owner: a.owner, data: a.data, lamports: 1, executable: false } : null;
-    },
-    // The discriminator filter VenueState sends (Market without one, as the earlier callers expect).
-    getProgramAccounts: async (owner: PublicKey, cfg?: { filters?: { memcmp: { offset: number; bytes: string } }[] }) => {
-      const f = cfg?.filters?.[0]?.memcmp;
-      const disc = f ? Buffer.from(bs58.decode(f.bytes)) : Buffer.from(venueProgram.accountDiscriminator('Market'));
-      return [...chain.accounts.entries()]
-        .filter(([, a]) => a.owner.equals(owner) && a.data.subarray(f?.offset ?? 0, (f?.offset ?? 0) + disc.length).equals(disc))
+    getAccountInfo: async (k: PublicKey) => info(k),
+    getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => ({ context: { slot: chain.slot }, value: keys.map(info) }),
+    // Every memcmp filter VenueState sends (Market's discriminator without one, as the earlier callers expect), and
+    // `withContext` (the slot the parlay legs are priced on).
+    getProgramAccounts: async (owner: PublicKey, cfg?: { withContext?: boolean; filters?: { memcmp: { offset: number; bytes: string } }[] }) => {
+      const filters = cfg?.filters?.length
+        ? cfg.filters.map((f) => ({ offset: f.memcmp.offset, bytes: Buffer.from(bs58.decode(f.memcmp.bytes)) }))
+        : [{ offset: 0, bytes: Buffer.from(venueProgram.accountDiscriminator('Market')) }];
+      const value = [...chain.accounts.entries()]
+        .filter(([, a]) => a.owner.equals(owner) && filters.every((f) => a.data.subarray(f.offset, f.offset + f.bytes.length).equals(f.bytes)))
         .map(([k, a]) => ({ pubkey: new PublicKey(k), account: { owner: a.owner, data: a.data, lamports: 1, executable: false } }));
+      return cfg?.withContext ? { context: { slot: chain.slot }, value } : value;
     },
     getMinimumBalanceForRentExemption: async (bytes: number) => {
       chain.rentCalls.push(bytes);
       return rentFor(bytes);
     },
   };
-  const venueState = new VenueState(venueProgram, rpc as never, { configMs: 0, marketsMs: 0, roundsMs: 0, feedsMs: 0, priceMs: 0 });
+  const venueState = new VenueState(venueProgram, rpc as never, { configMs: 0, marketsMs: 0, roundsMs: 0, feedsMs: 0, priceMs: 0, parlayMs: 0 });
   const metadata = new Map<string, number>();
   const env = (await makeEnv({
     venue: { program: venueProgram, state: venueState, metadataOutcomes: async (h) => metadata.get(h) ?? null },
@@ -405,6 +511,14 @@ export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<
   env.setRound = async (f) => {
     const { address } = roundKeys(f);
     chain.accounts.set(address.toBase58(), { owner: venueProgram.programId, data: await encodeRound(f) });
+    return address;
+  };
+  env.setGlobals = async (g) => {
+    chain.accounts.set(venueProgram.parlayGlobalsPda.toBase58(), { owner: venueProgram.programId, data: await encodeGlobals(g) });
+  };
+  env.setTicket = async (t) => {
+    const { address } = ticketKeys(t.legs, t.nf1);
+    chain.accounts.set(address.toBase58(), { owner: venueProgram.programId, data: await encodeTicket(t) });
     return address;
   };
   await env.setConfig(configFields());
@@ -444,9 +558,11 @@ export async function proveVenue(p: {
   outAmount: bigint;
   fee: bigint;
   minOutput: bigint;
-  market: PublicKey;
-  marketId: bigint;
+  market: PublicKey | null;
+  marketId: bigint | null;
   create?: { metadataHash: Uint8Array; closeTs: bigint; resolutionDeadline: bigint };
+  /** PARLAY_BUY: the slip; the planner derives the ticket (`market`, `marketId` null) and the body carries the legs. */
+  parlay?: { legs: { marketId: bigint; outcome: number }[] };
 }): Promise<Proven> {
   const { note, tree } = craftedNote(p.noteKind, p.noteAsset, p.noteSub, p.noteAmount);
   const plan = planTransact({
@@ -468,9 +584,12 @@ export async function proveVenue(p: {
     minOutput: p.minOutput,
     recipient: null,
     ...(p.create ? { create: p.create } : {}),
+    ...(p.parlay ? { parlay: p.parlay } : {}),
   });
   const proof = await proveSpend(plan.built.inputs, { wasmUrl: WASM, zkeyUrl: ZKEY, singleThread: true });
-  return { plan, body: toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, p.market), rootHex: bytesToHex(plan.args.root) };
+  const market = plan.parlay?.ticket ?? p.market;
+  const legs = plan.parlay ? plan.parlay.remaining.slice(1) : null;
+  return { plan, body: toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, market, legs), rootHex: bytesToHex(plan.args.root) };
 }
 
 export { KIND };

@@ -27,4 +27,7 @@ export {
 } from '../../../packages/sdk/src/program/index.js';
 // Every venue event (markets, resolution, turbo): imported from the module, the program index lists the Stage 1 names.
 export { VENUE_EVENT_NAMES, venueEventSubject } from '../../../packages/sdk/src/program/venue-events.js';
+// Parlays (actions 14–15): the PDAs and ticket id of program/pda.ts, and the quote twin (packages/sdk/src/venue/parlay.ts).
+export { parlayAssetId, parlayGlobalsPda, parlayTicketId, parlayTicketPda } from '../../../packages/sdk/src/program/pda.js';
+export * as parlayMath from '../../../packages/sdk/src/venue/parlay.js';
 export { ACTION as SDK_ACTION, KIND, VENUE_PROGRAM_ID as SDK_VENUE_PROGRAM_ID } from '../../../packages/sdk/src/constants.js';

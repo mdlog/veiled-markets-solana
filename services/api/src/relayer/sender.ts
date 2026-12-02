@@ -14,10 +14,11 @@ import {
 export const PACKET_DATA_SIZE = 1232;
 
 /**
- * Compute-unit limits per private action. The venue actions (5–11) run `veiled` plus one CPI into `veiled_venue`
+ * Compute-unit limits per private action. The venue actions (5–15) run `veiled` plus one CPI into `veiled_venue`
  * with deterministic cost (no pm-AMM accrual): measured on LiteSVM (solana/tests perf.rs, `veiled` plus CPIs)
  * MKT_CREATE 223,887, MKT_BUY 224,582, MKT_SELL 237,761 and LP_ADD 222,844 CU; REDEEM, REFUND and LP_WITHDRAW do less
- * work (no bisection, no account creation). 300k leaves ≥ 26% headroom over the dearest (SELL); the sender still lowers
+ * work (no bisection, no account creation); turbo and 4-leg parlays below. 300k leaves ≥ 24% headroom over the dearest
+ * (PARLAY_BUY with 4 legs, 241,776); the sender still lowers
  * the limit to the simulation's +15%, so the limit mostly sizes the priority fee in the quote. Actions 1–4 keep the
  * operator's RELAYER_CU_LIMIT (a pm-AMM swap's accrual cost depends on the second it lands in).
  */
@@ -31,6 +32,8 @@ export const VENUE_CU_LIMITS: Readonly<Record<number, number>> = {
   11: 300_000, // MKT_CREATE (measured 223,887)
   12: 300_000, // TURBO_BET (measured 212,160 in the LiteSVM perf test, veiled_venue REPORT)
   13: 300_000, // TURBO_CLAIM (measured 214,001, same test)
+  14: 300_000, // PARLAY_BUY, 4 legs (measured 241,776 in the LiteSVM test, veiled_venue REPORT "Parlays")
+  15: 300_000, // PARLAY_CLAIM, 4 legs settled on use (measured 240,774; 2 legs 228,022)
 };
 
 /** The CU limit to request for `action`: the venue table, else the operator's default. */

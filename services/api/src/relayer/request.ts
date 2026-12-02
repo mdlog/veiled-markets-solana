@@ -1,5 +1,5 @@
 // Parses POST /v1/relay bodies into typed values. Shape checks only; every semantic check is in relayer.ts (and
-// relayer/venue.ts for the venue actions 5–13).
+// relayer/venue.ts for the venue actions 5–15).
 import { PublicKey } from '@solana/web3.js';
 import { decodeBytes, decodeInt, decodePubkey, decodeU64, InputError } from '../util/bytes.js';
 
@@ -10,6 +10,12 @@ export interface RelayInput {
   nf1: Uint8Array;
   nf2: Uint8Array;
   market: PublicKey | null;
+  /**
+   * PARLAY_BUY only: the leg Market accounts in slip order (2–4), passed as the remaining accounts after
+   * ParlayGlobals. The outcomes are `args.recipient` bytes 0..n, the leg count `args.side`; the proof binds both, and
+   * the ticket (`market`) must be the PDA of the legs' ids, the outcomes and nf1.
+   */
+  legs: PublicKey[] | null;
   args: {
     proof: Uint8Array;
     root: Uint8Array;
@@ -45,14 +51,16 @@ export function parseRelayBody(body: unknown, opts: { proofBytes?: number } = {}
     nf1: f32('nf1', b.nf1),
     nf2: f32('nf2', b.nf2),
     market: b.market === undefined || b.market === null || b.market === '' ? null : decodePubkey('market', b.market),
+    legs: parseLegs(b.legs),
     args: {
       proof: decodeBytes('args.proof', a.proof, { size: opts.proofBytes ?? 128 }),
       root: f32('args.root', a.root),
       treeId: a.tree_id === undefined || a.tree_id === null ? 0 : decodeInt('args.tree_id', a.tree_id, 0, 0xffff_ffff),
       changeCommitment: f32('args.change_commitment', a.change_commitment),
       outAmount: decodeU64('args.out_amount', a.out_amount),
-      // 1–4 pm-AMM and withdraw; 5–11 the venue (NEAR-PORT §2.2). Side: an outcome 1..4, n = 2..4 for MKT_CREATE, or 0.
-      action: decodeInt('args.action', a.action, 1, 13),
+      // 1–4 pm-AMM and withdraw; 5–15 the venue (NEAR-PORT §2.2). Side: an outcome 1..4, n = 2..4 for MKT_CREATE and
+      // PARLAY_BUY, or 0.
+      action: decodeInt('args.action', a.action, 1, 15),
       side: decodeInt('args.side', a.side, 0, 4),
       minOutput: decodeU64('args.min_output', a.min_output),
       fee: decodeU64('args.fee', a.fee),
@@ -65,4 +73,11 @@ export function parseRelayBody(body: unknown, opts: { proofBytes?: number } = {}
       changeMemo: decodeBytes('args.change_memo', a.change_memo ?? '', { max: MAX_MEMO }),
     },
   };
+}
+
+/** `legs`: absent, or a list of at most 4 base58 keys (PARLAY_BUY's leg markets; the count is checked with `side`). */
+function parseLegs(v: unknown): PublicKey[] | null {
+  if (v === undefined || v === null) return null;
+  if (!Array.isArray(v) || v.length > 4) throw new InputError('legs', 'must be a list of at most 4 venue market addresses');
+  return v.map((k, i) => decodePubkey(`legs[${i}]`, k));
 }

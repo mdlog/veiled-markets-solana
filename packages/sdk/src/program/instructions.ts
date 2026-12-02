@@ -14,7 +14,7 @@ import { vaultPda, venueConfigPda } from '../venue/ids.js';
 import { IDL } from './idl.js';
 import {
   associatedTokenAddress, authorityPda, configPda, depositorPda, eventAuthorityPda, lpPositionPda, marketAccounts,
-  metadataPda, nullifierPda, pk, poolUsdcPda, treasuryPda, treePda,
+  metadataPda, nullifierPda, PARLAY_MAX_LEGS, PARLAY_MIN_LEGS, parlayGlobalsPda, pk, poolUsdcPda, treasuryPda, treePda,
 } from './pda.js';
 
 const LOADER_V3 = 'BPFLoaderUpgradeab1e11111111111111111111111';
@@ -388,12 +388,23 @@ export interface TransactMarket {
   creatorUsdc: PublicKeyLike;
 }
 
-/** The venue accounts of a private venue action (5–11, NEAR-PORT §2.2). */
+/** The venue accounts of a private venue action (5–15, NEAR-PORT §2.2). */
 export interface TransactVenue {
-  /** The venue Market PDA (`marketPda(id)`); for MKT_CREATE the PDA of the new market (it does not exist yet). */
+  /**
+   * The venue account `veiled` passes as `venue_market`: the Market PDA (`marketPda(id)`) for 5–10, the new market's
+   * PDA for MKT_CREATE (11), the TurboRound for 12–13, the Ticket PDA (`parlayTicketPda`) for 14–15 (for 14 it does
+   * not exist yet).
+   */
   market: PublicKeyLike;
   /** The venue program; defaults to VENUE_PROGRAM_ID (`veiled` CPIs only into that constant, V5). */
   programId?: PublicKeyLike;
+  /**
+   * Parlays only: the leg Market PDAs in slip order, passed after `transact`'s accounts as
+   * `[ParlayGlobals (writable), leg 1 … n]`. PARLAY_BUY (14): exactly `side` (2–4) legs, read-only (a leg must be
+   * ACTIVE and open, so the venue writes nothing to it). PARLAY_CLAIM (15): the ticket's legs, writable (each is
+   * settled on use), or none when the ticket is already settled (`settle_ticket`).
+   */
+  legs?: readonly PublicKeyLike[];
 }
 
 export interface TransactParams extends WithProgram {
@@ -409,7 +420,7 @@ export interface TransactParams extends WithProgram {
   args: TransactArgs;
   /** Required for BUY / SELL / REDEEM; omitted for WITHDRAW and the venue actions. */
   market?: TransactMarket;
-  /** Required for the venue actions 5–11; omitted otherwise. */
+  /** Required for the venue actions 5–15; omitted otherwise. */
   venue?: TransactVenue;
 }
 
@@ -455,8 +466,9 @@ export function transactAccounts(p: TransactParams): Accounts {
   };
   const noVenue = { venue_market: null, venue_program: null, venue_config: null, venue_vault: null };
   if (p.args.action >= 5) {
-    // Venue actions 5–11: the four venue accounts, no pm-AMM account, no recipient account, no sysvar.
-    if (p.args.action > 11) throw new Error(`action ${p.args.action} is not a Stage 1 venue action (5..11)`);
+    // Venue actions 5–15: the four venue accounts, no pm-AMM account, no recipient account, no sysvar. The parlay
+    // actions add their remaining accounts (transactRemainingAccounts); every named account is the same for 5–15.
+    if (p.args.action > LAST_VENUE_ACTION) throw new Error(`action ${p.args.action} is not a venue action (5..${LAST_VENUE_ACTION})`);
     if (p.market) throw new Error(`venue action ${p.args.action} takes \`venue\`, not a pm-AMM \`market\``);
     if (!p.venue) throw new Error(`venue action ${p.args.action} needs \`venue.market\``);
     const venueProgram = p.venue.programId ?? VENUE_PROGRAM_ID;
@@ -503,9 +515,43 @@ export function transactAccounts(p: TransactParams): Accounts {
   };
 }
 
+/** The last private venue action `veiled` knows (PARLAY_CLAIM). */
+const LAST_VENUE_ACTION = 15;
+const PARLAY_BUY = 14;
+const PARLAY_CLAIM = 15;
+
+/**
+ * The accounts after `transact`'s named ones (Anchor remaining accounts): `[ParlayGlobals (w), leg 1 … n]` for the
+ * parlay actions (veiled `venue::parlay_accounts` / `parlay_binding`, veiled_venue `parlay::execute`), none otherwise.
+ */
+export function transactRemainingAccounts(p: Pick<TransactParams, 'args' | 'venue'>): AccountMeta[] {
+  const action = p.args.action;
+  const legs = p.venue?.legs;
+  if (action !== PARLAY_BUY && action !== PARLAY_CLAIM) {
+    if (legs !== undefined) throw new Error(`action ${action} takes no parlay legs`);
+    return [];
+  }
+  if (!p.venue) throw new Error(`venue action ${action} needs \`venue.market\``);
+  const n = legs?.length ?? 0;
+  if (action === PARLAY_BUY) {
+    // `veiled` requires exactly 1 + side remaining accounts, side = n (MissingMarketAccounts otherwise).
+    if (n < PARLAY_MIN_LEGS || n > PARLAY_MAX_LEGS) throw new Error('PARLAY_BUY needs `venue.legs`: 2 to 4 leg markets in slip order');
+    if (p.args.side !== n) throw new Error(`PARLAY_BUY: side must be the leg count (${n}), got ${p.args.side}`);
+  } else if (n !== 0 && (n < PARLAY_MIN_LEGS || n > PARLAY_MAX_LEGS)) {
+    throw new Error('PARLAY_CLAIM takes the ticket\'s 2 to 4 leg markets, or none once the ticket is settled');
+  }
+  const venueProgram = p.venue.programId ?? VENUE_PROGRAM_ID;
+  return [
+    { pubkey: parlayGlobalsPda(venueProgram), isSigner: false, isWritable: true },
+    ...(legs ?? []).map((l) => ({ pubkey: pk(l), isSigner: false, isWritable: action === PARLAY_CLAIM })),
+  ];
+}
+
 /** `transact(nf1, nf2, args)`. A WITHDRAW must be preceded immediately by the recipient's screening attestation. */
 export function transact(p: TransactParams) {
-  return build('transact', transactAccounts(p), encodeTransactArgs(p.nf1, p.nf2, p.args), p.programId);
+  const ix = build('transact', transactAccounts(p), encodeTransactArgs(p.nf1, p.nf2, p.args), p.programId);
+  ix.keys.push(...transactRemainingAccounts(p));
+  return ix;
 }
 
 /** creator_usdc for a market: Treasury USDC if the Authority PDA created it (curated), else the authority's ATA. */

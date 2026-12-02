@@ -275,9 +275,9 @@ describe('relay: turbo refusals (stable codes, before any SOL is spent)', () => 
     await rejects(env.relay(bodyOf('turbo_bet')), 'betting_closed', 422);
   });
 
-  it('action codes: 12 and 13 relay, 14 (parlay) does not', () => {
+  it('action codes: 12 and 13 relay with 300k CU (14–15, parlays: relayer-parlay.test.ts)', () => {
     expect(VENUE_ACTION.TURBO_BET).toBe(12);
     expect(VENUE_ACTION.TURBO_CLAIM).toBe(13);
-    expect(VENUE_CU_LIMITS[14]).toBeUndefined();
+    expect([VENUE_CU_LIMITS[12], VENUE_CU_LIMITS[13]]).toEqual([300_000, 300_000]);
   });
 });

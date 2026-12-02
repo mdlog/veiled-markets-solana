@@ -24,6 +24,10 @@ import type {
   MarketDetailResponse,
   MarketsResponse,
   NullifiersResponse,
+  ParlayLegsResponse,
+  ParlayPoolResponse,
+  ParlayQuoteResponse,
+  ParlayTicketResponse,
   PricePoint,
   ScreenResponse,
   TreeResponse,
@@ -46,14 +50,16 @@ import { clientIp, SlidingWindowLimiter } from './util/rate-limit.js';
 import { MAX_VALID_FOR, TREE_CAPACITY, type VeiledProgram } from './veiled/program.js';
 import type { VeiledState } from './veiled/state.js';
 import { canonicalMetadata, parseHashHex } from './venue/metadata.js';
-import { checkVenueMarket } from './relayer/venue.js';
+import { checkVenueMarket, requireGlobals } from './relayer/venue.js';
 import { VENUE_ALT_KEY } from './relayer/relayer.js';
-import { requiredDisputeBond, requiredVoteBond, VENUE_STATUS, type VenueProgram } from './venue/program.js';
-import { quoteVenue, VENUE_QUOTE_ACTIONS, VenueQuoteError, type VenueQuoteAction } from './venue/quote.js';
+import { requiredDisputeBond, requiredVoteBond, VENUE_ACTION, VENUE_STATUS, type VenueProgram } from './venue/program.js';
+import { checkClaim, checkSlip, legOpen, PARLAY_ERRORS } from './venue/parlay.js';
+import { quoteVenue, VENUE_QUOTE_ACTIONS, VenueQuoteError, withSlippage, type VenueQuoteAction } from './venue/quote.js';
 import type { VenueState } from './venue/state.js';
 import {
-  marketRef, metadataMatches, ROUND_STATUS_FILTERS, roundRef, turboFeedView, turboRoundView, VENUE_STATUS_FILTERS, venueChange,
-  venueDetail, venuePricePoint, venueQuoteView, venueResolution, venueSummary,
+  marketRef, metadataMatches, parlayLegView, parlayPoolView, parlayTicketView, parseSlip, ROUND_STATUS_FILTERS, roundRef, ticketRef,
+  turboFeedView, turboRoundView, VENUE_STATUS_FILTERS, venueChange, venueDetail, venuePricePoint, venueQuoteView, venueResolution,
+  venueSummary,
 } from './venue/view.js';
 
 export interface ClusterView {
@@ -88,6 +94,7 @@ export interface AppDeps {
 
 const ACTIONS = new Set([
   'buy', 'sell', 'redeem', 'withdraw', 'mkt_buy', 'mkt_sell', 'mkt_redeem', 'mkt_refund', 'lp_add', 'lp_withdraw', 'mkt_create', 'turbo_bet', 'turbo_claim',
+  'parlay_buy', 'parlay_claim',
 ]);
 const METADATA_PATH = '/v1/venue/metadata';
 /** The relay action (5–10) of each venue quote action. */
@@ -412,6 +419,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const side = p.side === undefined || p.side === '' ? undefined : intParam(p.side, 'side', 0, 0, 255);
     if (p.market !== undefined) pubkeyParam(p.market, 'market');
     if (p.recipient !== undefined) pubkeyParam(p.recipient, 'recipient');
+    if (p.legs !== undefined && action !== 'parlay_buy') throw badRequest('bad_input', 'legs is only for parlay_buy');
     return deps.relayer.quote({
       action: action as Parameters<RelayService['quote']>[0]['action'],
       market: p.market,
@@ -419,6 +427,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       amount,
       slippageBps: intParam(p.slippage_bps, 'slippage_bps', 100, 0, 5_000),
       recipient: p.recipient,
+      ...(p.legs !== undefined ? { legs: parseSlip(p.legs) } : {}),
     });
   });
 
@@ -739,6 +748,110 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const now = Math.floor(Date.now() / 1000);
     const prices = await Promise.all(feeds.map((f) => v.state.getPrice(f.priceAccount)));
     return { updated_at: now, feeds: feeds.map((f, i) => turboFeedView(f, prices[i]!, now)) };
+  });
+
+  // ---- parlays (actions 14–15): read from chain, never from the index ----
+
+  app.get('/v1/venue/parlay', async (): Promise<ParlayPoolResponse> => {
+    const v = venueOf();
+    const [{ slot, read }, vcfg] = await Promise.all([v.state.getParlayGlobals(), v.state.getConfig().catch(() => null)]);
+    return parlayPoolView(requireGlobals(read), vcfg, slot, Math.floor(Date.now() / 1000));
+  });
+
+  app.get('/v1/venue/parlay/legs', async (req): Promise<ParlayLegsResponse> => {
+    const v = venueOf();
+    const p = q(req);
+    const offset = intParam(p.offset, 'offset', 0, 0, 10_000);
+    const limit = intParam(p.limit, 'limit', 50, 1, 200);
+    const now = Math.floor(Date.now() / 1000);
+    const [{ read }, legs] = await Promise.all([v.state.getParlayGlobals(), v.state.getParlayLegs()]);
+    const g = requireGlobals(read);
+    // Approved, ACTIVE and open (with the relayer's margin before close, as a buy needs), soonest close first.
+    const open = legs.markets
+      .filter((m) => m.parlayLeg && legOpen(m, now, marginSec))
+      .sort((a, b) => a.closeTs - b.closeTs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const page = open.slice(offset, offset + limit);
+    const meta = await repo.venueMetadataFor(page.map((m) => m.metadataHash));
+    return {
+      updated_at: now,
+      slot: legs.slot,
+      count: open.length,
+      offset,
+      limit,
+      legs: page.map((m) => parlayLegView(m, g, legs.slot, meta.get(m.metadataHash))),
+    };
+  });
+
+  app.get('/v1/venue/parlay/quote', async (req): Promise<ParlayQuoteResponse> => {
+    const v = venueOf();
+    const p = q(req);
+    const slip = parseSlip(p.legs);
+    const stake = decodeU64('stake', p.stake);
+    const minPayout = p.min_payout === undefined || p.min_payout === '' ? 0n : decodeU64('min_payout', p.min_payout);
+    const slippageBps = intParam(p.slippage_bps, 'slippage_bps', 100, 0, 5_000);
+    const now = Math.floor(Date.now() / 1000);
+    const vcfg = await v.state.getConfig();
+    if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
+    // The pool and every leg in one read, at one slot: K-1 prices the legs on that slot's snapshot.
+    const read = await v.state.readSlip(slip.map((l) => v.program.marketPda(l.marketId)));
+    const g = requireGlobals(read.globals);
+    const legs = slip.map((l, i) => {
+      const r = read.legs[i]!;
+      return { ...l, market: r.kind === 'market' ? r.market : null };
+    });
+    const c = checkSlip({ cfg: vcfg, g, legs, stake, minPayout, now, slot: read.slot, marginSec });
+    const qt = c.quote;
+    // The relayer's fee for parlay_buy now (with the Ticket's rent): the note to spend is stake + fee.
+    const fee = deps.relayer ? await deps.relayer.venueRelayFee(VENUE_ACTION.PARLAY_BUY).then((r) => r.fee).catch(() => null) : null;
+    return {
+      ok: c.refusal === null,
+      refusal: c.refusal,
+      refusal_code: c.refusal ? PARLAY_ERRORS[c.refusal]![0] : null,
+      refusal_leg: c.leg,
+      stake: stake.toString(),
+      legs: slip.map((l, i) => {
+        const pl = qt?.legs[i];
+        return {
+          market_id: l.marketId.toString(),
+          market: v.program.marketPda(l.marketId).toBase58(),
+          outcome: l.outcome,
+          odds_bps: pl ? pl.oddsBps.toString() : null,
+          depth: pl ? pl.depth.toString() : null,
+          cap_bps: pl ? pl.capBps : null,
+          max_payout: pl ? pl.maxPayout.toString() : null,
+        };
+      }),
+      combined_odds_bps: qt ? qt.combinedOddsBps.toString() : null,
+      payout: qt ? qt.payout.toString() : null,
+      fee_bps: g.feeBps,
+      fee_if_won: qt ? qt.feeIfWon.toString() : null,
+      net_if_won: qt ? qt.netIfWon.toString() : null,
+      max_stake: qt ? qt.maxStake.toString() : null,
+      min_payout: qt ? withSlippage(qt.payout, slippageBps).toString() : null,
+      slippage_bps: slippageBps,
+      relayer_fee: fee === null ? null : fee.toString(),
+      out_amount: fee === null ? null : (stake + fee).toString(),
+      pool: g.pool.toString(),
+      exposure: g.exposure.toString(),
+      slot: read.slot,
+      read_at: now,
+    };
+  });
+
+  app.get('/v1/venue/parlay/tickets/:address', async (req): Promise<ParlayTicketResponse> => {
+    const v = venueOf();
+    const address = ticketRef((req.params as { address: string }).address, v.program);
+    const read = await v.state.readTicket(address);
+    if (read.kind === 'missing') throw notFound('ticket_not_found', 'no parlay ticket at this address (a finished ticket may be closed)');
+    if (read.kind === 'foreign') throw notFound('not_a_parlay_ticket', `this account is not a parlay ticket (${read.reason})`);
+    const t = read.ticket;
+    const vcfg = await v.state.getConfig();
+    if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
+    // Every leg settled on read with the venue's state machine, as a claim settles it on use.
+    const legs = await v.state.readSlip(t.legs.map((l) => v.program.marketPda(l.marketId)));
+    const now = Math.floor(Date.now() / 1000);
+    const c = checkClaim(t, legs.legs.map((r) => (r.kind === 'market' ? r.market : null)), vcfg, now);
+    return parlayTicketView(t, c, v.program, now);
   });
 
   // ---- wallet ----
