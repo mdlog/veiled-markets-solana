@@ -1,15 +1,16 @@
-// Relay checks for the venue actions 5–11 (NEAR-PORT §2.2). The proof binds action, side, amounts, fee, market and
+// Relay checks for the venue actions 5–13 (NEAR-PORT §2.2): the market actions 5–11 and turbo 12–13. The proof binds action, side, amounts, fee, market and
 // recipient, so the relayer cannot change a request: it refuses early, with a stable code, whatever `veiled`'s precheck
 // (instructions/transact.rs) or `veiled_venue::execute` (execute.rs, market_ops.rs) would refuse, before any SOL is
 // spent. Simulation stays the last line: a rule missed here still costs nothing.
 import { PublicKey } from '@solana/web3.js';
-import { assetIdFromHash, unpackCreateTimes } from '../sdk.js';
+import { assetIdFromHash, turboMath, unpackCreateTimes } from '../sdk.js';
 import { hex } from '../util/bytes.js';
 import { ApiError, badRequest, unavailable } from '../util/errors.js';
 import { be32ToBig } from '../veiled/ext.js';
 import {
-  CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, VENUE_ACTION, VENUE_PAUSE, VENUE_STATUS,
-  VENUE_STATUS_NAMES, venueSpendsUsdc, type VenueConfigInfo, type VenueMarket, type VenueProgram,
+  CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, isTurboAction, ROUND_STATUS_NAMES, TURBO, VENUE_ACTION,
+  VENUE_PAUSE, VENUE_STATUS, VENUE_STATUS_NAMES, venueSpendsUsdc, type TurboRoundAccount, type VenueConfigInfo, type VenueMarket,
+  type VenueProgram,
 } from '../venue/program.js';
 import { quoteVenue, VenueQuoteError, withSlippage, type VenueQuote, type VenueQuoteAction } from '../venue/quote.js';
 import type { VenueState } from '../venue/state.js';
@@ -28,14 +29,16 @@ export interface VenueRelayDeps {
 /** Note kinds (I-2): the spent note's class per action (V1, `veiled` handle_transact). */
 const KIND_USDC = 1n;
 const KIND_VENUE_LP = 3n;
+const KIND_TURBO = 4n;
 const KIND_VENUE_SHARES = 6n;
 const USDC_ASSET = 1n;
 
 /** What a checked venue relay needs to build and verify its transaction. */
 export interface VenuePlan {
   action: number;
-  /** The venue Market PDA (for MKT_CREATE, the new market's). */
+  /** The venue account `veiled` passes: the Market PDA (for MKT_CREATE, the new market's), or the TurboRound (12, 13). */
   market: PublicKey;
+  /** The market id, or the round's asset id. */
   marketId: bigint;
   /** The spent note's class, as the program derives it (V1). */
   kind: bigint;
@@ -72,6 +75,12 @@ export function checkVenueShape(input: RelayInput): void {
   if (act === VENUE_ACTION.MKT_CREATE) {
     if (a.side < 2 || a.side > 4) throw badRequest('bad_outcome_count', 'side is the number of outcomes for MKT_CREATE: 2, 3 or 4');
     if (isZero(a.recipient)) throw badRequest('metadata_hash_required', 'MKT_CREATE carries the metadata hash as recipient: it must not be zero');
+  } else if (isTurboAction(act)) {
+    // `veiled` precheck and `execute_turbo`: UP or DOWN, no recipient, min_output 0 (the venue refuses anything else).
+    if (a.side !== TURBO.UP && a.side !== TURBO.DOWN) throw badRequest('bad_side', 'side must be 1 (UP) or 2 (DOWN) for TURBO_BET and TURBO_CLAIM');
+    if (!isZero(a.recipient)) throw badRequest('unexpected_recipient', 'only withdrawals and MKT_CREATE have a recipient');
+    if (a.minOutput !== 0n) throw badRequest('bad_min_output', 'min_output must be 0 for TURBO_BET and TURBO_CLAIM');
+    if (!input.market) throw badRequest('market_required', 'market (the TurboRound account) is required');
   } else {
     if (act === VENUE_ACTION.LP_ADD || act === VENUE_ACTION.LP_WITHDRAW) {
       if (a.side !== 0) throw badRequest('bad_side', 'side must be 0 for LP_ADD and LP_WITHDRAW');
@@ -116,6 +125,7 @@ export async function checkVenueChain(
   if (!cfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
 
   if (act === VENUE_ACTION.MKT_CREATE) return checkCreate(deps, cfg, input, o);
+  if (isTurboAction(act)) return checkTurboRelay(deps, cfg, input, o);
 
   const market = input.market!;
   const read = await deps.state.readMarket(market);
@@ -286,6 +296,89 @@ async function checkCreate(
   };
 }
 
+// ---- turbo (actions 12, 13) ----
+
+/** What a turbo action gives at the round's current state: the stake a bet mints, or the USDC a claim pays. */
+export interface TurboQuote {
+  /** USDC into the venue (bet) or the stake claimed (claim). */
+  amountIn: bigint;
+  /** Bet: the net stake minted (amount − the 0.5 % fee). Claim: the USDC the venue pays (before the relayer fee). */
+  out: bigint;
+  /** The bet's 0.5 % fee (0 on a claim). */
+  fee: bigint;
+}
+
+/** A TurboRound read for a relay or quote, or the error a client acts on. */
+export async function readTurboRound(state: VenueState, address: PublicKey): Promise<TurboRoundAccount> {
+  const read = await state.readRound(address);
+  if (read.kind === 'missing') throw badRequest('round_not_found', 'no turbo round at this address (closed rounds are gone from chain)');
+  if (read.kind === 'foreign') throw badRequest('not_a_turbo_round', `this account is not a turbo round (${read.reason})`, { owner: read.owner });
+  return read.round;
+}
+
+/**
+ * The venue's rules for a turbo action on round `r` (turbo/execute.rs), before any SOL is spent. A bet needs turbo
+ * unpaused, the round active and `now` before its betting deadline less the relayer's margin, and at least the
+ * minimum bet after the relayer fee. A claim needs the round settled (the winning side only) or cancelled, a stake the
+ * side still owes, and a payout above the relayer fee. `amountIn` is what enters the venue: for a bet `out_amount −
+ * fee`, for a claim the stake (`out_amount`).
+ */
+export function checkTurboRound(cfg: VenueConfigInfo, r: TurboRoundAccount, act: number, side: number, amountIn: bigint, o: { now: number; marginSec: number }): TurboQuote {
+  const status = ROUND_STATUS_NAMES[r.status] ?? `status ${r.status}`;
+  if (act === VENUE_ACTION.TURBO_BET) {
+    if (cfg.paused & VENUE_PAUSE.TURBO) throw badRequest('venue_paused', 'turbo bets are paused on the venue');
+    if (r.status !== TURBO.ACTIVE) throw badRequest('round_not_active', `the round is ${status}: no more bets`, { status: r.status });
+    if (o.now >= r.bettingDeadline - o.marginSec) {
+      throw badRequest('betting_closed', 'betting on this round has closed (bets close a fifth of the round before its end)', {
+        betting_deadline: r.bettingDeadline,
+      });
+    }
+    if (amountIn < TURBO.MIN_TRADE) {
+      throw badRequest('below_min_trade', `a bet needs at least ${TURBO.MIN_TRADE} micro-USDC after the relayer fee`, { min_trade: TURBO.MIN_TRADE.toString() });
+    }
+    const fee = turboMath.turboFee(amountIn);
+    return { amountIn, out: amountIn - fee, fee };
+  }
+  if (r.status !== TURBO.RESOLVED && r.status !== TURBO.CANCELLED) {
+    throw badRequest('round_not_settled', `the round is ${status}: claims open once it is settled or cancelled`, { status: r.status, close_ts: r.closeTs });
+  }
+  if (r.status === TURBO.RESOLVED && side !== r.winner) throw badRequest('losing_side', 'only the winning side of a settled round is paid', { winner: r.winner });
+  const claimed = side === TURBO.UP ? r.claimedUp : r.claimedDown;
+  const pool = side === TURBO.UP ? r.poolUp : r.poolDown;
+  if (claimed + amountIn > pool) {
+    throw badRequest('turbo_overclaim', 'the claim exceeds the stake this side still owes', { owed: (pool - claimed).toString() });
+  }
+  // turbo/constants.rs `payout`: stake × payout_pool / winning_stake, floored; a cancelled round refunds the stake.
+  const out = r.status === TURBO.CANCELLED ? amountIn : r.winningStake === 0n ? 0n : (amountIn * r.payoutPool) / r.winningStake;
+  return { amountIn, out, fee: 0n };
+}
+
+async function checkTurboRelay(
+  deps: VenueRelayDeps,
+  cfg: VenueConfigInfo,
+  input: RelayInput,
+  o: { now: number; marginSec: number },
+): Promise<VenuePlan> {
+  const a = input.args;
+  const round = await readTurboRound(deps.state, input.market!);
+  const bet = a.action === VENUE_ACTION.TURBO_BET;
+  // V1, F4: a bet puts `out_amount − fee` of USDC into the venue; a claim spends the full stake note.
+  const q = checkTurboRound(cfg, round, a.action, a.side, bet ? a.outAmount - a.fee : a.outAmount, o);
+  // `veiled` mints the payout less the fee and refuses one that does not exceed it (AmountTooSmall).
+  if (!bet && q.out <= a.fee) throw proceedsBelowFee(q.out, a.fee);
+  return {
+    action: a.action,
+    market: input.market!,
+    marketId: round.assetId,
+    // A bet spends a USDC note; a claim spends the kind-4 stake note (4, round asset id, side).
+    kind: bet ? KIND_USDC : KIND_TURBO,
+    asset: bet ? USDC_ASSET : round.assetId,
+    sub: bet ? 0n : BigInt(a.side),
+    extRecipient: null,
+    marketRentLamports: 0,
+  };
+}
+
 /** Venue program errors (execute.rs, market_ops.rs) and `veiled`'s venue errors a client acts on, by Anchor name. */
 export const VENUE_ERRORS: Record<string, [string, string]> = {
   MarketNotActive: ['market_closed', 'the market is not open for this action'],
@@ -312,4 +405,12 @@ export const VENUE_ERRORS: Record<string, [string, string]> = {
   BadVenueReturn: ['venue_failed', 'the venue returned no result'],
   VenueMismatch: ['venue_failed', 'the venue moved a different amount than it reported'],
   ZeroMintBlind: ['zero_mint_blind', 'mint_owner_blind must not be zero'],
+  // Turbo (turbo/execute.rs).
+  TurboRoundMismatch: ['not_a_turbo_round', 'the account is not the turbo round named'],
+  TurboRoundNotActive: ['round_not_active', 'the round is not open for bets'],
+  TurboBettingClosed: ['betting_closed', 'betting on this round has closed'],
+  TurboNotSettled: ['round_not_settled', 'the round is not settled or cancelled yet'],
+  TurboNotWinner: ['losing_side', 'only the winning side of a settled round is paid'],
+  TurboOverclaim: ['turbo_overclaim', 'the claim exceeds the stake this side still owes'],
+  BadExtra: ['bad_min_output', 'min_output must be 0 and no extra bytes for a turbo action'],
 };

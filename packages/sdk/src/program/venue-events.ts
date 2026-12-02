@@ -1,11 +1,18 @@
-// Decoders for the `veiled_venue` program's log events (NEAR-PORT §2.2, Stage 1). The venue uses `emit!`, so its
-// events are `Program data:` log lines; they appear in the venue's own transactions (admin, close, resolve, cancel)
-// and inside `veiled` transactions that CPI into it (private actions 5–11). Discriminators come from the venue IDL.
+// Decoders for the `veiled_venue` program's log events (NEAR-PORT §2.2, I-5): every event of the venue IDL, from the
+// markets (Stage 1), the resolution stage (votes, disputes, committee, bonds) and turbo rounds. The venue uses
+// `emit!`, so its events are `Program data:` log lines; they appear in the venue's own transactions (admin, close,
+// resolution, turbo keeper) and inside `veiled` transactions that CPI into it (private actions 5–13). Discriminators
+// come from the venue IDL.
 //
 // A `Program data:` line counts only while the venue program is the innermost running program (the same rule as
 // `parseEvents` for `veiled`), so no other program in the transaction can forge a venue event. A line whose
-// discriminator this SDK does not know (an event of a later stage: Voted, Disputed, TurboBet, ...) is returned as
+// discriminator this SDK does not know (an event of a later stage: ParlayPlaced, ParlaySettled, ...) is returned as
 // `{ name: 'Unknown' }` with its raw bytes instead of being dropped or throwing.
+//
+// Layouts follow `veiled_venue/src/events.rs` and `src/turbo/events.rs` field for field. `Resolved` and `Cancelled`
+// gained fields after Stage 1 (appended): a payload that ends after the Stage 1 prefix still decodes, with the later
+// fields null. Bytes after a known layout are ignored, so a field appended by a later program version does not turn
+// an event into `Unknown`.
 import { PublicKey } from '@solana/web3.js';
 import { type PublicKeyLike, equalBytes } from '../bytes.js';
 import { VENUE_PROGRAM_ID } from '../constants.js';
@@ -14,6 +21,8 @@ import { pk } from './pda.js';
 import { VENUE_IDL } from './venue-idl.js';
 
 export type VenueReserves = [bigint, bigint, bigint, bigint];
+
+// ---------------------------------------------------------------------------------------------- markets (Stage 1)
 
 /** MKT_CREATE (action 11): a market was created with `liquidity` micro-USDC; `lp` units went to the creator. */
 export interface MarketCreatedEvent {
@@ -52,22 +61,231 @@ export interface LiquidityChangedEvent {
   totalLp: bigint;
   reserves: VenueReserves;
 }
-/** The winner was set; `by` is 1 admin, 2 vote, 3 committee. */
+/**
+ * The winner was set. `by`: 1 admin, 2 votes (undisputed), 3 committee, 4 dispute (the committee sided with the
+ * disputer). The fields after `by` were appended by the resolution stage: null when the payload is the Stage 1 prefix.
+ */
 export interface ResolvedEvent {
   name: 'Resolved';
   market: PublicKey;
   winner: number;
   by: number;
+  /** The signer of the instruction that wrote the resolution. */
+  actor: PublicKey | null;
+  /** When the market became resolved (the winner-claim priority window runs from it). */
+  resolvedAt: bigint | null;
+  /** Losing bonds (votes and a wrong dispute), shared by the winning side or sent to the fee pot (K-2). */
+  slashed: bigint | null;
+  /** Part of `slashed` that went to the protocol fee pot because nobody bonded the winner. */
+  slashedToFees: bigint | null;
+  /** The resolver's reward set aside from the protocol fees. */
+  resolverReward: bigint | null;
 }
+/** Refunds by collateral open (T-1). `reason`: 1 admin, 2 resolution deadline, 3 the committee did not act (null on Stage 1). */
 export interface CancelledEvent {
   name: 'Cancelled';
   market: PublicKey;
+  actor: PublicKey | null;
+  reason: number | null;
 }
 /** A VenueConfig change (`field` names it: "initialized", "paused", "config_applied", ...). */
 export interface VenueConfigChangedEvent {
   name: 'ConfigChanged';
   field: string;
 }
+
+// ------------------------------------------------------------------------------------------- resolution stage
+
+/** Trading ended before the close time (`close_trading`, or `close_market` by the admin or trading closer). */
+export interface TradingClosedEvent {
+  name: 'TradingClosed';
+  market: PublicKey;
+  by: PublicKey;
+  previousCloseTs: bigint;
+  closeTs: bigint;
+  /** A link to the reasoning (≤ 300 bytes; empty when none). */
+  evidence: string;
+}
+/** The admin opened (`allowed`) or withdrew a market from early close by the trading closer. */
+export interface EarlyCloseSetEvent {
+  name: 'EarlyCloseSet';
+  market: PublicKey;
+  allowed: boolean;
+}
+/** A bonded vote (N-19), signed by the voter's wallet. */
+export interface VotedEvent {
+  name: 'Voted';
+  market: PublicKey;
+  voter: PublicKey;
+  outcome: number;
+  /** Micro-USDC moved from the voter into the vault. */
+  bond: bigint;
+  /** The first bond on this outcome (its voter is the resolver if the outcome wins). */
+  first: boolean;
+  evidence: string;
+  votingDeadline: bigint;
+  disputeDeadline: bigint;
+  totalVoters: number;
+  totalBonded: bigint;
+}
+/** The vote was counted; `outcome` 0 is a tie (it goes to the committee). */
+export interface VotesCountedEvent {
+  name: 'VotesCounted';
+  market: PublicKey;
+  outcome: number;
+  totalVoters: number;
+  totalBonded: bigint;
+  disputeDeadline: bigint;
+}
+/** The voted outcome was disputed (N-20). */
+export interface DisputedEvent {
+  name: 'Disputed';
+  market: PublicKey;
+  disputer: PublicKey;
+  originalOutcome: number;
+  proposedOutcome: number;
+  /** `dispute_bond_multiplier × total_bonded`, micro-USDC. */
+  bond: bigint;
+  disputedAt: bigint;
+}
+/** The market went to the committee. `reason`: 1 `initiate_escalation`, 2 dispute timeout (T-2), 3 tied vote (R-5). */
+export interface EscalatedEvent {
+  name: 'Escalated';
+  market: PublicKey;
+  actor: PublicKey;
+  reason: number;
+  escalatedAt: bigint;
+  /** The committee must decide by then, or the market is cancelled. */
+  committeeDeadline: bigint;
+}
+/** A committee member's vote (N-21). */
+export interface CommitteeVotedEvent {
+  name: 'CommitteeVoted';
+  market: PublicKey;
+  member: PublicKey;
+  outcome: number;
+}
+/** The committee reached its quorum on one outcome; the next touch of the market writes `Resolved`. */
+export interface CommitteeDecidedEvent {
+  name: 'CommitteeDecided';
+  market: PublicKey;
+  outcome: number;
+  /** Votes counted (members still on the committee). */
+  votes: number;
+  decidedAt: bigint;
+}
+/** The committee was replaced. */
+export interface CommitteeSetEvent {
+  name: 'CommitteeSet';
+  members: PublicKey[];
+  quorum: number;
+}
+/** A bond was claimed (N-23). `kind`: 1 vote, 2 dispute. `paid` = bond + slash share + reward (0 when slashed). */
+export interface BondClaimedEvent {
+  name: 'BondClaimed';
+  market: PublicKey;
+  claimant: PublicKey;
+  kind: number;
+  outcome: number;
+  bond: bigint;
+  slashShare: bigint;
+  reward: bigint;
+  paid: bigint;
+}
+
+// ------------------------------------------------------------------------------------------------- turbo rounds
+
+/** A turbo feed was created or replaced (`set_turbo_feed`). */
+export interface TurboFeedSetEvent {
+  name: 'TurboFeedSet';
+  feed: PublicKey;
+  symbol: string;
+  priceAccount: PublicKey;
+  feedId: Uint8Array;
+  duration: bigint;
+  closeWindow: bigint;
+  enabled: boolean;
+}
+/** A round opened; the baseline was read on chain from the Pyth account (N-32 audit log). */
+export interface RoundOpenedEvent {
+  name: 'RoundOpened';
+  round: PublicKey;
+  roundId: Uint8Array;
+  assetId: bigint;
+  symbol: string;
+  opener: PublicKey;
+  priceAccount: PublicKey;
+  feedId: Uint8Array;
+  price: bigint;
+  conf: bigint;
+  expo: number;
+  publishTime: bigint;
+  openTs: bigint;
+  closeTs: bigint;
+  bettingDeadline: bigint;
+  closeWindow: bigint;
+}
+/** A round settled from its Pyth account. `winner` 1 UP / 2 DOWN (a tie is DOWN); `status` 2 resolved, 3 cancelled. */
+export interface RoundSettledEvent {
+  name: 'RoundSettled';
+  round: PublicKey;
+  assetId: bigint;
+  priceAccount: PublicKey;
+  price: bigint;
+  conf: bigint;
+  expo: number;
+  publishTime: bigint;
+  baselinePrice: bigint;
+  winner: number;
+  status: number;
+  poolUp: bigint;
+  poolDown: bigint;
+}
+/** A round was cancelled: every stake refunds. */
+export interface RoundCancelledEvent {
+  name: 'RoundCancelled';
+  round: PublicKey;
+  assetId: bigint;
+  /** The admin's emergency cancel (else: anyone, after the close window). */
+  byAdmin: boolean;
+  poolUp: bigint;
+  poolDown: bigint;
+}
+/** A round was closed: what it still held went to `veiled`'s Treasury, the rent to `rentTo`. */
+export interface RoundClosedEvent {
+  name: 'RoundClosed';
+  round: PublicKey;
+  assetId: bigint;
+  swept: bigint;
+  feePot: bigint;
+  /** Stake units still unclaimed (forfeited by the timeout). */
+  unclaimed: bigint;
+  rentTo: PublicKey;
+}
+/** TURBO_BET (action 12). It names no bettor: bets carry no identity. */
+export interface TurboBetEvent {
+  name: 'TurboBet';
+  round: PublicKey;
+  assetId: bigint;
+  side: number;
+  /** USDC in (after the relayer fee), the 0.5 % fee and the net stake minted. */
+  amount: bigint;
+  fee: bigint;
+  stake: bigint;
+  poolUp: bigint;
+  poolDown: bigint;
+}
+/** TURBO_CLAIM (action 13). `status` 2: a win; 3: a refund. */
+export interface TurboClaimedEvent {
+  name: 'TurboClaimed';
+  round: PublicKey;
+  assetId: bigint;
+  side: number;
+  stake: bigint;
+  payout: bigint;
+  status: number;
+}
+
 /**
  * A venue log event this decoder cannot read: a later stage's event (its discriminator is not in this IDL), or a known
  * discriminator whose payload does not decode (`idlName` then names it). `data` is the whole payload.
@@ -79,11 +297,19 @@ export interface UnknownVenueEvent {
   idlName: string | null;
 }
 export type KnownVenueEvent =
-  | MarketCreatedEvent | MarketTradedEvent | LiquidityChangedEvent | ResolvedEvent | CancelledEvent | VenueConfigChangedEvent;
+  | MarketCreatedEvent | MarketTradedEvent | LiquidityChangedEvent | ResolvedEvent | CancelledEvent | VenueConfigChangedEvent
+  | TradingClosedEvent | EarlyCloseSetEvent | VotedEvent | VotesCountedEvent | DisputedEvent | EscalatedEvent
+  | CommitteeVotedEvent | CommitteeDecidedEvent | CommitteeSetEvent | BondClaimedEvent
+  | TurboFeedSetEvent | RoundOpenedEvent | RoundSettledEvent | RoundCancelledEvent | RoundClosedEvent | TurboBetEvent | TurboClaimedEvent;
 export type VenueEvent = KnownVenueEvent | UnknownVenueEvent;
 
-/** Names of the venue events this SDK decodes (Stage 1). */
-export const VENUE_EVENT_NAMES = ['MarketCreated', 'MarketTraded', 'LiquidityChanged', 'Resolved', 'Cancelled', 'ConfigChanged'] as const;
+/** Names of the venue events this SDK decodes: every event of the venue IDL. */
+export const VENUE_EVENT_NAMES = [
+  'MarketCreated', 'MarketTraded', 'LiquidityChanged', 'Resolved', 'Cancelled', 'ConfigChanged',
+  'TradingClosed', 'EarlyCloseSet', 'Voted', 'VotesCounted', 'Disputed', 'Escalated',
+  'CommitteeVoted', 'CommitteeDecided', 'CommitteeSet', 'BondClaimed',
+  'TurboFeedSet', 'RoundOpened', 'RoundSettled', 'RoundCancelled', 'RoundClosed', 'TurboBet', 'TurboClaimed',
+] as const satisfies readonly KnownVenueEvent['name'][];
 
 interface Named {
   name: string;
@@ -91,10 +317,22 @@ interface Named {
 }
 const EVENTS = (VENUE_IDL.events as unknown as readonly Named[]).map((e) => ({ name: e.name, disc: Uint8Array.from(e.discriminator) }));
 
+/** A committee holds at most 15 members (`MAX_COMMITTEE`); a longer vector is not this layout. */
+const MAX_COMMITTEE = 15;
+
 const key = (r: Reader) => new PublicKey(r.fixed(32));
 const reserves = (r: Reader): VenueReserves => [r.u64(), r.u64(), r.u64(), r.u64()];
+const i32 = (r: Reader): number => {
+  const b = r.fixed(4);
+  return new DataView(b.buffer, b.byteOffset, 4).getInt32(0, true);
+};
+function keys(r: Reader): PublicKey[] {
+  const n = r.u32();
+  if (n > MAX_COMMITTEE) throw new RangeError(`committee of ${n} members`);
+  return Array.from({ length: n }, () => key(r));
+}
 
-function decodeKnown(name: string, r: Reader): KnownVenueEvent | null {
+function decodeKnown(name: string, r: Reader, end: number): KnownVenueEvent | null {
   switch (name) {
     case 'MarketCreated':
       return {
@@ -108,12 +346,71 @@ function decodeKnown(name: string, r: Reader): KnownVenueEvent | null {
       };
     case 'LiquidityChanged':
       return { name, market: key(r), added: r.bool(), usdc: r.u64(), lp: r.u64(), totalLp: r.u64(), reserves: reserves(r) };
-    case 'Resolved':
-      return { name, market: key(r), winner: r.u8(), by: r.u8() };
-    case 'Cancelled':
-      return { name, market: key(r) };
+    case 'Resolved': {
+      const market = key(r);
+      const winner = r.u8();
+      const by = r.u8();
+      // Stage 1 emitted only (market, winner, by).
+      if (r.offset === end) return { name, market, winner, by, actor: null, resolvedAt: null, slashed: null, slashedToFees: null, resolverReward: null };
+      return { name, market, winner, by, actor: key(r), resolvedAt: r.i64(), slashed: r.u64(), slashedToFees: r.u64(), resolverReward: r.u64() };
+    }
+    case 'Cancelled': {
+      const market = key(r);
+      if (r.offset === end) return { name, market, actor: null, reason: null };
+      return { name, market, actor: key(r), reason: r.u8() };
+    }
     case 'ConfigChanged':
       return { name, field: r.string() };
+    case 'TradingClosed':
+      return { name, market: key(r), by: key(r), previousCloseTs: r.i64(), closeTs: r.i64(), evidence: r.string() };
+    case 'EarlyCloseSet':
+      return { name, market: key(r), allowed: r.bool() };
+    case 'Voted':
+      return {
+        name, market: key(r), voter: key(r), outcome: r.u8(), bond: r.u64(), first: r.bool(), evidence: r.string(), votingDeadline: r.i64(),
+        disputeDeadline: r.i64(), totalVoters: r.u8(), totalBonded: r.u64(),
+      };
+    case 'VotesCounted':
+      return { name, market: key(r), outcome: r.u8(), totalVoters: r.u8(), totalBonded: r.u64(), disputeDeadline: r.i64() };
+    case 'Disputed':
+      return { name, market: key(r), disputer: key(r), originalOutcome: r.u8(), proposedOutcome: r.u8(), bond: r.u64(), disputedAt: r.i64() };
+    case 'Escalated':
+      return { name, market: key(r), actor: key(r), reason: r.u8(), escalatedAt: r.i64(), committeeDeadline: r.i64() };
+    case 'CommitteeVoted':
+      return { name, market: key(r), member: key(r), outcome: r.u8() };
+    case 'CommitteeDecided':
+      return { name, market: key(r), outcome: r.u8(), votes: r.u8(), decidedAt: r.i64() };
+    case 'CommitteeSet':
+      return { name, members: keys(r), quorum: r.u8() };
+    case 'BondClaimed':
+      return {
+        name, market: key(r), claimant: key(r), kind: r.u8(), outcome: r.u8(), bond: r.u64(), slashShare: r.u64(), reward: r.u64(), paid: r.u64(),
+      };
+    case 'TurboFeedSet':
+      return {
+        name, feed: key(r), symbol: r.string(), priceAccount: key(r), feedId: r.fixed(32), duration: r.i64(), closeWindow: r.i64(), enabled: r.bool(),
+      };
+    case 'RoundOpened':
+      return {
+        name, round: key(r), roundId: r.fixed(32), assetId: r.u64(), symbol: r.string(), opener: key(r), priceAccount: key(r), feedId: r.fixed(32),
+        price: r.i64(), conf: r.u64(), expo: i32(r), publishTime: r.i64(), openTs: r.i64(), closeTs: r.i64(), bettingDeadline: r.i64(),
+        closeWindow: r.i64(),
+      };
+    case 'RoundSettled':
+      return {
+        name, round: key(r), assetId: r.u64(), priceAccount: key(r), price: r.i64(), conf: r.u64(), expo: i32(r), publishTime: r.i64(),
+        baselinePrice: r.i64(), winner: r.u8(), status: r.u8(), poolUp: r.u64(), poolDown: r.u64(),
+      };
+    case 'RoundCancelled':
+      return { name, round: key(r), assetId: r.u64(), byAdmin: r.bool(), poolUp: r.u64(), poolDown: r.u64() };
+    case 'RoundClosed':
+      return { name, round: key(r), assetId: r.u64(), swept: r.u64(), feePot: r.u64(), unclaimed: r.u64(), rentTo: key(r) };
+    case 'TurboBet':
+      return {
+        name, round: key(r), assetId: r.u64(), side: r.u8(), amount: r.u64(), fee: r.u64(), stake: r.u64(), poolUp: r.u64(), poolDown: r.u64(),
+      };
+    case 'TurboClaimed':
+      return { name, round: key(r), assetId: r.u64(), side: r.u8(), stake: r.u64(), payout: r.u64(), status: r.u8() };
     default:
       return null;
   }
@@ -126,13 +423,24 @@ export function decodeVenueEvent(data: Uint8Array): VenueEvent | null {
   const hit = EVENTS.find((e) => equalBytes(disc, e.disc));
   if (hit) {
     try {
-      const ev = decodeKnown(hit.name, new Reader(data, 8));
+      const ev = decodeKnown(hit.name, new Reader(data, 8), data.length);
       if (ev) return ev;
     } catch {
       // A layout this SDK does not know: kept raw below.
     }
   }
   return { name: 'Unknown', discriminator: disc, data: data.slice(), idlName: hit?.name ?? null };
+}
+
+/**
+ * The account an event is about: the market (market and resolution events), the round (turbo round events) or the
+ * feed (TurboFeedSet). Null for venue-wide events (ConfigChanged, CommitteeSet) and unknown ones.
+ */
+export function venueEventSubject(e: VenueEvent): PublicKey | null {
+  if ('market' in e) return e.market;
+  if ('round' in e) return e.round;
+  if ('feed' in e) return e.feed;
+  return null;
 }
 
 const b64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));

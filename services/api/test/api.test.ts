@@ -296,6 +296,46 @@ describe('markets and Radar', () => {
     expect((await get('/v1/markets?status=bogus')).statusCode).toBe(400);
   });
 
+  it('GET /v1/markets: listed / registered / market_id filters and paging (the response keeps count and markets)', async () => {
+    const all = (await get('/v1/markets')).json();
+    // Every match by default; the page served is echoed.
+    expect(all).toMatchObject({ count: 3, offset: 0, limit: 3 });
+    // No Veiled record here: nothing is registered or listed.
+    expect((await get('/v1/markets?listed=true')).json()).toMatchObject({ count: 0, markets: [] });
+    expect((await get('/v1/markets?listed=false')).json().count).toBe(3);
+    expect((await get('/v1/markets?registered=1')).json().count).toBe(0);
+    const one = (await get(`/v1/markets?market_id=${liveMarket.marketId}`)).json();
+    expect(one.count).toBe(1);
+    expect(one.markets[0].address).toBe(LIVE.address);
+    expect((await get('/v1/markets?market_id=99999999999')).json().count).toBe(0);
+    const page = (await get('/v1/markets?offset=1&limit=1')).json();
+    expect(page).toMatchObject({ count: 3, offset: 1, limit: 1 });
+    expect(page.markets.map((m: { address: string }) => m.address)).toEqual([all.markets[1].address]);
+    for (const bad of ['listed=maybe', 'registered=2', 'market_id=abc', 'market_id=-1', 'offset=-1']) {
+      const r = await get(`/v1/markets?${bad}`);
+      expect(r.statusCode).toBe(400);
+      expect(r.json().error.code).toBe('bad_input');
+    }
+  });
+
+  it('MarketIndex.list puts listed markets first, then live before ended, and filters on listed', async () => {
+    const ended = accounts.find((a) => a.address !== LIVE.address)!;
+    const record = (market: string, listed: boolean) => ({
+      market, marketId: 0n, yesMint: null, noMint: null, poolYes: '', poolNo: '', curated: listed, listed, settled: false, winningSide: 0,
+    });
+    const registrations = {
+      getRecords: async () => new Map([[ended.address, record(ended.address, true)], [LIVE.address, record(LIVE.address, false)]]) as never,
+    };
+    const index = new MarketIndex({ cluster: 'localnet', rpc: rpc as never, usdcMint: liveMarket.collateralMint, registrations, refreshSec: 3600, now: () => liveMarket.lastAccrualTs });
+    await index.refresh();
+    const list = index.list();
+    expect(list[0]).toMatchObject({ address: ended.address, listed: true });
+    expect(list[1]).toMatchObject({ address: LIVE.address, listed: false, status: 'live' });
+    expect(index.list({ listed: true }).map((m) => m.address)).toEqual([ended.address]);
+    expect(index.list({ registered: true })).toHaveLength(2);
+    expect(index.list({ marketId: liveMarket.marketId.toString() }).map((m) => m.address)).toEqual([LIVE.address]);
+  });
+
   it('GET /v1/markets/:market detail with price history; 404 / 400', async () => {
     const d = (await get(`/v1/markets/${LIVE.address}`)).json();
     expect(d.market.address).toBe(LIVE.address);

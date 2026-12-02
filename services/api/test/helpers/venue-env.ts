@@ -1,8 +1,10 @@
-// The venue (NEAR-PORT §2.1–2.3) for the relayer tests: Market and VenueConfig accounts encoded with the venue IDL
-// coder (as the program stores them), a fake RPC that serves them, and real spend proofs for actions 5–11 made with the
-// SDK planner and prover (the fixture program, cluster 3, fee recipient = Treasury USDC), so the relayer's ext hash,
-// public signals and Groth16 check run for real.
+// The venue (NEAR-PORT §2.1–2.3) for the relayer tests: Market, VenueConfig, TurboRound, TurboFeed and Committee
+// accounts encoded with the venue IDL coder (as the program stores them), a fake RPC that serves them (honouring the
+// discriminator filter of getProgramAccounts), and real spend proofs for actions 5–13 made with the SDK planner and
+// prover (the fixture program, cluster 3, fee recipient = Treasury USDC), so the relayer's ext hash, public signals and
+// Groth16 check run for real.
 import BN from 'bn.js';
+import bs58 from 'bs58';
 import { Keypair, PublicKey } from '@solana/web3.js';
 import { toRelayRequest } from '../../../../packages/sdk/src/api/convert.js';
 import { bytesToHex, hexToBytes } from '../../../../packages/sdk/src/bytes.js';
@@ -15,7 +17,8 @@ import { DEFAULT_VENUE_PROGRAM_ID } from '../../src/config.js';
 import type { RelayerOptions } from '../../src/relayer/relayer.js';
 import { VenueProgram } from '../../src/venue/program.js';
 import { VenueState } from '../../src/venue/state.js';
-import { VENUE_IDL, type RelayRequest } from '../../src/sdk.js';
+import { assetIdFromHash, roundId, VENUE_IDL, type RelayRequest } from '../../src/sdk.js';
+import { turboBettingDeadline } from '../../src/venue/program.js';
 import { fx, PROGRAM_ID, REPO } from './fixtures.js';
 import { program } from './program.js';
 import { makeEnv, NOW, type Env } from './relay-env.js';
@@ -79,6 +82,8 @@ export interface MarketFields {
   metadataHash: Uint8Array;
   refundsOwed: bigint;
   trades: bigint;
+  /** Raw IDL fields (snake_case, as the coder takes them) over the ones above: the resolution stage's state. */
+  raw?: Record<string, unknown>;
 }
 
 /** An active 3-outcome market with 300 USDC of liquidity, closing a day after the relayer's clock. */
@@ -139,6 +144,7 @@ export async function encodeMarket(f: MarketFields): Promise<Buffer> {
     tally_finalized: false,
     voted_outcome: 0,
     refunds_owed: bn(f.refundsOwed),
+    ...(f.raw ?? {}),
   }));
 }
 
@@ -153,6 +159,8 @@ export interface ConfigFields {
   voteWindow: number;
   disputeWindow: number;
   winnerClaimPriority: number;
+  /** K-2: the vote bond floor, bps of the market's collateral (0 = the flat vote bond only). */
+  bondFloorBps?: number;
 }
 
 export const configFields = (over: Partial<ConfigFields> = {}): ConfigFields => ({
@@ -200,7 +208,138 @@ export async function encodeConfig(c: ConfigFields): Promise<Buffer> {
     resolver_reward_bps: 50,
     winner_claim_priority: bn(c.winnerClaimPriority),
     pending_eta: bn(0),
+    bond_floor_bps: c.bondFloorBps ?? 0,
   }));
+}
+
+// ---- turbo ----
+
+export interface RoundFields {
+  symbol: string;
+  openTs: number;
+  /** Seconds the round runs (close_ts = open_ts + duration). */
+  duration: number;
+  closeWindow: number;
+  status: number;
+  winner: number;
+  priceAccount: PublicKey;
+  feedId: Uint8Array;
+  baselinePrice: bigint;
+  baselineConf: bigint;
+  expo: number;
+  closePrice: bigint;
+  closeConf: bigint;
+  closePublishTime: number;
+  poolUp: bigint;
+  poolDown: bigint;
+  feePot: bigint;
+  betsUp: number;
+  betsDown: number;
+  payoutPool: bigint;
+  winningStake: bigint;
+  claimedUp: bigint;
+  claimedDown: bigint;
+  paidOut: bigint;
+}
+
+/** The Pyth SOL/USD feed id (solana/crates/veiled-pyth fixture). */
+export const SOL_FEED_ID = Uint8Array.from(Buffer.from('ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d', 'hex'));
+export const PYTH_SOL = new PublicKey('7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE');
+
+export const roundFields = (over: Partial<RoundFields> = {}): RoundFields => ({
+  symbol: 'SOL',
+  openTs: NOW - 60,
+  duration: 300,
+  closeWindow: 120,
+  status: 1,
+  winner: 0,
+  priceAccount: PYTH_SOL,
+  feedId: SOL_FEED_ID,
+  baselinePrice: 15_000_000_000n,
+  baselineConf: 7_000_000n,
+  expo: -8,
+  closePrice: 0n,
+  closeConf: 0n,
+  closePublishTime: 0,
+  poolUp: 0n,
+  poolDown: 0n,
+  feePot: 0n,
+  betsUp: 0,
+  betsDown: 0,
+  payoutPool: 0n,
+  winningStake: 0n,
+  claimedUp: 0n,
+  claimedDown: 0n,
+  paidOut: 0n,
+  ...over,
+});
+
+/** The round's id, asset id and PDA (`["round", sha256(symbol ‖ open_ts)]`). */
+export function roundKeys(f: Pick<RoundFields, 'symbol' | 'openTs'>): { id: Uint8Array; assetId: bigint; address: PublicKey } {
+  const id = roundId(f.symbol, BigInt(f.openTs));
+  return { id, assetId: assetIdFromHash(id), address: venueProgram.roundPda(id) };
+}
+
+const symbolBytes = (sym: string) => {
+  const b = Buffer.alloc(16);
+  Buffer.from(sym, 'ascii').copy(b);
+  return [...b];
+};
+
+export async function encodeRound(f: RoundFields): Promise<Buffer> {
+  const { id, assetId } = roundKeys(f);
+  const closeTs = f.openTs + f.duration;
+  return venueProgram.coder.accounts.encode('TurboRound', zeroStruct('TurboRound', {
+    asset_id: bn(assetId),
+    round_id: [...id],
+    bump: 255,
+    status: f.status,
+    winner: f.winner,
+    symbol_len: f.symbol.length,
+    symbol: symbolBytes(f.symbol),
+    opener: Keypair.generate().publicKey,
+    price_account: f.priceAccount,
+    feed_id: [...f.feedId],
+    close_window: bn(f.closeWindow),
+    baseline_price: bn(f.baselinePrice),
+    baseline_conf: bn(f.baselineConf),
+    baseline_expo: f.expo,
+    baseline_publish_time: bn(f.openTs - 1),
+    open_ts: bn(f.openTs),
+    close_ts: bn(closeTs),
+    betting_deadline: bn(turboBettingDeadline(f.openTs, closeTs)),
+    pool_up: bn(f.poolUp),
+    pool_down: bn(f.poolDown),
+    fee_pot: bn(f.feePot),
+    bets_up: f.betsUp,
+    bets_down: f.betsDown,
+    close_price: bn(f.closePrice),
+    close_conf: bn(f.closeConf),
+    close_publish_time: bn(f.closePublishTime),
+    payout_pool: bn(f.payoutPool),
+    winning_stake: bn(f.winningStake),
+    claimed_up: bn(f.claimedUp),
+    claimed_down: bn(f.claimedDown),
+    paid_out: bn(f.paidOut),
+    settled_at: bn(f.status === 1 ? 0 : closeTs + 5),
+  }));
+}
+
+export async function encodeFeed(f: { symbol: string; priceAccount: PublicKey; feedId: Uint8Array; duration: number; closeWindow: number; enabled: boolean }): Promise<Buffer> {
+  return venueProgram.coder.accounts.encode('TurboFeed', zeroStruct('TurboFeed', {
+    bump: 255,
+    symbol_len: f.symbol.length,
+    symbol: symbolBytes(f.symbol),
+    price_account: f.priceAccount,
+    feed_id: [...f.feedId],
+    duration: bn(f.duration),
+    close_window: bn(f.closeWindow),
+    enabled: f.enabled,
+  }));
+}
+
+export async function encodeCommittee(members: PublicKey[], quorum: number): Promise<Buffer> {
+  return venueProgram.coder.accounts.encode('Committee', zeroStruct('Committee', { version: 1, bump: 255, quorum, members, updated_at: bn(NOW - 1_000) }));
 }
 
 /** `Program data:` payload of a venue `emit!`. */
@@ -223,6 +362,8 @@ export interface VenueEnv extends Env {
   metadata: Map<string, number>;
   setMarket(f: MarketFields, address?: PublicKey): Promise<void>;
   setConfig(c: ConfigFields): Promise<void>;
+  /** Stores a TurboRound at its PDA and returns that address. */
+  setRound(f: RoundFields): Promise<PublicKey>;
 }
 
 export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<VenueEnv> {
@@ -232,16 +373,20 @@ export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<
       const a = chain.accounts.get(k.toBase58());
       return a ? { owner: a.owner, data: a.data, lamports: 1, executable: false } : null;
     },
-    getProgramAccounts: async (owner: PublicKey) =>
-      [...chain.accounts.entries()]
-        .filter(([, a]) => a.owner.equals(owner) && a.data.subarray(0, 8).equals(Buffer.from(venueProgram.accountDiscriminator('Market'))))
-        .map(([k, a]) => ({ pubkey: new PublicKey(k), account: { owner: a.owner, data: a.data, lamports: 1, executable: false } })),
+    // The discriminator filter VenueState sends (Market without one, as the earlier callers expect).
+    getProgramAccounts: async (owner: PublicKey, cfg?: { filters?: { memcmp: { offset: number; bytes: string } }[] }) => {
+      const f = cfg?.filters?.[0]?.memcmp;
+      const disc = f ? Buffer.from(bs58.decode(f.bytes)) : Buffer.from(venueProgram.accountDiscriminator('Market'));
+      return [...chain.accounts.entries()]
+        .filter(([, a]) => a.owner.equals(owner) && a.data.subarray(f?.offset ?? 0, (f?.offset ?? 0) + disc.length).equals(disc))
+        .map(([k, a]) => ({ pubkey: new PublicKey(k), account: { owner: a.owner, data: a.data, lamports: 1, executable: false } }));
+    },
     getMinimumBalanceForRentExemption: async (bytes: number) => {
       chain.rentCalls.push(bytes);
       return rentFor(bytes);
     },
   };
-  const venueState = new VenueState(venueProgram, rpc as never, { configMs: 0, marketsMs: 0 });
+  const venueState = new VenueState(venueProgram, rpc as never, { configMs: 0, marketsMs: 0, roundsMs: 0, feedsMs: 0, priceMs: 0 });
   const metadata = new Map<string, number>();
   const env = (await makeEnv({
     venue: { program: venueProgram, state: venueState, metadataOutcomes: async (h) => metadata.get(h) ?? null },
@@ -256,6 +401,11 @@ export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<
   env.setConfig = async (c) => {
     chain.accounts.set(venueProgram.configPda.toBase58(), { owner: venueProgram.programId, data: await encodeConfig(c) });
     venueState.invalidateConfig();
+  };
+  env.setRound = async (f) => {
+    const { address } = roundKeys(f);
+    chain.accounts.set(address.toBase58(), { owner: venueProgram.programId, data: await encodeRound(f) });
+    return address;
   };
   await env.setConfig(configFields());
   await env.setMarket(marketFields());

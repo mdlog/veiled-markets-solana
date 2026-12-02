@@ -20,6 +20,11 @@ import type {
   TreeLeaf,
   TreeResponse,
   TreeRootResponse,
+  TurboFeedsResponse,
+  TurboRound,
+  TurboRoundsResponse,
+  TurboRoundStatus,
+  VenueHistoryResponse,
   VenueMarketDetailResponse,
   VenueMarketsResponse,
   VenueMetadata,
@@ -28,6 +33,8 @@ import type {
   VenueQuoteAction,
   VenueQuoteResponse,
   VenueStatus,
+  VenueVotesResponse,
+  WalletBalancesResponse,
 } from './types.js';
 
 export interface ApiClientOptions {
@@ -125,7 +132,10 @@ export class VeiledApi {
 
   // ---- relayer ----
 
-  /** Relayer quote. `side`: 1 YES / 2 NO for pm-AMM actions; the outcome 1..4 for mkt_buy, mkt_sell, mkt_redeem, mkt_refund. */
+  /**
+   * Relayer quote. `side`: 1 YES / 2 NO for pm-AMM actions; the outcome 1..4 for mkt_buy, mkt_sell, mkt_redeem,
+   * mkt_refund; 1 UP / 2 DOWN for turbo_bet and turbo_claim (`market` is then the TurboRound).
+   */
   quote(q: { action: ActionName; amount: bigint | string; market?: string; side?: number; slippageBps?: number; recipient?: string }): Promise<QuoteResponse> {
     return this.request('GET', '/v1/quote', {
       action: q.action,
@@ -195,8 +205,15 @@ export class VeiledApi {
 
   // ---- markets and Radar ----
 
-  markets(f: { cluster?: ClusterName; status?: MarketStatus; collateral?: string; registered?: boolean; q?: string; offset?: number; limit?: number } = {}): Promise<MarketsResponse> {
-    return this.request('GET', '/v1/markets', f);
+  /** pm-AMM markets: listed ones first; `marketId` finds one by its pm-AMM id. Every match unless `limit` is given. */
+  markets(
+    f: {
+      cluster?: ClusterName; status?: MarketStatus; collateral?: string; registered?: boolean; listed?: boolean; marketId?: bigint | string; q?: string;
+      offset?: number; limit?: number;
+    } = {},
+  ): Promise<MarketsResponse> {
+    const { marketId, ...rest } = f;
+    return this.request('GET', '/v1/markets', { ...rest, market_id: marketId?.toString() });
   }
 
   market(address: string, cluster?: ClusterName): Promise<MarketDetailResponse> {
@@ -221,8 +238,39 @@ export class VeiledApi {
 
   // ---- venue (NEAR-PORT §2.2) ----
 
-  venueMarkets(f: { status?: VenueStatus; category?: number; listed?: boolean; offset?: number; limit?: number } = {}): Promise<VenueMarketsResponse> {
+  /** Venue markets; `q` searches the question, description and outcome labels. */
+  venueMarkets(f: { status?: VenueStatus; category?: number; listed?: boolean; q?: string; offset?: number; limit?: number } = {}): Promise<VenueMarketsResponse> {
     return this.request('GET', '/v1/venue/markets', f);
+  }
+
+  /** Votes, dispute, committee and the bonds a vote or a dispute costs now. */
+  venueVotes(idOrAddress: string | bigint): Promise<VenueVotesResponse> {
+    return this.request('GET', `/v1/venue/markets/${encodeURIComponent(idOrAddress.toString())}/votes`);
+  }
+
+  /** Outcome prices after each indexed trade or LP change (oldest first, the newest `limit`). */
+  venueHistory(idOrAddress: string | bigint, f: { limit?: number; fromSlot?: number } = {}): Promise<VenueHistoryResponse> {
+    return this.request('GET', `/v1/venue/markets/${encodeURIComponent(idOrAddress.toString())}/history`, { limit: f.limit, from_slot: f.fromSlot });
+  }
+
+  /** Turbo rounds, newest first (per-side aggregates only). */
+  venueRounds(f: { symbol?: string; status?: TurboRoundStatus; offset?: number; limit?: number } = {}): Promise<TurboRoundsResponse> {
+    return this.request('GET', '/v1/venue/rounds', f);
+  }
+
+  /** One turbo round by its PDA (base58) or its 64-hex round id. */
+  venueRound(idOrAddress: string): Promise<TurboRound> {
+    return this.request('GET', `/v1/venue/rounds/${encodeURIComponent(idOrAddress)}`);
+  }
+
+  /** The configured turbo feeds with their latest Pyth price. */
+  turboFeeds(): Promise<TurboFeedsResponse> {
+    return this.request('GET', '/v1/venue/turbo/feeds');
+  }
+
+  /** SOL and the cluster's USDC of a wallet, read by the server (cached 10 s). */
+  walletBalances(address: string): Promise<WalletBalancesResponse> {
+    return this.request('GET', `/v1/wallet/${encodeURIComponent(address)}/balances`);
   }
 
   /** One venue market by its PDA (base58) or its decimal market id, read live from chain. */

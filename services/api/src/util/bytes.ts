@@ -38,6 +38,8 @@ export function decodeBytes(field: string, v: unknown, opts: { size?: number; ma
 }
 
 export const hex = (b: Uint8Array | number[]): string => Buffer.from(b as Uint8Array).toString('hex');
+/** Hex (as `hex` writes it) back to bytes. */
+export const unhex = (h: string): Uint8Array => Uint8Array.from(Buffer.from(h, 'hex'));
 
 export function decodeU64(field: string, v: unknown): bigint {
   const str = typeof v === 'number' && Number.isSafeInteger(v) ? String(v) : v;

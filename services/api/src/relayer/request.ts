@@ -1,5 +1,5 @@
 // Parses POST /v1/relay bodies into typed values. Shape checks only; every semantic check is in relayer.ts (and
-// relayer/venue.ts for the venue actions 5–11).
+// relayer/venue.ts for the venue actions 5–13).
 import { PublicKey } from '@solana/web3.js';
 import { decodeBytes, decodeInt, decodePubkey, decodeU64, InputError } from '../util/bytes.js';
 
@@ -52,7 +52,7 @@ export function parseRelayBody(body: unknown, opts: { proofBytes?: number } = {}
       changeCommitment: f32('args.change_commitment', a.change_commitment),
       outAmount: decodeU64('args.out_amount', a.out_amount),
       // 1–4 pm-AMM and withdraw; 5–11 the venue (NEAR-PORT §2.2). Side: an outcome 1..4, n = 2..4 for MKT_CREATE, or 0.
-      action: decodeInt('args.action', a.action, 1, 11),
+      action: decodeInt('args.action', a.action, 1, 13),
       side: decodeInt('args.side', a.side, 0, 4),
       minOutput: decodeU64('args.min_output', a.min_output),
       fee: decodeU64('args.fee', a.fee),

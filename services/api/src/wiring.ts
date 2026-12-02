@@ -5,6 +5,7 @@ import { PublicKey } from '@solana/web3.js';
 import { fileURLToPath } from 'node:url';
 import type { FastifyBaseLogger } from 'fastify';
 import { buildApp, type AppDeps, type ClusterView } from './app.js';
+import { WalletBalances } from './chain/balances.js';
 import { makeConnection, rpcStatus } from './chain/rpc.js';
 import { DEFAULT_VEILED_PROGRAM_ID, type Config } from './config.js';
 import { Repository } from './db/repository.js';
@@ -40,7 +41,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
 
   const program = cfg.veiledProgramId ? VeiledProgram.load(cfg.veiledProgramId, cfg.veiledIdlPath) : undefined;
   const state = program ? new VeiledState(program, conn) : undefined;
-  // NEAR-PORT §2.1: the venue (private actions 5–11 CPI into it). Off when VENUE_PROGRAM_ID=none.
+  // NEAR-PORT §2.1: the venue (private actions 5–13 CPI into it). Off when VENUE_PROGRAM_ID=none.
   const venueProgram = cfg.venueProgramId ? new VenueProgram(new PublicKey(cfg.venueProgramId)) : undefined;
   const venueState = venueProgram ? new VenueState(venueProgram, conn, { marketsMs: cfg.venue.refreshSec * 1000 }) : undefined;
   const venue = venueProgram && venueState ? { program: venueProgram, state: venueState } : undefined;
@@ -202,6 +203,8 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
     venue,
     venueIndexer,
     rpcStatus: () => rpcStatus(conn),
+    // The cluster's USDC (mUSDC on devnet): the Veiled Config's mint once deployed equals cfg.usdcMint.
+    balances: new WalletBalances(conn, new PublicKey(cfg.usdcMint), { ttlMs: 10_000 }),
     latestBlockhash: () => conn.getLatestBlockhash('confirmed'),
     version: VERSION,
   } satisfies AppDeps);

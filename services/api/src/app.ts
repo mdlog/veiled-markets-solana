@@ -14,6 +14,7 @@ import { NotAMarket, type Radar } from './markets/radar.js';
 import type { RelayService } from './relayer/relayer.js';
 import { parseRelayBody } from './relayer/request.js';
 import type { RpcStatus } from './chain/rpc.js';
+import type { WalletBalances } from './chain/balances.js';
 import { ProviderUnavailable, ScreeningRefused, type ScreeningService } from './screening/screening.js';
 import type {
   AdminGlobalAltResponse, AdminListMarketResponse, AdminVenueAltResponse,
@@ -27,11 +28,17 @@ import type {
   ScreenResponse,
   TreeResponse,
   TreeRootResponse,
+  TurboFeedsResponse,
+  TurboRound,
+  TurboRoundsResponse,
+  VenueHistoryResponse,
   VenueMarketDetailResponse,
   VenueMarketsResponse,
   VenueMetadataPostResponse,
   VenueMetadataResponse,
   VenueQuoteResponse,
+  VenueVotesResponse,
+  WalletBalancesResponse,
 } from './sdk.js';
 import { ApiError, badRequest, notFound, tooMany, unavailable } from './util/errors.js';
 import { decodePubkey, decodeU64, hex, InputError, isPubkey } from './util/bytes.js';
@@ -41,10 +48,13 @@ import type { VeiledState } from './veiled/state.js';
 import { canonicalMetadata, parseHashHex } from './venue/metadata.js';
 import { checkVenueMarket } from './relayer/venue.js';
 import { VENUE_ALT_KEY } from './relayer/relayer.js';
-import type { VenueProgram } from './venue/program.js';
+import { requiredDisputeBond, requiredVoteBond, VENUE_STATUS, type VenueProgram } from './venue/program.js';
 import { quoteVenue, VENUE_QUOTE_ACTIONS, VenueQuoteError, type VenueQuoteAction } from './venue/quote.js';
 import type { VenueState } from './venue/state.js';
-import { marketRef, VENUE_STATUS_FILTERS, venueDetail, venueQuoteView, venueSummary } from './venue/view.js';
+import {
+  marketRef, metadataMatches, ROUND_STATUS_FILTERS, roundRef, turboFeedView, turboRoundView, VENUE_STATUS_FILTERS, venueChange,
+  venueDetail, venuePricePoint, venueQuoteView, venueResolution, venueSummary,
+} from './venue/view.js';
 
 export interface ClusterView {
   index: MarketIndex;
@@ -61,11 +71,13 @@ export interface AppDeps {
   state?: VeiledState;
   relayer?: RelayService;
   indexer?: Indexer;
-  /** The venue program (NEAR-PORT §2.1): /v1/venue/* and actions 5–11. Absent = venue off. */
+  /** The venue program (NEAR-PORT §2.1): /v1/venue/* and actions 5–13. Absent = venue off. */
   venue?: { program: VenueProgram; state: VenueState };
   /** The venue program's indexer (its own transactions: admin, close, resolve, cancel). */
   venueIndexer?: Indexer;
   rpcStatus: () => Promise<RpcStatus>;
+  /** GET /v1/wallet/:address/balances (SOL and the cluster's USDC through the server's RPC). Absent = 503. */
+  balances?: WalletBalances;
   /** Recent blockhash for unsigned admin transactions (POST /v1/admin/markets/:market/list). */
   latestBlockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }>;
   version: string;
@@ -74,7 +86,9 @@ export interface AppDeps {
   logStream?: { write(line: string): void };
 }
 
-const ACTIONS = new Set(['buy', 'sell', 'redeem', 'withdraw', 'mkt_buy', 'mkt_sell', 'mkt_redeem', 'mkt_refund', 'lp_add', 'lp_withdraw', 'mkt_create']);
+const ACTIONS = new Set([
+  'buy', 'sell', 'redeem', 'withdraw', 'mkt_buy', 'mkt_sell', 'mkt_redeem', 'mkt_refund', 'lp_add', 'lp_withdraw', 'mkt_create', 'turbo_bet', 'turbo_claim',
+]);
 const METADATA_PATH = '/v1/venue/metadata';
 /** The relay action (5–10) of each venue quote action. */
 const VENUE_RELAY_ACTION: Record<VenueQuoteAction, number> = { buy: 5, sell: 6, redeem: 7, refund: 8, lp_add: 9, lp_withdraw: 10 };
@@ -170,6 +184,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const view = deps.clusters[name];
     if (!view) throw badRequest('unknown_cluster', `cluster ${name} is not served here (configured: ${Object.keys(deps.clusters).join(', ')})`);
     return { name, view };
+  };
+  /** `true` / `1` or `false` / `0`; absent = no filter. */
+  const boolParam = (v: string | undefined, name: string): boolean | undefined => {
+    if (v === undefined || v === '') return undefined;
+    if (v === 'true' || v === '1') return true;
+    if (v === 'false' || v === '0') return false;
+    throw badRequest('bad_input', `${name} must be true or false`);
   };
   const pubkeyParam = (v: unknown, name: string) => {
     if (!isPubkey(v)) throw badRequest('bad_input', `${name} must be a base58 public key`);
@@ -466,15 +487,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (view.index.updatedAt === null) throw unavailable('markets_unavailable', 'the market index has not loaded yet');
     const p = q(req);
     if (p.status && !['live', 'expired', 'resolved'].includes(p.status)) throw badRequest('bad_status', 'status must be live, expired or resolved');
+    if (p.market_id !== undefined && !/^\d{1,20}$/.test(p.market_id)) throw badRequest('bad_input', 'market_id must be a decimal pm-AMM market id');
     const all = view.index.list({
       status: p.status,
       collateral: p.collateral ? pubkeyParam(p.collateral, 'collateral') : undefined,
-      registered: p.registered === undefined ? undefined : p.registered === 'true' || p.registered === '1',
+      registered: boolParam(p.registered, 'registered'),
+      listed: boolParam(p.listed, 'listed'),
+      marketId: p.market_id === undefined ? undefined : BigInt(p.market_id).toString(),
       q: p.q?.slice(0, 64),
     });
     const offset = intParam(p.offset, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
+    // Default: every match (the app reads the whole list); a page when `limit` is given.
     const limit = intParam(p.limit, 'limit', all.length || 1, 1, 10_000);
-    return { cluster: name, updated_at: view.index.updatedAt, count: all.length, markets: all.slice(offset, offset + limit) };
+    return { cluster: name, updated_at: view.index.updatedAt, count: all.length, offset, limit, markets: all.slice(offset, offset + limit) };
   });
 
   app.get('/v1/markets/:market', async (req): Promise<MarketDetailResponse> => {
@@ -547,17 +572,25 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
     const category = p.category === undefined || p.category === '' ? undefined : intParam(p.category, 'category', 0, 0, 255);
     if (p.listed !== undefined && p.listed !== 'true' && p.listed !== 'false') throw badRequest('bad_input', 'listed must be true or false');
+    const text = p.q === undefined || p.q.trim() === '' ? undefined : p.q.trim().toLowerCase().slice(0, 64);
     const offset = intParam(p.offset, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
     const limit = intParam(p.limit, 'limit', 50, 1, 200);
     const live = [...(await v.state.getMarkets()).values()];
-    const [meta, stats] = await Promise.all([repo.venueMetadataFor(live.map((m) => m.metadataHash)), repo.venueTradeStats()]);
+    const now = Math.floor(Date.now() / 1000);
+    const [meta, idx, stats, vcfg] = await Promise.all([
+      repo.venueMetadataFor(live.map((m) => m.metadataHash)),
+      repo.venueStates(live.map((m) => m.address)),
+      repo.venueTradeStatsFor(live.map((m) => m.address)),
+      v.state.getConfig().catch(() => null),
+    ]);
     let all = live
-      .map((m) => venueSummary(m, meta.get(m.metadataHash), stats.get(m.address)?.volume))
+      .map((m) => venueSummary(m, meta.get(m.metadataHash), stats.get(m.address)?.volume, { cfg: vcfg, idx: idx.get(m.address), now }))
       .sort((a, b) => b.created_at - a.created_at || (BigInt(b.market_id) > BigInt(a.market_id) ? 1 : -1));
     if (p.status) all = all.filter((m) => m.status === p.status);
     if (category !== undefined) all = all.filter((m) => m.metadata?.category === category);
     if (p.listed) all = all.filter((m) => m.listed === (p.listed === 'true'));
-    return { updated_at: Math.floor(Date.now() / 1000), count: all.length, offset, limit, markets: all.slice(offset, offset + limit) };
+    if (text) all = all.filter((m) => metadataMatches(m.metadata, text));
+    return { updated_at: now, count: all.length, offset, limit, markets: all.slice(offset, offset + limit) };
   });
 
   app.get('/v1/venue/markets/:id', async (req): Promise<VenueMarketDetailResponse> => {
@@ -567,13 +600,156 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (read.kind === 'missing') throw notFound('market_not_found', 'no venue market at this address');
     if (read.kind === 'foreign') throw notFound('not_a_venue_market', `this account is not a venue market (${read.reason})`);
     const m = read.market;
-    const [cfgv, meta, trades, stats] = await Promise.all([
+    const [cfgv, meta, trades, idx, stats] = await Promise.all([
       v.state.getConfig().catch(() => null),
       repo.getVenueMetadata(m.metadataHash),
       repo.venueTrades(m.address, 20),
-      repo.venueTradeStats(),
+      repo.venueStates([m.address]),
+      repo.venueTradeStatsFor([m.address]),
     ]);
-    return venueDetail(m, cfgv, meta, trades, stats.get(m.address)?.volume, { now: Math.floor(Date.now() / 1000), marginSec });
+    const state = idx.get(m.address) ?? null;
+    return venueDetail(m, cfgv, meta, trades, stats.get(m.address)?.volume, { now: Math.floor(Date.now() / 1000), marginSec, idx: state });
+  });
+
+  /** A live venue market by path id (PDA or decimal id), or 404 with the existing codes. */
+  const liveMarket = async (v: NonNullable<AppDeps['venue']>, id: string) => {
+    const read = await v.state.readMarket(marketRef(id, v.program, 'id'));
+    if (read.kind === 'missing') throw notFound('market_not_found', 'no venue market at this address');
+    if (read.kind === 'foreign') throw notFound('not_a_venue_market', `this account is not a venue market (${read.reason})`);
+    return read.market;
+  };
+
+  // Votes, dispute and committee of one market: the live account and config for the state and the bonds required now,
+  // the index for who voted (votes are public: each is signed by the voter's wallet).
+  app.get('/v1/venue/markets/:id/votes', async (req): Promise<VenueVotesResponse> => {
+    const v = venueOf();
+    const m = await liveMarket(v, (req.params as { id: string }).id);
+    const now = Math.floor(Date.now() / 1000);
+    const [vcfg, live, indexedSet, idx, votes, disputes, cvotes, changes, claims] = await Promise.all([
+      v.state.getConfig().catch(() => null),
+      v.state.getCommittee().catch(() => null),
+      repo.latestCommitteeSet(),
+      repo.venueStates([m.address]),
+      repo.venueVotes(m.address, 255),
+      repo.venueDisputes(m.address, 10),
+      repo.venueCommitteeVotes(m.address, 64),
+      repo.venueChanges(m.address, 100),
+      repo.venueBondClaims(m.address, 300),
+    ]);
+    const res = venueResolution(m, vcfg, idx.get(m.address), now);
+    // The committee account is authoritative; the last indexed CommitteeSet stands in when it cannot be read.
+    const committee = live ?? indexedSet;
+    // The program's stage rules (votes.rs) on the account as last written.
+    const voteStage =
+      m.status === VENUE_STATUS.CLOSED ||
+      (m.status === VENUE_STATUS.ACTIVE && now >= m.closeTs) ||
+      (m.status === VENUE_STATUS.PENDING_RESOLUTION && (now <= m.votingDeadline || (vcfg !== null && m.totalVoters < vcfg.minVoters)));
+    const voteOpen = !!vcfg && voteStage && now <= m.resolutionDeadline && m.totalVoters < 255;
+    const disputeBond = vcfg ? requiredDisputeBond(m, vcfg) : null;
+    const disputeOpen = m.status === VENUE_STATUS.PENDING_FINALIZATION && !m.disputer && now <= m.disputeDeadline && (disputeBond ?? 0n) > 0n;
+    const d = disputes[disputes.length - 1];
+    return {
+      market: m.address,
+      market_id: m.id.toString(),
+      n: m.n,
+      resolution: res,
+      required_vote_bond: vcfg ? requiredVoteBond(m, vcfg).toString() : null,
+      required_dispute_bond: disputeBond === null ? null : disputeBond.toString(),
+      vote_open: voteOpen,
+      dispute_open: disputeOpen,
+      min_voters: vcfg?.minVoters ?? null,
+      votes: votes.map((x) => ({
+        voter: x.voter, outcome: x.outcome, bond: x.bond, first: x.first, evidence: x.evidence, signature: x.signature, slot: x.slot, block_time: x.blockTime,
+      })),
+      dispute: d
+        ? { disputer: d.disputer, original_outcome: d.originalOutcome, proposed_outcome: d.proposedOutcome, bond: d.bond, disputed_at: d.disputedAt, signature: d.signature }
+        : null,
+      committee: {
+        members: committee?.members ?? null,
+        quorum: committee?.quorum ?? null,
+        votes: cvotes.map((c) => ({ member: c.member, outcome: c.outcome, signature: c.signature, slot: c.slot, block_time: c.blockTime })),
+        outcome: res.committee_outcome,
+        deadline: res.committee_deadline,
+      },
+      bond_claims: claims,
+      timeline: changes.map(venueChange),
+    };
+  });
+
+  // The chart: outcome prices after the creation and after every indexed trade or LP change.
+  app.get('/v1/venue/markets/:id/history', async (req): Promise<VenueHistoryResponse> => {
+    const v = venueOf();
+    const address = marketRef((req.params as { id: string }).id, v.program, 'id');
+    const limit = intParam(q(req).limit, 'limit', 500, 1, 2_000);
+    const fromSlot = intParam(q(req).from_slot, 'from_slot', 0, 0, Number.MAX_SAFE_INTEGER);
+    const idx = (await repo.venueStates([address.toBase58()])).get(address.toBase58());
+    let n: number | null = idx?.n ?? null;
+    if (n === null) {
+      // Not indexed (yet): the market must still exist to answer an empty history.
+      const read = await v.state.readMarket(address);
+      if (read.kind === 'missing') throw notFound('market_not_found', 'no venue market at this address');
+      if (read.kind === 'foreign') throw notFound('not_a_venue_market', `this account is not a venue market (${read.reason})`);
+      n = read.market.n;
+    }
+    const points = await repo.venuePrices(address.toBase58(), { fromSlot, limit });
+    return { market: address.toBase58(), n, points: points.map(venuePricePoint) };
+  });
+
+  // ---- turbo rounds (NEAR-PORT §2.2, actions 12–13) ----
+
+  app.get('/v1/venue/rounds', async (req): Promise<TurboRoundsResponse> => {
+    const v = venueOf();
+    const p = q(req);
+    const symbol = p.symbol === undefined || p.symbol === '' ? undefined : p.symbol;
+    if (symbol !== undefined && !/^[\x21-\x7e]{1,16}$/.test(symbol)) throw badRequest('bad_input', 'symbol must be 1–16 printable ASCII characters');
+    if (p.status !== undefined && p.status !== '' && !(p.status in ROUND_STATUS_FILTERS)) {
+      throw badRequest('bad_input', `status must be one of ${Object.keys(ROUND_STATUS_FILTERS).join(', ')}`);
+    }
+    const status = p.status ? ROUND_STATUS_FILTERS[p.status] : undefined;
+    const offset = intParam(p.offset, 'offset', 0, 0, 10_000);
+    const limit = intParam(p.limit, 'limit', 50, 1, 200);
+    const now = Math.floor(Date.now() / 1000);
+    // Live accounts are authoritative; the index adds closed rounds and keeps the order. A round the indexer has not
+    // stored yet still shows from its account.
+    const [live, page] = await Promise.all([v.state.getRounds(), repo.venueRounds({ symbol, status, offset: 0, limit: offset + limit })]);
+    const seen = new Set(page.rounds.map((r) => r.round));
+    const fresh = [...live.values()].filter((r) => !seen.has(r.address) && (symbol === undefined || r.symbol === symbol) && (status === undefined || r.status === status));
+    const views: TurboRound[] = [
+      ...page.rounds.map((r) => turboRoundView(live.get(r.round) ?? null, r, now, marginSec)),
+      ...fresh.map((r) => turboRoundView(r, null, now, marginSec)),
+    ]
+      .filter((r) => p.status === undefined || p.status === '' || r.status === p.status)
+      .sort((a, b) => b.open_ts - a.open_ts || (a.round < b.round ? -1 : 1));
+    return { updated_at: now, count: page.total + fresh.length, offset, limit, rounds: views.slice(offset, offset + limit) };
+  });
+
+  app.get('/v1/venue/rounds/:id', async (req): Promise<TurboRound> => {
+    const v = venueOf();
+    const address = roundRef((req.params as { id: string }).id, v.program);
+    const [read, idx] = await Promise.all([v.state.readRound(address), repo.venueRound(address.toBase58())]);
+    if (read.kind === 'foreign') throw notFound('not_a_turbo_round', `this account is not a turbo round (${read.reason})`);
+    const live = read.kind === 'round' ? read.round : null;
+    if (!live && !idx) throw notFound('round_not_found', 'no turbo round at this address (on chain or indexed)');
+    return turboRoundView(live, idx, Math.floor(Date.now() / 1000), marginSec);
+  });
+
+  app.get('/v1/venue/turbo/feeds', async (): Promise<TurboFeedsResponse> => {
+    const v = venueOf();
+    const feeds = await v.state.getFeeds();
+    const now = Math.floor(Date.now() / 1000);
+    const prices = await Promise.all(feeds.map((f) => v.state.getPrice(f.priceAccount)));
+    return { updated_at: now, feeds: feeds.map((f, i) => turboFeedView(f, prices[i]!, now)) };
+  });
+
+  // ---- wallet ----
+
+  // SOL and the cluster's USDC of one wallet through the server's RPC (cached 10 s), so browsers do not hit the
+  // public devnet RPC. Per-IP limited like every read; the address is never logged.
+  app.get('/v1/wallet/:address/balances', async (req): Promise<WalletBalancesResponse> => {
+    if (!deps.balances) throw unavailable('balances_disabled', 'wallet balances are not enabled on this server');
+    const owner = decodePubkey('address', (req.params as { address: string }).address);
+    const b = await deps.balances.get(owner);
+    return { address: b.address, sol: b.lamports.toString(), usdc: b.usdc.toString(), usdc_mint: b.mint, usdc_account: b.usdcAccounts > 0, read_at: b.readAt };
   });
 
   app.get('/v1/venue/quote', async (req): Promise<VenueQuoteResponse> => {

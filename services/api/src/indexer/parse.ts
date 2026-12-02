@@ -9,20 +9,23 @@
 //
 // Venue events (NEAR-PORT I-5) are `emit!` log events of `veiled_venue`, decoded by the SDK's `parseVenueEvents` under
 // the same innermost-program rule. They come from the venue's own transactions (admin, close, resolve, cancel) and
-// from `veiled` transactions that CPI into it (actions 5–11); both indexers (veiled and venue addresses) use this one
+// from `veiled` transactions that CPI into it (actions 5–13); both indexers (veiled and venue addresses) use this one
 // parser, and the repository stores a signature once. An event this SDK does not know (a later stage's) is kept in
 // the generic venue log with its raw bytes.
 import bs58 from 'bs58';
 import type { VersionedTransactionResponse } from '@solana/web3.js';
 import type { IndexedTx, VenueRows } from '../db/repository.js';
-import { eventsFromTransaction, parseVenueEvents, type VeiledEvent, type VenueEvent } from '../sdk.js';
+import { eventsFromTransaction, parseVenueEvents, venueEventSubject, type VeiledEvent, type VenueEvent } from '../sdk.js';
 import { hex } from '../util/bytes.js';
 import type { VeiledProgram } from '../veiled/program.js';
 
 const ZERO_LEAF = '0'.repeat(64);
 const DEFAULT_KEY = '11111111111111111111111111111111';
-/** Actions whose right leaf is a minted note with an amount: pm-AMM BUY/SELL/REDEEM and every venue action 5–11. */
-const MINTING = new Set([1, 2, 3, 5, 6, 7, 8, 9, 10, 11]);
+/**
+ * Actions whose right leaf is a minted note with an amount (the program's Leaves event carries it, and wallets need it
+ * to recognise the note): pm-AMM BUY/SELL/REDEEM, every market action 5–11 and the turbo actions 12–13.
+ */
+const MINTING = new Set([1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 /** §12 F-02: Deposited and Leaves carry `tree: u32` (absent before tree rollover: tree 0). */
 const treeOf = (e: VeiledEvent): number => Number((e as { tree?: number | bigint }).tree ?? 0);
 
@@ -42,50 +45,144 @@ export function eventJson(e: VeiledEvent): { name: string; data: Record<string, 
 
 /** A venue event as storable JSON (bytes hex, keys base58; bigints stay bigint, the repository writes strings). */
 export function venueEventJson(e: VenueEvent): Record<string, Json> {
+  const one = (v: unknown): Json => {
+    if (v instanceof Uint8Array) return hex(v);
+    if (v && typeof v === 'object' && 'toBase58' in v) return (v as { toBase58(): string }).toBase58();
+    if (typeof v === 'bigint') return v.toString();
+    return v as Json;
+  };
   const data: Record<string, Json> = {};
   for (const [k, v] of Object.entries(e)) {
     if (k === 'name') continue;
-    if (v instanceof Uint8Array) data[k] = hex(v);
-    else if (Array.isArray(v)) data[k] = v.map((x) => (typeof x === 'bigint' ? x.toString() : (x as Json)));
-    else if (v && typeof v === 'object' && 'toBase58' in v) data[k] = (v as { toBase58(): string }).toBase58();
-    else data[k] = v as Json;
+    data[k] = Array.isArray(v) ? v.map(one) : v instanceof Uint8Array || (v && typeof v === 'object' && 'toBase58' in v) ? one(v) : (v as Json);
   }
   return data;
 }
 
+/**
+ * What the generic log keeps of a turbo bet or claim: the round only. Bets carry no identity, and the log never holds
+ * a bet's or claim's amount, side or payout (amounts would let a reader pair a bet with its claim).
+ */
+const REDACTED = new Set(['TurboBet', 'TurboClaimed']);
+
 /** The venue rows of one transaction: every event (the generic log), plus typed rows for the known ones. */
 export function venueRows(events: readonly VenueEvent[]): VenueRows {
-  const rows: VenueRows = { events: [], markets: [], trades: [], liquidity: [], outcomes: [] };
+  const rows: Required<VenueRows> = {
+    events: [], markets: [], trades: [], liquidity: [], outcomes: [],
+    votes: [], disputes: [], committeeSets: [], committeeVotes: [], changes: [], bondClaims: [], rounds: [], roundEvents: [], roundBets: [],
+  };
   const str = (r: readonly bigint[]) => r.map((x) => x.toString());
+  const change = (ord: number, market: string, e: VenueEvent, f: Partial<NonNullable<VenueRows['changes']>[number]>) =>
+    rows.changes.push({ ord, market, event: e.name, outcome: null, code: null, actor: null, atTs: null, deadline: null, data: venueEventJson(e), ...f });
   events.forEach((e, ord) => {
-    const market = 'market' in e ? e.market.toBase58() : null;
-    rows.events.push({ name: e.name === 'Unknown' ? (e.idlName ? `Unknown:${e.idlName}` : 'Unknown') : e.name, known: e.name !== 'Unknown', market, data: venueEventJson(e) });
+    const subject = venueEventSubject(e)?.toBase58() ?? null;
+    const name = e.name === 'Unknown' ? (e.idlName ? `Unknown:${e.idlName}` : 'Unknown') : e.name;
+    const data = REDACTED.has(e.name) && 'round' in e ? { round: e.round.toBase58() } : venueEventJson(e);
+    rows.events.push({ name, known: e.name !== 'Unknown', market: subject, data });
+    const market = subject!;
     switch (e.name) {
       case 'MarketCreated':
         rows.markets.push({
-          market: market!, marketId: e.marketId.toString(), n: e.n, metadataHash: hex(e.metadataHash), closeTs: Number(e.closeTs),
+          market, marketId: e.marketId.toString(), n: e.n, metadataHash: hex(e.metadataHash), closeTs: Number(e.closeTs),
           resolutionDeadline: Number(e.resolutionDeadline), liquidity: e.liquidity.toString(), lp: e.lp.toString(),
         });
         break;
       case 'MarketTraded':
         rows.trades.push({
-          ord, market: market!, outcome: e.outcome, direction: e.direction, usdc: e.usdc.toString(), shares: e.shares.toString(),
+          ord, market, outcome: e.outcome, direction: e.direction, usdc: e.usdc.toString(), shares: e.shares.toString(),
           reserves: str(e.reserves), feeProtocol: e.feeProtocol.toString(), feeCreator: e.feeCreator.toString(), feeLp: e.feeLp.toString(),
         });
         break;
       case 'LiquidityChanged':
         rows.liquidity.push({
-          ord, market: market!, added: e.added, usdc: e.usdc.toString(), lp: e.lp.toString(), totalLp: e.totalLp.toString(), reserves: str(e.reserves),
+          ord, market, added: e.added, usdc: e.usdc.toString(), lp: e.lp.toString(), totalLp: e.totalLp.toString(), reserves: str(e.reserves),
         });
         break;
       case 'Resolved':
-        rows.outcomes.push({ ord, market: market!, kind: 'resolved', winner: e.winner, resolvedBy: e.by });
+        rows.outcomes.push({ ord, market, kind: 'resolved', winner: e.winner, resolvedBy: e.by });
+        change(ord, market, e, {
+          outcome: e.winner, code: e.by, actor: e.actor?.toBase58() ?? null, atTs: e.resolvedAt === null ? null : Number(e.resolvedAt),
+        });
         break;
       case 'Cancelled':
-        rows.outcomes.push({ ord, market: market!, kind: 'cancelled', winner: null, resolvedBy: null });
+        rows.outcomes.push({ ord, market, kind: 'cancelled', winner: null, resolvedBy: null });
+        change(ord, market, e, { code: e.reason, actor: e.actor?.toBase58() ?? null });
+        break;
+      case 'TradingClosed':
+        change(ord, market, e, { actor: e.by.toBase58(), atTs: Number(e.closeTs) });
+        break;
+      case 'EarlyCloseSet':
+        change(ord, market, e, { code: e.allowed ? 1 : 0 });
+        break;
+      case 'VotesCounted':
+        change(ord, market, e, { outcome: e.outcome, deadline: Number(e.disputeDeadline) });
+        break;
+      case 'Escalated':
+        change(ord, market, e, { code: e.reason, actor: e.actor.toBase58(), atTs: Number(e.escalatedAt), deadline: Number(e.committeeDeadline) });
+        break;
+      case 'CommitteeDecided':
+        change(ord, market, e, { outcome: e.outcome, atTs: Number(e.decidedAt) });
+        break;
+      case 'Voted':
+        rows.votes.push({
+          ord, market, voter: e.voter.toBase58(), outcome: e.outcome, bond: e.bond.toString(), first: e.first, evidence: e.evidence,
+          votingDeadline: Number(e.votingDeadline), disputeDeadline: Number(e.disputeDeadline), totalVoters: e.totalVoters,
+          totalBonded: e.totalBonded.toString(),
+        });
+        break;
+      case 'Disputed':
+        rows.disputes.push({
+          ord, market, disputer: e.disputer.toBase58(), originalOutcome: e.originalOutcome, proposedOutcome: e.proposedOutcome,
+          bond: e.bond.toString(), disputedAt: Number(e.disputedAt),
+        });
+        break;
+      case 'CommitteeSet':
+        rows.committeeSets.push({ ord, members: e.members.map((k) => k.toBase58()), quorum: e.quorum });
+        break;
+      case 'CommitteeVoted':
+        rows.committeeVotes.push({ ord, market, member: e.member.toBase58(), outcome: e.outcome });
+        break;
+      case 'BondClaimed':
+        rows.bondClaims.push({
+          ord, market, claimant: e.claimant.toBase58(), kind: e.kind, outcome: e.outcome, bond: e.bond.toString(),
+          slashShare: e.slashShare.toString(), reward: e.reward.toString(), paid: e.paid.toString(),
+        });
+        break;
+      case 'RoundOpened':
+        rows.rounds.push({
+          round: market, roundId: hex(e.roundId), assetId: e.assetId.toString(), symbol: e.symbol, opener: e.opener.toBase58(),
+          priceAccount: e.priceAccount.toBase58(), feedId: hex(e.feedId), openPrice: e.price.toString(), openConf: e.conf.toString(),
+          expo: e.expo, openPublishTime: Number(e.publishTime), openTs: Number(e.openTs), closeTs: Number(e.closeTs),
+          bettingDeadline: Number(e.bettingDeadline), closeWindow: Number(e.closeWindow),
+        });
+        break;
+      case 'RoundSettled':
+        rows.roundEvents.push({
+          ord, round: market, event: e.name, status: e.status, winner: e.winner, price: e.price.toString(), conf: e.conf.toString(),
+          publishTime: Number(e.publishTime), poolUp: e.poolUp.toString(), poolDown: e.poolDown.toString(), byAdmin: null, swept: null,
+          feePot: null, unclaimed: null,
+        });
+        break;
+      case 'RoundCancelled':
+        rows.roundEvents.push({
+          ord, round: market, event: e.name, status: 3, winner: null, price: null, conf: null, publishTime: null, poolUp: e.poolUp.toString(),
+          poolDown: e.poolDown.toString(), byAdmin: e.byAdmin, swept: null, feePot: null, unclaimed: null,
+        });
+        break;
+      case 'RoundClosed':
+        rows.roundEvents.push({
+          ord, round: market, event: e.name, status: null, winner: null, price: null, conf: null, publishTime: null, poolUp: null, poolDown: null,
+          byAdmin: null, swept: e.swept.toString(), feePot: e.feePot.toString(), unclaimed: e.unclaimed.toString(),
+        });
+        break;
+      case 'TurboBet':
+        // The side is kept to count bets per side; the pools (round-wide, on chain in the round) update the round row
+        // and are not stored with the bet.
+        rows.roundBets.push({ ord, round: market, side: e.side, poolUp: e.poolUp.toString(), poolDown: e.poolDown.toString() });
         break;
       default:
-        // ConfigChanged and unknown events live in the generic log only.
+        // ConfigChanged, TurboFeedSet (the feeds are read live from chain), TurboClaimed (nothing per claim is kept)
+        // and unknown events live in the generic log only.
         break;
     }
   });
