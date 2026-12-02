@@ -9,6 +9,8 @@ import {
   INSTRUCTIONS_SYSVAR_ID, MAX_MEMO, METADATA_PROGRAM_ID, PMAMM_PROGRAM_ID, PROGRAM_ID, PROOF_BYTES, RENT_SYSVAR_ID,
   SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, TREE_ACCOUNT_BYTES, TREE_GROWTH_BYTES,
 } from './constants.js';
+import { VENUE_PROGRAM_ID } from '../constants.js';
+import { vaultPda, venueConfigPda } from '../venue/ids.js';
 import { IDL } from './idl.js';
 import {
   associatedTokenAddress, authorityPda, configPda, depositorPda, eventAuthorityPda, lpPositionPda, marketAccounts,
@@ -386,6 +388,14 @@ export interface TransactMarket {
   creatorUsdc: PublicKeyLike;
 }
 
+/** The venue accounts of a private venue action (5–11, NEAR-PORT §2.2). */
+export interface TransactVenue {
+  /** The venue Market PDA (`marketPda(id)`); for MKT_CREATE the PDA of the new market (it does not exist yet). */
+  market: PublicKeyLike;
+  /** The venue program; defaults to VENUE_PROGRAM_ID (`veiled` CPIs only into that constant, V5). */
+  programId?: PublicKeyLike;
+}
+
 export interface TransactParams extends WithProgram {
   /** Fee payer and only signer (pays the nullifier rent). The fee itself always goes to Treasury USDC. */
   relayer: PublicKeyLike;
@@ -397,8 +407,10 @@ export interface TransactParams extends WithProgram {
   nf2: Uint8Array;
   /** wallet.withProof(plan, proof128). */
   args: TransactArgs;
-  /** Required for BUY / SELL / REDEEM; omitted for WITHDRAW. */
+  /** Required for BUY / SELL / REDEEM; omitted for WITHDRAW and the venue actions. */
   market?: TransactMarket;
+  /** Required for the venue actions 5–11; omitted otherwise. */
+  venue?: TransactVenue;
 }
 
 export function encodeTransactArgs(nf1: Uint8Array, nf2: Uint8Array, a: TransactArgs): Uint8Array {
@@ -441,11 +453,31 @@ export function transactAccounts(p: TransactParams): Accounts {
     record: null, pool_yes: null, pool_no: null, pm_amm_program: null, market: null, collateral_mint: null,
     yes_mint: null, no_mint: null, market_vault: null, dao_usdc: null, creator_usdc: null,
   };
+  const noVenue = { venue_market: null, venue_program: null, venue_config: null, venue_vault: null };
+  if (p.args.action >= 5) {
+    // Venue actions 5–11: the four venue accounts, no pm-AMM account, no recipient account, no sysvar.
+    if (p.args.action > 11) throw new Error(`action ${p.args.action} is not a Stage 1 venue action (5..11)`);
+    if (p.market) throw new Error(`venue action ${p.args.action} takes \`venue\`, not a pm-AMM \`market\``);
+    if (!p.venue) throw new Error(`venue action ${p.args.action} needs \`venue.market\``);
+    const venueProgram = p.venue.programId ?? VENUE_PROGRAM_ID;
+    return {
+      ...base,
+      ...none,
+      recipient_usdc: null,
+      instructions: null,
+      venue_market: p.venue.market,
+      venue_program: venueProgram,
+      venue_config: venueConfigPda(venueProgram),
+      venue_vault: vaultPda(venueProgram),
+    };
+  }
+  if (p.venue) throw new Error(`action ${p.args.action} takes no venue accounts`);
   if (withdraw) {
     if (p.market) throw new Error('WITHDRAW takes no market');
     return {
       ...base,
       ...none,
+      ...noVenue,
       recipient_usdc: associatedTokenAddress(p.args.recipient, p.usdcMint),
       instructions: INSTRUCTIONS_SYSVAR_ID,
     };
@@ -467,6 +499,7 @@ export function transactAccounts(p: TransactParams): Accounts {
     creator_usdc: p.market.creatorUsdc,
     recipient_usdc: null,
     instructions: null,
+    ...noVenue,
   };
 }
 

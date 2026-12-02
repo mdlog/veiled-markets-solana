@@ -29,8 +29,66 @@ export interface IndexedTx {
   nullifiers: string[];
   events: { name: string; data: unknown }[];
   registered: { market: string; marketId: string; curated: boolean }[];
+  /** Venue log events (NEAR-PORT I-5), from the venue's own transactions or `veiled` transactions that CPI into it. */
+  venue?: VenueRows;
   /** Consistency problems found while parsing (logged as ALERT by the indexer, not stored). */
   warnings?: string[];
+}
+
+/** One transaction's venue events: every event in order (`events`, ord = its index) and the typed rows built from them. */
+export interface VenueRows {
+  events: { name: string; known: boolean; market: string | null; data: unknown }[];
+  markets: {
+    market: string; marketId: string; n: number; metadataHash: string; closeTs: number; resolutionDeadline: number;
+    liquidity: string; lp: string;
+  }[];
+  trades: {
+    ord: number; market: string; outcome: number; direction: number; usdc: string; shares: string; reserves: string[];
+    feeProtocol: string; feeCreator: string; feeLp: string;
+  }[];
+  liquidity: { ord: number; market: string; added: boolean; usdc: string; lp: string; totalLp: string; reserves: string[] }[];
+  outcomes: { ord: number; market: string; kind: 'resolved' | 'cancelled'; winner: number | null; resolvedBy: number | null }[];
+}
+
+export interface VenueTradeRow {
+  signature: string;
+  ord: number;
+  market: string;
+  outcome: number;
+  direction: number;
+  usdc: string;
+  shares: string;
+  reserves: string[];
+  feeProtocol: string;
+  feeCreator: string;
+  feeLp: string;
+  slot: number;
+  blockTime: number | null;
+}
+
+export interface VenueMetadataRow {
+  hash: string;
+  marketId: string;
+  market: string;
+  /** The canonical JSON (the exact bytes hashed). */
+  body: string;
+  category: number;
+  createdAt: number;
+}
+
+/** A venue market as the indexer saw it created, joined with its posted metadata (null = unlisted). */
+export interface IndexedVenueMarket {
+  market: string;
+  marketId: string;
+  n: number;
+  metadataHash: string;
+  closeTs: number;
+  resolutionDeadline: number;
+  liquidity: string;
+  slot: number;
+  blockTime: number | null;
+  signature: string;
+  metadata: VenueMetadataRow | null;
 }
 
 export type RelayStatus = 'pending' | 'sent' | 'confirmed' | 'failed';
@@ -177,8 +235,44 @@ export class Repository {
           [r.market, r.marketId, r.curated ? 1 : 0, tx.slot, tx.signature],
         );
       }
+      if (tx.venue) await this.applyVenue(q, tx, tx.venue);
       return true;
     });
+  }
+
+  private async applyVenue(q: Queryable, tx: IndexedTx, v: VenueRows): Promise<void> {
+    const json = (x: unknown) => JSON.stringify(x, (_k, val) => (typeof val === 'bigint' ? val.toString() : val));
+    let ord = 0;
+    for (const e of v.events) {
+      await q.run(
+        'INSERT INTO venue_events (signature, ord, name, known, market, data, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (signature, ord) DO NOTHING',
+        [tx.signature, ord++, e.name, e.known ? 1 : 0, e.market, json(e.data), tx.slot, tx.blockTime],
+      );
+    }
+    for (const m of v.markets) {
+      await q.run(
+        'INSERT INTO venue_markets (market, market_id, n, metadata_hash, close_ts, resolution_deadline, liquidity, lp, slot, block_time, signature) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (market) DO NOTHING',
+        [m.market, m.marketId, m.n, m.metadataHash, m.closeTs, m.resolutionDeadline, m.liquidity, m.lp, tx.slot, tx.blockTime, tx.signature],
+      );
+    }
+    for (const t of v.trades) {
+      await q.run(
+        'INSERT INTO venue_trades (signature, ord, market, outcome, direction, usdc, shares, reserves, fee_protocol, fee_creator, fee_lp, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT (signature, ord) DO NOTHING',
+        [tx.signature, t.ord, t.market, t.outcome, t.direction, t.usdc, t.shares, json(t.reserves), t.feeProtocol, t.feeCreator, t.feeLp, tx.slot, tx.blockTime],
+      );
+    }
+    for (const l of v.liquidity) {
+      await q.run(
+        'INSERT INTO venue_liquidity (signature, ord, market, added, usdc, lp, total_lp, reserves, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (signature, ord) DO NOTHING',
+        [tx.signature, l.ord, l.market, l.added ? 1 : 0, l.usdc, l.lp, l.totalLp, json(l.reserves), tx.slot, tx.blockTime],
+      );
+    }
+    for (const o of v.outcomes) {
+      await q.run(
+        'INSERT INTO venue_outcomes (signature, ord, market, kind, winner, resolved_by, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (signature, ord) DO NOTHING',
+        [tx.signature, o.ord, o.market, o.kind, o.winner, o.resolvedBy, tx.slot, tx.blockTime],
+      );
+    }
   }
 
   async markFinalized(signatures: string[]): Promise<number> {
@@ -193,7 +287,10 @@ export class Repository {
   /** Removes everything a (rolled back) transaction produced. */
   async rollbackTx(signature: string): Promise<void> {
     await this.db.tx(async (q) => {
-      for (const t of ['leaves', 'roots', 'nullifiers', 'events', 'registered_markets', 'txs']) {
+      for (const t of [
+        'leaves', 'roots', 'nullifiers', 'events', 'registered_markets',
+        'venue_markets', 'venue_trades', 'venue_liquidity', 'venue_outcomes', 'venue_events', 'txs',
+      ]) {
         await q.run(`DELETE FROM ${t} WHERE signature = $1`, [signature]);
       }
     });
@@ -306,6 +403,115 @@ export class Repository {
   async lastEventAt(): Promise<number | null> {
     const [r] = await this.db.all('SELECT MAX(seen_at) AS m FROM txs');
     return nn(r?.m);
+  }
+
+  // ---- venue (NEAR-PORT §2.2) ----
+
+  /** Stores posted metadata under its hash. Returns false when that hash was already stored (idempotent re-POST). */
+  async putVenueMetadata(row: Omit<VenueMetadataRow, 'createdAt'>): Promise<boolean> {
+    const changed = await this.db.run(
+      'INSERT INTO venue_metadata (hash, market_id, market, body, category, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (hash) DO NOTHING',
+      [row.hash, row.marketId, row.market, row.body, row.category, Date.now()],
+    );
+    return changed > 0;
+  }
+
+  private venueMetadataRow(r: Record<string, unknown>): VenueMetadataRow {
+    return {
+      hash: String(r.hash),
+      marketId: String(r.market_id),
+      market: String(r.market),
+      body: String(r.body),
+      category: n(r.category),
+      createdAt: n(r.created_at),
+    };
+  }
+
+  async getVenueMetadata(hash: string): Promise<VenueMetadataRow | null> {
+    const [r] = await this.db.all('SELECT * FROM venue_metadata WHERE hash = $1', [hash]);
+    return r ? this.venueMetadataRow(r) : null;
+  }
+
+  /** Metadata for many hashes at once (missing hashes are absent from the map). */
+  async venueMetadataFor(hashes: string[]): Promise<Map<string, VenueMetadataRow>> {
+    const out = new Map<string, VenueMetadataRow>();
+    const unique = [...new Set(hashes)];
+    for (let i = 0; i < unique.length; i += 200) {
+      const batch = unique.slice(i, i + 200);
+      const rows = await this.db.all(`SELECT * FROM venue_metadata WHERE hash IN (${inList(batch.length)})`, batch);
+      for (const r of rows) out.set(String(r.hash), this.venueMetadataRow(r));
+    }
+    return out;
+  }
+
+  /** The indexer's join: every venue market it saw created, with its posted metadata (null = unlisted). */
+  async indexedVenueMarkets(): Promise<IndexedVenueMarket[]> {
+    const rows = await this.db.all(
+      'SELECT m.*, md.hash AS md_hash, md.market_id AS md_market_id, md.market AS md_market, md.body AS md_body, md.category AS md_category, md.created_at AS md_created_at FROM venue_markets m LEFT JOIN venue_metadata md ON md.hash = m.metadata_hash ORDER BY m.slot DESC',
+    );
+    return rows.map((r) => ({
+      market: String(r.market),
+      marketId: String(r.market_id),
+      n: n(r.n),
+      metadataHash: String(r.metadata_hash),
+      closeTs: n(r.close_ts),
+      resolutionDeadline: n(r.resolution_deadline),
+      liquidity: String(r.liquidity),
+      slot: n(r.slot),
+      blockTime: nn(r.block_time),
+      signature: String(r.signature),
+      metadata:
+        r.md_hash === null || r.md_hash === undefined
+          ? null
+          : this.venueMetadataRow({ hash: r.md_hash, market_id: r.md_market_id, market: r.md_market, body: r.md_body, category: r.md_category, created_at: r.md_created_at }),
+    }));
+  }
+
+  /** Most recent trades of a venue market, newest first. */
+  async venueTrades(market: string, limit: number): Promise<VenueTradeRow[]> {
+    const rows = await this.db.all('SELECT * FROM venue_trades WHERE market = $1 ORDER BY slot DESC, signature DESC, ord DESC LIMIT $2', [market, limit]);
+    return rows.map((r) => ({
+      signature: String(r.signature),
+      ord: n(r.ord),
+      market: String(r.market),
+      outcome: n(r.outcome),
+      direction: n(r.direction),
+      usdc: String(r.usdc),
+      shares: String(r.shares),
+      reserves: JSON.parse(String(r.reserves)) as string[],
+      feeProtocol: String(r.fee_protocol),
+      feeCreator: String(r.fee_creator),
+      feeLp: String(r.fee_lp),
+      slot: n(r.slot),
+      blockTime: nn(r.block_time),
+    }));
+  }
+
+  /** Trade count and USDC volume per venue market (from the indexed MarketTraded events). */
+  async venueTradeStats(): Promise<Map<string, { trades: number; volume: string }>> {
+    const rows = await this.db.all('SELECT market, COUNT(*) AS c, SUM(CAST(usdc AS BIGINT)) AS v FROM venue_trades GROUP BY market');
+    return new Map(rows.map((r) => [String(r.market), { trades: n(r.c), volume: BigInt(String(r.v ?? 0)).toString() }]));
+  }
+
+  /** The generic venue log, newest first (`name` filters). */
+  async venueEvents(opts: { market?: string; name?: string; limit: number }): Promise<{ signature: string; ord: number; name: string; known: boolean; market: string | null; data: unknown; slot: number }[]> {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (opts.market) where.push(`market = $${args.push(opts.market)}`);
+    if (opts.name) where.push(`name = $${args.push(opts.name)}`);
+    const rows = await this.db.all(
+      `SELECT * FROM venue_events ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY slot DESC, signature DESC, ord DESC LIMIT $${args.push(opts.limit)}`,
+      args,
+    );
+    return rows.map((r) => ({
+      signature: String(r.signature),
+      ord: n(r.ord),
+      name: String(r.name),
+      known: n(r.known) === 1,
+      market: s(r.market),
+      data: JSON.parse(String(r.data)) as unknown,
+      slot: n(r.slot),
+    }));
   }
 
   // ---- relays ----
