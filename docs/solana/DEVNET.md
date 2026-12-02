@@ -48,7 +48,7 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 
 | What | Address |
 |---|---|
-| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (ProgramData `EHWBKXqWwEboTuXSFovjS8W5DmeQbD6P3h1FaAWHUqTR`, 714,968 B). Upgraded 3 Dec to e04dc17 (venue actions 5–13), then on 2 Dec (UTC) to the parlay build (actions 14–15): SBPFv3 ELF sha256 `0fc333bb…` = commit e12c8db, 628,464 B, upgrade `4AUqCeFx…`. The pm-AMM smoke (deposit → BUY → SELL → WITHDRAW, privacy-checked) passed on it at 22:19 UTC (`smoke.json`). |
+| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (ProgramData `EHWBKXqWwEboTuXSFovjS8W5DmeQbD6P3h1FaAWHUqTR`, 714,968 B). Upgraded on 2 Dec (UTC) to e04dc17 (venue actions 5–13), then later that day to the parlay build (actions 14–15): SBPFv3 ELF sha256 `0fc333bb…` = commit e12c8db, 628,464 B, upgrade `4AUqCeFx…`. The pm-AMM smoke (deposit → BUY → SELL → WITHDRAW, privacy-checked) passed on it at 22:19 UTC (`smoke.json`). |
 | Admin + upgrade authority | `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R` |
 | Guardian | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
 | Screening signer (`/v1/screen`) | `FjtjukKPmJeRwwtmiH7qJx7eoz8G4PD6RGT8gst83Ke6` |
@@ -63,11 +63,11 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 | mUSDC mint (pm-AMM devnet collateral) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
 | pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
 | pm-AMM DAO mUSDC (`dao_usdc`, ATA of `4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph`) | `8b3zL2mXyVC33xuobCRcDhSGxzFHm61HJvZWDEyYm7Dp` |
-| Venue program `veiled_venue` (deployed 2 Dec; upgraded 3 Dec to e04dc17, then on 2 Dec (UTC) to the parlay build: SBPFv3 ELF sha256 `40ae8bd1…` = commit e12c8db, 876,120 B, upgrade `4XQzi7KN…`; upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 1,016,616 B) |
-| Venue committee (3 Dec; operator-held devnet keys `devnet-committee-{1,2,3}`, quorum 2, disclosed: NEAR-PORT R-9) | `BCNiToqHjkSTsf3JxzPQcav7dbny7LczLNaVyyDW7u5m` (members `Ef4ZeQPd…`, `CK8dvsDW…`, `CfWssfih…`) |
-| Venue bond floor (3 Dec, timelocked `propose_config` → `apply_config`) | `bond_floor_bps` = 100: a vote's bond is max(1 mUSDC, 1 % of the market's collateral) |
+| Venue program `veiled_venue` (deployed 2 Dec; upgraded on 2 Dec (UTC) to e04dc17, then later that day to the parlay build: SBPFv3 ELF sha256 `40ae8bd1…` = commit e12c8db, 876,120 B, upgrade `4XQzi7KN…`; upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 1,016,616 B) |
+| Venue committee (2 Dec UTC; operator-held devnet keys `devnet-committee-{1,2,3}`, quorum 2, disclosed: NEAR-PORT R-9) | `BCNiToqHjkSTsf3JxzPQcav7dbny7LczLNaVyyDW7u5m` (members `Ef4ZeQPd…`, `CK8dvsDW…`, `CfWssfih…`) |
+| Venue bond floor (2 Dec UTC, timelocked `propose_config` → `apply_config`) | `bond_floor_bps` = 100: a vote's bond is max(1 mUSDC, 1 % of the market's collateral) |
 | Parlay pool `["parlay"]` (2 Dec 22:17 UTC, `venue-admin parlay-init` then `parlay-fund 300`) | `Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes`: enabled; 300 mUSDC from the admin (init `3iR8m8Vg…`, fund `2a5qhHNr…`). NEAR's limits (min stake 0.1, win fee 2 %, combined odds ≤ 1,000×, default leg cap 1 % of depth) except max payout 250 mUSDC. Demo legs get a 25 % cap. |
-| Turbo feeds (3 Dec, `set_turbo_feed`) | SOL `DtTYpS6W36s41TR2icN1wbAiVM3grT7WFtJrGV3ZQCAA` (Pyth `7UVimffx…`, 300 s rounds, close window 60 s); BTC `HWnPwGYmWRexw4w51EpmVKDaq7DkLHXbDw53YetJU6Vk` (Pyth `4cSM2e6r…`, window 150 s) |
+| Turbo feeds (2 Dec UTC, `set_turbo_feed`) | SOL `DtTYpS6W36s41TR2icN1wbAiVM3grT7WFtJrGV3ZQCAA` (Pyth `7UVimffx…`, 300 s rounds, close window 60 s); BTC `HWnPwGYmWRexw4w51EpmVKDaq7DkLHXbDw53YetJU6Vk` (Pyth `4cSM2e6r…`, window 150 s) |
 | Turbo keeper (`services/keeper`, `scripts/devnet/run-keeper.sh`, health 127.0.0.1:18792) | `DVss8NtavX2i5JPUYmjZqpHdvrHyGLE728vFBM6jQo3r`; first rounds opened, settled and closed 2 Dec 16:00–16:06 UTC (SOL settle `3JemTMzu…`, BTC open `66ENxzzZ…`) |
 | VenueConfig `["venue"]` (526 B; `caller_authority` = the Authority PDA above) | `fS5RpBUikiyLWo1ZCQ252aFmN3ix1bU4zJyVYNiejgB` |
 | Venue vault `["vault"]` (mUSDC token account owned by the VenueConfig PDA) | `C5NwwBJ5CBtwayrKvRvYcwjmZp97VW2wEjWCURHuyNmz` |

@@ -239,8 +239,9 @@ api:      client for §8
 - Phase 2 ceremony for `spend_v2`: at least three independent contributors (snarkjs `zkey contribute`), then a random
   beacon from a future Solana slot hash; transcript and hashes published in `circuits/ceremony/` and on the Trust page.
   Until then the UI says "single-contributor setup".
-- Program upgrade authority and Config.admin: a Squads multisig on devnet. Guardian: separate key. Relayer and
-  screening keys: env only, rotated by `update_config`.
+- Program upgrade authority and Config.admin: one key on devnet (`DcrXynX…`, DEVNET.md), as the Trust page says;
+  mainnet needs a multisig (Squads) for both. Guardian: a separate key. Relayer and screening keys: env only, rotated
+  by `update_config`. The venue committee on devnet is three operator-held keys, quorum 2 (NEAR-PORT R-9).
 - Never commit keypairs; program keypairs live outside the repo (`/media/mdlog/mdlog/build-cache/veiled-solana/keys/`).
 
 ## 11. Testing
