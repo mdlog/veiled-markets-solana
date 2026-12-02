@@ -38,7 +38,7 @@ Node 22, circom 2.1.x + snarkjs 0.7.5, circomlib 2.0.5. Cluster for v1: **devnet
 | pm-AMM IDL | `spikes/pmamm-cpi/program/idls/pm_amm.json` (use `declare_program!`) |
 | Field | BN254 scalar field `r = 21888242871839275222246405745257275088548364400416034343698204186575808495617` |
 | Poseidon | circomlib parameters (`sol_poseidon` Bn254X5 BigEndian; `light-poseidon new_circom`; `circomlibjs`) |
-| Tree | depth 20, leaves inserted in pairs, zero leaf 0, `zeros[i+1] = P(zeros[i], zeros[i])`, last 128 roots kept |
+| Tree | depth 20, leaves inserted in pairs, zero leaf 0, `zeros[i+1] = P(zeros[i], zeros[i])`, last 2,048 roots kept per tree; trees roll over (§12) |
 
 ## 3. Note scheme v2 (CONTRACT)
 
@@ -283,3 +283,33 @@ api:      client for §8
     bytes)}`, TTL ≤ on-chain `attestation_max_ttl` − 30 s. Additive endpoints: `GET /v1/nullifiers`,
     `POST /v1/admin/relayer/pause` (Bearer), `/v1/quote` also takes `slippage_bps`, `recipient`. `/v1/config` exposes
     `fee_account` (must equal the fee recipient bound in proofs).
+- 2026-12-02 — **security review fixes** (`docs/solana/reviews/program-review-2026-12-02.md`, decided by coordinator):
+  - **F-01 (fee channel).** The fee recipient is always **Treasury USDC** (program checks
+    `fee_recipient == Config.treasury_usdc`; ext still binds it). `fee ≤ Config.max_fee ≤ MAX_FEE_CEILING`
+    (const 1 USDC = 1_000_000) and `min_fee ≤ max_fee`. The relayer operator is reimbursed from Treasury by the admin
+    (v2: on-chain relayer registry). `/v1/config.fee_account` = Treasury USDC.
+  - **F-02 (tree full).** Tree rollover: trees are `["tree", id u32 LE]`; `Config.active_tree`. A permissionless
+    `advance_tree` creates tree `id+1` once the active tree is full (or within `ROLLOVER_MARGIN` leaves of full) and
+    makes it active. Closed trees keep their root ring, so their notes stay spendable. `transact` takes
+    `input_tree` (read-only, root check; `args.tree_id`) and the active tree (insert); both inputs of one proof must be
+    in the same tree. `deposit` inserts into the active tree. `Deposited` and `Leaves` gain `tree: u32`.
+    `Config.min_deposit` (default 1 USDC). Services alarm at 75 % of the active tree.
+  - **F-03 (root flush).** `ROOTS = 2048` per tree (Tree account > 10 KB: created by the client with
+    `create_account`, then initialized with Anchor `zero`). Clients re-prove automatically on `UnknownRoot`.
+  - **F-04 (admin freeze).** `min_fee ≤ max_fee ≤ MAX_FEE_CEILING`; `attestation_max_ttl ≥ 300 s`.
+    Exit-affecting changes (`screening_signer`, `attestation_max_ttl`, `min_fee`, `max_fee`) are **timelocked**:
+    `propose_config` → `apply_config` after `CONFIG_TIMELOCK` (localnet 0, devnet 600 s, mainnet 72 h); during the
+    delay attestations from the old and the new screening signer are both accepted. Caps, `min_deposit`, deposit
+    pause and listing stay immediate (they cannot block exits).
+  - **F-05 (creator-controlled markets).** `register_market` creates the record with `listed = false` unless the
+    market is curated; the admin lists external markets after vetting (resolver, liquidity, time to expiry). BUY also
+    requires `amount_in ≤ Config.max_buy_bps × market liquidity / 10_000` (default 1_000 = 10 %). SELL/REDEEM never
+    depend on `listed`.
+  - **F-06 (TVL drift).** The TVL cap reads the Pool USDC balance at deposit time (`pool_usdc.amount + amount ≤
+    tvl_cap`); `Config.tvl` is removed.
+  - **I-01.** Attestation message adds the program ID:
+    `"veiled-screen-v1" || program_id(32) || subject(32) || expires_at i64 LE || cluster u8` (89 B).
+  - **I-07.** `valid_until ≤ now + MAX_VALID_FOR` (const 3_600 s).
+  - Documented residual risks (PRD §6): trading on any AMM can move value to counterparties economically (B1 holds per
+    note); the screening service can refuse a specific wallet's exit; pooled settlement is all-or-nothing per market;
+    an expired, never-resolved market locks its shares until resolution.

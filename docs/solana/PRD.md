@@ -39,7 +39,8 @@ cannot move between people inside the pool, and users can disclose their own his
 
 ### In scope
 1. **Private balance:** deposit USDC (devnet: pm-AMM mUSDC) from a wallet; withdraw only back to that wallet.
-2. **Private trading on any pm-AMM binary market:** buy YES/NO, sell, redeem after resolution. One proof, one
+2. **Private trading on any listed pm-AMM binary market** (Veiled-curated, or external markets vetted for resolver,
+   liquidity and expiry): buy YES/NO, sell, redeem after resolution. One proof, one
    transaction, submitted by the relayer; the user's wallet never signs a trade.
 3. **Market discovery:** every live pm-AMM binary market on the cluster, with price, liquidity, end time, and a
    "Curated by Veiled" badge for markets Veiled created.
@@ -84,11 +85,13 @@ message and a next step; no secret leaves the browser; all amounts shown with un
 |---|---|---|---|
 | Public / explorers | Deposits and withdrawals (wallet, amount); every pool trade (market, side, amount, time) | Correlate by timing if a user trades right after depositing | Link a trade or a position to a wallet |
 | Relayer | Same as public, plus request metadata (IP) | Delay or refuse to relay | Change the action, amount, fee or recipient (bound by the proof); steal funds |
-| Admin multisig | Same as public | Pause deposits, update caps/screening key, upgrade the program, resolve curated markets | Freeze withdrawals; spend user notes |
-| Screening service | Depositing/withdrawing wallet | Refuse an attestation | See positions |
+| Admin multisig | Same as public | Pause deposits, list/delist markets for new buys, change caps; change fees or the screening key only after a public timelock (72 h on mainnet); upgrade the program; resolve curated markets | Freeze withdrawals instantly; take more than the capped fee; send fees anywhere but Treasury; spend user notes |
+| Screening service | Depositing/withdrawing wallet | Refuse an attestation for a specific wallet (this can block that wallet's exit: the compliance trade-off) | See positions |
+| Market creator (external markets) | Same as public | Resolve its market; trade against the pool like any counterparty | Touch notes; it can win your stake only the way any counterparty can, which is why external markets are vetted before listing |
 | User | Own notes | Disclose any note or full history | Send value to another person inside the pool |
 
-Known limits stated in the UI: small anonymity set at launch; timing correlation; single-contributor setup until
+Known limits stated in the UI: small anonymity set at launch; pooled settlement is all-or-nothing per market; a
+market that expires and is never resolved locks its shares until it resolves; timing correlation; single-contributor setup until
 the ceremony completes; unaudited program; devnet only.
 
 ## 7. Demo (≤ 3 min pitch video, ≤ 5 min technical video)
