@@ -150,6 +150,7 @@ export class Indexer {
     });
     if (!tx) throw new Error(`transaction ${signature} not available yet`);
     const parsed = parseVeiledTx(this.opts.program, signature, tx, finalized);
+    for (const w of parsed.warnings ?? []) this.opts.log.error({ signature }, `ALERT ${w}`);
     const isNew = await this.opts.repo.applyTx(parsed);
     if (isNew) {
       this.opts.log.info(

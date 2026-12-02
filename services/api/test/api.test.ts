@@ -11,11 +11,12 @@ import { MarketIndex } from '../src/markets/market-index.js';
 import { Radar } from '../src/markets/radar.js';
 import { ScreeningSigner, verifyAttestation } from '../src/screening/attestation.js';
 import { DenylistProvider, ScreeningService } from '../src/screening/screening.js';
-import { decodeMarket, PM_AMM_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../src/sdk.js';
+import { NULLIFIER_RENT } from '../src/relayer/fees.js';
+import { decodeMarket, deriveMarketPda, PM_AMM_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../src/sdk.js';
 import { stopProofWorkers } from '../src/veiled/ext.js';
 import { fx } from './helpers/fixtures.js';
 import { program } from './helpers/program.js';
-import { body, makeEnv, type Env } from './helpers/relay-env.js';
+import { body, fixtureMarket, makeEnv, type Env } from './helpers/relay-env.js';
 
 const rec = JSON.parse(readFileSync(new URL('./fixtures/pmamm-markets.json', import.meta.url), 'utf8')) as {
   accounts: { address: string; dataBase64: string }[];
@@ -193,9 +194,39 @@ describe('POST /v1/relay and GET /v1/quote', () => {
   it('quote', async () => {
     const q = await get(`/v1/quote?action=withdraw&amount=1000000&recipient=${WALLET.toBase58()}`);
     expect(q.statusCode).toBe(200);
-    expect(q.json()).toMatchObject({ action: 'withdraw', relayer_fee: '10000', expected_output: '990000' });
+    expect(q.json()).toMatchObject({
+      action: 'withdraw', relayer_fee: '10000', expected_output: '990000',
+      network_rent_lamports: String(2 * NULLIFIER_RENT), network_fee_lamports: '30000', creates_token_account: false,
+    });
     expect((await get('/v1/quote?action=steal&amount=1')).json().error.code).toBe('bad_action');
     expect((await get('/v1/quote?action=buy&amount=-1')).statusCode).toBe(400);
+  });
+});
+
+describe('POST /v1/markets/:market/register (relayer-paid)', () => {
+  it('registers once, then answers idempotently; bad input is 400; rate-limited per IP', async () => {
+    const market = deriveMarketPda(31_337n);
+    const saved = { market: env.market, record: env.state.record };
+    env.market = fixtureMarket({ address: market, marketId: 31_337n });
+    env.state.record = null;
+    env.run.mockImplementationOnce(async () => {
+      env.state.record = { ...saved.record!, market, marketId: 31_337n };
+      return { signature: '3'.repeat(88), slot: 55, unitsConsumed: 60_000, size: 400 };
+    });
+    try {
+      const r = await app.inject({ method: 'POST', url: `/v1/markets/${market}/register` });
+      expect(r.statusCode).toBe(200);
+      expect(r.json()).toMatchObject({ market, status: 'confirmed', idempotent: false, signature: '3'.repeat(88) });
+      const again = await app.inject({ method: 'POST', url: `/v1/markets/${market}/register` });
+      expect(again.json()).toMatchObject({ idempotent: true, signature: null });
+      expect((await app.inject({ method: 'POST', url: '/v1/markets/not-a-key/register' })).json().error.code).toBe('bad_input');
+      let last = 0;
+      for (let i = 0; i < 3; i++) last = (await app.inject({ method: 'POST', url: `/v1/markets/${market}/register` })).statusCode;
+      expect(last).toBe(429); // RATE_REGISTER_PER_MIN = 5
+    } finally {
+      env.market = saved.market;
+      env.state.record = saved.record;
+    }
   });
 });
 

@@ -20,8 +20,10 @@ const enc = (s: string) => new TextEncoder().encode(s);
 const ZERO32 = '0'.repeat(64);
 const DEFAULT_PUBKEY = PublicKey.default.toBase58();
 
-/** Anchor `emit_cpi!` marker: sha256("anchor:event")[..8]. */
+/** Anchor `emit_cpi!` marker: sha256("anchor:event")[..8]. The self-CPI's data is TAG ‖ event discriminator ‖ borsh. */
 export const EVENT_IX_TAG = Uint8Array.from([0xe4, 0x45, 0xa5, 0x2e, 0x51, 0xcb, 0x9a, 0x1d]);
+/** Seed of the PDA that signs `emit_cpi!` self-CPIs (Anchor `#[event_cpi]`). */
+export const EVENT_AUTHORITY_SEED = '__event_authority';
 
 export interface VeiledConfig {
   admin: string;
@@ -79,8 +81,11 @@ export type DecodedEvent =
       root: string;
       memoA: string;
       memoB: string;
+      /** The spent pair (ARCHITECTURE §12); null while the program's IDL does not carry it. */
+      nf1: string | null;
+      nf2: string | null;
     }
-  | { name: 'Withdrawn'; recipient: string; amount: bigint; fee: bigint }
+  | { name: 'Withdrawn'; recipient: string; amount: bigint; fee: bigint; nf1: string | null; nf2: string | null }
   | { name: 'Settled'; market: string; winningSide: number; amount: bigint }
   | { name: 'MarketRegistered'; market: string; marketId: bigint; curated: boolean }
   | { name: 'ConfigChanged'; field: string }
@@ -108,6 +113,11 @@ const asHex = (v: unknown): string => (v ? hex(Uint8Array.from(v as ArrayLike<nu
 const keyOrNull = (v: unknown) => {
   const k = asKey(v);
   return k === DEFAULT_PUBKEY ? null : k;
+};
+/** nf1/nf2 of a Leaves/Withdrawn event, or nulls when the IDL's event has no such fields. */
+const nullifierPair = (d: Record<string, unknown>) => {
+  const [a, b] = [pick(d, 'nf1', 'nullifier1'), pick(d, 'nf2', 'nullifier2')];
+  return a === undefined || b === undefined ? { nf1: null, nf2: null } : { nf1: asHex(a), nf2: asHex(b) };
 };
 
 /** Account-name aliases for building instructions from an IDL we did not write. */
@@ -138,6 +148,16 @@ export class VeiledProgram {
   ) {
     this.coder = new BorshCoder({ ...idl, address: programId.toBase58() } as Idl);
     this.idlSource = source;
+  }
+
+  /**
+   * True when the program emits its tree events with `emit_cpi!` (ARCHITECTURE §12): its `transact` takes the
+   * `#[event_cpi]` accounts. Then a truncated log can only lose log events (MarketRegistered, ConfigChanged), never
+   * a leaf.
+   */
+  get emitsCpiEvents(): boolean {
+    const ix = this.idl.instructions.find((i) => i.name === 'transact');
+    return !!ix && flattenAccounts(ix.accounts as IdlAccountNode[]).some((a) => a.name === 'event_authority');
   }
 
   /** B's IDL when present (explicit path, or the Anchor build output), else the provisional one. */
@@ -172,6 +192,10 @@ export class VeiledProgram {
   }
   get treasuryUsdcPda() {
     return this.pda(enc('treasury'));
+  }
+  /** Signer of `emit_cpi!` self-CPIs: an inner instruction to us whose first account is this PDA is our event. */
+  get eventAuthorityPda() {
+    return this.pda(enc(EVENT_AUTHORITY_SEED));
   }
   marketRecordPda(market: PublicKey) {
     return this.pda(enc('mkt'), market.toBytes());
@@ -287,9 +311,16 @@ export class VeiledProgram {
           root: asHex(pick(d, 'root')),
           memoA: asHex(pick(d, 'memo_a')),
           memoB: asHex(pick(d, 'memo_b')),
+          ...nullifierPair(d),
         };
       case 'Withdrawn':
-        return { name, recipient: asKey(pick(d, 'recipient')) ?? '', amount: asBig(pick(d, 'amount')), fee: asBig(pick(d, 'fee')) };
+        return {
+          name,
+          recipient: asKey(pick(d, 'recipient')) ?? '',
+          amount: asBig(pick(d, 'amount')),
+          fee: asBig(pick(d, 'fee')),
+          ...nullifierPair(d),
+        };
       case 'Settled':
         return { name, market: asKey(pick(d, 'market')) ?? '', winningSide: asNum(pick(d, 'winning_side')), amount: asBig(pick(d, 'amount')) };
       case 'MarketRegistered':
@@ -344,7 +375,10 @@ export class VeiledProgram {
     return { events, truncated };
   }
 
-  /** `emit_cpi!` events: an inner instruction to this program whose data starts with EVENT_IX_TAG. */
+  /**
+   * `emit_cpi!` payload: data = EVENT_IX_TAG ‖ discriminator ‖ borsh. Only the caller can check where it came from
+   * (an inner instruction to this program whose first account is `eventAuthorityPda`), see indexer/parse.ts.
+   */
   eventFromCpiData(data: Uint8Array): DecodedEvent | null {
     if (data.length < 16 || !EVENT_IX_TAG.every((b, i) => data[i] === b)) return null;
     return this.decodeEventData(Buffer.from(data.subarray(8)).toString('base64'));
@@ -371,6 +405,8 @@ export class VeiledProgram {
   buildInstruction(name: string, accounts: Record<string, PublicKey | undefined>, args: Record<string, unknown>): TransactionInstruction {
     const ix = this.idl.instructions.find((i) => i.name === name);
     if (!ix) throw new Error(`IDL has no instruction ${name}`);
+    // `#[event_cpi]` appends these two to every instruction that emits; nobody has to pass them.
+    accounts = { event_authority: this.eventAuthorityPda, program: this.programId, ...accounts };
     const keys = flattenAccounts(ix.accounts as IdlAccountNode[]).map((a) => {
       const names = ALIASES[a.name] ?? Object.entries(ALIASES).find(([, v]) => v.includes(a.name))?.[1] ?? [a.name];
       const found = [a.name, ...names].map((n) => accounts[n]).find((k) => k !== undefined);
@@ -398,6 +434,7 @@ export class VeiledProgram {
       new PublicKey(TOKEN_PROGRAM_ID),
       SystemProgram.programId,
       SYSVAR_INSTRUCTIONS_PUBKEY,
+      this.eventAuthorityPda,
     ];
     return dedupe(list);
   }

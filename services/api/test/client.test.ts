@@ -13,14 +13,16 @@ import { ScreeningSigner } from '../src/screening/attestation.js';
 import { stopProofWorkers } from '../src/veiled/ext.js';
 import { fx } from './helpers/fixtures.js';
 import { program } from './helpers/program.js';
-import { body, makeEnv, USDC } from './helpers/relay-env.js';
+import { deriveMarketPda } from '../src/sdk.js';
+import { body, fixtureMarket, makeEnv, USDC, type Env } from './helpers/relay-env.js';
 
 let app: FastifyInstance;
 let api: VeiledApi;
+let env: Env;
 const DENIED = Keypair.generate().publicKey.toBase58();
 
 beforeAll(async () => {
-  const env = await makeEnv();
+  env = await makeEnv();
   const rpc = { getProgramAccounts: async () => [], getMultipleAccountsInfo: async () => [], getAccountInfo: async () => null, getTokenAccountsByOwner: async () => ({ value: [] }) };
   const index = new MarketIndex({ cluster: 'localnet', rpc: rpc as never, usdcMint: USDC, refreshSec: 3600 });
   await index.refresh();
@@ -59,9 +61,23 @@ describe('SDK api client ↔ services/api', () => {
     expect((await api.screen(me)).address).toBe(me);
     const q = await api.quote({ action: 'withdraw', amount: 2_000_000n });
     expect(q.relayer_fee).toBe('10000');
+    expect(q).toMatchObject({ network_rent_lamports: '1893120', relayer_margin_usdc: '10000', sol_usd: 0 });
     const r = await api.relay(body(fx.transacts.SELL) as never);
     expect(r.status).toBe('confirmed');
     expect((await api.relay(body(fx.transacts.SELL) as never)).idempotent).toBe(true);
+  });
+
+  it('registerMarket: relayer-paid, idempotent', async () => {
+    const market = deriveMarketPda(9_001n);
+    env.market = fixtureMarket({ address: market, marketId: 9_001n });
+    const rec = env.state.record;
+    env.state.record = null;
+    env.run.mockImplementationOnce(async () => {
+      env.state.record = { ...rec!, market, marketId: 9_001n };
+      return { signature: '2'.repeat(88), slot: 9, unitsConsumed: 1, size: 1 };
+    });
+    expect(await api.registerMarket(market)).toMatchObject({ market, idempotent: false, status: 'confirmed' });
+    expect(await api.registerMarket(market)).toMatchObject({ idempotent: true, signature: null });
   });
 
   it('surfaces server errors as ApiClientError with the code', async () => {

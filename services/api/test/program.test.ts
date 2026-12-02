@@ -3,11 +3,14 @@ import BN from 'bn.js';
 import { describe, expect, it } from 'vitest';
 import { MissingAccountError } from '../src/veiled/program.js';
 import { FIX_MARKET, fx } from './helpers/fixtures.js';
-import { accountData, coder, eventData, program, txLogs } from './helpers/program.js';
+import { cpiEventData } from './helpers/chain-tx.js';
+import { accountData, coder, eventData, legacyProgram, program, txLogs } from './helpers/program.js';
 
 const b32 = (h: string) => [...Buffer.from(h, 'hex')];
 const leaves = (t: any) => ({
   index: new BN(t.insert.index),
+  nf1: b32(t.nf1Hex),
+  nf2: b32(t.nf2Hex),
   left: b32(t.insert.leftHex),
   right: b32(t.insert.rightHex),
   action: t.action,
@@ -72,6 +75,20 @@ describe('VeiledProgram (IDL-driven)', () => {
     const sentinel = ix.keys.find((k) => k.pubkey.equals(program.programId))!;
     expect(sentinel.isWritable).toBe(false);
     expect(program.decodeTransactNullifiers(ix.data)).toEqual([t.nf1Hex, t.nf2Hex]);
+    // #[event_cpi]: the event authority PDA and the program itself close the list, filled without being passed.
+    expect(program.emitsCpiEvents).toBe(true);
+    expect(legacyProgram.emitsCpiEvents).toBe(false);
+    const [authority] = PublicKey.findProgramAddressSync([Buffer.from('__event_authority')], program.programId);
+    expect(program.eventAuthorityPda.equals(authority)).toBe(true);
+    expect(ix.keys.at(-2)).toMatchObject({ pubkey: authority, isSigner: false, isWritable: false });
+    expect(ix.keys.at(-1)!.pubkey.equals(program.programId)).toBe(true);
+  });
+
+  it('decodes an emit_cpi! payload (EVENT_IX_TAG ‖ discriminator ‖ borsh) with the spent pair', () => {
+    const t = fx.transacts.BUY;
+    const e = program.eventFromCpiData(cpiEventData('Leaves', leaves(t))) as any;
+    expect(e).toMatchObject({ name: 'Leaves', index: t.insert.index, nf1: t.nf1Hex, nf2: t.nf2Hex, left: t.insert.leftHex });
+    expect(program.eventFromCpiData(Buffer.from(eventData('Leaves', leaves(t)), 'base64'))).toBeNull(); // no tag
   });
 
   it('refuses to build an instruction with a required account missing', () => {

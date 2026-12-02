@@ -42,7 +42,8 @@ export function fixtureMarket(over: Partial<PmAmmMarket> = {}): PmAmmMarket {
     vault: k(),
     startTs: NOW - 3600,
     endTs: NOW + 86_400,
-    lZero: 1000n * 2n ** 48n,
+    // On the pm-AMM curve at price 0.5: x = y = L_eff·φ(0) with 500 USDC each, L_eff = L0·√(end − last accrual).
+    lZero: BigInt(Math.round((500e6 / (0.3989422804014327 * Math.sqrt(86_400 + 60))) * 2 ** 16)) * 2n ** 32n,
     reserveYes: 500n * 2n ** 48n * 1_000_000n,
     reserveNo: 500n * 2n ** 48n * 1_000_000n,
     lastAccrualTs: NOW - 60,

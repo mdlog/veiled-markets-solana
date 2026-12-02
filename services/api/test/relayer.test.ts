@@ -7,8 +7,11 @@ import { SendFailed, SimulationFailed, TxTooLarge } from '../src/relayer/sender.
 import { ProviderUnavailable, type ScreeningProvider } from '../src/screening/screening.js';
 import { ApiError } from '../src/util/errors.js';
 import { stopProofWorkers } from '../src/veiled/ext.js';
+import { NULLIFIER_RENT, TOKEN_ACCOUNT_RENT } from '../src/relayer/fees.js';
+import { deriveMarketPda } from '../src/sdk.js';
 import { FIX_MARKET, fx } from './helpers/fixtures.js';
-import { body, makeEnv } from './helpers/relay-env.js';
+import { coder, program } from './helpers/program.js';
+import { body, fixtureMarket, makeEnv } from './helpers/relay-env.js';
 
 const T = fx.transacts;
 const N = fx.negative;
@@ -112,7 +115,12 @@ describe('relay: rejected before anything is sent', () => {
     ['WITHDRAW with a market', (env) => env.relay(body(T.WITHDRAW, { market: FIX_MARKET })), 'unexpected_market'],
     ['WITHDRAW without recipient', (env) => env.relay(body(T.WITHDRAW, {}, { recipient: '11111111111111111111111111111111' })), 'recipient_required'],
     ['valid_until too close', (env) => env.relay(body(T.BUY, {}, { valid_until: Math.floor(Date.now() / 1000) + 5 })), 'expired'],
-    ['out_amount <= fee', (env) => env.relay(body(T.BUY, {}, { out_amount: T.BUY.args.fee })), 'bad_amount'],
+    ['BUY out_amount <= fee', (env) => env.relay(body(T.BUY, {}, { out_amount: T.BUY.args.fee })), 'bad_amount'],
+    ['REDEEM out_amount <= fee', (env) => env.relay(body(T.REDEEM, {}, { out_amount: T.REDEEM.args.fee })), 'bad_amount'],
+    ['WITHDRAW out_amount <= fee', (env) => env.relay(body(T.WITHDRAW, {}, { out_amount: T.WITHDRAW.args.fee })), 'bad_amount'],
+    ['SELL of 0 shares', (env) => env.relay(body(T.SELL, {}, { out_amount: '0' })), 'bad_amount'],
+    // 60,000 shares > the 50,000 fee (the old rule passed it), but at ~0.5 USDC/share they return ~29,000 < fee.
+    ['SELL whose proceeds after slippage do not exceed the fee', (env) => env.relay(body(T.SELL, {}, { out_amount: '60000' })), 'proceeds_below_fee'],
     ['fee payer below the refuse threshold', async (env) => { env.rpc.balanceLamports = 1e7; return env.relay(body(T.BUY)); }, 'relayer_underfunded', 503],
     ['program not initialized', async (env) => { env.state.config = null; return env.relay(body(T.BUY)); }, 'program_not_initialized', 503],
     ['not a pm-AMM market', async (env) => { env.market = null; return env.relay(body(T.BUY)); }, 'not_a_market'],
@@ -259,5 +267,133 @@ describe('quote', () => {
     const w = await env.svc.quote({ action: 'withdraw', amount: 1_000_000n, slippageBps: 0, recipient: T.WITHDRAW.args.recipient });
     expect(w.expected_output).toBe(String(1_000_000 - 10_000));
     await rejects(env.svc.quote({ action: 'withdraw', amount: 5_000n, slippageBps: 0 }), 'amount_too_small');
+  });
+
+  it('SELL quote: refused when the proceeds after slippage would not exceed the fee', async () => {
+    const env = await makeEnv();
+    const e = await rejects(env.svc.quote({ action: 'sell', market: FIX_MARKET, side: 1, amount: 15_000n, slippageBps: 100 }), 'proceeds_below_fee');
+    expect(e.details).toMatchObject({ fee: '10000' });
+  });
+
+  it('fee split for the UI: network rent (2 nullifier PDAs, + a token account when created), tx fees, margin', async () => {
+    const env = await makeEnv();
+    const b = await env.svc.quote({ action: 'buy', market: FIX_MARKET, side: 1, amount: 10_000_000n, slippageBps: 100 });
+    expect(b).toMatchObject({
+      network_rent_lamports: String(2 * NULLIFIER_RENT),
+      network_fee_lamports: String(5_000 + 20_000), // 1 signature + 1M CU × 20,000 µlamports
+      network_cost_usdc: '0', // devnet: SOL priced at 0, the fee is the floor
+      relayer_margin_usdc: '10000',
+      sol_usd: 0,
+      creates_token_account: false,
+    });
+    env.rpc.missing.add(new PublicKey(T.WITHDRAW.args.recipient).toBase58());
+    const priced = await makeEnv({ fees: { solUsd: 150, marginBps: 2000, priorityMicroLamports: 20_000, cuLimit: 1_000_000, minFee: 10_000n } });
+    const recipientAta = (await import('@solana/spl-token')).getAssociatedTokenAddressSync(new PublicKey(priced.state.config!.usdcMint), new PublicKey(T.WITHDRAW.args.recipient), true);
+    priced.rpc.missing.add(recipientAta.toBase58());
+    const w = await priced.svc.quote({ action: 'withdraw', amount: 5_000_000n, slippageBps: 0, recipient: T.WITHDRAW.args.recipient });
+    const rent = 2 * NULLIFIER_RENT + TOKEN_ACCOUNT_RENT;
+    const txFees = 2 * 5_000 + 20_000; // + the Ed25519 attestation signature
+    expect(w).toMatchObject({ network_rent_lamports: String(rent), network_fee_lamports: String(txFees), creates_token_account: true, sol_usd: 150 });
+    expect(BigInt(w.network_cost_usdc)).toBe(BigInt(Math.ceil(((rent + txFees) / 1e9) * 150 * 1e6)));
+    expect(BigInt(w.network_cost_usdc) + BigInt(w.relayer_margin_usdc)).toBe(BigInt(w.relayer_fee));
+    expect(BigInt(w.relayer_margin_usdc)).toBeGreaterThan(0n);
+  });
+});
+
+describe('relayer-paid market registration (POST /v1/markets/:market/register)', () => {
+  const ID = 424_242n;
+  const MARKET = deriveMarketPda(ID);
+  const registered = () => ({
+    market: MARKET, marketId: ID, yesMint: null, noMint: null, poolYes: PublicKey.unique().toBase58(), poolNo: PublicKey.unique().toBase58(),
+    curated: false, listed: true, settled: false, winningSide: 0,
+  });
+  async function regEnv(opts: Parameters<typeof makeEnv>[0] = {}) {
+    const env = await makeEnv(opts);
+    env.market = fixtureMarket({ address: MARKET, marketId: ID });
+    env.state.record = null;
+    // The record exists once the registration lands.
+    env.run.mockImplementation(async () => {
+      env.state.record = registered();
+      return { signature: '4'.repeat(88), slot: 77, unitsConsumed: 60_000, size: 400 };
+    });
+    return env;
+  }
+
+  it('sends register_market paid and signed by the relayer only, then extends the lookup table', async () => {
+    const env = await regEnv();
+    const r = await env.svc.registerMarket(MARKET);
+    expect(r).toMatchObject({ market: MARKET, record: program.marketRecordPda(new PublicKey(MARKET)).toBase58(), status: 'confirmed', idempotent: false, slot: 77 });
+    expect(r.lookup_table).toEqual(expect.any(String));
+    expect(env.run).toHaveBeenCalledTimes(1);
+    const [ixs, alts] = env.run.mock.calls[0];
+    expect(alts).toEqual([]);
+    expect(ixs).toHaveLength(1);
+    const ix = ixs[0];
+    expect(ix.programId.equals(program.programId)).toBe(true);
+    expect(Buffer.from(ix.data)).toEqual(Buffer.from(coder.instruction.encode('register_market', {})));
+    const signers = ix.keys.filter((k: { isSigner: boolean }) => k.isSigner);
+    expect(signers).toHaveLength(1);
+    expect(signers[0].pubkey.equals(env.svc.feePayer)).toBe(true);
+    const keys = ix.keys.map((k: { pubkey: PublicKey }) => k.pubkey.toBase58());
+    expect(keys).toContain(program.poolPositionPda(new PublicKey(MARKET), 1).toBase58());
+    expect(keys).toContain(program.poolPositionPda(new PublicKey(MARKET), 2).toBase58());
+  });
+
+  it('idempotent: an already registered market, and a concurrent request for the same one, send nothing more', async () => {
+    const env = await regEnv();
+    const [a, b] = await Promise.all([env.svc.registerMarket(MARKET), env.svc.registerMarket(MARKET)]);
+    expect(env.run).toHaveBeenCalledTimes(1);
+    expect([a.idempotent, b.idempotent].sort()).toEqual([false, true]);
+    const again = await env.svc.registerMarket(MARKET);
+    expect(again).toMatchObject({ signature: null, idempotent: true, status: 'confirmed' });
+    expect(env.run).toHaveBeenCalledTimes(1);
+  });
+
+  it('a registration that lost a race in simulation reports the existing record', async () => {
+    const env = await regEnv();
+    env.run.mockImplementation(async () => {
+      env.state.record = registered();
+      throw new SimulationFailed({ InstructionError: [0, { Custom: 0 }] }, ['already in use'], 5_000);
+    });
+    expect(await env.svc.registerMarket(MARKET)).toMatchObject({ idempotent: true, signature: null });
+  });
+
+  const refusals: [string, (env: Awaited<ReturnType<typeof makeEnv>>) => void, string, number][] = [
+    ['not a pm-AMM market', (env) => { env.market = null; }, 'not_a_market', 400],
+    ['not the canonical account of its market id', (env) => { env.market = { ...env.market!, marketId: ID + 1n }; }, 'not_a_market', 400],
+    ['collateral is not the pool USDC', (env) => { env.market = { ...env.market!, collateralMint: FIX_MARKET }; }, 'wrong_collateral', 400],
+    ['resolved', (env) => { env.market = { ...env.market!, resolved: true, winningSide: 1 }; }, 'market_closed', 400],
+    ['expired (or within the end margin)', (env) => { env.market = { ...env.market!, endTs: Math.floor(Date.now() / 1000) + 5 }; }, 'market_closed', 400],
+    ['relayer paused', (env) => { env.svc.paused = true; }, 'relayer_paused', 503],
+    ['relayer underfunded', (env) => { env.rpc.balanceLamports = 1e7; }, 'relayer_underfunded', 503],
+    ['program not initialized', (env) => { env.state.config = null; }, 'program_not_initialized', 503],
+  ];
+  for (const [name, arrange, code, status] of refusals) {
+    it(`refused: ${name}`, async () => {
+      const env = await regEnv();
+      arrange(env);
+      await rejects(env.svc.registerMarket(MARKET), code, status);
+      expect(env.run).not.toHaveBeenCalled();
+    });
+  }
+
+  it('turned off (RELAYER_REGISTRATIONS_PER_HOUR=0): an already registered market still answers', async () => {
+    const env = await regEnv({ registrationsPerHour: 0 });
+    await rejects(env.svc.registerMarket(MARKET), 'registration_disabled', 503);
+    env.state.record = registered();
+    expect(await env.svc.registerMarket(MARKET)).toMatchObject({ idempotent: true });
+    expect(env.run).not.toHaveBeenCalled();
+  });
+
+  it('hourly budget of relayer-paid registrations (all clients)', async () => {
+    const env = await regEnv({ registrationsPerHour: 1 });
+    await env.svc.registerMarket(MARKET);
+    const other = deriveMarketPda(ID + 7n);
+    env.market = fixtureMarket({ address: other, marketId: ID + 7n });
+    env.state.record = null;
+    env.run.mockClear();
+    const e = await rejects(env.svc.registerMarket(other), 'registration_budget_exhausted', 429);
+    expect(e.headers?.['retry-after']).toBeDefined();
+    expect(env.run).not.toHaveBeenCalled();
   });
 });

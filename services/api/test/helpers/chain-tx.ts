@@ -3,14 +3,17 @@
 import bs58 from 'bs58';
 import BN from 'bn.js';
 import { Connection, Keypair, PublicKey, type VersionedTransactionResponse } from '@solana/web3.js';
+import { EVENT_IX_TAG } from '../../src/veiled/program.js';
 import { FIX_MARKET, PROGRAM_ID } from './fixtures.js';
-import { coder, eventData, txLogs } from './program.js';
+import { coder, eventData, program, txLogs } from './program.js';
 
 const b32 = (h: string) => [...Buffer.from(h, 'hex')];
 
 export function leavesEvent(t: any, overrides: Record<string, unknown> = {}) {
   return {
     index: new BN(t.insert.index),
+    nf1: b32(t.nf1Hex),
+    nf2: b32(t.nf2Hex),
     left: b32(t.insert.leftHex),
     right: b32(t.insert.rightHex),
     action: t.action,
@@ -38,19 +41,46 @@ export function transactData(t: any): Buffer {
   });
 }
 
+export function withdrawnEvent(t: any) {
+  return { nf1: b32(t.nf1Hex), nf2: b32(t.nf2Hex), recipient: new PublicKey(t.args.recipient), amount: new BN((BigInt(t.args.out_amount) - BigInt(t.args.fee)).toString()), fee: new BN(t.args.fee) };
+}
+
+/** Events the program emits with emit_cpi! (ARCHITECTURE §12); the others are `emit!` log lines. */
+export const CPI_EVENTS = new Set(['Deposited', 'Leaves', 'Withdrawn', 'Settled']);
+
+/** Data of an emit_cpi! self-CPI: EVENT_IX_TAG ‖ discriminator ‖ borsh. */
+export function cpiEventData(name: string, data: Record<string, unknown>): Buffer {
+  return Buffer.concat([Buffer.from(EVENT_IX_TAG), Buffer.from(eventData(name, data), 'base64')]);
+}
+
 export interface RawTxOpts {
   slot: number;
   ixData: Buffer;
   events: { name: string; data: Record<string, unknown> }[];
   err?: unknown;
   truncated?: boolean;
+  /**
+   * 'cpi' (default): CPI_EVENTS as self-CPIs, the rest in logs, as B's program does. 'legacy': every event an
+   * `emit!` log line, encoded with the pre-§12 layout (legacyProgram).
+   */
+  mode?: 'cpi' | 'legacy';
+  /** Make the self-CPIs carry the payer instead of the event authority as first account (forgery). */
+  forgeAuthority?: boolean;
+  /** Also put an EVENT_IX_TAG instruction at the top level (forgery). */
+  topLevelEvent?: { name: string; data: Record<string, unknown> };
 }
 
 /** The JSON `result` of getTransaction. */
 export function rawTx(o: RawTxOpts) {
   const payer = Keypair.generate().publicKey.toBase58();
-  let logs = txLogs(o.events.map((e) => eventData(e.name, e.data)));
+  const asCpi = (name: string) => (o.mode ?? 'cpi') === 'cpi' && CPI_EVENTS.has(name);
+  let logs = txLogs(o.events.filter((e) => !asCpi(e.name)).map((e) => eventData(e.name, e.data, o.mode === 'legacy')));
   if (o.truncated) logs = [...logs.slice(0, 4), 'Log truncated'];
+  const inner = o.events
+    .filter((e) => asCpi(e.name))
+    .map((e) => ({ programIdIndex: 1, accounts: [o.forgeAuthority ? 0 : 2], data: bs58.encode(cpiEventData(e.name, e.data)), stackHeight: 2 }));
+  const top = [{ programIdIndex: 1, accounts: [0], data: bs58.encode(o.ixData), stackHeight: null }];
+  if (o.topLevelEvent) top.push({ programIdIndex: 1, accounts: [2], data: bs58.encode(cpiEventData(o.topLevelEvent.name, o.topLevelEvent.data)), stackHeight: null });
   return {
     slot: o.slot,
     blockTime: 1_800_000_000 + o.slot,
@@ -58,19 +88,19 @@ export function rawTx(o: RawTxOpts) {
     transaction: {
       signatures: [bs58.encode(Buffer.alloc(64, o.slot % 256))],
       message: {
-        accountKeys: [payer, PROGRAM_ID],
-        header: { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 1 },
+        accountKeys: [payer, PROGRAM_ID, program.eventAuthorityPda.toBase58()],
+        header: { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 2 },
         recentBlockhash: bs58.encode(Buffer.alloc(32, 7)),
-        instructions: [{ programIdIndex: 1, accounts: [0], data: bs58.encode(o.ixData), stackHeight: null }],
+        instructions: top,
       },
     },
     meta: {
       err: o.err ?? null,
       status: o.err ? { Err: o.err } : { Ok: null },
       fee: 5000,
-      preBalances: [10_000_000, 1],
-      postBalances: [9_995_000, 1],
-      innerInstructions: [],
+      preBalances: [10_000_000, 1, 0],
+      postBalances: [9_995_000, 1, 0],
+      innerInstructions: inner.length ? [{ index: 0, instructions: inner }] : [],
       logMessages: logs,
       preTokenBalances: [],
       postTokenBalances: [],

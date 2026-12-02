@@ -83,6 +83,10 @@ const Env = z.object({
   RELAYER_ALERT_SOL: num(0.5, 0),
   RELAYER_REFUSE_SOL: num(0.05, 0),
   RELAYER_ATA_CREATES_PER_HOUR: int(30, 0),
+  // Market registrations the relayer pays for (record + 2 pool token accounts, ~0.0055 SOL each), all clients.
+  RELAYER_REGISTRATIONS_PER_HOUR: int(30, 0),
+  // Slippage band the relayer assumes when checking that a SELL's proceeds cover its fee.
+  RELAYER_SELL_GUARD_BPS: int(100, 0, 5_000),
   ALERT_WEBHOOK_URL: optStr,
 
   // Rate limits (per client IP unless noted)
@@ -91,6 +95,7 @@ const Env = z.object({
   RATE_RELAY_PER_MIN: int(10, 1),
   RATE_RELAY_GLOBAL_PER_MIN: int(120, 1),
   RATE_NULLIFIER_PER_10MIN: int(6, 1),
+  RATE_REGISTER_PER_MIN: int(5, 1),
 });
 
 export interface Config {
@@ -138,9 +143,18 @@ export interface Config {
     alertSol: number;
     refuseSol: number;
     ataCreatesPerHour: number;
+    registrationsPerHour: number;
+    sellGuardBps: number;
     alertWebhookUrl?: string;
   };
-  rate: { readPerMin: number; screenPerMin: number; relayPerMin: number; relayGlobalPerMin: number; nullifierPer10Min: number };
+  rate: {
+    readPerMin: number;
+    screenPerMin: number;
+    relayPerMin: number;
+    relayGlobalPerMin: number;
+    nullifierPer10Min: number;
+    registerPerMin: number;
+  };
 }
 
 export class ConfigError extends Error {}
@@ -242,6 +256,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       alertSol: e.RELAYER_ALERT_SOL,
       refuseSol: e.RELAYER_REFUSE_SOL,
       ataCreatesPerHour: e.RELAYER_ATA_CREATES_PER_HOUR,
+      registrationsPerHour: e.RELAYER_REGISTRATIONS_PER_HOUR,
+      sellGuardBps: e.RELAYER_SELL_GUARD_BPS,
       alertWebhookUrl: e.ALERT_WEBHOOK_URL,
     },
     rate: {
@@ -250,6 +266,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       relayPerMin: e.RATE_RELAY_PER_MIN,
       relayGlobalPerMin: e.RATE_RELAY_GLOBAL_PER_MIN,
       nullifierPer10Min: e.RATE_NULLIFIER_PER_10MIN,
+      registerPerMin: e.RATE_REGISTER_PER_MIN,
     },
   };
 }

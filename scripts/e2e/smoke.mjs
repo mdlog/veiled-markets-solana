@@ -54,6 +54,13 @@ check(wallet.positions.length === 2 && wallet.positions.every((p) => p.market ==
 
 const quote = await get(`/v1/quote?action=buy&market=${net.market}&side=1&amount=10000000&slippage_bps=100`);
 check(BigInt(quote.expected_output) > 0n && BigInt(quote.min_output) < BigInt(quote.expected_output), `quote: buy 10 USDC → ${quote.expected_output} YES`);
+check(quote.network_rent_lamports === String(2 * 946_560), `quote: fee split, network rent ${quote.network_rent_lamports} lamports (2 nullifier PDAs)`);
+
+// Relayer-paid registration: refused until Veiled is initialized on this localnet, then registers (idempotently).
+const reg = await fetch(`${API}/v1/markets/${net.market}/register`, { method: 'POST' });
+const regBody = await reg.json();
+if (config.deployed) check(reg.status === 200 && regBody.market === net.market, `register: ${regBody.idempotent ? 'already registered' : regBody.signature}`);
+else check(reg.status === 503 && regBody.error.code === 'program_not_initialized', 'register: refused until the program is initialized');
 
 const screen = await get(`/v1/screen?address=${net.trader}`);
 check(screen.message.length === 114 && screen.cluster === 3, 'screen: 57-byte attestation for localnet');

@@ -1,61 +1,70 @@
 # services/api: notes for the other workstreams
 
-## Contract issues (ARCHITECTURE.md §5, §7, §8) and what this service does about them
+## Contract issues: decided in ARCHITECTURE §12 (a885291), and what the service does now
 
-1. **Relay fees cannot cover cost at the fixture fee levels.** Every private action creates two nullifier PDAs
-   (8 bytes each, 2 × 946,560 lamports of rent). The rent is never recovered, so each action costs about 0.0019 SOL,
-   roughly $0.29 at $150/SOL. The fixtures and the UI's examples use fees of 0.05 to 0.1 USDC.
-   - What the service does: it quotes the real cost (`quoteRelayFee`: signature, Ed25519 precompile signature,
-     priority fee, nullifier rent, ATA rent, plus a margin). On devnet it runs with `RELAYER_SOL_USD=0`, which
-     charges only the floors.
-   - Suggestion for mainnet: choose a cheaper nullifier set (for example a bitmap or compressed accounts), or
-     show the true fee in the UI.
-2. **Events use `emit!`, so they live in the logs, and logs truncate at 10 KB.** The indexer reads `emit_cpi!`
-   events first and falls back to the logs, tracking the invoke stack so a CPI callee cannot forge our events.
-   - If logs are truncated, the indexer stops at that transaction and reports `ALERT`/`lastError` and
-     `health=degraded`. It does not skip the transaction, because skipping would leave a hole in the tree.
-   - Suggestion to B: switch to `emit_cpi!` for `Leaves`/`Deposited`. No change is needed here.
-3. **`Leaves` and `Withdrawn` do not carry the nullifiers.** The indexer gets them by decoding the `transact`
-   instruction data, from both outer and inner instructions.
-   - This works. The cost is that a client cannot see the spent set from events alone.
-   - Suggestion: add `nf1`/`nf2` to `Leaves`.
-4. **The `/v1/screen` response format was not specified.** The service returns
-   `{address, expires_at, signature (hex), signer, cluster, message (hex)}`. `message` is the exact 57 signed bytes.
-   - Validity is capped at the program's `attestation_max_ttl` minus 30 s, so a validator clock behind ours does
-     not trip `AttestationTooLong`.
-5. **Additive endpoints** (not in §8):
-   - `GET /v1/nullifiers?from=`: wallets learn which notes are spent without revealing which notes they own.
-   - `POST /v1/admin/relayer/pause`: Bearer `ADMIN_TOKEN`.
-   - `/v1/quote` also takes `slippage_bps` and `recipient`. For a WITHDRAW, `recipient` lets the quote include the
-     ATA rent.
-6. **A WITHDRAW needs the recipient's USDC ATA to exist** (the program checks it). The relayer creates it inline:
-   `[create ATA, ed25519, transact]`, with the attestation immediately before `transact` as B's
-   `require_screened` expects.
-   - If that transaction is over 1232 B, the relayer sends a setup transaction first.
-   - ATA creation is budgeted (`RELAYER_ATA_CREATES_PER_HOUR`), and its rent is part of the fee.
-7. **Lookup tables.** §8 says "one global ALT + per-market entries". The implementation uses one table holding the
-   global accounts plus 8 entries per market, about 30 markets per table, and opens a new table when one is full.
-   This keeps every transact to a single table (979 B, spike gotcha 9).
-8. **Units: `out_amount > fee` also applies to SELL on-chain**, where shares are compared with micro-USDC
-   (`precheck` in `transact.rs`). This is harmless, but it rejects a SELL of fewer shares than the fee even when the
-   proceeds would cover it. The relayer mirrors the rule so it fails early.
-9. **Idempotency is on (nf1, nf2) only, as specified.** Re-posting the same pair with different args returns the
-   first result. A failed attempt (simulation or on-chain failure) frees the pair for a retry.
-10. **Registering a market from a user wallet links that wallet to the market** (`register_market` is
-    permissionless, and the payer is public).
-    - The relayer extends its lookup table when the indexer sees `MarketRegistered`.
-    - Suggestion: let the app call a relayer-paid registration, so no user wallet signs it. Not built yet; it needs
-      a product decision on who pays.
-11. **Encoding of relay bodies.** Fixed-size fields accept hex, 0x-hex or base64. Variable-size fields (memos)
-    accept bare hex as the fixtures and the SDK emit it, as well as 0x-hex and base64. This is documented in
-    `packages/sdk/src/api/types.ts`.
+1. **Nullifier rent is real cost** (2 × 946,560 lamports per action, never recovered; about $0.29 at $150/SOL).
+   - Decision: the relayer quotes it, and the UI shows the fee split. Devnet charges floors only. The mainnet
+     roadmap is a compressed nullifier set.
+   - Done: `/v1/quote` returns the split next to `relayer_fee` and `pmamm_fee`:
+     - `network_rent_lamports`: the 2 nullifier PDAs, plus a token account when one is created;
+     - `network_fee_lamports`: signatures and priority fee;
+     - `network_cost_usdc`: both of the above priced at `sol_usd`;
+     - `relayer_margin_usdc`: `relayer_fee − network_cost_usdc`;
+     - `sol_usd` and `creates_token_account`.
+2. **Events via `emit_cpi!`, with `nf1`/`nf2` in `Leaves` and `Withdrawn`.** Decided, and B has landed it
+   (`Deposited`, `Leaves`, `Withdrawn` and `Settled` are self-CPIs; `MarketRegistered` and `ConfigChanged` are
+   still `emit!`).
+   - Done in `src/indexer/parse.ts`:
+     - Events are decoded from inner instructions to the program whose first account is the event-authority PDA
+       (`__event_authority`). The data is `EVENT_IX_TAG ‖ discriminator ‖ borsh`. A top-level instruction, or one
+       with another first account, is ignored.
+     - Log events are still read for the `emit!` events. The two sources never overlap.
+     - Nullifiers come from the events. The `transact` instruction decode is now a cross-check: a mismatch logs an
+       `ALERT` and the events win. The instruction decode is also the source for a program whose events lack the
+       pair.
+   - Truncated logs:
+     - For a program with `#[event_cpi]` (its `transact` takes `event_authority`), a truncated log cannot hide a
+       leaf. It is reported (`ALERT`), and indexing continues.
+     - For an `emit!`-era program, a truncated log still blocks the scan.
+   - `buildInstruction` fills `event_authority` and `program` itself, and the event authority is in the global
+     lookup table.
+3. **Amount rule.**
+   - BUY, REDEEM and WITHDRAW: `out_amount > fee`.
+   - SELL: `out_amount > 0` and `proceeds > fee`. The relayer refuses with `proceeds_below_fee` when the worst case
+     it accepts does not exceed the fee. The worst case is the larger of two values: the pm-AMM quote at the
+     current price less `RELAYER_SELL_GUARD_BPS` (default 100), and the proof's `min_output`.
+   - `/v1/quote?action=sell` applies the same check with the caller's `slippage_bps`.
+   - Correction to my earlier note: the old rule (`out_amount > fee` for SELL) never refused a viable sale. A share
+     pays at most 1 USDC, so proceeds ≤ shares. The new rule is the stricter, correct one.
+4. **Relayer-paid registration.** Done: `POST /v1/markets/:market/register`.
+   - Checks, as in B's `register`:
+     - the address is the canonical pm-AMM PDA for its market id;
+     - the collateral is our USDC;
+     - the market is not resolved;
+     - it ends more than `RELAYER_MARKET_END_MARGIN_SEC` from now.
+   - It is idempotent: an existing record, or a concurrent request for the same market, returns
+     `idempotent: true`.
+   - Limits: `RATE_REGISTER_PER_MIN` per IP, and an hourly budget across all clients
+     (`RELAYER_REGISTRATIONS_PER_HOUR`, about 0.0055 SOL each).
+   - It extends the lookup table and returns it as `lookup_table`.
+   - SDK: `VeiledApi.registerMarket(market)`.
+5. **Accepted as built:**
+   - the screening response format (`/v1/screen`: `{address, expires_at, signature, signer, cluster, message}`;
+     TTL ≤ `attestation_max_ttl` − 30 s);
+   - the additive endpoints (`GET /v1/nullifiers`, the admin pause, `slippage_bps`/`recipient` on `/v1/quote`,
+     `fee_account` on `/v1/config`);
+   - ATA handling (a WITHDRAW creates the recipient's ATA inline, or in a setup transaction past 1232 B);
+   - a single lookup table for the global accounts plus 8 per market;
+   - idempotency on (nf1, nf2).
+6. **Encoding of relay bodies.** Fixed-size fields accept hex, 0x-hex or base64. Memos accept bare hex as well
+   (see `packages/sdk/src/api/types.ts`).
 
 ## Integration points
 
 | What | Where | Notes |
 |---|---|---|
-| B's IDL | `src/veiled/program.ts` `VeiledProgram.load` | Reads `solana/idl/veiled.json`, then `solana/target/idl`. A provisional IDL built from §5 is the fallback. Account aliases map `relayer_usdc`↔`fee_recipient` and `instructions`↔`instructions_sysvar`. |
+| B's IDL | `src/veiled/program.ts` `VeiledProgram.load` | Reads `solana/idl/veiled.json`, then `solana/target/idl`. A provisional IDL built from §5 is the fallback. Account aliases map `relayer_usdc`↔`fee_recipient` and `instructions`↔`instructions_sysvar`. `event_authority` and `program` (`#[event_cpi]`) are filled automatically. |
 | Proof check | `src/veiled/ext.ts` | Uses A's `extDataHash`, `origin`, `verifySpendProof` from `packages/sdk/src`. The statement is rebuilt the way `transact.rs` rebuilds it (kind, asset and sub come from the action and the record, never from the caller). |
 | pm-AMM | `packages/sdk/src/pmamm` | Market layout, quotes, gPA listing and holders. `avgPrice` is USDC per share. Quotes throw `MarketClosedError('no_liquidity')` on an empty pool (devnet has markets with L0 = 0). |
 | HTTP client | `packages/sdk/src/api` | `VeiledApi` covers every endpoint. `ApiClientError` carries `{status, code, details, retryAfter, retryable}`. |
-| e2e | `scripts/e2e` | Localnet with the real pm-AMM, p-token, Metaplex and B's `veiled.so`. Steps 1 to 4 of `veiled-flow.mjs` wait on initialize, deposit and wallet clients. |
+| e2e | `scripts/e2e` | Localnet with the real pm-AMM, p-token, Metaplex and B's `veiled.so`. Steps 1 to 4 of `veiled-flow.mjs` wait on B's builders in `packages/sdk/src/program/`. |

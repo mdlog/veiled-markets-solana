@@ -11,6 +11,7 @@ import type {
   NullifiersResponse,
   QuoteResponse,
   RadarMarketResponse,
+  RegisterMarketResponse,
   RadarWalletResponse,
   RelayRequest,
   RelayResponse,
@@ -177,6 +178,14 @@ export class VeiledApi {
 
   market(address: string, cluster?: ClusterName): Promise<MarketDetailResponse> {
     return this.request('GET', `/v1/markets/${encodeURIComponent(address)}`, { cluster });
+  }
+
+  /**
+   * Has the relayer register `address` with Veiled (it pays; no wallet signs). Call before the first private trade
+   * on a market with `registered: false`. Idempotent: an already registered market returns `idempotent: true`.
+   */
+  registerMarket(address: string, timeoutMs = 90_000): Promise<RegisterMarketResponse> {
+    return this.request('POST', `/v1/markets/${encodeURIComponent(address)}/register`, undefined, undefined, timeoutMs);
   }
 
   radarMarket(address: string, cluster?: ClusterName): Promise<RadarMarketResponse> {

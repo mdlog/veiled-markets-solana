@@ -113,6 +113,8 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       refuseSol: cfg.relayer.refuseSol,
       alertSol: cfg.relayer.alertSol,
       ataCreatesPerHour: cfg.relayer.ataCreatesPerHour,
+      registrationsPerHour: cfg.relayer.registrationsPerHour,
+      sellGuardBps: cfg.relayer.sellGuardBps,
       nullifierPer10Min: cfg.rate.nullifierPer10Min,
       paused: cfg.relayer.paused,
       alertWebhookUrl: cfg.relayer.alertWebhookUrl,

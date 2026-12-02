@@ -98,6 +98,26 @@ export interface RelayResponse {
   slot?: number;
 }
 
+// ---- POST /v1/markets/:market/register ----
+/**
+ * Relayer-paid registration of a pm-AMM market with Veiled (ARCHITECTURE §12): no user wallet signs it, so none is
+ * linked to the market. Call it before the first private trade on a market whose `registered` flag is false.
+ */
+export interface RegisterMarketResponse {
+  market: string;
+  /** The MarketRecord PDA. */
+  record: string;
+  /** Registration transaction; null when the market was already registered. */
+  signature: string | null;
+  /** 'sent' = submitted but not confirmed in time; check `registered` on /v1/markets/:market. */
+  status: 'confirmed' | 'sent';
+  /** True when the market was already registered (or another request registered it concurrently). */
+  idempotent: boolean;
+  /** Lookup table holding the market's accounts (null if extending it failed; the first relay retries). */
+  lookup_table: string | null;
+  slot?: number;
+}
+
 // ---- GET /v1/quote ----
 export type ActionName = 'buy' | 'sell' | 'redeem' | 'withdraw';
 
@@ -112,10 +132,25 @@ export interface QuoteResponse {
   /** Suggested min_output for the proof at `slippage_bps` (pm-AMM swap output; 0 for redeem/withdraw). */
   min_output: string;
   slippage_bps: number;
-  /** Fee the relayer requires (micro-USDC), to bind as `fee`. */
+  /** Fee the relayer requires (micro-USDC), to bind as `fee`. It covers the network costs below plus the margin. */
   relayer_fee: string;
-  /** pm-AMM's 2% swap fee on the USDC leg (micro-USDC). */
+  /** pm-AMM's 2% swap fee on the USDC leg (micro-USDC). Separate from relayer_fee. */
   pmamm_fee: string;
+  /**
+   * Fee split for the UI (ARCHITECTURE §12). Rent the action locks for good (lamports, paid by the relayer):
+   * 2 nullifier PDAs, plus a token account when the relayer has to create one.
+   */
+  network_rent_lamports: string;
+  /** Transaction fees (signatures + priority), lamports, paid by the relayer. */
+  network_fee_lamports: string;
+  /** Rent + transaction fees priced at `sol_usd` (micro-USDC): the part of relayer_fee that is network cost. */
+  network_cost_usdc: string;
+  /** relayer_fee − network_cost_usdc: the relayer's margin and fee floors (micro-USDC). */
+  relayer_margin_usdc: string;
+  /** SOL price the relayer used (0 = it charges only its fee floors, as on devnet). */
+  sol_usd: number;
+  /** True when relaying creates a token account (creator or recipient USDC account); its rent is included above. */
+  creates_token_account: boolean;
   price_before: number | null;
   price_after: number | null;
   avg_price: number | null;

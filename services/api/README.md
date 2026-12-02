@@ -8,7 +8,8 @@ The Veiled Markets service for Solana (ARCHITECTURE.md §8). It has four parts:
 - **Screening.** Signed A1/A3 attestations, using the Range risk API or a deny list.
 - **Indexer.** Leaves, roots, spent nullifiers and markets registered with Veiled, reorg-safe.
 - **Relayer.** The only signer of private trades. It validates, checks the Groth16 proof off-chain, simulates,
-  then sends a v0 transaction with lookup tables. It is idempotent per note pair.
+  then sends a v0 transaction with lookup tables. It is idempotent per note pair. It also registers markets with
+  Veiled and pays for it, so no user wallet is linked to a market.
 
 Node 22, TypeScript, Fastify 5. Storage: SQLite (`node:sqlite`) for dev and tests, Postgres for deployment, both
 behind one repository.
@@ -26,7 +27,7 @@ curl localhost:8787/v1/health
 With only `RPC_URL` set, the service runs the market index, Radar, screening (only if a key is set) and the indexer
 for the Veiled program. The relayer is off by default.
 
-`npm test` runs vitest (158 tests; the 8 Postgres repository tests run when `PG_TEST_URL` is set). `npm run typecheck` runs tsc.
+`npm test` runs vitest (184 tests; the 8 Postgres repository tests run when `PG_TEST_URL` is set). `npm run typecheck` runs tsc.
 
 Local Postgres for the tests (throwaway, data in tmpfs):
 
@@ -53,7 +54,7 @@ All configuration comes from the environment, documented in `.env.example`. Thes
 | Chain | `CLUSTER`, `RPC_URL`, `MAINNET_RPC_URL` (read-only Radar), `USDC_MINT`, `VEILED_PROGRAM_ID`, `VEILED_IDL_PATH`, `VK_PATH` |
 | Storage | `DATABASE_URL` (`sqlite:./data/x.db` or `postgres://…`). Migrations run at startup, or with `npm run migrate`. |
 | Screening | `SCREENING_SECRET_KEY` or `SCREENING_KEYPAIR_PATH` (must equal `Config.screening_signer`), `RANGE_API_KEY` (else `SCREEN_DENYLIST`) |
-| Relayer | `RELAYER_ENABLED`, `RELAYER_KEYPAIR_PATH` or `RELAYER_SECRET_KEY`, fee policy (`RELAYER_SOL_USD`, `RELAYER_FEE_MARGIN_BPS`, `RELAYER_MIN_FEE`), safety limits |
+| Relayer | `RELAYER_ENABLED`, `RELAYER_KEYPAIR_PATH` or `RELAYER_SECRET_KEY`, fee policy (`RELAYER_SOL_USD`, `RELAYER_FEE_MARGIN_BPS`, `RELAYER_MIN_FEE`), safety limits, `RELAYER_REGISTRATIONS_PER_HOUR`, `RELAYER_SELL_GUARD_BPS` |
 | Ops | `ADMIN_TOKEN` (pause endpoint), `ALERT_WEBHOOK_URL` (low balance), `RATE_*` |
 
 The service validates its config at startup and exits with code 2, naming the variable but never its value, when it
@@ -104,13 +105,14 @@ Encoding:
 |---|---|
 | `GET /v1/config` | Cluster, program and PDAs, USDC mint, DAO USDC, screening signer, `min_fee`, caps, the deposits-paused flag, the relayer's fee payer and the `fee_account` to bind in proofs, the ALT addresses |
 | `GET /v1/screen?address=` | A signed attestation (`message` is the 57 signed bytes), or 403 `screening_refused`. When screening is down: 503 (fails closed) |
-| `GET /v1/quote?action=buy\|sell\|redeem\|withdraw&amount=&market=&side=&slippage_bps=&recipient=` | Expected output, `min_output`, the relayer fee (cost at relay time), the pm-AMM fee, price impact, `fee_recipient`, a suggested `valid_until` |
+| `GET /v1/quote?action=buy\|sell\|redeem\|withdraw&amount=&market=&side=&slippage_bps=&recipient=` | Expected output, `min_output`, `relayer_fee` (cost at relay time), `pmamm_fee`, price impact, `fee_recipient`, a suggested `valid_until`. The fee split for the UI: `network_rent_lamports` (2 nullifier PDAs, plus a token account if one is created), `network_fee_lamports`, `network_cost_usdc`, `relayer_margin_usdc`, `sol_usd`, `creates_token_account`. A SELL whose proceeds after slippage do not exceed the fee gets 400 `proceeds_below_fee` |
 | `POST /v1/relay` | Takes `{nf1, nf2, market?, args}` and returns `{signature, status: confirmed\|sent, idempotent, slot?}` |
 | `GET /v1/tree?from=&limit=` | Leaves in order `{index, commitment, memo, minted_amount, action, market, side, slot, signature, finalized}`, `next`, `complete`. It stops at the first gap |
 | `GET /v1/tree/root` | The latest root, `next_index`, and the last 128 roots |
 | `GET /v1/nullifiers?from=` | Spent nullifiers by sequence (for wallet scans) |
 | `GET /v1/markets?cluster=&status=&collateral=&registered=&q=&offset=&limit=` | Every pm-AMM binary market with price, liquidity, `end_ts`, status, and the registered, curated, listed and tradable flags |
 | `GET /v1/markets/:market` | Detail, price history (swap fills plus index snapshots), the last 50 swaps |
+| `POST /v1/markets/:market/register` | Relayer-paid `register_market` (no body). Returns `{market, record, signature, status, idempotent, lookup_table}`. Refused when the address is not the canonical pm-AMM market for its id (`not_a_market`), when the collateral is not our USDC (`wrong_collateral`), or when the market is resolved or within 30 s of its end (`market_closed`). Limits: `RATE_REGISTER_PER_MIN` per IP, plus an hourly budget across all clients (429 `registration_budget_exhausted`) |
 | `GET /v1/radar/market/:market` | Holders by wallet and side, labelled `veiled_pool`, `market_creator` or `pm_amm_dao`, with totals and the Veiled pool's position |
 | `GET /v1/radar/wallet/:wallet` | That wallet's pm-AMM positions with value |
 | `GET /v1/health` | RPC, DB, indexer lag and leaves, relayer balance and last relay, market index age, screening |
@@ -122,10 +124,12 @@ A relay is checked in this order. Nothing is spent before every check passes.
 
 1. Paused? Is the per-nullifier limit reached? Is `nf1 ≠ nf2`? Is this pair a replay (if so, return the first
    result)?
-2. Action, side, reveal and recipient rules. `valid_until` is at least now + 20 s. `out_amount > fee`. The fee
-   payer's balance is above the refuse level.
+2. Action, side, reveal and recipient rules. `valid_until` is at least now + 20 s. Amounts: `out_amount > fee`
+   for BUY, REDEEM and WITHDRAW; `out_amount > 0` for a SELL. The fee payer's balance is above the refuse level.
 3. The program is initialized. The market is a pm-AMM market, registered, with USDC collateral, and listed (for
-   BUY). BUY/SELL: not settled, and more than 30 s before the end. REDEEM: resolved, and the winning side.
+   BUY). BUY/SELL: not settled, and more than 30 s before the end. SELL: the proceeds exceed the fee. The worst
+   case taken is the larger of two values: the quote less `RELAYER_SELL_GUARD_BPS`, and the proof's `min_output`.
+   REDEEM: resolved, and the winning side.
 4. Fee ≥ the quote at relay time, and ≥ the on-chain `min_fee`.
 5. The root is one of the on-chain tree's last 128 roots. Both nullifiers are unspent (index and PDA).
 6. The Groth16 proof verifies for the statement the program will rebuild (`circuits/build/verification_key.json`).
@@ -159,8 +163,18 @@ A relay is checked in this order. Nothing is spent before every check passes.
      old key stop verifying.
 - **Rotate `RANGE_API_KEY` or `ADMIN_TOKEN`.** Change the environment variable and restart.
 - **Indexer stuck** (`health.indexer.lag_slots` grows, or an `ALERT indexer blocked on truncated logs` line
-  appears): the transaction named in the log could not be decoded from logs. Fix the RPC (some providers truncate),
-  or ship `emit_cpi!` in the program. Never skip it, because that leaves a hole in the tree.
+  appears).
+  - Tree events are `emit_cpi!` self-CPIs: the indexer reads them from inner instructions, so the 10 KB log cap
+    cannot hide a leaf.
+  - A truncated log only blocks the scan for an `emit!`-era program. Then the transaction named in the log could
+    not be decoded: fix the RPC (some providers truncate). Never skip it, because that leaves a hole in the tree.
+  - With the current program, a truncated log raises `ALERT logs truncated …`, because a `MarketRegistered` or
+    `ConfigChanged` event may be missing. Market records are read from chain anyway.
+  - `ALERT nullifier cross-check failed` means the events and the `transact` instruction disagree. The events are
+    kept; report it to the program team.
+- **Registration budget.** Each relayer-paid registration locks about 0.0055 SOL of rent (the record plus 2 pool
+  token accounts). The hourly cap is `RELAYER_REGISTRATIONS_PER_HOUR`. Raise it for a launch, or set it to 0 to
+  stop paying for registrations.
 - **Reorgs.** Rows are written at `confirmed`. The finalize sweep promotes them, and rolls back a transaction the
   cluster dropped (an `ERROR` line names it). Leaves after a rollback are re-served when the replacement lands.
 - **Back up** the Postgres database. Everything in it can be rebuilt from chain, except relay bookkeeping

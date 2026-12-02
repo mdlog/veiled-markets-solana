@@ -27,6 +27,8 @@ export interface IndexedTx {
   nullifiers: string[];
   events: { name: string; data: unknown }[];
   registered: { market: string; marketId: string; curated: boolean }[];
+  /** Consistency problems found while parsing (logged as ALERT by the indexer, not stored). */
+  warnings?: string[];
 }
 
 export type RelayStatus = 'pending' | 'sent' | 'confirmed' | 'failed';

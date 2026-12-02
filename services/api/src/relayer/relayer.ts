@@ -20,6 +20,7 @@ import type { Repository } from '../db/repository.js';
 import { attestationInstruction } from '../screening/attestation.js';
 import { ProviderUnavailable, ScreeningRefused, type ScreeningService } from '../screening/screening.js';
 import {
+  deriveMarketPda,
   marketState,
   minOutput,
   PM_AMM_DAO,
@@ -28,6 +29,7 @@ import {
   TOKEN_PROGRAM_ID,
   type PmAmmMarket,
   type QuoteResponse,
+  type RegisterMarketResponse,
   type RelayResponse,
 } from '../sdk.js';
 import { ApiError, badRequest, conflict, tooMany, unavailable } from '../util/errors.js';
@@ -63,6 +65,10 @@ export interface RelayerOptions {
   refuseSol: number;
   alertSol: number;
   ataCreatesPerHour: number;
+  /** Relayer-paid market registrations per hour, all clients together (default 30). */
+  registrationsPerHour?: number;
+  /** Slippage band assumed when checking that a SELL's proceeds cover the fee (default 100 bps). */
+  sellGuardBps?: number;
   nullifierPer10Min: number;
   paused: boolean;
   alertWebhookUrl?: string;
@@ -87,11 +93,14 @@ export class RelayService {
   private balance: { at: number; sol: number } | null = null;
   private alerted = false;
   private readonly nfLimiter: SlidingWindowLimiter;
+  private readonly registerBudget: SlidingWindowLimiter;
+  private readonly registering = new Map<string, Promise<RegisterMarketResponse>>();
   lastRelay: { at: number; signature: string | null; status: string } | null = null;
 
   constructor(readonly opts: RelayerOptions) {
     this.paused = opts.paused;
     this.nfLimiter = new SlidingWindowLimiter(opts.nullifierPer10Min, 600_000);
+    this.registerBudget = new SlidingWindowLimiter(opts.registrationsPerHour ?? 30, 3_600_000);
   }
 
   get feePayer(): PublicKey {
@@ -183,7 +192,10 @@ export class RelayService {
       const ata = getAssociatedTokenAddressSync(usdcMint, new PublicKey(q.recipient), true);
       if (!(await this.opts.rpc.getAccountInfo(ata, 'confirmed'))) createAtas = 1;
     }
-    const fee = quoteRelayFee(this.opts.fees, { onchainMinFee, createAtas, ed25519Signatures: q.action === 'withdraw' ? 1 : 0 }).fee;
+    const fq = quoteRelayFee(this.opts.fees, { onchainMinFee, createAtas, ed25519Signatures: q.action === 'withdraw' ? 1 : 0 });
+    const fee = fq.fee;
+    // Amount rule (ARCHITECTURE §12): BUY/REDEEM/WITHDRAW release micro-USDC, so out_amount > fee; a SELL releases
+    // shares, so its USDC proceeds after slippage must exceed the fee instead (checked below).
     if (q.amount <= fee && q.action !== 'sell') throw badRequest('amount_too_small', `amount must exceed the relayer fee (${fee})`);
     try {
       if (q.action === 'buy' && m) {
@@ -194,9 +206,16 @@ export class RelayService {
         [priceBefore, priceAfter, avg] = [sq.priceBefore, sq.priceAfter, sq.avgPrice];
       } else if (q.action === 'sell' && m) {
         const sq = quoteSwap(m, q.side === 1 ? 'yesToUsdc' : 'noToUsdc', q.amount, this.nowSec());
-        expected = sq.out > fee ? sq.out - fee : 0n;
-        pmFee = sq.fee;
         minOut = minOutput(sq.out, q.slippageBps);
+        if (minOut <= fee) {
+          throw badRequest('proceeds_below_fee', `after ${q.slippageBps} bps slippage this sale returns ${minOut} micro-USDC, not more than the relayer fee (${fee})`, {
+            expected_proceeds: sq.out.toString(),
+            min_proceeds: minOut.toString(),
+            fee: fee.toString(),
+          });
+        }
+        expected = sq.out - fee;
+        pmFee = sq.fee;
         [priceBefore, priceAfter, avg] = [sq.priceBefore, sq.priceAfter, sq.avgPrice];
       } else if (q.action === 'redeem' && m) {
         const s = marketState(m, this.nowSec());
@@ -220,6 +239,12 @@ export class RelayService {
       slippage_bps: q.slippageBps,
       relayer_fee: fee.toString(),
       pmamm_fee: pmFee.toString(),
+      network_rent_lamports: fq.rentLamports.toString(),
+      network_fee_lamports: fq.txFeeLamports.toString(),
+      network_cost_usdc: fq.networkUsdc.toString(),
+      relayer_margin_usdc: (fee - fq.networkUsdc).toString(),
+      sol_usd: this.opts.fees.solUsd,
+      creates_token_account: createAtas > 0,
       price_before: priceBefore,
       price_after: priceAfter,
       avg_price: avg,
@@ -271,7 +296,13 @@ export class RelayService {
     if (args.validUntil < BigInt(now + this.opts.minValiditySec)) {
       throw badRequest('expired', `valid_until must be at least ${this.opts.minValiditySec}s in the future`, { now });
     }
-    if (args.outAmount <= args.fee) throw badRequest('bad_amount', 'out_amount must exceed the fee');
+    // Amount rule (ARCHITECTURE §12): same unit for BUY/REDEEM/WITHDRAW (micro-USDC); a SELL's out_amount is shares,
+    // so it only has to be > 0 here and its proceeds are checked against the fee once the market is read.
+    if (action === ACTION.SELL) {
+      if (args.outAmount === 0n) throw badRequest('bad_amount', 'out_amount must be > 0');
+    } else if (args.outAmount <= args.fee) {
+      throw badRequest('bad_amount', 'out_amount must exceed the fee');
+    }
 
     if ((await this.balanceSol()) < this.opts.refuseSol) {
       throw unavailable('relayer_underfunded', 'the relayer is out of funds, try again later');
@@ -297,6 +328,7 @@ export class RelayService {
           throw badRequest('market_closed', 'market has ended or is resolved: no more swaps');
         }
       }
+      if (action === ACTION.SELL) this.checkSellProceeds(market, args.side, args.outAmount, args.minOutput, args.fee, now);
       if (action === ACTION.REDEEM) {
         if (!market.resolved && !record.settled) throw badRequest('market_not_resolved', 'market is not resolved yet');
         const winner = record.settled ? record.winningSide : market.winningSide;
@@ -437,6 +469,113 @@ export class RelayService {
     }
   }
 
+  /**
+   * SELL: the USDC the sale returns must exceed the fee (the program requires proceeds > fee). The worst case the
+   * relayer accepts is the quote at the current price less `sellGuardBps`, or the proof's min_output if higher (the
+   * swap never returns less than min_output).
+   */
+  private checkSellProceeds(market: PmAmmMarket, side: number, shares: bigint, minOut: bigint, fee: bigint, now: number): void {
+    let expected: bigint;
+    try {
+      expected = quoteSwap(market, side === 1 ? 'yesToUsdc' : 'noToUsdc', shares, now).out;
+    } catch (e) {
+      throw badRequest('market_closed', (e as Error).message);
+    }
+    const guarded = minOutput(expected, this.opts.sellGuardBps ?? 100);
+    const worst = minOut > guarded ? minOut : guarded;
+    if (worst <= fee) {
+      throw badRequest('proceeds_below_fee', 'the sale would not return more than the relayer fee', {
+        expected_proceeds: expected.toString(),
+        min_proceeds: worst.toString(),
+        fee: fee.toString(),
+      });
+    }
+  }
+
+  // ---- relayer-paid market registration (ARCHITECTURE §12) ----
+
+  /**
+   * Registers a pm-AMM market with Veiled, paid by the relayer so no user wallet is linked to it. Idempotent: an
+   * already registered market (or a concurrent request for the same one) returns `idempotent: true`.
+   */
+  registerMarket(market: string): Promise<RegisterMarketResponse> {
+    const running = this.registering.get(market);
+    if (running) return running.then((r) => ({ ...r, idempotent: true }));
+    const p = this.doRegister(market).finally(() => this.registering.delete(market));
+    this.registering.set(market, p);
+    return p;
+  }
+
+  private async doRegister(market: string): Promise<RegisterMarketResponse> {
+    if (this.paused) throw unavailable('relayer_paused', 'the relayer is paused by the operator');
+    const prog = this.opts.program;
+    const off = this.opts.registrationsPerHour === 0;
+    const cfg = await this.config();
+    const mk = new PublicKey(market);
+    const record = prog.marketRecordPda(mk).toBase58();
+    const already = async (): Promise<RegisterMarketResponse> => ({
+      market,
+      record,
+      signature: null,
+      status: 'confirmed',
+      idempotent: true,
+      lookup_table: await this.prepareMarket(market).catch(() => null),
+    });
+    if (await this.opts.state.getRecord(mk)) return already();
+
+    // What the program checks (instructions/market.rs `register`), refused here before any SOL is spent.
+    const m = await this.opts.readMarket(market);
+    if (!m) throw badRequest('not_a_market', 'not a pm-AMM binary market');
+    if (deriveMarketPda(m.marketId) !== market) throw badRequest('not_a_market', 'not the canonical pm-AMM account for its market id');
+    if (m.collateralMint !== cfg.usdcMint) throw badRequest('wrong_collateral', 'market collateral is not the pool USDC');
+    if (m.resolved) throw badRequest('market_closed', 'market is resolved', { reason: 'resolved' });
+    if (this.nowSec() >= m.endTs - this.opts.marketEndMarginSec) throw badRequest('market_closed', 'market has ended', { reason: 'expired' });
+
+    if (off) throw unavailable('registration_disabled', 'relayer-paid market registration is turned off on this server');
+    if ((await this.balanceSol()) < this.opts.refuseSol) {
+      throw unavailable('relayer_underfunded', 'the relayer is out of funds, try again later');
+    }
+    const budget = this.registerBudget.take('global');
+    if (!budget.ok) throw tooMany('registration_budget_exhausted', budget.retryAfterSec);
+
+    const ix = prog.buildInstruction(
+      'register_market',
+      {
+        payer: this.feePayer,
+        config: prog.configPda,
+        market: mk,
+        record: new PublicKey(record),
+        pool_yes: prog.poolPositionPda(mk, 1),
+        pool_no: prog.poolPositionPda(mk, 2),
+        yes_mint: new PublicKey(m.yesMint),
+        no_mint: new PublicKey(m.noMint),
+        token_program: new PublicKey(TOKEN_PROGRAM_ID),
+        system_program: SystemProgram.programId,
+      },
+      {},
+    );
+    let result;
+    try {
+      result = await this.opts.sender.run([ix], [], 200_000);
+    } catch (e) {
+      // Someone registered it between our read and the simulation: same outcome.
+      if (e instanceof SimulationFailed && (await this.opts.state.getRecord(mk).catch(() => null))) return already();
+      if (e instanceof SendFailed && !e.onChainError) {
+        return { market, record, signature: e.signature, status: 'sent', idempotent: false, lookup_table: null };
+      }
+      throw this.mapFailure(e);
+    }
+    this.balance = null;
+    this.opts.state.invalidateRecords();
+    this.opts.onSent?.(result.signature);
+    this.opts.log.info({ market, signature: result.signature }, 'registered market (relayer-paid)');
+    const table = await this.prepareMarket(market).catch((e) => {
+      this.opts.log.warn({ market, err: (e as Error).message }, 'lookup table not extended yet');
+      return null;
+    });
+    return { market, record, signature: result.signature, status: 'confirmed', idempotent: false, lookup_table: table, slot: result.slot };
+  }
+
   private mapFailure(e: unknown): ApiError {
     if (e instanceof ApiError) return e;
     if (e instanceof SimulationFailed) {
@@ -553,15 +692,16 @@ export class RelayService {
     ];
   }
 
-  /** Pre-extends the lookup table when a market is registered (indexer callback). */
-  async prepareMarket(market: string): Promise<void> {
+  /** Extends the lookup table with a registered market (indexer callback, registration); returns the table. */
+  async prepareMarket(market: string): Promise<string | null> {
     const cfg = await this.opts.state.getConfig();
-    if (!cfg) return;
+    if (!cfg) return null;
     const m = await this.opts.readMarket(market);
     const rec = await this.opts.state.getRecord(new PublicKey(market));
-    if (!m || !rec) return;
+    if (!m || !rec) return null;
     const creator = await this.creatorUsdc(m, rec, cfg);
     const feeAccount = this.feeAccount(new PublicKey(cfg.usdcMint));
-    await this.lookupTables(cfg, feeAccount, m, rec, creator.address);
+    const [table] = await this.lookupTables(cfg, feeAccount, m, rec, creator.address);
+    return table?.key.toBase58() ?? null;
   }
 }

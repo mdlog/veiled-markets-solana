@@ -57,6 +57,8 @@ export interface AppDeps {
 
 const ACTIONS = new Set(['buy', 'sell', 'redeem', 'withdraw']);
 
+const REGISTER_PATH = /^\/v1\/markets\/[^/]+\/register\/?$/;
+
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config: cfg, repo } = deps;
   const startedAt = deps.startedAt ?? Date.now();
@@ -82,12 +84,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const readLimit = new SlidingWindowLimiter(cfg.rate.readPerMin, 60_000);
   const screenLimit = new SlidingWindowLimiter(cfg.rate.screenPerMin, 60_000);
   const relayLimit = new SlidingWindowLimiter(cfg.rate.relayPerMin, 60_000, cfg.rate.relayGlobalPerMin);
+  const registerLimit = new SlidingWindowLimiter(cfg.rate.registerPerMin, 60_000);
+  const isRegister = (path: string) => REGISTER_PATH.test(path);
   const ipOf = (req: FastifyRequest) => clientIp(req.headers['x-forwarded-for'], req.socket.remoteAddress, cfg.trustedProxies);
 
   app.addHook('onRequest', async (req) => {
     const ip = ipOf(req);
     const path = req.url.split('?')[0];
-    const limiter = path === '/v1/relay' ? relayLimit : path === '/v1/screen' ? screenLimit : readLimit;
+    const limiter =
+      path === '/v1/relay' ? relayLimit : path === '/v1/screen' ? screenLimit : req.method === 'POST' && isRegister(path) ? registerLimit : readLimit;
     const r = limiter.take(ip);
     if (!r.ok) throw tooMany(r.scope === 'global' ? 'rate_limited_global' : 'rate_limited', r.retryAfterSec);
   });
@@ -270,6 +275,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.post('/v1/relay', async (req) => {
     if (!deps.relayer) throw unavailable('relayer_disabled', 'the relayer is not enabled on this server');
     return deps.relayer.relay(parseRelayBody(req.body));
+  });
+
+  // Relayer-paid registration (ARCHITECTURE §12), on the primary cluster only. The request log carries the route
+  // pattern, not the market, and no IP.
+  app.post('/v1/markets/:market/register', async (req) => {
+    if (!deps.relayer) throw unavailable('relayer_disabled', 'the relayer is not enabled on this server');
+    const market = pubkeyParam((req.params as { market: string }).market, 'market');
+    return deps.relayer.registerMarket(market);
   });
 
   app.get('/v1/quote', async (req) => {

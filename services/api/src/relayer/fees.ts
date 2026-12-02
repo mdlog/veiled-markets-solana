@@ -22,6 +22,12 @@ export interface FeeQuote {
   fee: bigint;
   lamports: number;
   breakdown: { signature: number; priority: number; nullifierRent: number; ataRent: number };
+  /** Rent the action locks for good: 2 nullifier PDAs, plus any token account created (lamports). */
+  rentLamports: number;
+  /** Transaction fees: signatures + priority (lamports). */
+  txFeeLamports: number;
+  /** All of the above priced at solUsd, before the margin (micro-USDC); part of `fee`. */
+  networkUsdc: bigint;
 }
 
 /** Lamports the relayer spends on one transact, and the fee that covers it. */
@@ -35,10 +41,17 @@ export function quoteRelayFee(
   const nullifierRent = 2 * NULLIFIER_RENT;
   const ataRent = (opts.createAtas ?? 0) * TOKEN_ACCOUNT_RENT;
   const lamports = signature + priority + nullifierRent + ataRent;
-  const usd = (lamports / LAMPORTS_PER_SOL) * p.solUsd * (1 + p.marginBps / 10_000);
-  const costFee = BigInt(Math.ceil(usd * 1_000_000));
-  let fee = costFee;
+  const usd = (lamports / LAMPORTS_PER_SOL) * p.solUsd;
+  const networkUsdc = BigInt(Math.ceil(usd * 1_000_000));
+  let fee = BigInt(Math.ceil(usd * (1 + p.marginBps / 10_000) * 1_000_000));
   if (fee < p.minFee) fee = p.minFee;
   if (opts.onchainMinFee !== undefined && fee < opts.onchainMinFee) fee = opts.onchainMinFee;
-  return { fee, lamports, breakdown: { signature, priority, nullifierRent, ataRent } };
+  return {
+    fee,
+    lamports,
+    breakdown: { signature, priority, nullifierRent, ataRent },
+    rentLamports: nullifierRent + ataRent,
+    txFeeLamports: signature + priority,
+    networkUsdc: networkUsdc > fee ? fee : networkUsdc,
+  };
 }
