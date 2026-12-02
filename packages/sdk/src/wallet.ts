@@ -11,6 +11,8 @@ import { decryptMemo, encryptMemo } from './memo.js';
 import { commitment, inner as innerOf, nullifier, origin as originOf, ownerBlind, ownerBlindFor } from './notes.js';
 import { type BuildSpendRequest, type BuiltSpend, type SpendCircuitInputs, type SpendNoteInput, proof256To128 } from './spend.js';
 import type { IncrementalTree } from './tree.js';
+import { PublicKey } from '@solana/web3.js';
+import { assetIdFromHash, marketPda, packCreateTimes } from './venue/ids.js';
 
 /** What a memo holder can see: decrypt memos and rebuild commitments, but not spend or compute nullifiers. */
 export interface ViewingKeys {
@@ -301,6 +303,12 @@ export interface TransactRequest {
   validUntil?: bigint;
   /** Unix seconds used for the validUntil checks; default the local clock. */
   now?: bigint;
+  /**
+   * MKT_CREATE only: the new market. `marketId` must be `assetIdFromHash(metadataHash)` and `market` its PDA. The
+   * planner puts the hash in `recipient` and the packed times in `min_output` (packCreateTimes); pass
+   * `minOutput: 0n`.
+   */
+  create?: { metadataHash: Uint8Array; closeTs: bigint; resolutionDeadline: bigint };
 }
 
 /** TransactArgs of `transact` (ARCHITECTURE §5.3), minus the proof. Byte fields are 32-byte big-endian. */
@@ -411,6 +419,23 @@ export function planTransact(req: TransactRequest): TransactPlan {
     throw new Error('outAmount must exceed the fee');
   }
   const marketId = req.marketId ?? 0n;
+  let createRecipient: Uint8Array | null = null;
+  let minOutput = req.minOutput;
+  if (action === ACTION.MKT_CREATE) {
+    const c = req.create;
+    if (!c) throw new Error('MKT_CREATE needs `create` (metadata hash and times)');
+    if (c.metadataHash.length !== 32 || c.metadataHash.every((b) => b === 0)) throw new Error('metadataHash must be 32 non-zero bytes');
+    if (assetIdFromHash(c.metadataHash) !== marketId) throw new Error('marketId must be the id of the metadata hash');
+    if (req.market === null || !marketPda(marketId).equals(new PublicKey(pubkeyBytes(req.market)))) {
+      throw new Error('market must be the venue market PDA of marketId');
+    }
+    if (req.minOutput !== 0n) throw new Error('minOutput must be 0 for MKT_CREATE (the planner packs the times into it)');
+    if (c.closeTs <= now) throw new Error('closeTs must be in the future');
+    minOutput = packCreateTimes(c.closeTs, c.resolutionDeadline);
+    createRecipient = c.metadataHash.slice();
+  } else if (req.create !== undefined) {
+    throw new Error('`create` is only for MKT_CREATE');
+  }
   const usdcClass: NoteClass = { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
   const spends: NoteClass =
     action === ACTION.BUY || withdraw || action === ACTION.MKT_BUY || action === ACTION.LP_ADD || action === ACTION.MKT_CREATE
@@ -463,10 +488,10 @@ export function planTransact(req: TransactRequest): TransactPlan {
     action,
     side: req.side,
     market: withdraw ? null : req.market,
-    minOutput: req.minOutput,
+    minOutput,
     fee: req.fee,
     feeRecipient: req.feeRecipient,
-    recipient: withdraw ? req.recipient : null,
+    recipient: withdraw ? req.recipient : createRecipient,
     validUntil,
     newMemo,
     changeMemo,
@@ -502,13 +527,13 @@ export function planTransact(req: TransactRequest): TransactPlan {
       outAmount: req.outAmount,
       action,
       side: req.side,
-      minOutput: req.minOutput,
+      minOutput,
       fee: req.fee,
       mintOwnerBlind: b32(built.mintOwnerBlind),
       revealOrigin: withdraw ? 1 : 0,
       originOut: b32(built.inputs.originOut),
       validUntil,
-      recipient: withdraw && req.recipient !== null ? pubkeyBytes(req.recipient) : new Uint8Array(32),
+      recipient: withdraw && req.recipient !== null ? pubkeyBytes(req.recipient) : createRecipient ?? new Uint8Array(32),
       newMemo,
       changeMemo,
     },

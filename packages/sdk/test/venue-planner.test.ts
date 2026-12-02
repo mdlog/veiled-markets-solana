@@ -6,7 +6,7 @@ import { commitment, ownerBlindFor } from '../src/notes.js';
 import { IncrementalTree } from '../src/tree.js';
 import { type OwnedNote, UnsupportedAction, planTransact, scanNotes } from '../src/wallet.js';
 import { FIXTURE_NOW, chainLeaves, common, fx, keysFor, spentNullifiers } from './helpers.js';
-import { marketPda } from '../src/venue/ids.js';
+import { assetIdFromHash, marketIdFromMetadata, marketPda, metadataHash, packCreateTimes, unpackCreateTimes } from '../src/venue/ids.js';
 
 const alice = keysFor('alice');
 const MARKET_ID = 424_242n;
@@ -79,13 +79,41 @@ describe('venue planner (actions 5-11)', () => {
     expect(p.change).toMatchObject({ kind: KIND.LP });
   });
 
-  it('MKT_CREATE spends USDC and mints the creator LP note; side is the outcome count (2..4)', () => {
+  it('MKT_CREATE binds the metadata hash (recipient), n (side) and the packed times (min_output)', () => {
     const inputs = usdcNotes.filter((n) => n.kind === 1 && n.status === 'unspent' && n.amount >= 1_000_000n).slice(0, 1);
-    const p = plan(ACTION.MKT_CREATE, 3, inputs, usdcTree, { minOutput: 900n });
-    expect(p.mint).toMatchObject({ kind: KIND.LP, asset: MARKET_ID, sub: 0 });
+    const metadata = '{"question":"Will SOL close above $200 on 2026-12-31?"}';
+    const hash = metadataHash(metadata);
+    const id = marketIdFromMetadata(metadata);
+    // The program's test vector (solana/tests venue_transact.rs f3_sdk_market_id_vectors).
+    expect(id).toBe(4547231551194787608n);
+    const closeTs = FIXTURE_NOW + 86_400n;
+    const deadline = closeTs + 7n * 86_400n;
+    const create = (side: number, extra: Partial<{ minOutput: bigint; marketId: bigint; hash: Uint8Array; closeTs: bigint }> = {}) =>
+      planTransact({
+        ...common(alice, usdcTree), notes: inputs, action: ACTION.MKT_CREATE, side,
+        market: marketPda(extra.marketId ?? id), marketId: extra.marketId ?? id,
+        outAmount: 1_000_000n, fee: 100_000n, minOutput: extra.minOutput ?? 0n, recipient: null, now: FIXTURE_NOW,
+        create: { metadataHash: extra.hash ?? hash, closeTs: extra.closeTs ?? closeTs, resolutionDeadline: deadline },
+      });
+    const p = create(3);
+    expect(p.mint).toMatchObject({ kind: KIND.LP, asset: id, sub: 0 });
     expect(p.args.side).toBe(3);
-    expect(() => plan(ACTION.MKT_CREATE, 1, inputs, usdcTree)).toThrow(/number of outcomes/);
-    expect(() => plan(ACTION.MKT_CREATE, 5, inputs, usdcTree)).toThrow(/number of outcomes/);
+    expect(Array.from(p.args.recipient)).toEqual(Array.from(hash));
+    expect(p.args.minOutput).toBe(packCreateTimes(closeTs, deadline));
+    expect(unpackCreateTimes(p.args.minOutput)).toEqual({ closeTs, resolutionDeadline: deadline });
+    expect(p.ext.minOutput).toBe(p.args.minOutput);
+    // The ext hash binds them: a different hash or time gives a different extDataHash.
+    const other = metadataHash('another market');
+    expect(create(3, { hash: other, marketId: assetIdFromHash(other) }).extDataHash).not.toBe(p.extDataHash);
+    expect(create(3, { closeTs: closeTs + 1n }).extDataHash).not.toBe(p.extDataHash);
+    // Refusals.
+    expect(() => create(1)).toThrow(/number of outcomes/);
+    expect(() => create(5)).toThrow(/number of outcomes/);
+    expect(() => create(3, { minOutput: 900n })).toThrow(/minOutput must be 0/);
+    expect(() => create(3, { marketId: id + 1n })).toThrow(/id of the metadata hash/);
+    expect(() => create(3, { hash: new Uint8Array(32) })).toThrow(/non-zero/);
+    expect(() => create(3, { closeTs: FIXTURE_NOW })).toThrow(/future/);
+    expect(() => plan(ACTION.MKT_CREATE, 3, inputs, usdcTree)).toThrow(/needs `create`/);
   });
 
   it('venue outcomes are 1..4, and a wrong note class is refused', () => {

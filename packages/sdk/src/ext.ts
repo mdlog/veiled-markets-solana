@@ -1,7 +1,7 @@
 // extDataHash v2 (ARCHITECTURE §6): binds everything about the action that is not already a public input.
 //   sha256("veiled-v2" || program_id(32) || cluster u8 || version u8(=2) || action u8 || side u8 ||
 //          market(32, zero for WITHDRAW) || min_output u64 LE || fee u64 LE || fee_recipient_token_account(32) ||
-//          recipient(32, zero unless WITHDRAW) || valid_until i64 LE ||
+//          recipient(32: the wallet for WITHDRAW, the metadata hash for MKT_CREATE, else zero) || valid_until i64 LE ||
 //          u16 LE len || new_memo || u16 LE len || change_memo)
 //   with the top 3 bits of byte 0 cleared, read big-endian (always < r).
 import { sha256 } from '@noble/hashes/sha256';
@@ -41,11 +41,14 @@ const u8 = (x: number, what: string) => {
 /** The exact sha256 preimage. Throws on fields the program would reject (wrong market/recipient presence, memo size). */
 export function encodeExt(f: ExtFields): Uint8Array {
   const withdraw = f.action === ACTION.WITHDRAW;
+  // MKT_CREATE binds the new market's metadata hash in the recipient field (see packCreateTimes).
+  const create = f.action === ACTION.MKT_CREATE;
   const market = f.market === null ? ZERO32 : pubkeyBytes(f.market);
   const recipient = f.recipient === null ? ZERO32 : pubkeyBytes(f.recipient);
   if (withdraw && market.some((b) => b !== 0)) throw new Error('market must be zero for WITHDRAW');
   if (withdraw && recipient.every((b) => b === 0)) throw new Error('WITHDRAW needs a recipient');
-  if (!withdraw && recipient.some((b) => b !== 0)) throw new Error('recipient must be zero unless WITHDRAW');
+  if (create && recipient.every((b) => b === 0)) throw new Error('MKT_CREATE needs the metadata hash as recipient');
+  if (!withdraw && !create && recipient.some((b) => b !== 0)) throw new Error('recipient must be zero unless WITHDRAW or MKT_CREATE');
   if (!withdraw && market.every((b) => b === 0)) throw new Error(`action ${f.action} needs a market`);
   for (const [name, m] of [['newMemo', f.newMemo], ['changeMemo', f.changeMemo]] as const) {
     if (m.length > MEMO_MAX_BYTES) throw new RangeError(`${name} longer than ${MEMO_MAX_BYTES} bytes`);

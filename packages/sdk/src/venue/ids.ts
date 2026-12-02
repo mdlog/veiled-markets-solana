@@ -47,6 +47,25 @@ export function metadataHash(metadata: Uint8Array | string | unknown): Uint8Arra
   return sha256(metadataBytes(metadata));
 }
 
+/**
+ * MKT_CREATE carries its create parameters in fields the proof already binds (no circuit change, no new
+ * instruction argument): `recipient` = the metadata hash, `side` = n, and `min_output` = this packing of the close
+ * time and resolution deadline, both Unix seconds that fit in a u32. `veiled` unpacks them for the venue.
+ */
+export function packCreateTimes(closeTs: bigint, resolutionDeadline: bigint): bigint {
+  const U32 = 0xffff_ffffn;
+  if (closeTs <= 0n || closeTs > U32) throw new RangeError('closeTs must be Unix seconds that fit in a u32');
+  if (resolutionDeadline <= closeTs || resolutionDeadline > U32) {
+    throw new RangeError('resolutionDeadline must be after closeTs and fit in a u32');
+  }
+  return (closeTs << 32n) | resolutionDeadline;
+}
+
+/** The inverse of packCreateTimes. */
+export function unpackCreateTimes(minOutput: bigint): { closeTs: bigint; resolutionDeadline: bigint } {
+  return { closeTs: minOutput >> 32n, resolutionDeadline: minOutput & 0xffff_ffffn };
+}
+
 /** Low 63 bits of a 32-byte hash id, for use as a note's u64 `asset`. */
 export function assetIdFromHash(hash: Uint8Array): bigint {
   if (hash.length !== 32) throw new RangeError('hash id must be 32 bytes');
