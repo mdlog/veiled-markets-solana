@@ -1,0 +1,22 @@
+[package]
+name = "veiled_spike_program"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+pinocchio = "=0.10.2"
+groth16-solana = "=0.3.1"
+solana-poseidon = "=5.0.1"
+
+[lints.rust.unexpected_cfgs]
+level = "warn"
+check-cfg = ['cfg(target_os, values("solana"))']
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
