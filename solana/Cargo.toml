@@ -1,5 +1,5 @@
 [workspace]
-members = ["programs/veiled", "crates/veiled-fpmm"]
+members = ["programs/veiled", "crates/veiled-fpmm", "crates/veiled-pyth"]
 exclude = ["tests"]
 resolver = "2"
 

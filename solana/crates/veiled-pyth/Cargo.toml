@@ -1,0 +1,14 @@
+[package]
+name = "veiled-pyth"
+version = "0.1.0"
+edition = "2021"
+description = "Veiled's no_std parser for Pyth PriceUpdateV2 account data, for turbo rounds"
+license = "MIT"
+publish = false
+
+[lib]
+name = "veiled_pyth"
+
+# No dependencies at all: the Solana program links this into an SBF build, and every
+# function here is integer arithmetic and byte slicing over `core`.
+[dependencies]
