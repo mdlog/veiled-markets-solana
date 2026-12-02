@@ -48,9 +48,9 @@ export function RiskDisclosure() {
               note pool and routes private trades to pm-AMM&apos;s prediction markets. This carries inherent risks:
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li><strong className="text-surface-300">Code Vulnerabilities:</strong> Despite testing and review, the contract may contain undiscovered bugs that could result in loss of funds.</li>
-              <li><strong className="text-surface-300">Single Contract:</strong> Every deposit, market, turbo round and parlay pool is held by the same contract, so a flaw in one part could affect funds held for the others.</li>
-              <li><strong className="text-surface-300">Zero-Knowledge Circuit:</strong> Private actions are verified with a Groth16 proof. A flaw in the circuit or in its trusted setup, which on devnet comes from a multi-party phase-2 ceremony, could allow invalid spends.</li>
+              <li><strong className="text-surface-300">Code Vulnerabilities:</strong> Despite testing and review, the programs are unaudited and may contain undiscovered bugs that could result in loss of funds.</li>
+              <li><strong className="text-surface-300">Shared Programs:</strong> Every private balance is held by one program (the note pool), and every venue market, turbo round and parlay pool by one vault of the venue program, so a flaw in one part could affect funds held for the others.</li>
+              <li><strong className="text-surface-300">Zero-Knowledge Circuit:</strong> Private actions are verified with a Groth16 proof. A flaw in the circuit or in its trusted setup, which on devnet comes from a phase-2 ceremony run by one party (the project owner), could allow invalid spends.</li>
               <li><strong className="text-surface-300">Upgrades and Redeployment:</strong> The team holds the program&apos;s upgrade authority and can deploy new code or a new program version. A new version may not carry over devnet balances or markets.</li>
               <li><strong className="text-surface-300">Owner Controls:</strong> The owner account can pause trading, change fees and minimum amounts, withdraw protocol fees and forfeited bonds from the treasury, withdraw parlay pool funds that open parlays do not need, and change the parlay limits.</li>
             </ul>

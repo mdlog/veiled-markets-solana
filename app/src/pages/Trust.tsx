@@ -24,7 +24,7 @@ import type { ScheduledChange } from '@/lib/solana/types';
 const TRUST: [string, string, string, string][] = [
   ['Public / explorers', 'Deposits and withdrawals (wallet, amount); every pool trade (market, side, amount, time)', 'Correlate by timing if a user trades right after depositing', 'Link a trade or a position to a wallet'],
   ['Relayer', 'Same as public, plus request metadata (IP)', 'Delay or refuse to relay', 'Change the action, amount, fee or recipient (bound by the proof); steal funds'],
-  ['Admin multisig', 'Same as public', 'Pause deposits, list/delist markets for new buys, change caps; change fees or the screening key only after a public timelock (72 h on mainnet); upgrade the program; resolve curated markets', 'Freeze withdrawals instantly; take more than the capped fee; send fees anywhere but Treasury; spend user notes'],
+  ['Admin (one key on devnet; mainnet needs a multisig)', 'Same as public', 'Pause deposits, list/delist markets for new buys, change caps; change fees or the screening key only after a public timelock (72 h on mainnet); upgrade the program; resolve curated markets', 'Freeze withdrawals instantly; take more than the capped fee; send fees anywhere but Treasury; spend user notes'],
   ['Screening service', 'Depositing/withdrawing wallet', "Refuse an attestation for a specific wallet (this can block that wallet's exit: the compliance trade-off)", 'See positions'],
   ['Market creator (external markets)', 'Same as public', 'Resolve its market; trade against the pool like any counterparty', 'Touch notes; it can win your stake only the way any counterparty can, which is why external markets are vetted before listing'],
   ['User', 'Own notes', 'Disclose any note or full history', 'Send value to another person inside the pool'],
@@ -77,10 +77,10 @@ function Ceremony() {
       <RecordPanel title={<span id="ceremony-h">Trusted setup</span>}>
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <SetupBadge />
-          <span className="text-sm text-white">{state === 'ceremony' ? 'Multi-party ceremony complete' : 'Ceremony not yet run'}</span>
+          <span className="text-sm text-white">{state === 'ceremony' ? 'Ceremony complete (one party, not yet public)' : 'Ceremony not yet run'}</span>
         </div>
         <p className="mb-5 max-w-3xl text-sm text-surface-200">
-          Groth16 proofs need a proving key made in a setup. The key shipped here comes from a multi-party phase-2 ceremony with a Solana slot-hash beacon (one honest contributor is enough). The
+          Groth16 proofs need a proving key made in a setup. The key shipped here comes from a phase-2 ceremony: three contributions, all made by the project owner on two machines, then a Solana mainnet slot-hash beacon. With one party you are trusting that party to have discarded its randomness; a public multi-party ceremony (where one honest contributor is enough) is needed before mainnet. The
           transcript is in <span className="font-mono text-xs">circuits/ceremony/</span>. It is for devnet: mainnet use also needs an audit.
         </p>
         {manifest.isLoading ? (
@@ -219,7 +219,7 @@ function DemoControls() {
   return (
     <RecordPanel title="Demo controls" tag={false}>
       <p className="mb-4 text-sm text-surface-200">
-        In demo mode you play the guardian, the admin multisig and the rest of the pool. These change only the simulated pool in this browser.
+        In demo mode you play the guardian, the admin and the rest of the pool. These change only the simulated pool in this browser.
       </p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant={cfg?.depositsPaused ? 'primary' : 'secondary'} onClick={() => apply((s) => { s.depositsPaused = !s.depositsPaused; })}>
@@ -372,7 +372,7 @@ export function Trust() {
             </section>
 
             <Status />
-            {mode === 'mock' ? <DemoControls /> : <Notice tone="info" title="Live mode">Controls belong to the guardian and the admin multisig on chain.</Notice>}
+            {mode === 'mock' ? <DemoControls /> : <Notice tone="info" title="Live mode">Controls belong to the guardian and the admin on chain (one devnet key each; a multisig on mainnet).</Notice>}
             <p className="text-xs text-surface-500">
               Program <Address value={VEILED_PROGRAM} copy={false} /> · API <span className="font-mono">{API_URL || '/v1 on this site'}</span>
             </p>
