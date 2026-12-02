@@ -121,7 +121,7 @@ pub struct Transact<'info> {
     #[account(address = INSTRUCTIONS_SYSVAR_ID)]
     pub instructions: Option<UncheckedAccount<'info>>,
 
-    // ---- venue actions 5-11 (veiled_venue::execute) ----
+    // ---- venue actions 5-13 (veiled_venue::execute) ----
     /// CHECK: the venue market the action is about (or the new market for MKT_CREATE). V1: its owner must be the
     /// venue program. Writable because the program marks it `mut` in the CPI (create writes it).
     #[account(mut)]
@@ -237,7 +237,7 @@ fn precheck(a: &Transact, nf1: &[u8; 32], nf2: &[u8; 32], x: &TransactArgs, now:
             require!(x.reveal_origin == 0 && x.origin_out == [0u8; 32], VeiledError::BadReveal);
             // `ext_data_hash` binds `recipient`, `side` and `min_output`, so MKT_CREATE carries its parameters in
             // them (F2): `recipient` is the non-zero metadata hash, `side` is n and `min_output` packs the close
-            // time and resolution deadline. Only MKT_CREATE may have a non-default recipient among 5-11.
+            // time and resolution deadline. Only MKT_CREATE may have a non-default recipient among 5-13.
             if act == ACTION_MKT_CREATE {
                 require!(x.recipient != Pubkey::default(), VeiledError::BadRecipient);
             } else {
@@ -251,6 +251,10 @@ fn precheck(a: &Transact, nf1: &[u8; 32], nf2: &[u8; 32], x: &TransactArgs, now:
                     require!((1..=4).contains(&x.side), VeiledError::BadSide)
                 }
                 ACTION_MKT_CREATE => require!((2..=4).contains(&x.side), VeiledError::BadOutcomeCount),
+                // Turbo: the side is UP or DOWN (the venue also checks it, and that `min_output` is 0).
+                ACTION_TURBO_BET | ACTION_TURBO_CLAIM => {
+                    require!(x.side == TURBO_UP || x.side == TURBO_DOWN, VeiledError::BadSide)
+                }
                 _ => require!(x.side == 0, VeiledError::BadSide),
             }
             // V1: the venue account is a market of the venue program, and the program account is the venue.
@@ -322,10 +326,12 @@ pub fn handle_transact<'info>(
         };
         market_key = vm.key();
         // The spent note's class: a USDC note (kind 1, asset 1) for the actions that put USDC in, else the
-        // venue share or LP note of this market.
+        // venue share, LP or turbo stake note of this market or round. For turbo the venue account is the
+        // TurboRound, whose `asset_id` sits where `Market.id` does, so `market_id_of` reads it unchanged.
         match x.action {
-            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_BALANCE, USDC_ASSET, 0u64),
+            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET => (KIND_BALANCE, USDC_ASSET, 0u64),
             ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => (KIND_VENUE_SHARES, market_id, x.side as u64),
+            ACTION_TURBO_CLAIM => (KIND_TURBO, market_id, x.side as u64),
             _ => (KIND_VENUE_LP, market_id, 0u64),
         }
     } else {
@@ -510,7 +516,7 @@ fn execute<'info>(a: &mut Transact<'info>, x: &TransactArgs) -> Result<Outcome> 
     Ok(Outcome { right: c, minted, settled, withdrawn: None })
 }
 
-/// Actions 5–11: CPI into `veiled_venue`, then book only what the pool's own measurement shows.
+/// Actions 5–13: CPI into `veiled_venue`, then book only what the pool's own measurement shows.
 ///
 /// - V4: a USDC-spending action moves exactly `out_amount − fee` from Pool USDC to the venue vault (the fee goes
 ///   to Treasury); any other action leaves Pool USDC untouched before the venue pays.
@@ -600,6 +606,7 @@ fn venue_action<'info>(
 
     let (out_kind, out_sub) = match x.action {
         ACTION_MKT_BUY => (KIND_VENUE_SHARES, x.side as u64),
+        ACTION_TURBO_BET => (KIND_TURBO, x.side as u64),
         ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_VENUE_LP, 0),
         _ => (KIND_BALANCE, 0),
     };

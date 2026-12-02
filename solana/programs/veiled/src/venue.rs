@@ -1,4 +1,4 @@
-//! The venue CPI (NEAR-PORT §2.2, I-1): `transact` calls `veiled_venue::execute` for actions 5–11 with the
+//! The venue CPI (NEAR-PORT §2.2, I-1): `transact` calls `veiled_venue::execute` for actions 5–13 with the
 //! Authority PDA signing. The invariants this file enforces:
 //!
 //! - **V1** the spent `(kind, asset, sub)` comes from the action and the venue account passed (whose owner must be
@@ -122,6 +122,8 @@ pub fn cpi_execute(a: &VenueAccs<'_, '_>, call: &VenueCall) -> Result<VenueResul
 
 /// The venue market id a market account stands for, from its own bytes: `Market` is `[id u64 LE, ...]` after the
 /// 8-byte discriminator (the venue re-derives the PDA from it, so this is not a trust boundary, only bookkeeping).
+/// A `TurboRound` starts the same way with its `asset_id` (actions 12–13), and the venue checks its discriminator
+/// and PDA likewise.
 pub fn market_id_of(acc: &AccountInfo) -> Result<u64> {
     let d = acc.try_borrow_data()?;
     if d.len() < 16 {

@@ -96,4 +96,55 @@ pub enum VenueError {
     Transfer,
     #[msg("Lamport transfer failed")]
     Lamports,
+    // --- turbo rounds (src/turbo; appended, so the codes above never move) ---
+    #[msg("Turbo: the symbol must be 1-16 printable ASCII bytes")]
+    TurboBadSymbol,
+    #[msg("Turbo: the feed settings are out of bounds")]
+    TurboBadFeed,
+    #[msg("Turbo: the feed is disabled")]
+    TurboFeedDisabled,
+    #[msg("Turbo: the price account is not the feed's Pyth PriceUpdateV2 account, owned by the Pyth receiver")]
+    TurboBadPriceAccount,
+    #[msg("Turbo: the price account does not parse as a PriceUpdateV2")]
+    TurboBadPriceUpdate,
+    #[msg("Turbo: the price update is for another feed")]
+    TurboWrongFeedId,
+    #[msg("Turbo: the price update is only partially verified")]
+    TurboPartialPrice,
+    #[msg("Turbo: the baseline price is older than 60 s")]
+    TurboStalePrice,
+    #[msg("Turbo: the price is not positive or its confidence is wider than price/200")]
+    TurboBadPrice,
+    #[msg("Turbo: the price moved by more than half the baseline")]
+    TurboPriceMove,
+    #[msg("Turbo: the close price has another exponent than the baseline")]
+    TurboExpoMismatch,
+    #[msg("Turbo: open_ts must be aligned to the feed's duration and within 60 s of now")]
+    TurboBadOpenTime,
+    #[msg("Turbo: the round already exists")]
+    TurboRoundExists,
+    #[msg("Turbo: the account is not the round named")]
+    TurboRoundMismatch,
+    #[msg("Turbo: the round is not active")]
+    TurboRoundNotActive,
+    #[msg("Turbo: betting on this round has closed")]
+    TurboBettingClosed,
+    #[msg("Turbo: the round has not reached its close time")]
+    TurboRoundNotEnded,
+    #[msg("Turbo: the price was published before the round's close time")]
+    TurboPriceTooEarly,
+    #[msg("Turbo: the price was published after the round's close window")]
+    TurboPriceTooLate,
+    #[msg("Turbo: the round's close window has passed; it can only be cancelled")]
+    TurboWindowClosed,
+    #[msg("Turbo: the close window is still open; only the admin may cancel now")]
+    TurboWindowOpen,
+    #[msg("Turbo: the round is not settled or cancelled")]
+    TurboNotSettled,
+    #[msg("Turbo: only the winning side is paid")]
+    TurboNotWinner,
+    #[msg("Turbo: the claim exceeds the stake still owed on this side")]
+    TurboOverclaim,
+    #[msg("Turbo: stakes are still owed and the claim timeout has not passed")]
+    TurboClaimsOutstanding,
 }

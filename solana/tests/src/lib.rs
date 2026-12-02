@@ -1640,8 +1640,9 @@ impl Env {
     pub fn venue_spend_class(&self, action: u8, side: u8, venue_market: Pubkey) -> (u64, u64, u64) {
         let id = self.venue_market_id(venue_market);
         match action {
-            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_BALANCE, USDC_ASSET, 0),
+            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET => (KIND_BALANCE, USDC_ASSET, 0),
             ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => (KIND_VENUE_SHARES, id, side as u64),
+            ACTION_TURBO_CLAIM => (KIND_TURBO, id, side as u64),
             _ => (KIND_VENUE_LP, id, 0),
         }
     }
@@ -1651,6 +1652,7 @@ impl Env {
         let id = self.venue_market_id(venue_market);
         match action {
             ACTION_MKT_BUY => (KIND_VENUE_SHARES, id, side as u64),
+            ACTION_TURBO_BET => (KIND_TURBO, id, side as u64),
             ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_VENUE_LP, id, 0),
             _ => (KIND_BALANCE, USDC_ASSET, 0),
         }
@@ -1677,8 +1679,9 @@ impl Env {
             _ => self.venue_market_id(venue_market.unwrap()),
         };
         let class = match s.action {
-            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_BALANCE, USDC_ASSET, 0),
+            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET => (KIND_BALANCE, USDC_ASSET, 0),
             ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => (KIND_VENUE_SHARES, id, s.side as u64),
+            ACTION_TURBO_CLAIM => (KIND_TURBO, id, s.side as u64),
             _ => (KIND_VENUE_LP, id, 0),
         };
         // The ext binds the venue account: the one account `transact` passes to the venue as `market`.

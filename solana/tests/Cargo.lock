@@ -4650,6 +4650,10 @@ name = "veiled-fpmm"
 version = "0.1.0"
 
 [[package]]
+name = "veiled-pyth"
+version = "0.1.0"
+
+[[package]]
 name = "veiled-tests"
 version = "0.1.0"
 dependencies = [
@@ -4677,6 +4681,7 @@ dependencies = [
  "solana-transaction-error",
  "veiled",
  "veiled-fpmm",
+ "veiled-pyth",
  "veiled-venue",
 ]
 
@@ -4687,6 +4692,7 @@ dependencies = [
  "anchor-lang",
  "solana-sha256-hasher",
  "veiled-fpmm",
+ "veiled-pyth",
 ]
 
 [[package]]

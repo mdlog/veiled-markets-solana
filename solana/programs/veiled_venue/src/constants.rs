@@ -50,7 +50,9 @@ pub const FLAG_COMMITTEE_FINALIZED: u8 = 4;
 pub const PAUSE_TRADING: u8 = 1;
 pub const PAUSE_CREATE: u8 = 2;
 pub const PAUSE_LP_ADD: u8 = 4;
-pub const PAUSE_ALL: u8 = PAUSE_TRADING | PAUSE_CREATE | PAUSE_LP_ADD;
+/// Turbo: stops `open_round` and TURBO_BET. TURBO_CLAIM, settle, cancel and close have no pause (D-8).
+pub const PAUSE_TURBO: u8 = 8;
+pub const PAUSE_ALL: u8 = PAUSE_TRADING | PAUSE_CREATE | PAUSE_LP_ADD | PAUSE_TURBO;
 
 /// Cluster tags, as `veiled`'s (they select the config timelock).
 pub const CLUSTER_DEVNET: u8 = 1;
