@@ -175,7 +175,8 @@ test('live devnet venue: private buy and sell on a venue market, then an optiona
 
   // The venue market renders from /v1/venue/markets/:id: labels, prices and the public/bonded resolution notice.
   await openMarket(page, MARKET)
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 60_000 })
+  // The header logo is an h1 too: the market title is the page's other one.
+  await expect(page.getByRole('heading', { level: 1 }).filter({ hasNotText: 'Veiled Markets' }).first()).toBeVisible({ timeout: 60_000 })
   await shot(page, 'market')
 
   // MKT_BUY 1 mUSDC: proven here, signed by the relayer.
