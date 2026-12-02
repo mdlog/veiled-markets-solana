@@ -1,12 +1,12 @@
-// planTransact for venue actions 5-11 (§2.2): spent/minted note kinds, amount rules, side semantics,
-// reveal_origin = 0 and recipient = default; actions 12-15 reject with UnsupportedAction.
+// planTransact for venue actions 5-13 (§2.2): spent/minted note kinds, amount rules, side semantics,
+// reveal_origin = 0 and recipient = default; actions 14-15 (parlay) reject with UnsupportedAction.
 import { describe, expect, it } from 'vitest';
 import { ACTION, KIND } from '../src/constants.js';
 import { commitment, ownerBlindFor } from '../src/notes.js';
 import { IncrementalTree } from '../src/tree.js';
 import { type OwnedNote, UnsupportedAction, planTransact, scanNotes } from '../src/wallet.js';
 import { FIXTURE_NOW, chainLeaves, common, fx, keysFor, spentNullifiers } from './helpers.js';
-import { assetIdFromHash, marketIdFromMetadata, marketPda, metadataHash, packCreateTimes, unpackCreateTimes } from '../src/venue/ids.js';
+import { assetIdFromHash, marketIdFromMetadata, marketPda, metadataHash, packCreateTimes, roundId, turboRoundPda, unpackCreateTimes } from '../src/venue/ids.js';
 
 const alice = keysFor('alice');
 const MARKET_ID = 424_242n;
@@ -122,9 +122,70 @@ describe('venue planner (actions 5-11)', () => {
     expect(() => plan(ACTION.MKT_SELL, 2, [{ ...note, kind: KIND.SHARES }], tree, { minOutput: 200_000n })).toThrow(/is not a 6:/);
   });
 
-  it('actions 12-15 (turbo, parlay) reject with the typed UnsupportedAction error', () => {
+  it('TURBO_BET spends USDC and mints a kind-4 stake note (4, round asset id, side)', () => {
+    const inputs = usdcNotes.filter((n) => n.kind === 1 && n.status === 'unspent' && n.amount >= 1_000_000n).slice(0, 1);
+    const rid = roundId('SOL', 1_900_000_200n);
+    const asset = assetIdFromHash(rid);
+    // The program's vector (solana/tests turbo_round.rs open_reads_the_baseline_on_chain).
+    expect(asset).toBe(8_487_241_409_830_436_291n);
+    const bet = (side: number, extra: Partial<{ outAmount: bigint; minOutput: bigint; marketId: bigint; market: ReturnType<typeof turboRoundPda>; round: { symbol: string; openTs: bigint } }> = {}) =>
+      planTransact({
+        ...common(alice, usdcTree), notes: inputs, action: ACTION.TURBO_BET, side,
+        market: extra.market ?? turboRoundPda(rid), marketId: extra.marketId ?? asset,
+        outAmount: extra.outAmount ?? 1_000_000n, fee: 100_000n, minOutput: extra.minOutput ?? 0n, recipient: null,
+        now: FIXTURE_NOW, round: 'round' in extra ? extra.round : { symbol: 'SOL', openTs: 1_900_000_200n },
+      });
+    for (const side of [1, 2]) {
+      const p = bet(side);
+      expect(p.mint).toMatchObject({ kind: KIND.TURBO, asset, sub: side });
+      expect(p.change).toMatchObject({ kind: KIND.USDC });
+      expect(p.args).toMatchObject({ action: 12, side, revealOrigin: 0, minOutput: 0n });
+      expect(p.args.recipient.every((b) => b === 0)).toBe(true);
+    }
+    // The venue's minimum bet is what is left after the relayer fee.
+    expect(bet(1, { outAmount: 101_000n }).mint).toMatchObject({ kind: KIND.TURBO });
+    expect(() => bet(1, { outAmount: 100_999n })).toThrow(/minimum bet/);
+    expect(() => bet(0)).toThrow(/UP\) or 2 \(DOWN/);
+    expect(() => bet(3)).toThrow(/UP\) or 2 \(DOWN/);
+    expect(() => bet(1, { minOutput: 1n })).toThrow(/minOutput must be 0/);
+    // The round, when given, pins the asset id and the account.
+    expect(() => bet(1, { marketId: asset + 1n })).toThrow(/asset id of the round/);
+    expect(() => bet(1, { market: turboRoundPda(roundId('SOL', 1_900_000_500n)) })).toThrow(/turbo round PDA/);
+    expect(bet(1, { round: undefined }).mint).toMatchObject({ kind: KIND.TURBO, asset });
+    expect(() => planTransact({
+      ...common(alice, usdcTree), notes: inputs, action: ACTION.MKT_BUY, side: 1, market, marketId: MARKET_ID,
+      outAmount: 1_000_000n, fee: 100_000n, minOutput: 0n, recipient: null, now: FIXTURE_NOW, round: { symbol: 'SOL', openTs: 1n },
+    })).toThrow(/only for TURBO/);
+  });
+
+  it('TURBO_CLAIM spends the stake note of its side and mints USDC', () => {
+    const rid = roundId('BTC', 1_900_000_200n);
+    const asset = assetIdFromHash(rid);
+    expect(asset).toBe(7_205_750_803_393_471_461n);
+    const { note, tree } = craftedNote(KIND.TURBO, asset, 2, 5_000_000n);
+    const claim = (side: number, notes: readonly OwnedNote[], extra: Partial<{ outAmount: bigint; minOutput: bigint }> = {}) =>
+      planTransact({
+        ...common(alice, tree), notes, action: ACTION.TURBO_CLAIM, side, market: turboRoundPda(rid), marketId: asset,
+        outAmount: extra.outAmount ?? 2_000_000n, fee: 100_000n, minOutput: extra.minOutput ?? 0n, recipient: null,
+        now: FIXTURE_NOW, round: { symbol: 'BTC', openTs: 1_900_000_200n },
+      });
+    const p = claim(2, [note]);
+    expect(p.mint).toMatchObject({ kind: KIND.USDC, asset: 1n, sub: 0 });
+    expect(p.change).toMatchObject({ kind: KIND.TURBO, asset, sub: 2, amount: 3_000_000n });
+    expect(p.args).toMatchObject({ action: 13, side: 2, minOutput: 0n, outAmount: 2_000_000n });
+    // The stake is not USDC: a claim below the fee is planned (the payout may exceed it); the program checks it.
+    expect(claim(2, [note], { outAmount: 1n }).args.outAmount).toBe(1n);
+    expect(() => claim(2, [note], { outAmount: 0n })).toThrow(/must be positive/);
+    expect(() => claim(2, [note], { minOutput: 1n })).toThrow(/minOutput must be 0/);
+    // A DOWN note is not an UP note; a USDC note is not a stake note.
+    expect(() => claim(1, [note])).toThrow(/is not a 4:/);
+    const usdc = usdcNotes.filter((n) => n.kind === 1 && n.status === 'unspent').slice(0, 1);
+    expect(() => claim(2, usdc)).toThrow(/is not a 4:/);
+  });
+
+  it('actions 14-15 (parlay) reject with the typed UnsupportedAction error', () => {
     const inputs = usdcNotes.filter((n) => n.kind === 1).slice(0, 1);
-    for (const action of [ACTION.TURBO_BET, ACTION.TURBO_CLAIM, ACTION.PARLAY_BUY, ACTION.PARLAY_CLAIM]) {
+    for (const action of [ACTION.PARLAY_BUY, ACTION.PARLAY_CLAIM]) {
       try {
         plan(action, 1, inputs, usdcTree);
         expect.unreachable();

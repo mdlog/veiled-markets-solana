@@ -449,8 +449,14 @@ fn bad_action_side_reveal_recipient_combinations() {
     let n = usdc_note(&env, alice);
     let p = env.prepare(&Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC));
     let mut q = p.clone();
-    q.args.action = 12; // 5-11 are the venue actions; 12 is turbo, not in this program yet
+    q.args.action = 14; // 5-13 are the venue actions (12-13 turbo); 14 is parlay, not in this program yet
     assert_veiled_err(env.submit(&q), VeiledError::BadAction);
+    // Turbo (12, 13) is a venue action now: without its venue accounts it is refused before any proof work.
+    for action in [12u8, 13] {
+        let mut q = p.clone();
+        q.args.action = action;
+        assert_veiled_err(env.submit(&q), VeiledError::MissingMarketAccounts);
+    }
     // A venue action without its venue accounts is refused before any proof work.
     let mut q = p.clone();
     q.args.action = ACTION_MKT_BUY;

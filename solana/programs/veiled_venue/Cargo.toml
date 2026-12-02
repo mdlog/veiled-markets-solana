@@ -23,6 +23,7 @@ custom-panic = []
 [dependencies]
 anchor-lang = { version = "=1.2.2", features = ["init-if-needed", "event-cpi"] }
 veiled-fpmm = { path = "../../crates/veiled-fpmm" }
+veiled-pyth = { path = "../../crates/veiled-pyth" }
 solana-sha256-hasher = "=3.1.0"
 
 [lints.rust.unexpected_cfgs]

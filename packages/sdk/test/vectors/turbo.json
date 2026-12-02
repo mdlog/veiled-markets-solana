@@ -1,0 +1,397 @@
+{
+  "comment": "Turbo vectors shared by packages/sdk/test/venue-turbo-parlay.test.ts (turbo.ts) and solana/tests/tests/turbo_round.rs (the program). Amounts are micro-USDC strings; times unix seconds.",
+  "roundIds": [
+    {
+      "symbol": "SOL",
+      "openTs": "1800000000",
+      "roundId": "bb013aa6a294f6d5fc09984f9bf11b9dcc5e38be5c34cf2987779c30bdaa5166",
+      "assetId": "538070413648482662"
+    },
+    {
+      "symbol": "SOL",
+      "openTs": "1900000200",
+      "roundId": "1a4e78185e221c129833c2cb5c60b0af67c73fa8e41b159f75c8bd184bedbdc3",
+      "assetId": "8487241409830436291"
+    },
+    {
+      "symbol": "BTC",
+      "openTs": "1900000200",
+      "roundId": "ca26918ef51f2971f56d3d826b7e2efc796ac73ba1e325a1e3fff82d9040e3e5",
+      "assetId": "7205750803393471461"
+    },
+    {
+      "symbol": "ETH",
+      "openTs": "1899996400",
+      "roundId": "986272fcbe46126189e987cd0d2378e960db7def56a473d750fda64b723b0813",
+      "assetId": "5836003535111260179"
+    }
+  ],
+  "fees": [
+    {
+      "amountIn": "1000",
+      "fee": "5",
+      "stake": "995"
+    },
+    {
+      "amountIn": "1999",
+      "fee": "9",
+      "stake": "1990"
+    },
+    {
+      "amountIn": "2000",
+      "fee": "10",
+      "stake": "1990"
+    },
+    {
+      "amountIn": "1000000",
+      "fee": "5000",
+      "stake": "995000"
+    },
+    {
+      "amountIn": "3333333",
+      "fee": "16666",
+      "stake": "3316667"
+    },
+    {
+      "amountIn": "12345678",
+      "fee": "61728",
+      "stake": "12283950"
+    },
+    {
+      "amountIn": "10000000000",
+      "fee": "50000000",
+      "stake": "9950000000"
+    },
+    {
+      "amountIn": "999",
+      "error": "MinTrade"
+    }
+  ],
+  "bettingDeadlines": [
+    {
+      "openTs": "1000",
+      "closeTs": "1075",
+      "bettingDeadline": "1060"
+    },
+    {
+      "openTs": "1900000200",
+      "closeTs": "1900000500",
+      "bettingDeadline": "1900000440"
+    },
+    {
+      "openTs": "0",
+      "closeTs": "60",
+      "bettingDeadline": "48"
+    },
+    {
+      "openTs": "1899996400",
+      "closeTs": "1900000000",
+      "bettingDeadline": "1899999280"
+    }
+  ],
+  "winners": [
+    {
+      "baseline": "100",
+      "close": "100",
+      "winner": 2
+    },
+    {
+      "baseline": "100",
+      "close": "101",
+      "winner": 1
+    },
+    {
+      "baseline": "100",
+      "close": "99",
+      "winner": 2
+    },
+    {
+      "baseline": "7220845769",
+      "close": "7220845769",
+      "winner": 2
+    },
+    {
+      "baseline": "7220845769",
+      "close": "7220845770",
+      "winner": 1
+    }
+  ],
+  "payouts": [
+    {
+      "stake": "400",
+      "payoutPool": "1000",
+      "winningStake": "500",
+      "payout": "800"
+    },
+    {
+      "stake": "1",
+      "payoutPool": "10",
+      "winningStake": "3",
+      "payout": "3"
+    },
+    {
+      "stake": "995000",
+      "payoutPool": "6799167",
+      "winningStake": "4311667",
+      "payout": "1569038"
+    }
+  ],
+  "claims": [
+    {
+      "winningOutcome": 1,
+      "totalUp": "500",
+      "totalDown": "500",
+      "payoutPool": "1000",
+      "status": 2,
+      "side": 1,
+      "stake": "250",
+      "payout": "500"
+    },
+    {
+      "winningOutcome": 1,
+      "totalUp": "500",
+      "totalDown": "500",
+      "payoutPool": "1000",
+      "status": 2,
+      "side": 2,
+      "stake": "250",
+      "error": "NotWinner"
+    },
+    {
+      "winningOutcome": 1,
+      "totalUp": "500",
+      "totalDown": "500",
+      "payoutPool": "1000",
+      "status": 3,
+      "side": 2,
+      "stake": "250",
+      "payout": "250"
+    },
+    {
+      "winningOutcome": 1,
+      "totalUp": "500",
+      "totalDown": "500",
+      "payoutPool": "1000",
+      "status": 1,
+      "side": 1,
+      "stake": "250",
+      "error": "BadStatus"
+    },
+    {
+      "status": 2,
+      "side": 1,
+      "winningOutcome": 1,
+      "stake": "400",
+      "totalUp": "500",
+      "totalDown": "500",
+      "payoutPool": "1000",
+      "payout": "800"
+    },
+    {
+      "status": 2,
+      "side": 1,
+      "winningOutcome": 1,
+      "stake": "1",
+      "totalUp": "3",
+      "totalDown": "7",
+      "payoutPool": "10",
+      "payout": "3"
+    }
+  ],
+  "rounds": [
+    {
+      "name": "up-wins",
+      "bets": [
+        {
+          "side": 1,
+          "amountIn": "1000000",
+          "stake": "995000",
+          "fee": "5000"
+        },
+        {
+          "side": 1,
+          "amountIn": "3333333",
+          "stake": "3316667",
+          "fee": "16666"
+        },
+        {
+          "side": 2,
+          "amountIn": "2500000",
+          "stake": "2487500",
+          "fee": "12500"
+        }
+      ],
+      "baseline": "7220845769",
+      "close": "7220845770",
+      "winner": 1,
+      "status": 2,
+      "poolUp": "4311667",
+      "poolDown": "2487500",
+      "feePot": "34166",
+      "payoutPool": "6799167",
+      "winningStake": "4311667",
+      "claims": [
+        {
+          "side": 1,
+          "stake": "500000",
+          "payout": "788461"
+        },
+        {
+          "side": 1,
+          "stake": "495000",
+          "payout": "780576"
+        },
+        {
+          "side": 1,
+          "stake": "3316667",
+          "payout": "5230128"
+        },
+        {
+          "side": 2,
+          "stake": "2487500",
+          "error": "NotWinner"
+        }
+      ],
+      "sweptAtClose": "34168"
+    },
+    {
+      "name": "tie-goes-down",
+      "bets": [
+        {
+          "side": 1,
+          "amountIn": "5000000",
+          "stake": "4975000",
+          "fee": "25000"
+        },
+        {
+          "side": 2,
+          "amountIn": "1000000",
+          "stake": "995000",
+          "fee": "5000"
+        },
+        {
+          "side": 2,
+          "amountIn": "777777",
+          "stake": "773889",
+          "fee": "3888"
+        }
+      ],
+      "baseline": "7220845769",
+      "close": "7220845769",
+      "winner": 2,
+      "status": 2,
+      "poolUp": "4975000",
+      "poolDown": "1768889",
+      "feePot": "33888",
+      "payoutPool": "6743889",
+      "winningStake": "1768889",
+      "claims": [
+        {
+          "side": 2,
+          "stake": "995000",
+          "payout": "3793437"
+        },
+        {
+          "side": 2,
+          "stake": "773889",
+          "payout": "2950451"
+        },
+        {
+          "side": 1,
+          "stake": "4975000",
+          "error": "NotWinner"
+        }
+      ],
+      "sweptAtClose": "33889"
+    },
+    {
+      "name": "down-wins",
+      "bets": [
+        {
+          "side": 1,
+          "amountIn": "2000000",
+          "stake": "1990000",
+          "fee": "10000"
+        },
+        {
+          "side": 2,
+          "amountIn": "1000",
+          "stake": "995",
+          "fee": "5"
+        },
+        {
+          "side": 2,
+          "amountIn": "9999999",
+          "stake": "9950000",
+          "fee": "49999"
+        }
+      ],
+      "baseline": "7220845769",
+      "close": "7220722313",
+      "winner": 2,
+      "status": 2,
+      "poolUp": "1990000",
+      "poolDown": "9950995",
+      "feePot": "60004",
+      "payoutPool": "11940995",
+      "winningStake": "9950995",
+      "claims": [
+        {
+          "side": 2,
+          "stake": "995",
+          "payout": "1193"
+        },
+        {
+          "side": 2,
+          "stake": "9950000",
+          "payout": "11939801"
+        },
+        {
+          "side": 1,
+          "stake": "1990000",
+          "error": "NotWinner"
+        }
+      ],
+      "sweptAtClose": "60005"
+    },
+    {
+      "name": "no-winners-cancel",
+      "bets": [
+        {
+          "side": 1,
+          "amountIn": "4000000",
+          "stake": "3980000",
+          "fee": "20000"
+        },
+        {
+          "side": 1,
+          "amountIn": "1234567",
+          "stake": "1228395",
+          "fee": "6172"
+        }
+      ],
+      "baseline": "7220845769",
+      "close": "7220845768",
+      "winner": 2,
+      "status": 3,
+      "poolUp": "5208395",
+      "poolDown": "0",
+      "feePot": "26172",
+      "payoutPool": "5208395",
+      "winningStake": "0",
+      "claims": [
+        {
+          "side": 1,
+          "stake": "3980000",
+          "payout": "3980000"
+        },
+        {
+          "side": 1,
+          "stake": "1228395",
+          "payout": "1228395"
+        }
+      ],
+      "sweptAtClose": "26172"
+    }
+  ]
+}

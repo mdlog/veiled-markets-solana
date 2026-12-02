@@ -2033,6 +2033,7 @@ dependencies = [
  "anchor-lang",
  "solana-sha256-hasher",
  "veiled-fpmm",
+ "veiled-pyth",
 ]
 
 [[package]]

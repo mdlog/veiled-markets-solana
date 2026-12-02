@@ -13,10 +13,12 @@ pub mod instructions;
 pub mod market_ops;
 pub mod state;
 pub mod token;
+pub mod turbo;
 
 pub use constants::*;
 pub use errors::VenueError;
 pub use instructions::*;
+pub use turbo::instructions::*;
 pub use state::{Market, TimelockedUpdate, VenueConfig};
 
 declare_id!("8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos");
@@ -93,5 +95,32 @@ pub mod veiled_venue {
     /// The CPI entry point of the private actions (I-1). Requires `caller_authority` to sign (V7).
     pub fn execute<'info>(ctx: Context<'info, Execute<'info>>, call: VenueCall) -> Result<()> {
         instructions::execute::handle_execute(ctx, call)
+    }
+
+    // --- turbo rounds (src/turbo) ---
+
+    /// Admin: create or replace a symbol's turbo feed (Pyth account, feed id, duration, close window, enabled).
+    pub fn set_turbo_feed(ctx: Context<SetTurboFeed>, symbol: String, params: TurboFeedParams) -> Result<()> {
+        turbo::instructions::handle_set_turbo_feed(ctx, symbol, params)
+    }
+
+    /// Anyone: open `symbol`'s round at `open_ts`, the baseline read from the feed's Pyth account on chain.
+    pub fn open_round(ctx: Context<OpenRound>, symbol: String, open_ts: i64) -> Result<()> {
+        turbo::instructions::handle_open_round(ctx, symbol, open_ts)
+    }
+
+    /// Anyone, inside the close window: settle a round on its Pyth account's price.
+    pub fn settle_round(ctx: Context<SettleRound>) -> Result<()> {
+        turbo::instructions::handle_settle_round(ctx)
+    }
+
+    /// Anyone after the close window, the admin at any time: cancel an unsettled round (stakes refund).
+    pub fn cancel_round(ctx: Context<CancelRound>) -> Result<()> {
+        turbo::instructions::handle_cancel_round(ctx)
+    }
+
+    /// Anyone, once claims are done or timed out: fee pot to Treasury, rent to the opener.
+    pub fn close_round(ctx: Context<CloseRound>) -> Result<()> {
+        turbo::instructions::handle_close_round(ctx)
     }
 }

@@ -53,18 +53,24 @@ pub const ACTION_MKT_REFUND: u8 = 8;
 pub const ACTION_LP_ADD: u8 = 9;
 pub const ACTION_LP_WITHDRAW: u8 = 10;
 pub const ACTION_MKT_CREATE: u8 = 11;
+/// Turbo: USDC → a kind-4 stake note `(4, round asset_id, side)`, and back (NEAR-PORT §2.2).
+pub const ACTION_TURBO_BET: u8 = 12;
+pub const ACTION_TURBO_CLAIM: u8 = 13;
+/// Turbo sides (the `sub` of a kind-4 note).
+pub const TURBO_UP: u8 = 1;
+pub const TURBO_DOWN: u8 = 2;
 
 /// The venue program (V5: the CPI target is this constant, never an account).
 pub const VENUE_PROGRAM_ID: Pubkey = pubkey!("8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos");
 
-/// True for the private actions `veiled_venue` executes.
+/// True for the private actions `veiled_venue` executes (markets 5–11, turbo 12–13).
 pub fn is_venue_action(action: u8) -> bool {
-    (ACTION_MKT_BUY..=ACTION_MKT_CREATE).contains(&action)
+    (ACTION_MKT_BUY..=ACTION_TURBO_CLAIM).contains(&action)
 }
 
 /// True for a venue action that spends USDC from the pool (V4).
 pub fn venue_spends_usdc(action: u8) -> bool {
-    matches!(action, ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE)
+    matches!(action, ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET)
 }
 
 /// Cluster tags bound into extDataHash and screening attestations (ARCHITECTURE §6, §7).

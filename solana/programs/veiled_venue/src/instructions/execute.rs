@@ -123,6 +123,9 @@ pub fn handle_execute(ctx: Context<Execute>, call: VenueCall) -> Result<()> {
             m.try_serialize(&mut w)?;
             r
         }
+        crate::turbo::ACTION_TURBO_BET | crate::turbo::ACTION_TURBO_CLAIM => {
+            crate::turbo::execute::execute_turbo(&ctx, cfg, &call, now)?
+        }
         _ => return err!(VenueError::BadAction),
     };
 

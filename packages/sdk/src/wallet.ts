@@ -12,7 +12,8 @@ import { commitment, inner as innerOf, nullifier, origin as originOf, ownerBlind
 import { type BuildSpendRequest, type BuiltSpend, type SpendCircuitInputs, type SpendNoteInput, proof256To128 } from './spend.js';
 import type { IncrementalTree } from './tree.js';
 import { PublicKey } from '@solana/web3.js';
-import { assetIdFromHash, marketPda, packCreateTimes } from './venue/ids.js';
+import { assetIdFromHash, marketPda, packCreateTimes, roundId, turboRoundPda } from './venue/ids.js';
+import { TURBO_MIN_TRADE } from './venue/turbo.js';
 
 /** What a memo holder can see: decrypt memos and rebuild commitments, but not spend or compute nullifiers. */
 export interface ViewingKeys {
@@ -309,6 +310,12 @@ export interface TransactRequest {
    * `minOutput: 0n`.
    */
   create?: { metadataHash: Uint8Array; closeTs: bigint; resolutionDeadline: bigint };
+  /**
+   * TURBO_BET / TURBO_CLAIM only, optional: the round as the keeper opened it. When given, the planner checks that
+   * `marketId` is the round's asset id (`assetIdFromHash(roundId(symbol, openTs))`) and `market` its PDA, so a note
+   * is never bet into, or claimed from, another round than the one the user picked.
+   */
+  round?: { symbol: string; openTs: bigint };
 }
 
 /** TransactArgs of `transact` (ARCHITECTURE §5.3), minus the proof. Byte fields are 32-byte big-endian. */
@@ -358,17 +365,19 @@ interface PlanState {
 }
 const planStates = new WeakMap<TransactPlan, PlanState>();
 
-/** Actions 12–15 (turbo, parlay) are known codes the planner does not plan yet (NEAR-PORT §2.2). */
+/** Actions 14–15 (parlay) are known codes the planner does not plan yet (NEAR-PORT §2.2). */
 export class UnsupportedAction extends Error {
   readonly code = 'UnsupportedAction' as const;
   constructor(readonly action: number) {
-    super(`action ${action} is not supported by planTransact yet (turbo/parlay planning is not implemented)`);
+    super(`action ${action} is not supported by planTransact yet (parlay planning is not implemented)`);
     this.name = 'UnsupportedAction';
   }
 }
 
 const VENUE_MARKET_ACTIONS: readonly number[] = [ACTION.MKT_BUY, ACTION.MKT_SELL, ACTION.MKT_REDEEM, ACTION.MKT_REFUND, ACTION.LP_ADD, ACTION.LP_WITHDRAW, ACTION.MKT_CREATE];
-const UNSUPPORTED_ACTIONS: readonly number[] = [ACTION.TURBO_BET, ACTION.TURBO_CLAIM, ACTION.PARLAY_BUY, ACTION.PARLAY_CLAIM];
+/** Turbo (§2.2): TURBO_BET spends USDC for a kind-4 stake note `(4, round asset id, side)`; TURBO_CLAIM spends it. */
+const TURBO_ACTIONS: readonly number[] = [ACTION.TURBO_BET, ACTION.TURBO_CLAIM];
+const UNSUPPORTED_ACTIONS: readonly number[] = [ACTION.PARLAY_BUY, ACTION.PARLAY_CLAIM];
 
 const nowSeconds = (): bigint => BigInt(Math.floor(Date.now() / 1000));
 
@@ -380,7 +389,10 @@ export function planTransact(req: TransactRequest): TransactPlan {
   const { keys, action } = req;
   const withdraw = action === ACTION.WITHDRAW;
   if (UNSUPPORTED_ACTIONS.includes(action)) throw new UnsupportedAction(action);
-  if (![ACTION.BUY, ACTION.SELL, ACTION.REDEEM, ACTION.WITHDRAW, ...VENUE_MARKET_ACTIONS].includes(action as 1)) throw new Error(`unknown action ${action}`);
+  if (![ACTION.BUY, ACTION.SELL, ACTION.REDEEM, ACTION.WITHDRAW, ...VENUE_MARKET_ACTIONS, ...TURBO_ACTIONS].includes(action as 1)) {
+    throw new Error(`unknown action ${action}`);
+  }
+  const turbo = TURBO_ACTIONS.includes(action);
   const venue = VENUE_MARKET_ACTIONS.includes(action);
   if (withdraw) {
     if (req.side !== 0) throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
@@ -388,6 +400,8 @@ export function planTransact(req: TransactRequest): TransactPlan {
     if (!Number.isInteger(req.side) || req.side < 2 || req.side > 4) throw new Error('side must be the number of outcomes (2..4) for MKT_CREATE');
   } else if (action === ACTION.LP_ADD || action === ACTION.LP_WITHDRAW) {
     if (req.side !== 0) throw new Error('side must be 0 for LP_ADD / LP_WITHDRAW');
+  } else if (turbo) {
+    if (req.side !== 1 && req.side !== 2) throw new Error('side must be 1 (UP) or 2 (DOWN) for TURBO_BET / TURBO_CLAIM');
   } else if (venue) {
     if (!Number.isInteger(req.side) || req.side < 1 || req.side > 4) throw new Error('side must be an outcome (1..4) for this venue action');
   } else if (req.side !== 1 && req.side !== 2) {
@@ -415,6 +429,16 @@ export function planTransact(req: TransactRequest): TransactPlan {
     if ((action === ACTION.MKT_REDEEM || action === ACTION.MKT_REFUND) && req.minOutput !== 0n) {
       throw new Error('minOutput must be 0 for MKT_REDEEM / MKT_REFUND');
     }
+  } else if (action === ACTION.TURBO_CLAIM) {
+    // `outAmount` is the stake claimed (kind-4 units). The payout (stake × pool / winning stake, or the stake back
+    // on a cancelled round) is USDC from the venue; the fee comes out of it, and the program refuses a payout that
+    // does not exceed the fee (AmountTooSmall), so a stake below the fee pays only on a winning, uneven pool.
+    if (req.outAmount <= 0n) throw new Error('outAmount must be positive');
+    if (req.minOutput !== 0n) throw new Error('minOutput must be 0 for TURBO_BET / TURBO_CLAIM');
+  } else if (action === ACTION.TURBO_BET) {
+    // The relayer fee comes off first; the venue then needs at least its minimum trade (TURBO_MIN_TRADE).
+    if (req.outAmount - req.fee < TURBO_MIN_TRADE) throw new Error(`outAmount less the fee must be at least ${TURBO_MIN_TRADE} (the venue's minimum bet)`);
+    if (req.minOutput !== 0n) throw new Error('minOutput must be 0 for TURBO_BET / TURBO_CLAIM');
   } else if (req.outAmount <= req.fee) {
     throw new Error('outAmount must exceed the fee');
   }
@@ -436,15 +460,25 @@ export function planTransact(req: TransactRequest): TransactPlan {
   } else if (req.create !== undefined) {
     throw new Error('`create` is only for MKT_CREATE');
   }
+  if (req.round !== undefined) {
+    if (!turbo) throw new Error('`round` is only for TURBO_BET / TURBO_CLAIM');
+    const rid = roundId(req.round.symbol, req.round.openTs);
+    if (assetIdFromHash(rid) !== marketId) throw new Error('marketId must be the asset id of the round');
+    if (req.market === null || !turboRoundPda(rid).equals(new PublicKey(pubkeyBytes(req.market)))) {
+      throw new Error('market must be the turbo round PDA of the round');
+    }
+  }
   const usdcClass: NoteClass = { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
   const spends: NoteClass =
-    action === ACTION.BUY || withdraw || action === ACTION.MKT_BUY || action === ACTION.LP_ADD || action === ACTION.MKT_CREATE
+    action === ACTION.BUY || withdraw || action === ACTION.MKT_BUY || action === ACTION.LP_ADD || action === ACTION.MKT_CREATE || action === ACTION.TURBO_BET
       ? usdcClass
-      : action === ACTION.LP_WITHDRAW
-        ? { kind: KIND.LP, asset: marketId, sub: 0 }
-        : action === ACTION.MKT_SELL || action === ACTION.MKT_REDEEM || action === ACTION.MKT_REFUND
-          ? { kind: KIND.VENUE_SHARES, asset: marketId, sub: req.side }
-          : { kind: KIND.SHARES, asset: marketId, sub: req.side };
+      : action === ACTION.TURBO_CLAIM
+        ? { kind: KIND.TURBO, asset: marketId, sub: req.side }
+        : action === ACTION.LP_WITHDRAW
+          ? { kind: KIND.LP, asset: marketId, sub: 0 }
+          : action === ACTION.MKT_SELL || action === ACTION.MKT_REDEEM || action === ACTION.MKT_REFUND
+            ? { kind: KIND.VENUE_SHARES, asset: marketId, sub: req.side }
+            : { kind: KIND.SHARES, asset: marketId, sub: req.side };
   if (req.notes.length < 1 || req.notes.length > 2) throw new Error('spend one or two notes');
   const treeId = req.tree.id;
   for (const n of req.notes) {
@@ -467,11 +501,13 @@ export function planTransact(req: TransactRequest): TransactPlan {
       ? { kind: KIND.SHARES, asset: marketId, sub: req.side }
       : action === ACTION.MKT_BUY
         ? { kind: KIND.VENUE_SHARES, asset: marketId, sub: req.side }
-        : action === ACTION.LP_ADD || action === ACTION.MKT_CREATE
-          ? { kind: KIND.LP, asset: marketId, sub: 0 }
-          : withdraw
-            ? null
-            : usdcClass;
+        : action === ACTION.TURBO_BET
+          ? { kind: KIND.TURBO, asset: marketId, sub: req.side }
+          : action === ACTION.LP_ADD || action === ACTION.MKT_CREATE
+            ? { kind: KIND.LP, asset: marketId, sub: 0 }
+            : withdraw
+              ? null
+              : usdcClass;
 
   const total = req.notes.reduce((s, n) => s + n.amount, 0n);
   if (req.outAmount > total) throw new InsufficientBalanceError(total, req.outAmount);
