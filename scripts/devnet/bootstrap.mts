@@ -14,7 +14,8 @@
 //   6. global lookup table: created and paid by the relayer (POST /v1/admin/alts/global)
 //   7. external markets: live devnet pm-AMM markets vetted (liquidity, ≥ 24 h left, unresolved, not decided),
 //      registered through the relayer (POST /v1/markets/:market/register) and listed (POST /v1/admin/markets/:market/
-//      list, the returned transaction signed here by the admin)
+//      list, the returned transaction signed here by the admin). Rerun to top up: earlier listings stay, and new ones
+//      are added until five listings outlast LIST_HORIZON_DAYS (default 7)
 //
 // State, signatures and SOL spent: $DEVNET_DIR/bootstrap.json. Keys are read by path from $DEVNET_KEYS, never printed.
 import { execFileSync } from 'node:child_process';
@@ -31,6 +32,7 @@ import {
   PROGRAM_ID, authorityPda, configPda, decodeConfig, decodeMarketRecord, decodeTree, ix, marketAccounts, pmammMarketPda,
   treasuryPda, treePda,
 } from '../../packages/sdk/src/program/index.js';
+import { patientConnection } from './rpc.mjs';
 
 // ---------------------------------------------------------------- settings
 
@@ -45,7 +47,7 @@ const DIR = need('DEVNET_DIR');
 const API = need('DEVNET_API');
 const REPO = need('REPO');
 const STATE_FILE = `${DIR}/bootstrap.json`;
-const conn = new Connection(RPC, { commitment: 'confirmed', confirmTransactionInitialTimeout: 90_000 });
+const conn = patientConnection(RPC);
 const MUSDC = new PublicKey(PM_AMM_USDC.devnet);
 const DAO = new PublicKey(PM_AMM_DAO);
 const USDC = 1_000_000n;
@@ -77,7 +79,12 @@ const AUTHORITY_TARGET = 80_000_000n;
 
 // External market vetting (§12 F-05: an external creator controls liquidity and resolution, so only markets with real
 // liquidity, time left and an open outcome are listed).
-const VET = { minLiquidity: 100n * USDC, minSecondsLeft: 24 * 3600, minPrice: 0.03, maxPrice: 0.97, max: 5, min: 3 };
+// `target` listings must outlast the horizon (LIST_HORIZON_DAYS, default 7: past the submission deadline and into
+// judging). Listings never get unlisted, so on a rerun the ones that end sooner stay too, on top of the target.
+const VET = {
+  minLiquidity: 100n * USDC, minSecondsLeft: 24 * 3600, minPrice: 0.03, maxPrice: 0.97, target: 5, min: 3,
+  horizonSec: Number(process.env.LIST_HORIZON_DAYS ?? 7) * 86_400,
+};
 const HERO = 'EYuVxtd7rrMbx1yhWhMtnn8NaAdT5zbK7MfDash4EuZN';
 
 // ---------------------------------------------------------------- state
@@ -392,14 +399,20 @@ async function main() {
     return null;
   };
   const all = index.markets;
-  const ok = all.filter((m) => !reasonAgainst(m)).sort((a, b) => (BigInt(b.liquidity ?? '0') > BigInt(a.liquidity ?? '0') ? 1 : -1));
-  // Markets listed on an earlier run stay; new ones fill up to VET.max, deepest vault first, at most one per creator
-  // (the creator controls resolution, so the listing spreads that trust).
+  const lasting = (m: MarketSummary) => m.end_ts - now >= VET.horizonSec;
+  const liqOf = (m: MarketSummary) => BigInt(m.liquidity ?? '0');
+  // Markets that outlast the horizon first, then the deepest vault.
+  const ok = all.filter((m) => !reasonAgainst(m))
+    .sort((a, b) => Number(lasting(b)) - Number(lasting(a)) || (liqOf(b) > liqOf(a) ? 1 : liqOf(b) < liqOf(a) ? -1 : 0));
+  // Markets listed on an earlier run stay while live; new ones are added until VET.target listings outlast the
+  // horizon, at most one per creator (the creator controls resolution, so the listing spreads that trust).
   const byAddress = new Map(all.map((m) => [m.address, m]));
   const chosen: MarketSummary[] = state.external.map((e) => byAddress.get(e.address)).filter((m): m is MarketSummary => !!m);
   const creators = new Set(chosen.map((m) => m.authority));
   for (const m of ok) {
-    if (chosen.length >= VET.max) break;
+    const lastingCount = chosen.filter(lasting).length;
+    if (chosen.length >= VET.target && lastingCount >= VET.target) break;
+    if (chosen.length >= VET.target && !lasting(m)) continue;
     if (creators.has(m.authority) || chosen.some((c) => c.address === m.address)) continue;
     chosen.push(m);
     creators.add(m.authority);
@@ -410,8 +423,10 @@ async function main() {
     ? [{ address: HERO, name: hero?.name ?? '', reason: `Radar hero market: ${heroWhy}${hero ? ` (status ${hero.status}, ended ${new Date(hero.end_ts * 1000).toISOString()})` : ''}` }]
     : [];
   save();
-  log(`  · ${all.length} live mUSDC markets, ${ok.length} pass vetting; listing ${chosen.length} (one per creator)${heroWhy ? `; hero EYuV…: ${heroWhy}` : ''}`);
-  if (chosen.length < VET.min) log(`  ! only ${chosen.length} external markets pass vetting (wanted ${VET.min}–${VET.max})`);
+  const horizonIso = new Date((now + VET.horizonSec) * 1000).toISOString();
+  log(`  · ${all.length} live mUSDC markets, ${ok.length} pass vetting; listing ${chosen.length} (one per creator), ${chosen.filter(lasting).length} live past ${horizonIso}${heroWhy ? `; hero EYuV…: ${heroWhy}` : ''}`);
+  if (chosen.length < VET.min) log(`  ! only ${chosen.length} external markets pass vetting (wanted at least ${VET.min})`);
+  if (chosen.filter(lasting).length < VET.target) log(`  ! only ${chosen.filter(lasting).length} listings outlast ${horizonIso} (wanted ${VET.target})`);
   for (const m of chosen) {
     let e = state.external.find((x) => x.address === m.address);
     if (!e) {

@@ -4,12 +4,13 @@
 //
 //   source scripts/devnet/env.sh && node scripts/devnet/run.mjs bootstrap
 //   source scripts/devnet/env.sh && node scripts/devnet/run.mjs smoke
+//   source scripts/devnet/env.sh && node scripts/devnet/run.mjs resolve short
 import { spawnSync } from 'node:child_process';
 import { existsSync, symlinkSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const name = process.argv[2];
-if (!['bootstrap', 'smoke'].includes(name ?? '')) throw new Error('usage: node scripts/devnet/run.mjs bootstrap|smoke');
+if (!['bootstrap', 'smoke', 'resolve', 'demo-market'].includes(name ?? '')) throw new Error('usage: node scripts/devnet/run.mjs bootstrap|smoke|resolve [short|long|demo]|demo-market');
 const here = fileURLToPath(new URL('.', import.meta.url));
 const sdkModules = new URL('../../packages/sdk/node_modules', import.meta.url);
 if (!existsSync(sdkModules)) throw new Error('packages/sdk/node_modules is missing: npm ci in packages/sdk first');

@@ -28,6 +28,10 @@ export interface IndexerOptions {
 }
 
 const CURSOR_CONFIRMED = 'indexer:confirmed';
+/** Passes a hint (log subscription, our own relay) is retried while the RPC cannot serve it, then dropped. */
+const HINT_TRIES = 12;
+/** logsSubscribe also reports simulated transactions, under the default signature: 64 zero bytes, "111…1". */
+const SIMULATION_SIGNATURE = /^1{64}$/;
 const CURSOR_FINALIZED = 'indexer:finalized';
 
 export class Indexer {
@@ -35,7 +39,8 @@ export class Indexer {
   private finalizeTimer?: NodeJS.Timeout;
   private subscription?: number;
   private syncing?: Promise<number>;
-  private pending = new Set<string>();
+  /** Hinted signatures → failed fetches so far. */
+  private pending = new Map<string, number>();
   private stopped = false;
   /** Slot the last complete scan reached (lag = tip − scannedSlot). */
   scannedSlot: number | null = null;
@@ -83,7 +88,8 @@ export class Indexer {
 
   /** A signature seen elsewhere (log subscription, our own relay): index it now instead of at the next poll. */
   notify(signature: string): void {
-    this.pending.add(signature);
+    if (SIMULATION_SIGNATURE.test(signature)) return;
+    if (!this.pending.has(signature)) this.pending.set(signature, 0);
     void this.sync().catch(() => undefined);
   }
 
@@ -115,7 +121,8 @@ export class Indexer {
       const cursor = (await this.opts.repo.getCursor(CURSOR_CONFIRMED)) ?? undefined;
       const sigs = await this.signaturesSince(cursor, 'confirmed');
       const failed = new Set(sigs.filter((s) => s.err).map((s) => s.signature));
-      const queue = [...sigs.map((s) => s.signature), ...[...this.pending].filter((s) => !sigs.some((x) => x.signature === s))];
+      const listed = new Set(sigs.map((s) => s.signature));
+      const queue = [...sigs.map((s) => s.signature), ...[...this.pending.keys()].filter((s) => !listed.has(s))];
       let applied = 0;
       for (const sig of queue) {
         if (this.stopped) break;
@@ -123,7 +130,20 @@ export class Indexer {
           // A failed transaction changed nothing: record it (so it is never fetched) without a getTransaction call.
           const slot = sigs.find((x) => x.signature === sig)!.slot;
           await this.opts.repo.applyTx({ signature: sig, slot, blockTime: null, finalized: false, leaves: [], roots: [], nullifiers: [], events: [], registered: [] });
-        } else if (await this.index(sig, false)) applied++;
+        } else if (listed.has(sig)) {
+          if (await this.index(sig, false)) applied++;
+        } else {
+          // A hint only: it must not block the scan. Retry it on later passes, then drop it; if it landed,
+          // getSignaturesForAddress lists it and the strict path above indexes it.
+          try {
+            if (await this.index(sig, false)) applied++;
+          } catch {
+            const tries = (this.pending.get(sig) ?? 0) + 1;
+            if (tries >= HINT_TRIES) this.pending.delete(sig);
+            else this.pending.set(sig, tries);
+            continue;
+          }
+        }
         this.pending.delete(sig);
       }
       // The cursor only moves past signatures that were all stored, so a crash mid-way re-reads them (idempotent).

@@ -28,6 +28,7 @@ import { TreeSet } from '../../packages/sdk/src/tree.js';
 import {
   type OwnedNote, type SpendingKeys, planTransact, prepareDeposit, scanNotes, selectNotes, withProof,
 } from '../../packages/sdk/src/wallet.js';
+import { patientConnection } from './rpc.mjs';
 
 const need = (k: string) => {
   const v = process.env[k];
@@ -39,7 +40,7 @@ const KEYS = need('DEVNET_KEYS');
 const DIR = need('DEVNET_DIR');
 const API = need('DEVNET_API');
 const REPO = need('REPO');
-const conn = new Connection(RPC, { commitment: 'confirmed', confirmTransactionInitialTimeout: 90_000 });
+const conn = patientConnection(RPC);
 const api = new VeiledApi({ baseUrl: API, timeoutMs: 180_000 });
 const MUSDC = new PublicKey(PM_AMM_USDC.devnet);
 const CLUSTER = 1;

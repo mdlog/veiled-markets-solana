@@ -18,6 +18,7 @@ logs, state and the admin token. Keys are read by path from `$DEVNET_KEYS` and n
 source scripts/devnet/env.sh
 node scripts/devnet/run.mjs bootstrap   # idempotent: every step checks chain / service state first
 node scripts/devnet/run.mjs smoke       # demo user: deposit → BUY → SELL → WITHDRAW, with the privacy check
+node scripts/devnet/run.mjs resolve short   # evidence → resolve_curated_market → settle → private REDEEM (--check: read-only)
 bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash scripts/devnet/stop.sh stops it
 ```
 
@@ -93,11 +94,14 @@ Both questions set their threshold at the SOL spot price when the market was cre
 - **Where to read it.** `GET https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=60&start=<end−60>&end=<end>`:
   - short market: `start=1796207640&end=1796207700`
   - long market: `start=1796723940&end=1796724000`
-- **Cross-check.** Pyth SOL/USD (Hermes) at the same second. Coinbase decides if the two differ.
+- **Cross-check.** Pyth SOL/USD at the same second. Coinbase decides if the two differ. Pyth's HTTP APIs (Hermes
+  and Benchmarks) now answer 401 without an API key, so `resolve.mts` reads Pyth on chain instead: the sponsored
+  SOL/USD `PriceUpdateV2` account `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` (owner `rec5EKMG…`, feed
+  `ef0d8b6f…`), sampled every 2 s from 45 s before the end to 20 s after it.
 - **Who resolves.** The admin, with `resolve_curated_market(side)` after the end time (side 1 = YES, 2 = NO).
 - **After resolution.** Anyone can call `settle`. The demo user can then REDEEM the YES shares it still holds
   privately in the short market (4,627,804 shares after the smoke test's SELL). Those shares only pay out if the
-  market resolves YES.
+  market resolves YES. **It resolved NO** (see "Resolution" below).
 
 ## External markets (registered unlisted, then listed by the admin)
 
@@ -113,6 +117,12 @@ below:
 From those 50, the deepest vault was taken first, with at most one market per creator. The creator controls
 resolution, so this spreads that trust across creators.
 
+**Top-up (10:22 UTC rerun).** Three of the first five end within two days, so the rule now has a horizon: new
+markets are added until five listings stay live for at least `LIST_HORIZON_DAYS` (default 7, so past
+2026-12-09 10:22 UTC). Markets that outlast the horizon are taken first, then the deepest vault, still one per
+creator. Listings already made stay listed. On the rerun, 52 of 318 live mUSDC markets passed vetting, and three
+were added (the last three rows). That makes eight listings, five of which run past 9 December.
+
 | Market | Question | Why it was listed | Register (relayer) | List (admin) |
 |---|---|---|---|---|
 | `8e1grmPxeLrpZ9SYQzfR2VqxJ7K5Ercb3ZoEUCECdExR` | SOL>=87.50 by 2026-12-04 08:00Z | vault 849.0 mUSDC; 1.9 d left; YES 0.489; creator `HD85YC…` | `2azjJraBMiJgcBQkQ2tHEkpgBBAfxC2LRaUXeyAQrJGoAEB4h1kpAYTjwkVJu44xrwUkXodBui75ytbPqFGuxAcT` | `2ZqB1L2T4Xp4uKxFNj1Gehe3SFb9Jmge41ygPh4tDgwbk8fc1vEsDtTur7gnL5E16gL7RRa6ML4nfnjqFAbFuZTj` |
@@ -120,13 +130,18 @@ resolution, so this spreads that trust across creators.
 | `aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C` | Sutli demo: SOL above $74 at 12-20 21:00 UTC? | vault 480.2 mUSDC; 18.5 d left; YES 0.660; creator `DY3USf…` | `5xCChGtDdgCtbBzU1hGu6BTzpa33RFs7dEebTNoMtoh6ZRnBxmBTKsMQN2cyEzUvvTYWqzFxJ76K1Lv5pK2ztuM4` | `4U6NrLidEnuiyKPeSw9kMehzS6M6khygX8XPtMWKcMGVXApLTFwnsPJijzVxQn5xhwwRFQUctPAXB2A63zuosuZ2` |
 | `Dk626NyxAHitMMHDojBeLqyguhkAErf4oXbR5QgeGPAs` | Will Bitcoin dip to $55,000 by December 31, 2026? | vault 455.6 mUSDC; 29.8 d left; YES 0.585; creator `CFu4d2…` | `5VNW13pfGvzmfGeMRTX8NEYkW9rqWWQfKyx7bmcEwMKF3DektosCcm25qGvCTeHCHw3CnrnEAxm7Vs6FiV91dxAT` | `37dn4Crg4BKHkcKnXN8UcQtXHrYa1B3yjvVNBXM8QsR26x9Hw6xk9VGbxJAPKXYQH9hWfhZrDPK67pw68p8v1HN` |
 | `2zeVJPBKvHWKM588KzzNvAoWwPxSdmjDii99UKCuGa4W` | Crowd Vault: SOL Holds Above $69.00 (48h Perp Liq Shield) | vault 279.4 mUSDC; 1.2 d left; YES 0.761; creator `4VQCi9…` | `4i77GfKxfgAdP4rBrchsDte42hFJwjP1zpo4RrRLceGGGgkPMBTeP2pJRfnvaBNE5r9HUx4RsnMMtaP3iAh4BWa1` | `3aDjsrUvtkgYEzxvK7GdVEeWAGLiqrzVnzm6R5cnFCWQcHKC5wb3yasTBbPjskttmaFuGLUJFpPGiabqEengKo7T` |
+| `AjNF6Ta7M2gVBJSST5RFpR3LPrZepzgFLwQ7fdkQ75oa` | Will the Fed cut rates in December 2026? | vault 275.5 mUSDC; 18.6 d left; YES 0.481; creator `6NG87y…` | `5r4LDBEVPwhPHfc952zzfZBQUQMENQt2Ys4Tr75DwPxFvYzpM97vMiG17reyF3DCmzZKEkfyt1XkrbFvJuF1yXSZ` | `fQwbQ4tyXMCmWuPNGoRp4UdUChhW2ti6eBxjn59s5Jn3acDUtMfsQLa77yKad7fKLVr1ZxNC1AY12FnYfGbQmHY` |
+| `4CRMG7k2KGLTT6mLBi8iNzqqixwFvmLgkCVucJigJm27` | SOL above $72.39 on Dec 31 4PM ET | vault 250.0 mUSDC; 29.4 d left; YES 0.500; creator `24Hi2i…` | `3EybGiDFV3xjkR5ggQCGRUNzfhKCmCMNdK8fg67GLXN4XtFS8D6Dt2KJ2HeJFfxePsgeRoD9hRhjrqss4uKjT5A4` | `3avxtupQyD8t47KFZZt2ibEbquu6SsT9J6P6Z6YD5y37QDkKYEhLXWTDxquHof8qDfwV6pHhiUm71JbMkkDjgtFs` |
+| `BkCSWP4CJnDBbTet4VKLZp3fG8WP6cTvmxXwZfKxzK1A` | Claim #8: is @demo_alice right? | vault 173.5 mUSDC; 29.6 d left; YES 0.396; creator `AGTFWQ…` | `5wzMtkcpLvmFeV2nuP6AYmJoryyi2EhJAEfh5jCYVAAdooPzbyTLTwZNq3BGJHNSoagNAznj2NmgPz9uSNssxKyU` | `5TTB44fAaHJsZVhizJyxicnKSxDUoxRdDqje8T9j4WjVxrMCHMq1ThjkjmFJzbqfehrGM4M8PajkfEuHvancGKvS` |
 
 **Not listed.** The Radar hero market `EYuVxtd7rrMbx1yhWhMtnn8NaAdT5zbK7MfDash4EuZN` ("HRG NBA NYK@CHI 1201 W") is
 already resolved: it ended on 2026-12-02 at 04:00 UTC. The web app's `DEVNET_EXAMPLES.heroMarket` needs a live
-market; the deepest listed one is `8e1grmPx…`.
+market. The deepest listed one is `8e1grmPx…`, but it ends on 4 December. The deepest listing that runs past the
+submission deadline is `aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C` (480 mUSDC, ends 20 December).
 
-Three of the five listed markets end within two days. To keep five live listings, rerun `bootstrap` as they expire:
-listings already made stay listed, and new ones are vetted as before.
+Three listings end within two days: `DKnQ1azW…` (3 Dec 20:00), `2zeVJPBK…` (3 Dec 13:30) and `8e1grmPx…`
+(4 Dec 08:00). The other five run to 20–31 December. To keep five live listings past a later date, rerun
+`bootstrap` with a larger `LIST_HORIZON_DAYS`.
 
 ## Bootstrap transactions
 
@@ -139,7 +154,7 @@ All of these landed on devnet.
 | Treasury seed: 300 mUSDC | admin | 255 | `53iQbRnidf1RqsFwM4BHHaJzpt2VbUaEXesK8DUFNbiZx7wDHw4p5em9bJxBm99jz1Vff3NCJweizpCZq1eJMwmp` |
 | create_curated_market: short | admin | 602,419 | `2rgDQ9fFgoiACnWpzppQKuyjdEdy5DxowPvkgbnq5tpaECDSyXvBvG5b7bNsSTq4ZxWVhqeaCzJSTHFZU5drTA3i` |
 | create_curated_market: long | admin | 632,721 | `2MtUe2vjQSfCXQmx9qZ4T1tzpVMm6nJeenWKbreBTCvHZnNXZ6bkcMk3X2Tsn9KaN6Zcfm8Dhz6JPWXNQKRQSMDZ` |
-| 5 × register_market + 5 × set_market_listed | relayer / admin | 27k–33k / 5,870 | see the external markets table |
+| 8 × register_market + 8 × set_market_listed (five at 09:55, three at 10:24) | relayer / admin | 25k–39k / 5,870 | see the external markets table |
 
 ## Smoke test (demo user, short curated market)
 
@@ -164,6 +179,72 @@ carry neither.
 - Treasury now holds 100.67 mUSDC: 300 seeded, − 200 curated liquidity, + 0.6 relay fees, + 0.07 creator fees.
 - Pool USDC holds 7.12 mUSDC: the demo user's remaining private balance.
 
+## Resolution: the short market resolved NO; a winning REDEEM on a demo market
+
+`node scripts/devnet/run.mjs resolve short` did the following:
+1. Sampled Pyth on chain from 10:34:15 to 10:35:20.
+2. Waited for the Coinbase candle and read it twice, 10 s apart, getting the same values both times.
+3. Applied the rule, then sent `resolve_curated_market` and `settle`.
+4. Looked for winning notes to REDEEM.
+
+The evidence is in `$DEVNET_DIR/resolve-short.json`.
+
+**Coinbase (decides).** `GET https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=60&start=1796207640&end=1796207700`,
+read at 10:35:41 UTC. Rows are `[time, low, high, open, close, volume]`, and `time` is the start of the bucket:
+
+```json
+[[1796207700,72.26,72.3,72.29,72.26,164.90218059],[1796207640,72.27,72.3,72.29,72.29,321.65233126]]
+```
+
+The candle that ends at 10:35:00 is the one starting at `1796207640` (10:34). Its close is **$72.29**, under the
+$72.30 threshold, so **NO** wins. Its high touched $72.30. The first row is the next candle, 10:35–10:36, which the
+query also returns; the rule ignores it.
+
+**Pyth (cross-check, agrees).**
+- Account `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`.
+- Last update at or before the end: **$72.2873 ± 0.0365**, published 10:34:32, read at slot 528636159.
+- First update after the end: $72.2936 ± 0.0402, published 10:35:03.
+- Both are under $72.30.
+
+| Step | Signed and paid by | CU | Signature |
+|---|---|---|---|
+| resolve_curated_market(NO) | admin | 16,447 | `67QqAKGEuEpdvSEky2zgbDm6kokoPsHyCEdL9W8fWQ37B3eHBSujoxR9um2nh7a2ntd9fU6BhcS26HDjiQU3F6Di` |
+| settle (anyone may; the admin paid) | admin | 36,113 | `4Yn6EFWf96AJtxeaS2d7PwAS6GGHLTeCbLePJ2XubVjnnAmbvxrPmfg848tGVTa31B163DR8TDFSNJWQwQzhTmbo` |
+
+**What settled.** `Settled` reports a claim of 0 mUSDC: the pool held only YES. The demo user's 4,627,804 YES
+shares lost, so there was nothing to REDEEM. A REDEEM of them would be refused twice: by the relayer (400 `losing_side`) and by
+the program (`LosingSide`).
+
+**A winning REDEEM, on a demo market.** To show the NO side paying out, `node scripts/devnet/run.mjs demo-market 9 100`
+created a curated market whose NO outcome was all but certain, then bought NO privately. It used the demo user's
+existing private mUSDC, so there was no new deposit and nothing public about the user. `resolve demo` then ran the
+same steps as for the short market.
+- **Market.** "Will SOL be >= $100 on Coinbase at 10:47 UTC, 2 Dec 2026?",
+  `EhWN1Q3RqHmMG2sWtJYFUTPckbs8Xx6nMQpQEcfVWyTw` (id 261868175642133).
+- **Liquidity.** 20 mUSDC from Treasury, opened at 50/50.
+- **Evidence.** The 10:46 Coinbase candle (`start=1796208360&end=1796208420`): `[1796208360,72.22,72.25,72.22,72.23,166.97948191]`.
+  Close $72.23 < $100, so NO wins. Pyth's last update at or before the end was $72.2283 ± 0.0455, published 10:46:57;
+  it agrees.
+
+| Step | Signer | User's key / mUSDC account in the tx | CU | Bytes | Signature |
+|---|---|---|---|---|---|
+| create_curated_market (20 mUSDC from Treasury) | admin | — | 590,548 | — | `3jHndLr7mJSxZPr3ncshDsE3YbTM6idPE9c9XKpLPZsSW3szuK77DFrDUL4WrBhpdrmc3HfPskx3gKaAyVM4Lxxj` |
+| BUY 1.5 mUSDC → NO: 2,497,689 shares | relayer | **no / no** | 667,355 | 931 | `64qjMMBdejpgzNRrULTEoJqhq6K4RynGmdoomhBVdYMJNfh8rGKJe3GsRmrrXE5F6QC39e51u6YLb3gt3bRQCfmJ` |
+| resolve_curated_market(NO) | admin | — | 16,465 | — | `CeQ5hr2QH5DYaBHnt8MhBEpdNdLfs1sBDhtkUz3K3eKvmB8hQgMmnwLmdVHNiqCLQTk4Ke5U9EttejCspyCWepu` |
+| settle: the pool claimed 2.497689 mUSDC | admin | — | 37,824 | — | `m8Y2rdNwG5XkGvA8MDcsGYXANgKQZNPWNJQqMSskuMCSZw6Pwr6Qjm2FHZATHYGRrLZguWu19ywd3WUuWQ6Hnro` |
+| **REDEEM 2,497,689 NO shares → 2.297689 mUSDC private note** | relayer | **no / no** | 210,370 | 931 | `2kgXwCNCX3oyR4Nst64mXLbR61viznuQPg2PMqT5NeYEJLfuwnGtVKwH3jF9PqjcWiKpW4HxBTgUwcWtGoP2zdZ5` |
+
+**Results.**
+- **Fees.** Both private actions paid the 0.2 mUSDC fee into Treasury. The fee comes out of the amount: the BUY
+  put 1.3 mUSDC into the AMM, and the REDEEM paid out shares − 0.2.
+- **Privacy check.** It is the same one as in the smoke test, and it found neither the user's key nor its mUSDC
+  account in the BUY or the REDEEM.
+- **Balance.** Afterwards the demo user holds 7.92126 private mUSDC: 7.123571 − 1.5 + 2.297689.
+- **Timing.** Every proof was made with the pre-ceremony zkey and landed by 10:47:51 UTC, before the 11:00 cut-off.
+
+**Limitation.** On the demo market, the curated LP (Treasury) paid the winner: liquidity opened at 50/50 for a
+question that was already settled. It shows the payout path, not a fair price.
+
 ## SOL spent
 
 | Account | Before | After | Spent | Where it went |
@@ -171,6 +252,14 @@ carry neither.
 | Admin | 2.0057 | 1.8902 | 0.1155 | initialize (Config, Pool, Treasury accounts); 0.08 SOL to the Authority PDA for pm-AMM rent (0.0522 SOL left there); market records and pool positions; fees |
 | Relayer | 1.2000 | 1.0077 | 0.1923 | tree 0 (0.1725); the lookup table; 5 registrations (record + 2 pool token accounts each); 3 relays (nullifier rent, fees, priority fee) |
 | Demo user | 0.0500 | 0.0496 | 0.0004 | depositor state and the deposit fee |
+
+**Balances at 10:48 UTC.** These come after the top-up, the resolutions and the demo market.
+- **Admin: 1.8316 SOL.** That includes a 0.03 SOL transfer to the web tester `Gve7BUq…` at 10:13
+  (`2BBCRihMntupcu7QYK3JefWBv8QXpwXaxS6vBCCdi4A4iiSU9uQFrqxt9gjGAe1Xn2MhpRPdwM65euBVvN8qPew1`), which these scripts
+  did not make.
+- **Relayer: 0.9931 SOL.** The three new registrations, plus relays, including the web tester's.
+- **Authority PDA: 0.0537 SOL.**
+- **Treasury: 82.08 mUSDC**, after 20 mUSDC went to the demo market.
 
 **Rent on devnet is lower than the usual estimate.** The rent-exempt minimum for the 66,880-byte tree is
 0.1725 SOL (`solana rent 66880`), not the ~0.466 SOL estimated earlier. The relayer still keeps
@@ -193,5 +282,19 @@ limits exceeded" appeared while the market index scanned the 315 live markets.
 - Its confirm loop keeps polling through RPC errors.
 - A request that is still rate-limited before anything is sent returns 503 `rpc_unavailable`.
 - On devnet the market index refreshes every 60 s.
+- The scripts use `scripts/devnet/rpc.mts`, a connection that retries 429s and 5xx with capped backoff for about a
+  minute. web3.js on its own gives up after about 7.5 s. The 10:20 UTC top-up rerun failed three times on that
+  limit before this change, and passed once it was in place.
+
+**Indexer bug found at 10:35 UTC; fixed in the code, not yet in the running service.**
+- **Cause.** `logsSubscribe` also reports simulated transactions, under the default signature `111…1` (64 zero
+  bytes). The indexer took that signature as a hint, could never fetch it, and failed every pass. The scan cursor
+  froze, so `/v1/health` reported `degraded` with a growing `lag_slots`.
+- **Impact.** Real transactions are still indexed, because the pass handles them before the hint. The REDEEM above
+  was indexed at once, and relays are unaffected.
+- **Fix.** `services/api/src/indexer/indexer.ts` now ignores that signature. Any hint the RPC cannot serve is
+  retried for 12 passes and then dropped, and it never blocks the scan. There is a test for this in
+  `indexer.test.ts`.
+- **Still to do.** The running service gets the fix on its next `run-service.sh` restart.
 
 Setting `HELIUS_RPC_URL` before `run-service.sh` switches the service to Helius. The scripts never echo that URL.

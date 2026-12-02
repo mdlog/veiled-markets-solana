@@ -235,4 +235,24 @@ describe('Indexer', () => {
     await ix.sync();
     expect(await repo.getTx('N')).not.toBeNull();
   });
+
+  it('a hint the RPC cannot serve never blocks the scan; the simulation signature (all 1s) is ignored', async () => {
+    // Seen on devnet: logsSubscribe also reports simulated transactions, under the default signature "111…1"
+    // (64 zero bytes). It can never be fetched, and it used to fail every pass, so the cursor and the lag froze.
+    const txs: ChainTx[] = [{ sig: 'S1', slot: 10, raw: depositRaw(10), finalized: false }];
+    const { ix, repo, calls } = await indexer(txs);
+    ix.notify('1'.repeat(64));
+    ix.notify('GHOST'); // a real-looking hint that never lands
+    expect(await ix.sync()).toBe(1);
+    expect(ix.lastError).toBeNull();
+    expect(ix.lag()).toBe(0);
+    const fetched = calls.getTransaction;
+    expect(fetched).toBe(2); // S1 and GHOST; never the simulation signature
+    txs.push({ sig: 'S2', slot: 11, raw: depositRaw(11), finalized: false });
+    expect(await ix.sync()).toBe(1);
+    expect(await repo.getTx('S2')).not.toBeNull();
+    for (let i = 0; i < 20; i++) await ix.sync();
+    // GHOST is retried a bounded number of times, then dropped (getSignaturesForAddress would find it if it landed).
+    expect(calls.getTransaction - fetched).toBeLessThan(15);
+  });
 });
