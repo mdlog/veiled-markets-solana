@@ -12,6 +12,7 @@ pub mod errors;
 pub mod events;
 pub mod instructions;
 pub mod market_ops;
+pub mod pda;
 pub mod state;
 pub mod token;
 pub mod turbo;

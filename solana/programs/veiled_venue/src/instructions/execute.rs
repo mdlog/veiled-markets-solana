@@ -287,18 +287,14 @@ fn create_market(ctx: &Context<Execute>, cfg: &VenueConfig, call: &VenueCall, no
     // The new account is the market PDA, so it signs its own creation; the payer is the relayer.
     let market_bump = [bump];
     let market_seeds: [&[u8]; 3] = [MARKET_SEED, &id_bytes, &market_bump];
-    anchor_lang::system_program::create_account(
-        CpiContext::new_with_signer(
-            ctx.accounts.system_program.key(),
-            anchor_lang::system_program::CreateAccount {
-                from: ctx.accounts.payer.to_account_info(),
-                to: ctx.accounts.market.to_account_info(),
-            },
-            &[&market_seeds],
-        ),
-        Rent::get()?.minimum_balance(space) as u64,
-        space as u64,
-        &crate::ID,
+    // Not a plain create_account: market addresses are public once the metadata is posted, and 1 lamport sent there
+    // would make create_account fail for that market forever.
+    crate::pda::create_pda(
+        &ctx.accounts.payer.to_account_info(),
+        &ctx.accounts.market.to_account_info(),
+        &ctx.accounts.system_program,
+        &market_seeds,
+        space,
     )?;
     let mut m = Market::default_for_account();
     // The market's own liquidity is what reaches the vault: the pool sent `amount_in + fee` and the fee is

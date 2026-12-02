@@ -93,47 +93,6 @@ pub struct OpenRound<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// Creates a program-owned PDA, also when someone has already sent lamports to its address (a plain
-/// `create_account` would fail then, and round addresses are predictable, so that would block a symbol's rounds).
-fn create_pda<'info>(
-    payer: &AccountInfo<'info>,
-    target: &AccountInfo<'info>,
-    system: &Program<'info, System>,
-    seeds: &[&[u8]],
-    space: usize,
-) -> Result<()> {
-    let rent = Rent::get()?.minimum_balance(space);
-    let signer = &[seeds];
-    let have = target.lamports();
-    if have == 0 {
-        return system_program::create_account(
-            CpiContext::new_with_signer(
-                system.key(),
-                system_program::CreateAccount { from: payer.clone(), to: target.clone() },
-                signer,
-            ),
-            rent,
-            space as u64,
-            &crate::ID,
-        );
-    }
-    let top_up = rent.saturating_sub(have);
-    if top_up > 0 {
-        system_program::transfer(
-            CpiContext::new(system.key(), system_program::Transfer { from: payer.clone(), to: target.clone() }),
-            top_up,
-        )?;
-    }
-    system_program::allocate(
-        CpiContext::new_with_signer(system.key(), system_program::Allocate { account_to_allocate: target.clone() }, signer),
-        space as u64,
-    )?;
-    system_program::assign(
-        CpiContext::new_with_signer(system.key(), system_program::Assign { account_to_assign: target.clone() }, signer),
-        &crate::ID,
-    )
-}
-
 /// Anyone: opens `symbol`'s round starting at `open_ts`, with the baseline read on chain from the feed's Pyth account
 /// (fully verified, at most 60 s old, conf ≤ price/200). No price is ever an argument.
 pub fn handle_open_round(ctx: Context<OpenRound>, symbol: String, open_ts: i64) -> Result<()> {
@@ -156,7 +115,7 @@ pub fn handle_open_round(ctx: Context<OpenRound>, symbol: String, open_ts: i64) 
     require_keys_eq!(info.key(), key, VenueError::TurboRoundMismatch);
     require!(*info.owner == system_program::ID && info.data_is_empty(), VenueError::TurboRoundExists);
     let space = 8 + TurboRound::INIT_SPACE;
-    create_pda(&a.opener.to_account_info(), &info, &a.system_program, &[ROUND_SEED, &rid, &[bump]], space)?;
+    crate::pda::create_pda(&a.opener.to_account_info(), &info, &a.system_program, &[ROUND_SEED, &rid, &[bump]], space)?;
 
     let close_ts = open_ts.checked_add(feed.duration).ok_or(error!(VenueError::Overflow))?;
     let cutoff = betting_deadline(open_ts, close_ts).ok_or(error!(VenueError::Overflow))?;
