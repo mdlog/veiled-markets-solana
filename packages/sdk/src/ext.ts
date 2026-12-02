@@ -43,12 +43,24 @@ export function encodeExt(f: ExtFields): Uint8Array {
   const withdraw = f.action === ACTION.WITHDRAW;
   // MKT_CREATE binds the new market's metadata hash in the recipient field (see packCreateTimes).
   const create = f.action === ACTION.MKT_CREATE;
+  // PARLAY_BUY binds its outcomes in the recipient field: byte i = the outcome (1..4) of leg i, the rest zero, and
+  // side = the leg count (2..4). The program derives the ticket PDA from them, the legs and nf1.
+  const parlayBuy = f.action === ACTION.PARLAY_BUY;
   const market = f.market === null ? ZERO32 : pubkeyBytes(f.market);
   const recipient = f.recipient === null ? ZERO32 : pubkeyBytes(f.recipient);
   if (withdraw && market.some((b) => b !== 0)) throw new Error('market must be zero for WITHDRAW');
   if (withdraw && recipient.every((b) => b === 0)) throw new Error('WITHDRAW needs a recipient');
   if (create && recipient.every((b) => b === 0)) throw new Error('MKT_CREATE needs the metadata hash as recipient');
-  if (!withdraw && !create && recipient.some((b) => b !== 0)) throw new Error('recipient must be zero unless WITHDRAW or MKT_CREATE');
+  if (parlayBuy) {
+    const n = f.side;
+    if (!Number.isInteger(n) || n < 2 || n > 4) throw new Error('PARLAY_BUY needs side = the leg count (2..4)');
+    if (!recipient.every((b, i) => (i < n ? b >= 1 && b <= 4 : b === 0))) {
+      throw new Error('PARLAY_BUY needs the outcomes (1..4) of its legs in recipient bytes 0..side, the rest zero');
+    }
+  }
+  if (!withdraw && !create && !parlayBuy && recipient.some((b) => b !== 0)) {
+    throw new Error('recipient must be zero unless WITHDRAW, MKT_CREATE or PARLAY_BUY');
+  }
   if (!withdraw && market.every((b) => b === 0)) throw new Error(`action ${f.action} needs a market`);
   for (const [name, m] of [['newMemo', f.newMemo], ['changeMemo', f.changeMemo]] as const) {
     if (m.length > MEMO_MAX_BYTES) throw new RangeError(`${name} longer than ${MEMO_MAX_BYTES} bytes`);

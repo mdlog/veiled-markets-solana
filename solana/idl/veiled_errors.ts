@@ -61,7 +61,8 @@ export const VeiledErrorCode = {
   BadVenueReturn: 6058,
   VenueMismatch: 6059,
   ZeroMintBlind: 6060,
-  BadOutcomeCount: 6061
+  BadOutcomeCount: 6061,
+  ParlayTicketMismatch: 6062
 };
 
 export type VeiledErrorName = keyof typeof VeiledErrorCode;

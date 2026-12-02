@@ -779,6 +779,10 @@ fn reserved_space_is_zero_and_sizes_are_fixed() {
     // Pinned: a later layout that grows either account (instead of carving from `reserved`) fails here.
     assert_eq!(a.data.len(), 526, "VenueConfig size");
     assert_eq!(b.data.len(), 472, "Market size");
+    // Parlays carved `parlay_leg` (1) and `parlay_leg_cap_bps` (2) from the tail: a new market is not a leg, and
+    // the 35 bytes they and the 32 still reserved occupy are zero.
+    assert_eq!((m.parlay_leg, m.parlay_leg_cap_bps, m.reserved.len()), (false, 0, 32));
+    assert!(b.data[472 - 35..].iter().all(|&x| x == 0), "Market tail (parlay fields + reserved) is zero");
 }
 
 /// Market addresses are public once the metadata is posted (and the id is derived from it): anyone can send lamports

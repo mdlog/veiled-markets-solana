@@ -132,4 +132,7 @@ pub enum VeiledError {
     ZeroMintBlind,
     #[msg("Outcomes must be between 2 and 4")]
     BadOutcomeCount,
+    // --- parlays (actions 14-15) ---
+    #[msg("The ticket account is not the PDA of these legs, outcomes and nf1")]
+    ParlayTicketMismatch,
 }

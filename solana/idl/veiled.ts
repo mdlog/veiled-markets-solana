@@ -1711,6 +1711,11 @@ export type Veiled = {
       "code": 6061,
       "name": "badOutcomeCount",
       "msg": "Outcomes must be between 2 and 4"
+    },
+    {
+      "code": 6062,
+      "name": "parlayTicketMismatch",
+      "msg": "The ticket account is not the PDA of these legs, outcomes and nf1"
     }
   ],
   "types": [

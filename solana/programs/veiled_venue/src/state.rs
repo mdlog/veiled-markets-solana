@@ -200,9 +200,16 @@ pub struct Market {
     /// Winning stake (bonds on the winning side) already claimed: when it reaches the whole winning stake, the
     /// rounding dust left in `bond_pool` goes to the fee pot.
     pub win_claimed: u64,
+    // --- parlay stage: carved from `reserved` (3 of its 35 bytes); zero on an older account (not a leg) ---
+    /// The admin approved this market as a parlay leg (`set_parlay_leg`, NEAR `set_parlay_leg`). Open tickets are
+    /// not affected when it is withdrawn.
+    pub parlay_leg: bool,
+    /// The share (basis points) of this market's depth that one ticket may pay (K-1); 0 = the default in
+    /// `ParlayGlobals.default_leg_cap_bps`.
+    pub parlay_leg_cap_bps: u16,
     /// Reserved for future fields: new fields are carved from this space, so the account size never changes.
     /// Must stay zero until a future field is carved out of it.
-    pub reserved: [u8; 35],
+    pub reserved: [u8; 32],
 }
 
 const _: () = assert!(core::mem::size_of::<u64>() == 8);
@@ -318,7 +325,9 @@ impl Market {
             bond_pool: 0,
             resolver_reward: 0,
             win_claimed: 0,
-            reserved: [0; 35],
+            parlay_leg: false,
+            parlay_leg_cap_bps: 0,
+            reserved: [0; 32],
         }
     }
 

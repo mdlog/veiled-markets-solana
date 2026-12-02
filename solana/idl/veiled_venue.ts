@@ -760,6 +760,53 @@ export type VeiledVenue = {
       "args": []
     },
     {
+      "name": "closeTicket",
+      "docs": [
+        "Anyone: close a claimed or lost ticket, the rent back to its payer."
+      ],
+      "discriminator": [
+        66,
+        209,
+        114,
+        197,
+        75,
+        27,
+        182,
+        117
+      ],
+      "accounts": [
+        {
+          "name": "ticket",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  105,
+                  99,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "ticket.ticketId",
+                "account": "ticket"
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "closeTrading",
       "docs": [
         "Admin, or the trading closer on a market open to early close: end trading now, with evidence (≤ 300 B)."
@@ -1333,6 +1380,161 @@ export type VeiledVenue = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "fundParlayPool",
+      "docs": [
+        "Admin: USDC from the admin's token account into the vault, booked to the parlay pool."
+      ],
+      "discriminator": [
+        32,
+        12,
+        223,
+        101,
+        145,
+        26,
+        209,
+        180
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "globals",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  114,
+                  108,
+                  97,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "adminUsdc",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "initParlay",
+      "docs": [
+        "Admin, once: create the parlay globals `[\"parlay\"]` (empty pool)."
+      ],
+      "discriminator": [
+        48,
+        106,
+        87,
+        120,
+        176,
+        213,
+        113,
+        71
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "globals",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  114,
+                  108,
+                  97,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "parlayParams"
+            }
+          }
+        }
+      ]
     },
     {
       "name": "initialize",
@@ -1946,6 +2148,153 @@ export type VeiledVenue = {
       ]
     },
     {
+      "name": "setParlayConfig",
+      "docs": [
+        "Admin: replace the pool's settings (open tickets keep their payout and fee)."
+      ],
+      "discriminator": [
+        235,
+        240,
+        228,
+        206,
+        33,
+        65,
+        38,
+        84
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "globals",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  114,
+                  108,
+                  97,
+                  121
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "parlayParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "setParlayLeg",
+      "docs": [
+        "Admin: approve or withdraw a market as a parlay leg, with its payout cap (bps of depth, 0 = default)."
+      ],
+      "discriminator": [
+        251,
+        215,
+        164,
+        87,
+        176,
+        151,
+        18,
+        58
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "approved",
+          "type": "bool"
+        },
+        {
+          "name": "capBps",
+          "type": "u16"
+        }
+      ]
+    },
+    {
       "name": "setPaused",
       "docs": [
         "Guardian or admin: pause or unpause an entry action (never an exit, D-8)."
@@ -2239,6 +2588,92 @@ export type VeiledVenue = {
       "args": []
     },
     {
+      "name": "settleTicket",
+      "docs": [
+        "Anyone: settle an active ticket from its leg markets (remaining accounts, in order) and release its exposure."
+      ],
+      "discriminator": [
+        201,
+        80,
+        119,
+        145,
+        208,
+        184,
+        168,
+        70
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "docs": [
+            "Anyone (recorded as the actor of the legs' settle events)."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "globals",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  114,
+                  108,
+                  97,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "ticket",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  105,
+                  99,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "ticket.ticketId",
+                "account": "ticket"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "voteOutcome",
       "docs": [
         "Any wallet, once trading is over: a bonded vote (USDC into the vault; Vote PDA `[\"vote\", market, voter]`)."
@@ -2464,6 +2899,167 @@ export type VeiledVenue = {
           "type": "u64"
         }
       ]
+    },
+    {
+      "name": "withdrawParlayFees",
+      "docs": [
+        "Admin: the parlay win fees to `veiled`'s Treasury USDC."
+      ],
+      "discriminator": [
+        179,
+        55,
+        10,
+        223,
+        80,
+        204,
+        198,
+        223
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The venue PDA: signs the vault transfer."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "globals",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  114,
+                  108,
+                  97,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "treasury",
+          "writable": true,
+          "address": "CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85"
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "withdrawParlayPool",
+      "docs": [
+        "Admin: pool USDC above 110 % of the exposure to `veiled`'s Treasury USDC."
+      ],
+      "discriminator": [
+        223,
+        133,
+        80,
+        142,
+        194,
+        196,
+        85,
+        157
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The venue PDA: signs the vault transfer."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "globals",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  114,
+                  108,
+                  97,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "treasury",
+          "writable": true,
+          "address": "CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85"
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
     }
   ],
   "accounts": [
@@ -2504,6 +3100,32 @@ export type VeiledVenue = {
         227,
         198,
         154
+      ]
+    },
+    {
+      "name": "parlayGlobals",
+      "discriminator": [
+        83,
+        38,
+        167,
+        183,
+        74,
+        197,
+        107,
+        138
+      ]
+    },
+    {
+      "name": "ticket",
+      "discriminator": [
+        41,
+        228,
+        24,
+        165,
+        78,
+        90,
+        235,
+        200
       ]
     },
     {
@@ -2717,6 +3339,71 @@ export type VeiledVenue = {
       ]
     },
     {
+      "name": "parlayConfigSet",
+      "discriminator": [
+        157,
+        171,
+        12,
+        159,
+        188,
+        23,
+        226,
+        174
+      ]
+    },
+    {
+      "name": "parlayLegSet",
+      "discriminator": [
+        216,
+        246,
+        132,
+        65,
+        166,
+        72,
+        11,
+        62
+      ]
+    },
+    {
+      "name": "parlayPlaced",
+      "discriminator": [
+        201,
+        205,
+        131,
+        219,
+        13,
+        107,
+        101,
+        71
+      ]
+    },
+    {
+      "name": "parlayPoolChanged",
+      "discriminator": [
+        246,
+        54,
+        33,
+        226,
+        31,
+        224,
+        165,
+        246
+      ]
+    },
+    {
+      "name": "parlaySettled",
+      "discriminator": [
+        143,
+        27,
+        37,
+        15,
+        205,
+        154,
+        47,
+        216
+      ]
+    },
+    {
       "name": "resolved",
       "discriminator": [
         148,
@@ -2779,6 +3466,19 @@ export type VeiledVenue = {
         200,
         234,
         222
+      ]
+    },
+    {
+      "name": "ticketClosed",
+      "discriminator": [
+        48,
+        69,
+        175,
+        107,
+        31,
+        27,
+        141,
+        71
       ]
     },
     {
@@ -3320,6 +4020,116 @@ export type VeiledVenue = {
       "code": 6091,
       "name": "voteInProgress",
       "msg": "A bonded vote has started: only the vote, a dispute or the committee decides now"
+    },
+    {
+      "code": 6092,
+      "name": "parlayDisabled",
+      "msg": "Parlay: the house pool is not enabled"
+    },
+    {
+      "code": 6093,
+      "name": "parlayMinStake",
+      "msg": "Parlay: the stake is below min_stake"
+    },
+    {
+      "code": 6094,
+      "name": "parlayLegCount",
+      "msg": "Parlay: a ticket has 2 to 4 legs"
+    },
+    {
+      "code": 6095,
+      "name": "parlayLegAccounts",
+      "msg": "Parlay: the leg accounts are not the ticket's (count, order or market)"
+    },
+    {
+      "code": 6096,
+      "name": "parlayDuplicateLeg",
+      "msg": "Parlay: two legs on the same market"
+    },
+    {
+      "code": 6097,
+      "name": "parlayLegNotApproved",
+      "msg": "Parlay: the market is not an approved parlay leg"
+    },
+    {
+      "code": 6098,
+      "name": "parlayLegClosed",
+      "msg": "Parlay: the leg market is not open for trading"
+    },
+    {
+      "code": 6099,
+      "name": "parlayLegOdds",
+      "msg": "Parlay: a leg's odds must be above 1x and at most 100x"
+    },
+    {
+      "code": 6100,
+      "name": "parlayCombinedOdds",
+      "msg": "Parlay: the combined odds exceed max_combined_odds_bps"
+    },
+    {
+      "code": 6101,
+      "name": "parlayMaxPayout",
+      "msg": "Parlay: the payout exceeds max_payout"
+    },
+    {
+      "code": 6102,
+      "name": "parlayPoolCapacity",
+      "msg": "Parlay: the pool would hold less than 110% of its exposure"
+    },
+    {
+      "code": 6103,
+      "name": "parlayLegLiquidity",
+      "msg": "Parlay: the payout exceeds the leg cap of a leg's depth"
+    },
+    {
+      "code": 6104,
+      "name": "parlayBadTicket",
+      "msg": "Parlay: the account is not the ticket of these legs and nullifier"
+    },
+    {
+      "code": 6105,
+      "name": "parlayTicketExists",
+      "msg": "Parlay: the ticket already exists"
+    },
+    {
+      "code": 6106,
+      "name": "parlayBadGlobals",
+      "msg": "Parlay: the account is not the parlay globals"
+    },
+    {
+      "code": 6107,
+      "name": "parlayNotFinal",
+      "msg": "Parlay: a leg is not final yet"
+    },
+    {
+      "code": 6108,
+      "name": "ticketLost",
+      "msg": "Parlay: a leg lost; the ticket pays nothing"
+    },
+    {
+      "code": 6109,
+      "name": "parlayAlreadyClaimed",
+      "msg": "Parlay: the ticket was already claimed"
+    },
+    {
+      "code": 6110,
+      "name": "parlayAlreadySettled",
+      "msg": "Parlay: the ticket is already settled"
+    },
+    {
+      "code": 6111,
+      "name": "parlayWrongAmount",
+      "msg": "Parlay: a claim spends the whole ticket note (amount = payout)"
+    },
+    {
+      "code": 6112,
+      "name": "parlayPoolReserved",
+      "msg": "Parlay: the withdrawal would leave the pool below 110% of its exposure"
+    },
+    {
+      "code": 6113,
+      "name": "parlayTicketOpen",
+      "msg": "Parlay: the ticket still owes a claim"
     }
   ],
   "types": [
@@ -4121,6 +4931,22 @@ export type VeiledVenue = {
             "type": "u64"
           },
           {
+            "name": "parlayLeg",
+            "docs": [
+              "The admin approved this market as a parlay leg (`set_parlay_leg`, NEAR `set_parlay_leg`). Open tickets are",
+              "not affected when it is withdrawn."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "parlayLegCapBps",
+            "docs": [
+              "The share (basis points) of this market's depth that one ticket may pay (K-1); 0 = the default in",
+              "`ParlayGlobals.default_leg_cap_bps`."
+            ],
+            "type": "u16"
+          },
+          {
             "name": "reserved",
             "docs": [
               "Reserved for future fields: new fields are carved from this space, so the account size never changes.",
@@ -4129,7 +4955,7 @@ export type VeiledVenue = {
             "type": {
               "array": [
                 "u8",
-                35
+                32
               ]
             }
           }
@@ -4249,6 +5075,380 @@ export type VeiledVenue = {
           },
           {
             "name": "feeLp",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "parlayConfigSet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "enabled",
+            "type": "bool"
+          },
+          {
+            "name": "minStake",
+            "type": "u64"
+          },
+          {
+            "name": "maxPayout",
+            "type": "u64"
+          },
+          {
+            "name": "feeBps",
+            "type": "u16"
+          },
+          {
+            "name": "maxCombinedOddsBps",
+            "type": "u64"
+          },
+          {
+            "name": "defaultLegCapBps",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "parlayGlobals",
+      "docs": [
+        "The house pool and its limits (NEAR `ParlayGlobals`, one token: USDC). `pool` and `fees` are USDC the vault",
+        "holds for parlays: the solvency rule counts both."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "enabled",
+            "docs": [
+              "PARLAY_BUY is refused while false (claims and `settle_ticket` never are)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "pool",
+            "docs": [
+              "USDC backing the open tickets: funded by the admin, plus every stake, less every payout and refund."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "exposure",
+            "docs": [
+              "What the open tickets could still cost the pool: Σ payout of active and won-unclaimed tickets, plus Σ stake of",
+              "cancelled-unclaimed ones. `pool × 10,000 ≥ exposure × 11,000` after every buy and withdrawal."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "fees",
+            "docs": [
+              "The 2 % win fees, held for `veiled`'s Treasury until `withdraw_parlay_fees`."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "minStake",
+            "type": "u64"
+          },
+          {
+            "name": "maxPayout",
+            "type": "u64"
+          },
+          {
+            "name": "feeBps",
+            "docs": [
+              "Fee on a won ticket's payout. A ticket keeps the fee it was bought under."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "defaultLegCapBps",
+            "docs": [
+              "Cap of one ticket's payout per leg, in basis points of the leg's depth, for markets without their own cap."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "maxCombinedOddsBps",
+            "type": "u64"
+          },
+          {
+            "name": "tickets",
+            "docs": [
+              "Tickets bought (a counter for the indexer)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "activeTickets",
+            "docs": [
+              "Tickets not settled yet (status ACTIVE)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "reserved",
+            "docs": [
+              "Room for future fields (zero)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "parlayLegSet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "marketId",
+            "type": "u64"
+          },
+          {
+            "name": "approved",
+            "type": "bool"
+          },
+          {
+            "name": "capBps",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "parlayParams",
+      "docs": [
+        "The pool's settings (`init_parlay`, `set_parlay_config`). `Default` is NEAR's `ParlayGlobals::default()` with the",
+        "pool enabled."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "enabled",
+            "type": "bool"
+          },
+          {
+            "name": "minStake",
+            "docs": [
+              "Smallest stake (> 0)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "maxPayout",
+            "docs": [
+              "Largest payout of one ticket (> 0)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "feeBps",
+            "docs": [
+              "Fee on a won ticket's payout, at most `MAX_FEE_BPS` (10 %). Applies to tickets bought after the change."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "maxCombinedOddsBps",
+            "docs": [
+              "Largest combined odds: above 1× and at most `MAX_COMBINED_ODDS_BPS` (1,000×)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "defaultLegCapBps",
+            "docs": [
+              "Per-leg payout cap for markets without their own, 1–10,000 bps of the leg's depth."
+            ],
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "parlayPlaced",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "ticket",
+            "type": "pubkey"
+          },
+          {
+            "name": "ticketId",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "assetId",
+            "type": "u64"
+          },
+          {
+            "name": "legs",
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "ticketLeg"
+                }
+              }
+            }
+          },
+          {
+            "name": "stake",
+            "type": "u64"
+          },
+          {
+            "name": "payout",
+            "type": "u64"
+          },
+          {
+            "name": "combinedOddsBps",
+            "type": "u64"
+          },
+          {
+            "name": "feeBps",
+            "type": "u16"
+          },
+          {
+            "name": "pool",
+            "docs": [
+              "The pool and its exposure after the buy."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "exposure",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "parlayPoolChanged",
+      "docs": [
+        "The pool was funded (`POOL_FUNDED`), withdrawn from (`POOL_WITHDRAWN`) or its fees swept (`FEES_WITHDRAWN`)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "kind",
+            "type": "u8"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "pool",
+            "type": "u64"
+          },
+          {
+            "name": "exposure",
+            "type": "u64"
+          },
+          {
+            "name": "fees",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "parlaySettled",
+      "docs": [
+        "A ticket left ACTIVE (`settle_ticket`, or the claim that settled it), or was claimed (`paid` > 0)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "ticket",
+            "type": "pubkey"
+          },
+          {
+            "name": "assetId",
+            "type": "u64"
+          },
+          {
+            "name": "legs",
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "ticketLeg"
+                }
+              }
+            }
+          },
+          {
+            "name": "legStates",
+            "docs": [
+              "Each leg's state at settlement (LEG_PENDING, LEG_WON, LEG_LOST, LEG_CANCELLED)."
+            ],
+            "type": "bytes"
+          },
+          {
+            "name": "stake",
+            "type": "u64"
+          },
+          {
+            "name": "payout",
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "docs": [
+              "PARLAY_WON, PARLAY_LOST or PARLAY_CANCELLED."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "claimed",
+            "type": "bool"
+          },
+          {
+            "name": "paid",
+            "docs": [
+              "USDC paid by this claim (0 for a settlement without a claim)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "fee",
+            "docs": [
+              "Win fee kept for the Treasury by this claim."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "pool",
+            "type": "u64"
+          },
+          {
+            "name": "exposure",
             "type": "u64"
           }
         ]
@@ -4522,6 +5722,175 @@ export type VeiledVenue = {
           },
           {
             "name": "poolDown",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ticket",
+      "docs": [
+        "One parlay ticket. `asset_id` comes first after the discriminator, laid out like `Market.id`, so `veiled`'s",
+        "`market_id_of` reads the ticket's kind-5 asset unchanged."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "assetId",
+            "docs": [
+              "The `asset` of the ticket's kind-5 note: the low 63 bits of the big-endian `ticket_id`."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "ticketId",
+            "docs": [
+              "`sha256(legs ‖ nf1)`: the PDA seed."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "n",
+            "docs": [
+              "Number of legs (2–4); `legs[n..]` are zero."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "legs",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "ticketLeg"
+                  }
+                },
+                4
+              ]
+            }
+          },
+          {
+            "name": "stake",
+            "docs": [
+              "USDC staked (now in the pool)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "payout",
+            "docs": [
+              "`stake × combined_odds / 10,000`: the note's amount, paid less the fee if every leg wins."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "combinedOddsBps",
+            "type": "u64"
+          },
+          {
+            "name": "feeBps",
+            "docs": [
+              "The win fee at purchase (later config changes never apply to an existing ticket)."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "status",
+            "docs": [
+              "PARLAY_ACTIVE, PARLAY_WON, PARLAY_LOST or PARLAY_CANCELLED."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "claimed",
+            "type": "bool"
+          },
+          {
+            "name": "createdTs",
+            "type": "i64"
+          },
+          {
+            "name": "createdSlot",
+            "type": "u64"
+          },
+          {
+            "name": "settledTs",
+            "type": "i64"
+          },
+          {
+            "name": "payer",
+            "docs": [
+              "Paid the rent (the relayer of the buy); gets it back from `close_ticket`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "reserved",
+            "docs": [
+              "Room for future fields (zero)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ticketClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "ticket",
+            "type": "pubkey"
+          },
+          {
+            "name": "assetId",
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "type": "u8"
+          },
+          {
+            "name": "rentTo",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ticketLeg",
+      "docs": [
+        "One leg of a ticket: the market, the outcome backed and the odds it was priced at."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "marketId",
+            "type": "u64"
+          },
+          {
+            "name": "outcome",
+            "type": "u8"
+          },
+          {
+            "name": "oddsBps",
             "type": "u64"
           }
         ]

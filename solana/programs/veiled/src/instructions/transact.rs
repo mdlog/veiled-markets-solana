@@ -121,7 +121,7 @@ pub struct Transact<'info> {
     #[account(address = INSTRUCTIONS_SYSVAR_ID)]
     pub instructions: Option<UncheckedAccount<'info>>,
 
-    // ---- venue actions 5-13 (veiled_venue::execute) ----
+    // ---- venue actions 5-15 (veiled_venue::execute; parlays add remaining accounts) ----
     /// CHECK: the venue market the action is about (or the new market for MKT_CREATE). V1: its owner must be the
     /// venue program. Writable because the program marks it `mut` in the CPI (create writes it).
     #[account(mut)]
@@ -237,8 +237,9 @@ fn precheck(a: &Transact, nf1: &[u8; 32], nf2: &[u8; 32], x: &TransactArgs, now:
             require!(x.reveal_origin == 0 && x.origin_out == [0u8; 32], VeiledError::BadReveal);
             // `ext_data_hash` binds `recipient`, `side` and `min_output`, so MKT_CREATE carries its parameters in
             // them (F2): `recipient` is the non-zero metadata hash, `side` is n and `min_output` packs the close
-            // time and resolution deadline. Only MKT_CREATE may have a non-default recipient among 5-13.
-            if act == ACTION_MKT_CREATE {
+            // time and resolution deadline. PARLAY_BUY carries its outcomes in `recipient` (byte i = leg i) and
+            // its leg count in `side`. Only these two may have a non-default recipient among 5-15.
+            if act == ACTION_MKT_CREATE || act == ACTION_PARLAY_BUY {
                 require!(x.recipient != Pubkey::default(), VeiledError::BadRecipient);
             } else {
                 require!(x.recipient == Pubkey::default(), VeiledError::BadRecipient);
@@ -251,6 +252,11 @@ fn precheck(a: &Transact, nf1: &[u8; 32], nf2: &[u8; 32], x: &TransactArgs, now:
                     require!((1..=4).contains(&x.side), VeiledError::BadSide)
                 }
                 ACTION_MKT_CREATE => require!((2..=4).contains(&x.side), VeiledError::BadOutcomeCount),
+                // PARLAY_BUY: the leg count (the outcomes are checked with the leg accounts in the handler).
+                ACTION_PARLAY_BUY => require!(
+                    (PARLAY_MIN_LEGS..=PARLAY_MAX_LEGS).contains(&(x.side as usize)),
+                    VeiledError::BadOutcomeCount
+                ),
                 // Turbo: the side is UP or DOWN (the venue also checks it, and that `min_output` is 0).
                 ACTION_TURBO_BET | ACTION_TURBO_CLAIM => {
                     require!(x.side == TURBO_UP || x.side == TURBO_DOWN, VeiledError::BadSide)
@@ -260,10 +266,10 @@ fn precheck(a: &Transact, nf1: &[u8; 32], nf2: &[u8; 32], x: &TransactArgs, now:
             // V1: the venue account is a market of the venue program, and the program account is the venue.
             let vm = &a.venue_market.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?;
             let vp = &a.venue_program.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?;
-            // MKT_CREATE's market does not exist yet (an empty, system-owned account the venue creates); every
-            // other action's must be a venue account.
+            // MKT_CREATE's market and PARLAY_BUY's ticket do not exist yet (an empty, system-owned account the
+            // venue creates); every other action's must be a venue account.
             let owner = *vm.to_account_info().owner;
-            let fresh = act == ACTION_MKT_CREATE
+            let fresh = (act == ACTION_MKT_CREATE || act == ACTION_PARLAY_BUY)
                 && owner == anchor_lang::system_program::ID
                 && vm.to_account_info().data_is_empty();
             require!(owner == VENUE_PROGRAM_ID || fresh, VeiledError::BadVenueAccount);
@@ -293,6 +299,8 @@ pub fn handle_transact<'info>(
     let a = &ctx.accounts;
     let cfg = &a.config;
     let market_key;
+    // The venue account's id (a parlay ticket's note asset for 14-15); 0 for the non-venue actions.
+    let mut parlay_asset = 0u64;
     let (kind, asset, sub) = if x.action == ACTION_WITHDRAW {
         // B1 + A3: exits only to the notes' origin wallet, and only to a screened one.
         require!(x.origin_out == origin(&x.recipient)?, VeiledError::WrongOrigin);
@@ -321,17 +329,29 @@ pub fn handle_transact<'info>(
             let id = market_id_from_hash(&metadata_hash);
             require_keys_eq!(vm.key(), venue::venue_market_address(id), VeiledError::BadVenueAccount);
             id
+        } else if x.action == ACTION_PARLAY_BUY {
+            // The ticket does not exist yet: it must be the PDA of the leg accounts' ids, the outcomes in
+            // `recipient` and `nf1`, all bound by the proof (the venue re-derives and checks it too).
+            venue::parlay_binding(&vm.to_account_info(), &x.recipient, x.side, &nf1, ctx.remaining_accounts)?
         } else {
+            if x.action == ACTION_PARLAY_CLAIM {
+                venue::parlay_accounts(ctx.remaining_accounts)?;
+            }
             venue::market_id_of(&vm.to_account_info())?
         };
         market_key = vm.key();
         // The spent note's class: a USDC note (kind 1, asset 1) for the actions that put USDC in, else the
         // venue share, LP or turbo stake note of this market or round. For turbo the venue account is the
-        // TurboRound, whose `asset_id` sits where `Market.id` does, so `market_id_of` reads it unchanged.
+        // TurboRound, whose `asset_id` sits where `Market.id` does, so `market_id_of` reads it unchanged; the
+        // same holds for a parlay Ticket (its kind-5 note's asset, sub 0).
+        parlay_asset = market_id;
         match x.action {
-            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET => (KIND_BALANCE, USDC_ASSET, 0u64),
+            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET | ACTION_PARLAY_BUY => {
+                (KIND_BALANCE, USDC_ASSET, 0u64)
+            }
             ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => (KIND_VENUE_SHARES, market_id, x.side as u64),
             ACTION_TURBO_CLAIM => (KIND_TURBO, market_id, x.side as u64),
+            ACTION_PARLAY_CLAIM => (KIND_PARLAY, market_id, 0u64),
             _ => (KIND_VENUE_LP, market_id, 0u64),
         }
     } else {
@@ -393,7 +413,7 @@ pub fn handle_transact<'info>(
     verify_proof(&x.proof, &inputs)?;
     record_nullifiers(&ctx.accounts, &nf1, &nf2, ctx.bumps.nullifier1, ctx.bumps.nullifier2)?;
 
-    let out = execute(ctx.accounts, x)?;
+    let out = execute(ctx.accounts, x, &nf1, parlay_asset, ctx.remaining_accounts)?;
     let right = out.right;
 
     let (index, root) = ctx.accounts.tree.load_mut()?.insert_pair(&x.change_commitment, &right)?;
@@ -446,7 +466,13 @@ struct Outcome {
 
 /// The action's token movements.
 #[inline(never)]
-fn execute<'info>(a: &mut Transact<'info>, x: &TransactArgs) -> Result<Outcome> {
+fn execute<'info>(
+    a: &mut Transact<'info>,
+    x: &TransactArgs,
+    nf1: &[u8; 32],
+    venue_asset: u64,
+    rem: &[AccountInfo<'info>],
+) -> Result<Outcome> {
     let authority = a.authority.to_account_info();
     let pool_usdc = a.pool_usdc.to_account_info();
     let tp = a.token_program.to_account_info();
@@ -461,7 +487,7 @@ fn execute<'info>(a: &mut Transact<'info>, x: &TransactArgs) -> Result<Outcome> 
     }
     if is_venue_action(x.action) {
         let relayer = a.relayer.to_account_info();
-        return venue_action(a, x, &authority, &relayer, &pool_usdc, &tp, &fee_to);
+        return venue_action(a, x, &authority, &relayer, &pool_usdc, &tp, &fee_to, nf1, venue_asset, rem);
     }
 
     let mut record = a.record.take().ok_or(error!(VeiledError::MissingMarketAccounts))?;
@@ -516,13 +542,17 @@ fn execute<'info>(a: &mut Transact<'info>, x: &TransactArgs) -> Result<Outcome> 
     Ok(Outcome { right: c, minted, settled, withdrawn: None })
 }
 
-/// Actions 5–13: CPI into `veiled_venue`, then book only what the pool's own measurement shows.
+/// Actions 5–15: CPI into `veiled_venue`, then book only what the pool's own measurement shows.
 ///
 /// - V4: a USDC-spending action moves exactly `out_amount − fee` from Pool USDC to the venue vault (the fee goes
 ///   to Treasury); any other action leaves Pool USDC untouched before the venue pays.
 /// - V3: a kind-1 note mints only the measured pool increase minus the fee.
 /// - V2: any other minted note takes its amount from the venue's return data (checked, V6).
+///
+/// Parlays (14–15) forward `rem` (`[ParlayGlobals, legs …]`) to the venue; PARLAY_BUY's ticket must carry the
+/// note asset `veiled` derived from the legs and `nf1` before the proof (`venue_asset`).
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn venue_action<'info>(
     a: &mut Transact<'info>,
     x: &TransactArgs,
@@ -531,6 +561,9 @@ fn venue_action<'info>(
     pool_usdc: &AccountInfo<'info>,
     tp: &AccountInfo<'info>,
     fee_to: &AccountInfo<'info>,
+    nf1: &[u8; 32],
+    venue_asset: u64,
+    rem: &[AccountInfo<'info>],
 ) -> Result<Outcome> {
     let vm = a.venue_market.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?.to_account_info();
     let vp = a.venue_program.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?.to_account_info();
@@ -572,6 +605,7 @@ fn venue_action<'info>(
         fee_to,
         token_program: tp,
         system_program: &system,
+        extra_accounts: if matches!(x.action, ACTION_PARLAY_BUY | ACTION_PARLAY_CLAIM) { rem } else { &[] },
     };
     let (extra, venue_min_output) = if x.action == ACTION_MKT_CREATE {
         // F2: the create parameters were bound by the proof through `ext_data_hash`: `recipient` is the
@@ -585,6 +619,12 @@ fn venue_action<'info>(
         e.extend_from_slice(&resolution_deadline.to_le_bytes());
         e.extend_from_slice(&x.recipient.to_bytes());
         (e, 0)
+    } else if x.action == ACTION_PARLAY_BUY {
+        // The venue re-derives the ticket id from the leg accounts, these outcomes and `nf1`; `min_output` is
+        // the proven minimum payout (slippage).
+        let mut e = nf1.to_vec();
+        e.extend_from_slice(&x.recipient.to_bytes()[..x.side as usize]);
+        (e, x.min_output)
     } else {
         (vec![], x.min_output)
     };
@@ -607,6 +647,7 @@ fn venue_action<'info>(
     let (out_kind, out_sub) = match x.action {
         ACTION_MKT_BUY => (KIND_VENUE_SHARES, x.side as u64),
         ACTION_TURBO_BET => (KIND_TURBO, x.side as u64),
+        ACTION_PARLAY_BUY => (KIND_PARLAY, 0),
         ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_VENUE_LP, 0),
         _ => (KIND_BALANCE, 0),
     };
@@ -620,6 +661,11 @@ fn venue_action<'info>(
         res.minted
     };
     let asset = if out_kind == KIND_BALANCE { USDC_ASSET } else { venue::market_id_of(&vm)? };
+    if x.action == ACTION_PARLAY_BUY {
+        // V2: the ticket the venue created is the one the legs and `nf1` derive (its asset is that id's).
+        require_keys_eq!(*vm.owner, VENUE_PROGRAM_ID, VeiledError::BadVenueAccount);
+        require!(asset == venue_asset, VeiledError::ParlayTicketMismatch);
+    }
     let c = commitment(out_kind, asset, out_sub, minted, &x.mint_owner_blind)?;
     Ok(Outcome { right: c, minted, settled: None, withdrawn: None })
 }

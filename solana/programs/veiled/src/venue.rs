@@ -1,4 +1,4 @@
-//! The venue CPI (NEAR-PORT §2.2, I-1): `transact` calls `veiled_venue::execute` for actions 5–13 with the
+//! The venue CPI (NEAR-PORT §2.2, I-1): `transact` calls `veiled_venue::execute` for actions 5–15 with the
 //! Authority PDA signing. The invariants this file enforces:
 //!
 //! - **V1** the spent `(kind, asset, sub)` comes from the action and the venue account passed (whose owner must be
@@ -67,6 +67,9 @@ pub struct VenueAccs<'a, 'info> {
     pub fee_to: &'a AccountInfo<'info>,
     pub token_program: &'a AccountInfo<'info>,
     pub system_program: &'a AccountInfo<'info>,
+    /// Parlays (14–15) only: `[ParlayGlobals, leg market 1 … n]`, forwarded after the fixed nine with their own
+    /// writable flag and never as signers. Empty for every other action.
+    pub extra_accounts: &'a [AccountInfo<'info>],
 }
 
 /// Runs the venue for `call`, returning its (V6-checked) result. Writes into `pool_usdc`.
@@ -74,7 +77,8 @@ pub fn cpi_execute(a: &VenueAccs<'_, '_>, call: &VenueCall) -> Result<VenueResul
     // V1 / V5: the account the caller passed is a market of the venue program, and that program is the constant.
     // MKT_CREATE's market does not exist yet (empty and system-owned; the venue creates it and checks the PDA).
     let owner = *a.venue_account.owner;
-    let fresh = call.action == ACTION_MKT_CREATE
+    // A parlay ticket does not exist before PARLAY_BUY either (the venue creates it at the PDA `veiled` checked).
+    let fresh = (call.action == ACTION_MKT_CREATE || call.action == ACTION_PARLAY_BUY)
         && owner == anchor_lang::system_program::ID
         && a.venue_account.data_is_empty();
     require!(owner == VENUE_PROGRAM_ID || fresh, VeiledError::BadVenueAccount);
@@ -86,22 +90,18 @@ pub fn cpi_execute(a: &VenueAccs<'_, '_>, call: &VenueCall) -> Result<VenueResul
     let tag = &veiled_venue::instruction::Execute::DISCRIMINATOR;
     data.extend_from_slice(tag);
     call.serialize(&mut data).map_err(|_| error!(VeiledError::BadVenueAccount))?;
-    let ix = Instruction {
-        program_id: VENUE_PROGRAM_ID,
-        accounts: vec![
-            AccountMeta::new_readonly(a.authority.key(), true),
-            AccountMeta::new(a.payer.key(), true),
-            AccountMeta::new(a.venue_config.key(), false),
-            AccountMeta::new(a.venue_vault.key(), false),
-            AccountMeta::new(a.market.key(), false),
-            AccountMeta::new(a.pool_usdc.key(), false),
-            AccountMeta::new(a.fee_to.key(), false),
-            AccountMeta::new_readonly(a.token_program.key(), false),
-            AccountMeta::new_readonly(a.system_program.key(), false),
-        ],
-        data,
-    };
-    let infos = [
+    let mut accounts = vec![
+        AccountMeta::new_readonly(a.authority.key(), true),
+        AccountMeta::new(a.payer.key(), true),
+        AccountMeta::new(a.venue_config.key(), false),
+        AccountMeta::new(a.venue_vault.key(), false),
+        AccountMeta::new(a.market.key(), false),
+        AccountMeta::new(a.pool_usdc.key(), false),
+        AccountMeta::new(a.fee_to.key(), false),
+        AccountMeta::new_readonly(a.token_program.key(), false),
+        AccountMeta::new_readonly(a.system_program.key(), false),
+    ];
+    let mut infos = vec![
         a.authority.clone(),
         a.payer.clone(),
         a.venue_config.clone(),
@@ -113,6 +113,11 @@ pub fn cpi_execute(a: &VenueAccs<'_, '_>, call: &VenueCall) -> Result<VenueResul
         a.system_program.clone(),
         a.venue_program.clone(),
     ];
+    for acc in a.extra_accounts {
+        accounts.push(AccountMeta { pubkey: acc.key(), is_signer: false, is_writable: acc.is_writable });
+        infos.push(acc.clone());
+    }
+    let ix = Instruction { program_id: VENUE_PROGRAM_ID, accounts, data };
     invoke_signed(&ix, &infos, &[AUTHORITY_SIGNER])?;
     // V6: only return data that the venue itself set.
     let (program, bytes) = get_return_data().ok_or(error!(VeiledError::BadVenueReturn))?;
@@ -141,4 +146,48 @@ pub fn venue_address() -> Pubkey {
 /// A venue market's address: `["market", id u64 LE]` of the venue program.
 pub fn venue_market_address(id: u64) -> Pubkey {
     Pubkey::find_program_address(&[b"market", &id.to_le_bytes()], &VENUE_PROGRAM_ID).0
+}
+
+/// A kind-5 note's asset from its ticket id: the low 63 bits of the big-endian id (the SDK's `assetIdFromHash`, the
+/// market-id rule).
+pub fn ticket_asset_id(ticket_id: &[u8; 32]) -> u64 {
+    u64::from_be_bytes(ticket_id[24..32].try_into().unwrap_or([0; 8])) & ((1u64 << 63) - 1)
+}
+
+/// The parlay accounts after `transact`'s own (remaining accounts): `[ParlayGlobals, leg market 1 … n]`, every one
+/// owned by the venue program (V1). The venue checks the globals PDA and each leg's PDA and order itself.
+pub fn parlay_accounts<'a, 'info>(rem: &'a [AccountInfo<'info>]) -> Result<&'a [AccountInfo<'info>]> {
+    require!(!rem.is_empty() && rem.len() <= 1 + PARLAY_MAX_LEGS, VeiledError::MissingMarketAccounts);
+    for acc in rem {
+        require_keys_eq!(*acc.owner, VENUE_PROGRAM_ID, VeiledError::BadVenueAccount);
+    }
+    Ok(rem)
+}
+
+/// PARLAY_BUY's leg binding (NEAR-PORT §2.2), checked before the proof: `side` = n (2–4), `recipient` byte i = the
+/// outcome (1–4) of leg i and the rest zero, the remaining accounts are `[globals, leg 1 … n]`, and the ticket
+/// account must be `["ticket", sha256(id_1 LE ‖ outcome_1 ‖ … ‖ id_n LE ‖ outcome_n ‖ nf1)]` of the venue program,
+/// with each id read from its leg account. The proof binds the ticket account (`ext.market`), `recipient` and `side`
+/// and `nf1`, so a relayer can swap no leg, outcome or order. Returns the ticket's note asset.
+pub fn parlay_binding(ticket: &AccountInfo, recipient: &Pubkey, side: u8, nf1: &[u8; 32], rem: &[AccountInfo]) -> Result<u64> {
+    let n = side as usize;
+    require!((PARLAY_MIN_LEGS..=PARLAY_MAX_LEGS).contains(&n), VeiledError::BadOutcomeCount);
+    let r = recipient.to_bytes();
+    require!(
+        r[..n].iter().all(|o| (1..=4).contains(o)) && r[n..].iter().all(|&b| b == 0),
+        VeiledError::BadRecipient
+    );
+    let rem = parlay_accounts(rem)?;
+    require!(rem.len() == 1 + n, VeiledError::MissingMarketAccounts);
+    let mut pre = [0u8; PARLAY_MAX_LEGS * 9 + 32];
+    for (i, leg) in rem[1..].iter().enumerate() {
+        let id = market_id_of(leg)?;
+        pre[i * 9..i * 9 + 8].copy_from_slice(&id.to_le_bytes());
+        pre[i * 9 + 8] = r[i];
+    }
+    pre[n * 9..n * 9 + 32].copy_from_slice(nf1);
+    let tid = solana_sha256_hasher::hashv(&[&pre[..n * 9 + 32]]).to_bytes();
+    let key = Pubkey::find_program_address(&[b"ticket", &tid], &VENUE_PROGRAM_ID).0;
+    require_keys_eq!(ticket.key(), key, VeiledError::ParlayTicketMismatch);
+    Ok(ticket_asset_id(&tid))
 }

@@ -59,18 +59,25 @@ pub const ACTION_TURBO_CLAIM: u8 = 13;
 /// Turbo sides (the `sub` of a kind-4 note).
 pub const TURBO_UP: u8 = 1;
 pub const TURBO_DOWN: u8 = 2;
+/// Parlays: USDC → a kind-5 ticket note `(5, ticket asset_id, 0)` whose amount is the potential payout, and back
+/// (NEAR-PORT §2.2). PARLAY_BUY's `side` is the leg count and `recipient` byte i the outcome of leg i.
+pub const ACTION_PARLAY_BUY: u8 = 14;
+pub const ACTION_PARLAY_CLAIM: u8 = 15;
+/// Legs per parlay ticket.
+pub const PARLAY_MIN_LEGS: usize = 2;
+pub const PARLAY_MAX_LEGS: usize = 4;
 
 /// The venue program (V5: the CPI target is this constant, never an account).
 pub const VENUE_PROGRAM_ID: Pubkey = pubkey!("8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos");
 
-/// True for the private actions `veiled_venue` executes (markets 5–11, turbo 12–13).
+/// True for the private actions `veiled_venue` executes (markets 5–11, turbo 12–13, parlays 14–15).
 pub fn is_venue_action(action: u8) -> bool {
-    (ACTION_MKT_BUY..=ACTION_TURBO_CLAIM).contains(&action)
+    (ACTION_MKT_BUY..=ACTION_PARLAY_CLAIM).contains(&action)
 }
 
 /// True for a venue action that spends USDC from the pool (V4).
 pub fn venue_spends_usdc(action: u8) -> bool {
-    matches!(action, ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET)
+    matches!(action, ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET | ACTION_PARLAY_BUY)
 }
 
 /// Cluster tags bound into extDataHash and screening attestations (ARCHITECTURE §6, §7).
