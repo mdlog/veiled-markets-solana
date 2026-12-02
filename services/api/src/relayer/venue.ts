@@ -1,18 +1,20 @@
-// Relay checks for the venue actions 5–11 (NEAR-PORT §2.2). The proof binds action, side, amounts, fee, market and
+// Relay checks for the venue actions 5–15 (NEAR-PORT §2.2): the market actions 5–11, turbo 12–13 and parlays 14–15. The proof binds action, side, amounts, fee, market and
 // recipient, so the relayer cannot change a request: it refuses early, with a stable code, whatever `veiled`'s precheck
 // (instructions/transact.rs) or `veiled_venue::execute` (execute.rs, market_ops.rs) would refuse, before any SOL is
 // spent. Simulation stays the last line: a rule missed here still costs nothing.
-import { PublicKey } from '@solana/web3.js';
-import { assetIdFromHash, unpackCreateTimes } from '../sdk.js';
+import { PublicKey, SystemProgram } from '@solana/web3.js';
+import { assetIdFromHash, parlayAssetId, parlayTicketId, turboMath, unpackCreateTimes } from '../sdk.js';
 import { hex } from '../util/bytes.js';
 import { ApiError, badRequest, unavailable } from '../util/errors.js';
 import { be32ToBig } from '../veiled/ext.js';
 import {
-  CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, VENUE_ACTION, VENUE_PAUSE, VENUE_STATUS,
-  VENUE_STATUS_NAMES, venueSpendsUsdc, type VenueConfigInfo, type VenueMarket, type VenueProgram,
+  CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, isParlayAction, isTurboAction, PARLAY, PARLAY_STATUS_NAMES,
+  ROUND_STATUS_NAMES, TURBO, VENUE_ACTION, VENUE_PAUSE, VENUE_STATUS, VENUE_STATUS_NAMES, venueSpendsUsdc, type ParlayGlobalsAccount,
+  type ParlayTicketAccount, type TurboRoundAccount, type VenueConfigInfo, type VenueMarket, type VenueProgram,
 } from '../venue/program.js';
+import { checkClaim, checkSlip, PARLAY_ERRORS, type ParlayErrorName, type SlipCheck } from '../venue/parlay.js';
 import { quoteVenue, VenueQuoteError, withSlippage, type VenueQuote, type VenueQuoteAction } from '../venue/quote.js';
-import type { VenueState } from '../venue/state.js';
+import type { GlobalsRead, MarketRead, VenueState } from '../venue/state.js';
 import type { RelayInput } from './request.js';
 
 export interface VenueRelayDeps {
@@ -28,23 +30,31 @@ export interface VenueRelayDeps {
 /** Note kinds (I-2): the spent note's class per action (V1, `veiled` handle_transact). */
 const KIND_USDC = 1n;
 const KIND_VENUE_LP = 3n;
+const KIND_TURBO = 4n;
+const KIND_PARLAY = 5n;
 const KIND_VENUE_SHARES = 6n;
 const USDC_ASSET = 1n;
 
 /** What a checked venue relay needs to build and verify its transaction. */
 export interface VenuePlan {
   action: number;
-  /** The venue Market PDA (for MKT_CREATE, the new market's). */
+  /**
+   * The venue account `veiled` passes: the Market PDA (for MKT_CREATE, the new market's), the TurboRound (12, 13), or
+   * the Ticket (14 creates it at this PDA, 15 claims it).
+   */
   market: PublicKey;
+  /** The market id, or the round's or the ticket's asset id. */
   marketId: bigint;
   /** The spent note's class, as the program derives it (V1). */
   kind: bigint;
   asset: bigint;
   sub: bigint;
-  /** extDataHash `recipient`: the metadata hash for MKT_CREATE, else none. */
+  /** extDataHash `recipient`: the metadata hash for MKT_CREATE, the outcomes for PARLAY_BUY, else none. */
   extRecipient: PublicKey | null;
-  /** Rent of the Market account MKT_CREATE creates (lamports, from the cluster); 0 otherwise. */
+  /** Rent of the account the action creates (MKT_CREATE's Market, PARLAY_BUY's Ticket; lamports, from the cluster); 0 otherwise. */
   marketRentLamports: number;
+  /** The accounts after `transact`'s own: `[ParlayGlobals (w), legs …]` for 14–15, none otherwise. */
+  remaining: { pubkey: PublicKey; isWritable: boolean }[];
 }
 
 /** The venue math action of each relay action 5–10 (MKT_CREATE has none: it creates the market). */
@@ -72,6 +82,29 @@ export function checkVenueShape(input: RelayInput): void {
   if (act === VENUE_ACTION.MKT_CREATE) {
     if (a.side < 2 || a.side > 4) throw badRequest('bad_outcome_count', 'side is the number of outcomes for MKT_CREATE: 2, 3 or 4');
     if (isZero(a.recipient)) throw badRequest('metadata_hash_required', 'MKT_CREATE carries the metadata hash as recipient: it must not be zero');
+  } else if (act === VENUE_ACTION.PARLAY_BUY) {
+    // `veiled` precheck and `parlay_binding`: side = n (2–4), recipient byte i = the outcome of leg i (1–4), the rest 0.
+    if (a.side < PARLAY.MIN_LEGS || a.side > PARLAY.MAX_LEGS) throw badRequest('parlay_leg_count', 'side is the leg count for PARLAY_BUY: 2, 3 or 4');
+    const r = a.recipient.toBytes();
+    if (!r.subarray(0, a.side).every((o) => o >= 1 && o <= 4) || !r.subarray(a.side).every((b) => b === 0)) {
+      throw badRequest('parlay_bad_outcomes', 'recipient carries the outcomes for PARLAY_BUY: byte i = the outcome (1–4) of leg i, the rest 0');
+    }
+    if (!input.legs || input.legs.length !== a.side) {
+      throw badRequest('parlay_legs_required', `legs (the ${a.side} leg markets, in slip order) are required for PARLAY_BUY`);
+    }
+    if (!input.market) throw badRequest('market_required', 'market (the Ticket PDA, plan.parlay.ticket) is required');
+  } else if (act === VENUE_ACTION.PARLAY_CLAIM) {
+    // The proof binds side 0, min_output 0 and recipient 0 for a claim; the venue refuses anything else (BadExtra).
+    if (a.side !== 0) throw badRequest('bad_side', 'side must be 0 for PARLAY_CLAIM');
+    if (!isZero(a.recipient)) throw badRequest('unexpected_recipient', 'only withdrawals, MKT_CREATE and PARLAY_BUY have a recipient');
+    if (a.minOutput !== 0n) throw badRequest('bad_min_output', 'min_output must be 0 for PARLAY_CLAIM');
+    if (!input.market) throw badRequest('market_required', 'market (the Ticket account) is required');
+  } else if (isTurboAction(act)) {
+    // `veiled` precheck and `execute_turbo`: UP or DOWN, no recipient, min_output 0 (the venue refuses anything else).
+    if (a.side !== TURBO.UP && a.side !== TURBO.DOWN) throw badRequest('bad_side', 'side must be 1 (UP) or 2 (DOWN) for TURBO_BET and TURBO_CLAIM');
+    if (!isZero(a.recipient)) throw badRequest('unexpected_recipient', 'only withdrawals and MKT_CREATE have a recipient');
+    if (a.minOutput !== 0n) throw badRequest('bad_min_output', 'min_output must be 0 for TURBO_BET and TURBO_CLAIM');
+    if (!input.market) throw badRequest('market_required', 'market (the TurboRound account) is required');
   } else {
     if (act === VENUE_ACTION.LP_ADD || act === VENUE_ACTION.LP_WITHDRAW) {
       if (a.side !== 0) throw badRequest('bad_side', 'side must be 0 for LP_ADD and LP_WITHDRAW');
@@ -81,6 +114,8 @@ export function checkVenueShape(input: RelayInput): void {
     if (!isZero(a.recipient)) throw badRequest('unexpected_recipient', 'only withdrawals and MKT_CREATE have a recipient');
     if (!input.market) throw badRequest('market_required', 'market (the venue Market account) is required');
   }
+  // The relayer takes a claim's legs from its ticket; only a buy names them.
+  if (input.legs && act !== VENUE_ACTION.PARLAY_BUY) throw badRequest('unexpected_legs', 'only PARLAY_BUY carries legs');
   // §2.2: REDEEM and REFUND pay a fixed amount; their min_output is 0.
   if ((act === VENUE_ACTION.MKT_REDEEM || act === VENUE_ACTION.MKT_REFUND) && a.minOutput !== 0n) {
     throw badRequest('bad_min_output', 'min_output must be 0 for MKT_REDEEM and MKT_REFUND');
@@ -116,6 +151,8 @@ export async function checkVenueChain(
   if (!cfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
 
   if (act === VENUE_ACTION.MKT_CREATE) return checkCreate(deps, cfg, input, o);
+  if (isTurboAction(act)) return checkTurboRelay(deps, cfg, input, o);
+  if (isParlayAction(act)) return act === VENUE_ACTION.PARLAY_BUY ? checkParlayBuyRelay(deps, cfg, input, o) : checkParlayClaimRelay(deps, cfg, input, o);
 
   const market = input.market!;
   const read = await deps.state.readMarket(market);
@@ -142,7 +179,7 @@ export async function checkVenueChain(
       : act === VENUE_ACTION.LP_WITHDRAW
         ? [KIND_VENUE_LP, m.id, 0n]
         : [KIND_VENUE_SHARES, m.id, BigInt(a.side)];
-  return { action: act, market, marketId: m.id, kind, asset, sub, extRecipient: null, marketRentLamports: 0 };
+  return { action: act, market, marketId: m.id, kind, asset, sub, extRecipient: null, marketRentLamports: 0, remaining: [] };
 }
 
 /**
@@ -283,6 +320,234 @@ async function checkCreate(
     sub: 0n,
     extRecipient: a.recipient,
     marketRentLamports: rent,
+    remaining: [],
+  };
+}
+
+// ---- turbo (actions 12, 13) ----
+
+/** What a turbo action gives at the round's current state: the stake a bet mints, or the USDC a claim pays. */
+export interface TurboQuote {
+  /** USDC into the venue (bet) or the stake claimed (claim). */
+  amountIn: bigint;
+  /** Bet: the net stake minted (amount − the 0.5 % fee). Claim: the USDC the venue pays (before the relayer fee). */
+  out: bigint;
+  /** The bet's 0.5 % fee (0 on a claim). */
+  fee: bigint;
+}
+
+/** A TurboRound read for a relay or quote, or the error a client acts on. */
+export async function readTurboRound(state: VenueState, address: PublicKey): Promise<TurboRoundAccount> {
+  const read = await state.readRound(address);
+  if (read.kind === 'missing') throw badRequest('round_not_found', 'no turbo round at this address (closed rounds are gone from chain)');
+  if (read.kind === 'foreign') throw badRequest('not_a_turbo_round', `this account is not a turbo round (${read.reason})`, { owner: read.owner });
+  return read.round;
+}
+
+/**
+ * The venue's rules for a turbo action on round `r` (turbo/execute.rs), before any SOL is spent. A bet needs turbo
+ * unpaused, the round active and `now` before its betting deadline less the relayer's margin, and at least the
+ * minimum bet after the relayer fee. A claim needs the round settled (the winning side only) or cancelled, a stake the
+ * side still owes, and a payout above the relayer fee. `amountIn` is what enters the venue: for a bet `out_amount −
+ * fee`, for a claim the stake (`out_amount`).
+ */
+export function checkTurboRound(cfg: VenueConfigInfo, r: TurboRoundAccount, act: number, side: number, amountIn: bigint, o: { now: number; marginSec: number }): TurboQuote {
+  const status = ROUND_STATUS_NAMES[r.status] ?? `status ${r.status}`;
+  if (act === VENUE_ACTION.TURBO_BET) {
+    if (cfg.paused & VENUE_PAUSE.TURBO) throw badRequest('venue_paused', 'turbo bets are paused on the venue');
+    if (r.status !== TURBO.ACTIVE) throw badRequest('round_not_active', `the round is ${status}: no more bets`, { status: r.status });
+    if (o.now >= r.bettingDeadline - o.marginSec) {
+      throw badRequest('betting_closed', 'betting on this round has closed (bets close a fifth of the round before its end)', {
+        betting_deadline: r.bettingDeadline,
+      });
+    }
+    if (amountIn < TURBO.MIN_TRADE) {
+      throw badRequest('below_min_trade', `a bet needs at least ${TURBO.MIN_TRADE} micro-USDC after the relayer fee`, { min_trade: TURBO.MIN_TRADE.toString() });
+    }
+    const fee = turboMath.turboFee(amountIn);
+    return { amountIn, out: amountIn - fee, fee };
+  }
+  if (r.status !== TURBO.RESOLVED && r.status !== TURBO.CANCELLED) {
+    throw badRequest('round_not_settled', `the round is ${status}: claims open once it is settled or cancelled`, { status: r.status, close_ts: r.closeTs });
+  }
+  if (r.status === TURBO.RESOLVED && side !== r.winner) throw badRequest('losing_side', 'only the winning side of a settled round is paid', { winner: r.winner });
+  const claimed = side === TURBO.UP ? r.claimedUp : r.claimedDown;
+  const pool = side === TURBO.UP ? r.poolUp : r.poolDown;
+  if (claimed + amountIn > pool) {
+    throw badRequest('turbo_overclaim', 'the claim exceeds the stake this side still owes', { owed: (pool - claimed).toString() });
+  }
+  // turbo/constants.rs `payout`: stake × payout_pool / winning_stake, floored; a cancelled round refunds the stake.
+  const out = r.status === TURBO.CANCELLED ? amountIn : r.winningStake === 0n ? 0n : (amountIn * r.payoutPool) / r.winningStake;
+  return { amountIn, out, fee: 0n };
+}
+
+async function checkTurboRelay(
+  deps: VenueRelayDeps,
+  cfg: VenueConfigInfo,
+  input: RelayInput,
+  o: { now: number; marginSec: number },
+): Promise<VenuePlan> {
+  const a = input.args;
+  const round = await readTurboRound(deps.state, input.market!);
+  const bet = a.action === VENUE_ACTION.TURBO_BET;
+  // V1, F4: a bet puts `out_amount − fee` of USDC into the venue; a claim spends the full stake note.
+  const q = checkTurboRound(cfg, round, a.action, a.side, bet ? a.outAmount - a.fee : a.outAmount, o);
+  // `veiled` mints the payout less the fee and refuses one that does not exceed it (AmountTooSmall).
+  if (!bet && q.out <= a.fee) throw proceedsBelowFee(q.out, a.fee);
+  return {
+    action: a.action,
+    market: input.market!,
+    marketId: round.assetId,
+    // A bet spends a USDC note; a claim spends the kind-4 stake note (4, round asset id, side).
+    kind: bet ? KIND_USDC : KIND_TURBO,
+    asset: bet ? USDC_ASSET : round.assetId,
+    sub: bet ? 0n : BigInt(a.side),
+    extRecipient: null,
+    marketRentLamports: 0,
+    remaining: [],
+  };
+}
+
+// ---- parlays (actions 14, 15) ----
+
+/** A program refusal of a parlay action as the API error a client acts on (400, its own code; the venue error name in `details.error`). */
+export function parlayError(name: ParlayErrorName, extra: Record<string, unknown> = {}): ApiError {
+  const [code, message] = PARLAY_ERRORS[name]!;
+  if (name === 'ParlayBadGlobals') return unavailable(code, 'the parlay pool is not initialized on this cluster yet');
+  return badRequest(code, message, { error: name, ...extra });
+}
+
+/** The ParlayGlobals read, or the 503 a client waits on before `init_parlay`. */
+export function requireGlobals(r: GlobalsRead): ParlayGlobalsAccount {
+  if (r.kind !== 'globals') throw unavailable('parlay_not_initialized', 'the parlay pool is not initialized on this cluster yet');
+  return r.globals;
+}
+
+/** A slip refusal with the quote's numbers a client needs to fix it (the payout for slippage, the largest stake). */
+export function slipError(c: SlipCheck): ApiError {
+  const q = c.quote;
+  return parlayError(c.refusal!, {
+    ...(c.leg === null ? {} : { leg: c.leg }),
+    ...(q ? { payout: q.payout.toString(), max_stake: q.maxStake.toString(), combined_odds_bps: q.combinedOddsBps.toString() } : {}),
+  });
+}
+
+/** Each leg read as the slip needs it: a venue Market, else the error `veiled` (V1) or the venue would fail with. */
+function slipLegs(reads: readonly MarketRead[], outcomes: Uint8Array): { marketId: bigint; outcome: number; market: VenueMarket }[] {
+  return reads.map((r, i) => {
+    if (r.kind === 'missing') throw badRequest('market_not_found', `leg ${i} is not a venue market (no account at this address)`, { leg: i });
+    if (r.kind === 'foreign') throw badRequest('not_a_venue_market', `leg ${i} is not a venue market (${r.reason})`, { leg: i, owner: r.owner });
+    return { marketId: r.market.id, outcome: outcomes[i]!, market: r.market };
+  });
+}
+
+/**
+ * PARLAY_BUY: `veiled`'s leg binding (the legs are venue Markets, the ticket is the PDA of their ids, the outcomes and
+ * nf1) and every check of the venue's `buy` on the pool and the legs read now, in one RPC call at one slot (K-1). The
+ * stake is `out_amount − fee`; `min_output` is the minimum payout. The relayer pays the Ticket's rent (in the fee).
+ */
+async function checkParlayBuyRelay(
+  deps: VenueRelayDeps,
+  cfg: VenueConfigInfo,
+  input: RelayInput,
+  o: { now: number; marginSec: number },
+): Promise<VenuePlan> {
+  const a = input.args;
+  const ticket = input.market!;
+  if (cfg.paused & VENUE_PAUSE.PARLAY) throw parlayError('Paused');
+  const read = await deps.state.readSlip(input.legs!, ticket);
+  const g = requireGlobals(read.globals);
+  const outcomes = a.recipient.toBytes().subarray(0, a.side);
+  const legs = slipLegs(read.legs, outcomes);
+  // veiled `parlay_binding`: the ticket account must be ["ticket", sha256(id_1 LE ‖ outcome_1 ‖ … ‖ nf1)].
+  const tid = parlayTicketId(legs.map((l) => ({ marketId: l.marketId, outcome: l.outcome })), input.nf1);
+  const expected = deps.program.ticketPda(tid);
+  if (!expected.equals(ticket)) {
+    throw badRequest('parlay_ticket_mismatch', 'market must be the Ticket PDA of these legs (in this order), their outcomes and nf1', {
+      error: 'ParlayTicketMismatch',
+      expected: expected.toBase58(),
+    });
+  }
+  const c = checkSlip({ cfg, g, legs, stake: a.outAmount - a.fee, minPayout: a.minOutput, now: o.now, slot: read.slot, marginSec: o.marginSec });
+  if (c.refusal) throw slipError(c);
+  // The venue creates the ticket: the address must be empty and system-owned (lamports alone do not block it).
+  const t = read.ticket;
+  if (t && !(t.owner.equals(SystemProgram.programId) && t.data.length === 0)) throw parlayError('ParlayTicketExists');
+  return {
+    action: a.action,
+    market: ticket,
+    marketId: parlayAssetId(tid),
+    kind: KIND_USDC,
+    asset: USDC_ASSET,
+    sub: 0n,
+    // The proof binds the outcomes through ext.recipient (as MKT_CREATE binds its metadata hash).
+    extRecipient: a.recipient,
+    marketRentLamports: await deps.state.ticketRentLamports(),
+    remaining: [{ pubkey: deps.program.parlayGlobalsPda, isWritable: true }, ...input.legs!.map((pubkey) => ({ pubkey, isWritable: false }))],
+  };
+}
+
+/** A ticket for a claim or a quote, or the error a client acts on. */
+export async function readParlayTicket(state: VenueState, address: PublicKey): Promise<ParlayTicketAccount> {
+  const read = await state.readTicket(address);
+  if (read.kind === 'missing') throw badRequest('ticket_not_found', 'no parlay ticket at this address (a finished ticket may be closed)');
+  if (read.kind === 'foreign') throw badRequest('not_a_parlay_ticket', `this account is not a parlay ticket (${read.reason})`, { owner: read.owner });
+  return read.ticket;
+}
+
+/** What a claim of `t` pays now, its fee, and the accounts it passes; throws the program's refusal. */
+export async function evaluateClaim(
+  deps: Pick<VenueRelayDeps, 'state' | 'program'>,
+  cfg: VenueConfigInfo,
+  t: ParlayTicketAccount,
+  now: number,
+): Promise<{ paid: bigint; fee: bigint; status: number; remaining: VenuePlan['remaining'] }> {
+  if (t.claimed) throw parlayError('ParlayAlreadyClaimed');
+  // An ACTIVE ticket is settled on use: every leg, writable, in order. A settled one needs none.
+  const legKeys = t.status === PARLAY.ACTIVE ? t.legs.map((l) => deps.program.marketPda(l.marketId)) : [];
+  const read = await deps.state.readSlip(legKeys);
+  requireGlobals(read.globals);
+  const markets = read.legs.map((r) => (r.kind === 'market' ? r.market : null));
+  const c = checkClaim(t, t.status === PARLAY.ACTIVE ? markets : [], cfg, now);
+  if (c.refusal) {
+    throw parlayError(c.refusal, { status: PARLAY_STATUS_NAMES[c.status] ?? c.status, leg_states: c.legs.map((l) => l.state) });
+  }
+  return {
+    paid: c.paid!,
+    fee: c.fee!,
+    status: c.status,
+    remaining: [{ pubkey: deps.program.parlayGlobalsPda, isWritable: true }, ...legKeys.map((pubkey) => ({ pubkey, isWritable: true }))],
+  };
+}
+
+/**
+ * PARLAY_CLAIM: the ticket (owner, layout, PDA, asset id), unclaimed, the whole note spent (`out_amount` = payout),
+ * every leg settled on use with the venue's state machine, and a payment above the relayer fee (F4: the fee comes out
+ * of the measured proceeds).
+ */
+async function checkParlayClaimRelay(
+  deps: VenueRelayDeps,
+  cfg: VenueConfigInfo,
+  input: RelayInput,
+  o: { now: number },
+): Promise<VenuePlan> {
+  const a = input.args;
+  const t = await readParlayTicket(deps.state, input.market!);
+  if (t.claimed) throw parlayError('ParlayAlreadyClaimed');
+  if (a.outAmount !== t.payout) throw parlayError('ParlayWrongAmount', { payout: t.payout.toString() });
+  const c = await evaluateClaim(deps, cfg, t, o.now);
+  if (c.paid <= a.fee) throw proceedsBelowFee(c.paid, a.fee);
+  return {
+    action: a.action,
+    market: input.market!,
+    marketId: t.assetId,
+    // The spent note is the kind-5 ticket note (5, asset id, 0); the claim mints USDC.
+    kind: KIND_PARLAY,
+    asset: t.assetId,
+    sub: 0n,
+    extRecipient: null,
+    marketRentLamports: 0,
+    remaining: c.remaining,
   };
 }
 
@@ -312,4 +577,14 @@ export const VENUE_ERRORS: Record<string, [string, string]> = {
   BadVenueReturn: ['venue_failed', 'the venue returned no result'],
   VenueMismatch: ['venue_failed', 'the venue moved a different amount than it reported'],
   ZeroMintBlind: ['zero_mint_blind', 'mint_owner_blind must not be zero'],
+  // Turbo (turbo/execute.rs).
+  TurboRoundMismatch: ['not_a_turbo_round', 'the account is not the turbo round named'],
+  TurboRoundNotActive: ['round_not_active', 'the round is not open for bets'],
+  TurboBettingClosed: ['betting_closed', 'betting on this round has closed'],
+  TurboNotSettled: ['round_not_settled', 'the round is not settled or cancelled yet'],
+  TurboNotWinner: ['losing_side', 'only the winning side of a settled round is paid'],
+  TurboOverclaim: ['turbo_overclaim', 'the claim exceeds the stake this side still owes'],
+  BadExtra: ['bad_min_output', 'the side, min_output or extra bytes are not the action\'s (turbo: min_output 0; parlay claim: side and min_output 0)'],
+  // Parlays (parlay/execute.rs) and `veiled`'s ParlayTicketMismatch.
+  ...Object.fromEntries(Object.entries(PARLAY_ERRORS).filter(([k]) => !['Paused', 'BadOutcome', 'Slippage', 'MarketMismatch', 'BelowMinTrade', 'Overflow'].includes(k))),
 };

@@ -42,9 +42,9 @@ const EVENTS = {
   config: () => venueEventData('ConfigChanged', { field: 'paused' }),
 };
 
-/** A later stage's event (not in this IDL): `ParlayPlaced`, with Anchor's discriminator rule sha256("event:ParlayPlaced")[..8]. */
+/** An event this IDL does not have (a stand-in for a later stage's), with Anchor's discriminator rule sha256("event:<name>")[..8]. */
 const votedPayload = () => {
-  const disc = createHash('sha256').update('event:ParlayPlaced').digest().subarray(0, 8);
+  const disc = createHash('sha256').update('event:NotInThisIdl').digest().subarray(0, 8);
   return Buffer.concat([disc, MARKET.toBuffer(), Buffer.from([2])]).toString('base64');
 };
 
@@ -118,8 +118,8 @@ describe('parseVeiledTx: venue events and actions 5–11', () => {
     expect(r.venue?.events).toEqual([{ name: 'MarketTraded', known: true, market: MARKET.toBase58(), data: expect.objectContaining({ outcome: 2, direction: 1 }) }]);
   });
 
-  it('every action 5–11 records its minted amount (the right leaf)', async () => {
-    for (const action of [5, 6, 7, 8, 9, 10, 11]) {
+  it('every venue action 5–15 records its minted amount (the right leaf): markets, turbo, parlay ticket and claim', async () => {
+    for (const action of [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) {
       const r = parseVeiledTx(program, `a${action}`, await parse(transactRaw(300 + action, action, [], BigInt(1000 + action), action === 9 || action === 10 ? 0 : 2)), false, VENUE_ID);
       expect(r.leaves[1]?.mintedAmount).toBe(String(1000 + action));
       expect(r.leaves[1]?.action).toBe(action);

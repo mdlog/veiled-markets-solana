@@ -34,16 +34,33 @@ const ITEMS: { label: string; id: string; text: string; links: { href: string; t
   },
 ]
 
-// Solana: the Turbo oracle is a venue feature (FEATURES.turbo, NEAR-PORT §4.3). Until it runs, its place shows the
-// market maker every market here trades on.
-if (!FEATURES.turbo) {
-  ITEMS.splice(2, 1, {
-    label: 'pm-AMM program',
-    id: PMAMM_PROGRAM,
-    text: 'The market maker every market here trades on. The Veiled pool trades on it like any other wallet.',
-    links: [{ href: accountUrl(PMAMM_PROGRAM), text: 'Solana Explorer' }],
-  })
-}
+// Solana: the first card is a program, the relayer pays Solana fees rather than gas, and the code is the Solana
+// repository. There is no Turbo oracle operator on Solana: rounds settle from Pyth accounts in veiled_venue
+// (veiled_venue/REPORT.md, Turbo). Until Veiled's own markets run (FEATURES.venueMarkets, NEAR-PORT §4.3), the third
+// card shows the market maker every market here trades on.
+/** veiled_venue on devnet (docs/solana/DEVNET.md, Addresses). */
+const VENUE_PROGRAM = '8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos'
+ITEMS[0].label = 'Program'
+ITEMS[1].text = 'Signs every private trade and pays its Solana fees and rent, for a USDC fee the program caps. The proof stops it from changing a trade.'
+ITEMS.splice(
+  2,
+  1,
+  FEATURES.venueMarkets
+    ? {
+        label: 'Venue program',
+        id: VENUE_PROGRAM,
+        text: `veiled_venue: Veiled’s own markets and their resolution${FEATURES.turbo ? ', and Turbo rounds settled from Pyth price accounts on chain' : ''}. The Veiled pool trades on it by CPI.`,
+        links: [{ href: accountUrl(VENUE_PROGRAM), text: 'Solana Explorer' }],
+      }
+    : {
+        label: 'pm-AMM program',
+        id: PMAMM_PROGRAM,
+        text: 'The market maker every market here trades on. The Veiled pool trades on it like any other wallet.',
+        links: [{ href: accountUrl(PMAMM_PROGRAM), text: 'Solana Explorer' }],
+      },
+)
+ITEMS[3].id = 'mdlog/veiled-markets-solana'
+ITEMS[3].text = 'Circuit, programs, services and app, under the MIT license.'
 
 export function Verify() {
   return (
@@ -91,8 +108,8 @@ export function Verify() {
             <div className="text-[14.5px] leading-relaxed text-[#c4c8d0]">
               <p className="font-semibold text-[#f3efe6]">Devnet beta. Test tokens only.</p>
               <p className="mt-1">
-                The program, circuit and relayer have not had an external audit. The proving key comes from a multi-party
-                phase-2 ceremony; a mainnet launch still waits on an audit.
+                The program, circuit and relayer have not had an external audit. The proving key comes from a phase-2
+                ceremony whose three contributions came from one party; mainnet waits on independent contributors and an audit.
               </p>
             </div>
           </div>

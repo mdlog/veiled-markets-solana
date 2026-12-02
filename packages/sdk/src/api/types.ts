@@ -120,8 +120,13 @@ export interface RelayRequest {
   nf1: string;
   nf2: string;
   args: RelayArgs;
-  /** pm-AMM market (required for BUY/SELL/REDEEM), or the venue Market PDA (5–10; for 11 the new market's PDA). */
+  /**
+   * pm-AMM market (required for BUY/SELL/REDEEM), or the venue account: the Market PDA (5–10; for 11 the new market's
+   * PDA), the TurboRound (12–13), the Ticket PDA (14: `plan.parlay.ticket`; 15: the ticket claimed).
+   */
   market?: string;
+  /** PARLAY_BUY only: the leg Market PDAs in slip order (`plan.parlay.remaining` without its first entry, the globals). */
+  legs?: string[];
 }
 
 export interface RelayResponse {
@@ -195,6 +200,8 @@ export interface QuoteResponse {
   creates_token_account: boolean;
   /** mkt_create: the relayer pays the new Market account's rent (included in network_rent_lamports and the fee). */
   creates_market_account?: boolean;
+  /** parlay_buy: the relayer pays the new Ticket account's rent (included in network_rent_lamports and the fee). */
+  creates_ticket_account?: boolean;
   /** Venue actions: the compute-unit limit the relayer requests (it sizes the priority fee in relayer_fee). */
   cu_limit?: number;
   price_before: number | null;
@@ -288,6 +295,45 @@ export interface VenueMarketSummary {
   trades: string;
   /** USDC volume of the indexed trades (buys in, sells released), micro-USDC. */
   volume: string;
+  /** The resolution state (votes, dispute, committee). Sent by this server version; absent from an older one. */
+  resolution?: VenueResolution;
+}
+
+/**
+ * A venue market's resolution state, from the live Market account (and the index for what the account does not keep:
+ * the cancel reason). The program moves a market with the clock only when someone touches it, so `status` is the
+ * stored one; `trading_ended` and the deadlines tell what the clock already allows.
+ */
+export interface VenueResolution {
+  status: VenueStatus;
+  /** Trading is over: the status left ACTIVE, or close_ts passed. */
+  trading_ended: boolean;
+  /** Trading was closed before close_ts (admin or trading closer). */
+  closed_early: boolean;
+  /** The trading closer may still close this market early. */
+  early_close_allowed: boolean;
+  close_ts: number;
+  resolution_deadline: number;
+  /** Set by the first vote; null before. */
+  voting_deadline: number | null;
+  dispute_deadline: number | null;
+  /** Bonded micro-USDC per outcome (n entries): the vote tally. */
+  tallies: string[];
+  total_voters: number;
+  total_bonded: string;
+  /** The counted vote's outcome once the vote was counted (null before, or on a tie). */
+  voted_outcome: number | null;
+  /** The vote was counted with a tie at the top: it went to the committee (R-5). */
+  tie: boolean;
+  dispute: { disputer: string; proposed_outcome: number; bond: string; disputed_at: number } | null;
+  /** With the committee since `escalated_at`; it must decide by `committee_deadline` or the market is cancelled. */
+  escalated_at: number | null;
+  committee_deadline: number | null;
+  /** The committee's decided outcome (null until its quorum agrees). */
+  committee_outcome: number | null;
+  resolved_by: 'admin' | 'votes' | 'committee' | 'dispute' | null;
+  /** From the indexed Cancelled event (null when not cancelled or not indexed). */
+  cancel_reason: 'admin' | 'resolution_deadline' | 'committee_timeout' | null;
 }
 
 export interface VenueMarketsResponse {
@@ -333,10 +379,357 @@ export interface VenueMarketDetailResponse extends VenueMarketSummary {
     min_trade: string;
     min_liquidity: string;
     max_buy_bps: number;
-    paused: { trading: boolean; create: boolean; lp_add: boolean };
+    paused: { trading: boolean; create: boolean; lp_add: boolean; turbo?: boolean };
     winner_claim_priority: number;
   } | null;
   recent_trades: VenueTrade[];
+}
+
+// ---- GET /v1/venue/markets/:id/votes ----
+export interface VenueVote {
+  voter: string;
+  outcome: number;
+  /** Micro-USDC bonded. */
+  bond: string;
+  /** The first bond on this outcome (its voter is the resolver if it wins). */
+  first: boolean;
+  /** A link to the voter's reasoning (≤ 300 bytes). */
+  evidence: string;
+  signature: string;
+  slot: number;
+  block_time: number | null;
+}
+
+export interface VenueMarketChange {
+  /** TradingClosed, EarlyCloseSet, VotesCounted, Escalated, CommitteeDecided, Resolved or Cancelled. */
+  event: string;
+  /** The winner, counted or decided outcome, when the event sets one. */
+  outcome: number | null;
+  /** Resolved: 1 admin, 2 votes, 3 committee, 4 dispute. Cancelled: 1 admin, 2 deadline, 3 committee timeout. Escalated: 1 manual, 2 dispute timeout, 3 tie. EarlyCloseSet: 1 allowed. */
+  code: number | null;
+  actor: string | null;
+  at_ts: number | null;
+  deadline: number | null;
+  signature: string;
+  slot: number;
+  block_time: number | null;
+}
+
+export interface VenueVotesResponse {
+  market: string;
+  market_id: string;
+  n: number;
+  resolution: VenueResolution;
+  /** The bond a vote costs now: max(vote_bond, ceil(collateral × bond_floor_bps / 10 000)), micro-USDC. */
+  required_vote_bond: string | null;
+  /** The bond a dispute costs now: dispute_bond_multiplier × total_bonded, micro-USDC. */
+  required_dispute_bond: string | null;
+  /** A vote is accepted now, on the account as last written (the program first moves it with the clock). */
+  vote_open: boolean;
+  dispute_open: boolean;
+  min_voters: number | null;
+  /** The indexed bonded votes, in chain order. */
+  votes: VenueVote[];
+  dispute: { disputer: string; original_outcome: number; proposed_outcome: number; bond: string; disputed_at: number; signature: string } | null;
+  committee: {
+    /** The current committee (the Committee account, else the last indexed CommitteeSet), null before one is set. */
+    members: string[] | null;
+    quorum: number | null;
+    votes: { member: string; outcome: number; signature: string; slot: number; block_time: number | null }[];
+    outcome: number | null;
+    deadline: number | null;
+  };
+  /** Bonds claimed after the resolution (kind 1 vote, 2 dispute). */
+  bond_claims: { claimant: string; kind: number; outcome: number; bond: string; paid: string; signature: string; slot: number }[];
+  /** The market's state changes in chain order. */
+  timeline: VenueMarketChange[];
+}
+
+// ---- GET /v1/venue/markets/:id/history ----
+export interface VenuePricePoint {
+  /** Block time (unix s); null when the cluster had none. */
+  ts: number | null;
+  slot: number;
+  /** Price of each outcome (0..1) after the event. */
+  prices: number[];
+  source: 'create' | 'trade' | 'liquidity';
+}
+
+export interface VenueHistoryResponse {
+  market: string;
+  n: number;
+  /** Oldest first: the newest `limit` points. */
+  points: VenuePricePoint[];
+}
+
+// ---- turbo rounds: GET /v1/venue/rounds, /v1/venue/rounds/:id, /v1/venue/turbo/feeds ----
+export type TurboRoundStatus = 'active' | 'resolved' | 'cancelled';
+
+/** A Pyth price: `price × 10^expo` (`value` is that product as an exact decimal string). */
+export interface TurboPrice {
+  price: string;
+  conf: string;
+  expo: number;
+  value: string;
+  publish_time: number;
+}
+
+/**
+ * One turbo round, aggregated per side only: bets carry no identity, and nothing here links one bet or claim to
+ * another (no signatures, no amounts per bet or claim).
+ */
+export interface TurboRound {
+  /** The TurboRound PDA (TURBO_BET / TURBO_CLAIM's `market`). */
+  round: string;
+  /** 64 hex: sha256(symbol ‖ open_ts i64 LE). */
+  round_id: string;
+  /** The kind-4 note asset id (low 63 bits of round_id), decimal. */
+  asset_id: string;
+  symbol: string;
+  price_account: string;
+  feed_id: string;
+  status: TurboRoundStatus;
+  /** Once settled: 'up' only on a strictly higher close; a tie is 'down'. */
+  winner: 'up' | 'down' | null;
+  open_ts: number;
+  close_ts: number;
+  /** Bets are refused from this second on (a fifth of the round before close_ts). */
+  betting_deadline: number;
+  /** The round can be settled from close_ts until close_ts + close_window, then only cancelled. */
+  close_window: number;
+  betting_open: boolean;
+  open_price: TurboPrice;
+  close_price: TurboPrice | null;
+  /** Net stakes per side, micro-USDC. */
+  pools: { up: string; down: string };
+  /** Number of bets per side. */
+  bets: { up: number; down: number };
+  /** The round's 0.5 % bet fees (live account, or the final pot once closed); null when unknown. */
+  fee_pot: string | null;
+  /** Payout per unit of winning stake (payout_pool / winning_stake); null before settlement or on a cancel. */
+  payout_ratio: number | null;
+  /** Stake claimed per side and USDC paid out (live account only; null once the round account is closed). */
+  claimed: { up: string; down: string } | null;
+  paid_out: string | null;
+  /** The round account was closed (what it held went to Treasury after the claim timeout). */
+  closed: boolean;
+  /** Read from the chain now (else from the index only). */
+  live: boolean;
+}
+
+export interface TurboRoundsResponse {
+  updated_at: number;
+  count: number;
+  offset: number;
+  limit: number;
+  rounds: TurboRound[];
+}
+
+export interface TurboFeed {
+  /** The TurboFeed PDA (`["feed", symbol]`). */
+  feed: string;
+  symbol: string;
+  price_account: string;
+  feed_id: string;
+  /** Seconds a round runs. */
+  duration: number;
+  close_window: number;
+  enabled: boolean;
+  /** The latest price in the Pyth account (cached a few seconds); null with `price_error` when unreadable. */
+  price: (TurboPrice & { age_sec: number; verification: 'full' | 'partial' }) | null;
+  price_error: 'missing' | 'not_pyth' | 'unparsable' | null;
+}
+
+export interface TurboFeedsResponse {
+  updated_at: number;
+  feeds: TurboFeed[];
+}
+
+// ---- GET /v1/wallet/:address/balances ----
+export interface WalletBalancesResponse {
+  address: string;
+  /** Lamports. */
+  sol: string;
+  /** The cluster's USDC (mUSDC on devnet), raw units (6 decimals), over all the wallet's token accounts of the mint. */
+  usdc: string;
+  usdc_mint: string;
+  /** False when the wallet has no token account for the mint yet. */
+  usdc_account: boolean;
+  /** When the server read it (answers are cached 10 s). */
+  read_at: number;
+}
+
+// ---- parlays (actions 14–15): GET /v1/venue/parlay, /legs, /quote, /tickets/:address ----
+
+export type ParlayStatus = 'active' | 'won' | 'lost' | 'cancelled';
+export type ParlayLegState = 'pending' | 'won' | 'lost' | 'cancelled';
+
+/** GET /v1/venue/parlay: the house pool (ParlayGlobals), read from chain (cached a few seconds). Amounts in micro-USDC. */
+export interface ParlayPoolResponse {
+  /** The ParlayGlobals PDA (`["parlay"]` of the venue). */
+  address: string;
+  /** Buys are accepted while true (claims never stop). */
+  enabled: boolean;
+  /** VenueConfig's PAUSE_PARLAY bit: buys are paused by the guardian. */
+  paused: boolean;
+  /** USDC backing the open tickets (funding, plus stakes, less payouts). */
+  pool: string;
+  /** What the open tickets could still cost the pool. */
+  exposure: string;
+  /** Win fees held for the Treasury (not pool capital). */
+  fees: string;
+  /** `ceil(exposure × 1.1)`: what the pool must keep. */
+  reserved: string;
+  /** `pool − reserved` (0 when below): the headroom new tickets share. */
+  headroom: string;
+  min_stake: string;
+  max_payout: string;
+  /** Win fee on a won ticket's payout (fixed per ticket at buy). */
+  fee_bps: number;
+  /** A leg's payout cap in bps of its depth, for markets without their own. */
+  default_leg_cap_bps: number;
+  max_combined_odds_bps: string;
+  min_legs: number;
+  max_legs: number;
+  /** Tickets bought, and those not settled yet. */
+  tickets: string;
+  active_tickets: string;
+  /** The slot the account was read at. */
+  slot: number;
+  read_at: number;
+}
+
+export interface ParlayLegOutcome {
+  outcome: number;
+  /** Odds in bps of the stake on the K-1 pricing reserves (25,000 = 2.5×). */
+  odds_bps: string;
+  /** A buy may back it: odds above 1× and at most 100×. */
+  eligible: boolean;
+}
+
+/** One approved, ACTIVE and open market a slip may use. */
+export interface ParlayLeg {
+  market_id: string;
+  market: string;
+  n: number;
+  close_ts: number;
+  /** The cap that applies: the market's own, or the pool default (`own_cap` false). */
+  cap_bps: number;
+  own_cap: boolean;
+  /** `n × min(reserves)` of the pricing reserves. */
+  depth: string;
+  /** The largest payout one ticket with this leg may have: `depth × cap_bps / 10,000`. */
+  max_payout: string;
+  outcomes: ParlayLegOutcome[];
+  /** The reserves legs are priced on at `slot` (K-1: the slot's first-trade snapshot when the market traded in it). */
+  reserves: string[];
+  metadata: VenueMetadata | null;
+}
+
+export interface ParlayLegsResponse {
+  updated_at: number;
+  /** The slot the markets were read at (odds are K-1 for this slot). */
+  slot: number;
+  count: number;
+  offset: number;
+  limit: number;
+  legs: ParlayLeg[];
+}
+
+export interface ParlayQuoteLeg {
+  market_id: string;
+  /** The Market PDA of the id. */
+  market: string;
+  outcome: number;
+  /** Null when the slip does not price (see `refusal`). */
+  odds_bps: string | null;
+  depth: string | null;
+  cap_bps: number | null;
+  max_payout: string | null;
+}
+
+/**
+ * GET /v1/venue/parlay/quote: the slip priced as PARLAY_BUY prices it now (the pool and legs read from chain in one
+ * call, K-1 for that slot). `refusal` is the program's error name a buy of `stake` would fail with now (null = it would
+ * be accepted); the numbers are present whenever the legs price.
+ */
+export interface ParlayQuoteResponse {
+  ok: boolean;
+  /** The venue error name (ParlayMinStake, ParlayLegOdds, …) and the relayer's code for it. */
+  refusal: string | null;
+  refusal_code: string | null;
+  /** The leg (0-based) a refusal is about, when it is about one. */
+  refusal_leg: number | null;
+  stake: string;
+  legs: ParlayQuoteLeg[];
+  combined_odds_bps: string | null;
+  /** `stake × combined / 10,000`: the ticket note's amount, paid less the win fee if every leg wins. */
+  payout: string | null;
+  fee_bps: number;
+  fee_if_won: string | null;
+  net_if_won: string | null;
+  /** The largest stake the pool, max_payout and the leg caps accept now. */
+  max_stake: string | null;
+  /** `payout` less `slippage_bps`: a min_output (minimum payout) to bind. */
+  min_payout: string | null;
+  slippage_bps: number;
+  /** The relayer fee for parlay_buy now, and the note amount to spend (`stake + relayer_fee`); null without a relayer. */
+  relayer_fee: string | null;
+  out_amount: string | null;
+  pool: string;
+  exposure: string;
+  slot: number;
+  read_at: number;
+}
+
+export interface ParlayTicketLeg {
+  market_id: string;
+  market: string;
+  outcome: number;
+  /** The odds the leg was bought at. */
+  odds_bps: string;
+  /** The leg market's status as a claim would settle it now (null when the market could not be read). */
+  market_status: VenueStatus | null;
+  /** 1..n once its market is resolved, else 0. */
+  winner: number;
+  state: ParlayLegState;
+}
+
+/**
+ * GET /v1/venue/parlay/tickets/:address: one ticket read from chain, with what a claim would pay now (every leg
+ * settled on read, as PARLAY_CLAIM settles it on use). A ticket carries no owner: its kind-5 note is the claim right.
+ */
+export interface ParlayTicketResponse {
+  address: string;
+  ticket_id: string;
+  /** The kind-5 note's asset. */
+  asset_id: string;
+  n: number;
+  legs: ParlayTicketLeg[];
+  stake: string;
+  payout: string;
+  combined_odds_bps: string;
+  fee_bps: number;
+  /** As stored. */
+  status: ParlayStatus;
+  /** After settling every leg now (what a claim or `settle_ticket` would write). */
+  settled_status: ParlayStatus;
+  claimed: boolean;
+  created_ts: number;
+  created_slot: number;
+  /** 0 until settled. */
+  settled_ts: number;
+  claim: {
+    /** A claim spending the whole note (out_amount = payout) would pay now. */
+    claimable: boolean;
+    /** USDC the venue pays (before the relayer fee), and the win fee it keeps. */
+    paid: string | null;
+    fee: string | null;
+    /** The program error a claim would fail with now (TicketLost, ParlayNotFinal, ParlayAlreadyClaimed), and its code. */
+    refusal: string | null;
+    refusal_code: string | null;
+  };
+  read_at: number;
 }
 
 export type VenueQuoteAction = 'buy' | 'sell' | 'redeem' | 'refund' | 'lp_add' | 'lp_withdraw';
@@ -489,7 +882,11 @@ export interface AdminListMarketResponse {
 export interface MarketsResponse {
   cluster: ClusterName;
   updated_at: number | null;
+  /** Markets matching the filters (before paging). */
   count: number;
+  /** The page served (sent by this server version). */
+  offset?: number;
+  limit?: number;
   markets: MarketSummary[];
 }
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=Veiled Markets devnet back end at boot: API/relayer/indexer :18790, AI resolver :18791, turbo keeper :18792
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/home/mdlog/Project-MDlabs/veiled-markets-solana
+ExecStart=/usr/bin/env bash scripts/deploy/devnet-boot.sh
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target

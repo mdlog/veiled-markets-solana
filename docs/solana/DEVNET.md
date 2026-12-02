@@ -20,6 +20,12 @@ node scripts/devnet/run.mjs bootstrap   # idempotent: every step checks chain / 
 node scripts/devnet/run.mjs smoke       # demo user: deposit → BUY → SELL → WITHDRAW, with the privacy check
 node scripts/devnet/run.mjs venue-init      # veiled_venue initialize once (--check: read-only)
 node scripts/devnet/run.mjs venue-smoke     # metadata → private MKT_CREATE → MKT_BUY → MKT_SELL → LP_ADD, privacy-checked
+node scripts/devnet/run.mjs venue-admin status   # venue config, pending timelocked change, committee (read-only)
+node scripts/devnet/run.mjs venue-admin parlay-status   # ParlayGlobals (read-only); parlay-init / parlay-fund / parlay-leg change it
+node scripts/devnet/run.mjs venue-demo-markets --dry   # the demo markets (Pyth-resolved, open past judging); without --dry: create them privately
+node scripts/devnet/run.mjs upgrade-program venue <so>  # buffer → write → Upgrade through the loader, for SBPFv3 ELFs (see below)
+node scripts/devnet/run.mjs turbo-feeds --check  # Pyth accounts and feed PDAs (read-only); without --check: set_turbo_feed
+bash scripts/devnet/run-keeper.sh                # the turbo keeper, detached (KEEPER_DRY_RUN=1 to simulate only)
 node scripts/devnet/run.mjs resolve short   # evidence → resolve_curated_market → settle → private REDEEM (--check: read-only)
 bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash scripts/devnet/stop.sh stops it
 ```
@@ -42,7 +48,7 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 
 | What | Address |
 |---|---|
-| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (ProgramData `EHWBKXqWwEboTuXSFovjS8W5DmeQbD6P3h1FaAWHUqTR`; upgraded 3 Dec to binary `090f5e2c…` = commit e04dc17 with venue actions 5–13, 714,968 B; the pm-AMM smoke passed after it) |
+| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (ProgramData `EHWBKXqWwEboTuXSFovjS8W5DmeQbD6P3h1FaAWHUqTR`, 714,968 B). Upgraded 3 Dec to e04dc17 (venue actions 5–13), then on 2 Dec (UTC) to the parlay build (actions 14–15): SBPFv3 ELF sha256 `0fc333bb…` = commit e12c8db, 628,464 B, upgrade `4AUqCeFx…`. The pm-AMM smoke (deposit → BUY → SELL → WITHDRAW, privacy-checked) passed on it at 22:19 UTC (`smoke.json`). |
 | Admin + upgrade authority | `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R` |
 | Guardian | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
 | Screening signer (`/v1/screen`) | `FjtjukKPmJeRwwtmiH7qJx7eoz8G4PD6RGT8gst83Ke6` |
@@ -57,9 +63,64 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 | mUSDC mint (pm-AMM devnet collateral) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
 | pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
 | pm-AMM DAO mUSDC (`dao_usdc`, ATA of `4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph`) | `8b3zL2mXyVC33xuobCRcDhSGxzFHm61HJvZWDEyYm7Dp` |
-| Venue program `veiled_venue` (deployed 2 Dec; upgraded 3 Dec to binary sha256 `8bb9facc…` = commit e04dc17: markets, resolution, turbo; upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 851,872 B) |
+| Venue program `veiled_venue` (deployed 2 Dec; upgraded 3 Dec to e04dc17, then on 2 Dec (UTC) to the parlay build: SBPFv3 ELF sha256 `40ae8bd1…` = commit e12c8db, 876,120 B, upgrade `4XQzi7KN…`; upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 1,016,616 B) |
+| Venue committee (3 Dec; operator-held devnet keys `devnet-committee-{1,2,3}`, quorum 2, disclosed: NEAR-PORT R-9) | `BCNiToqHjkSTsf3JxzPQcav7dbny7LczLNaVyyDW7u5m` (members `Ef4ZeQPd…`, `CK8dvsDW…`, `CfWssfih…`) |
+| Venue bond floor (3 Dec, timelocked `propose_config` → `apply_config`) | `bond_floor_bps` = 100: a vote's bond is max(1 mUSDC, 1 % of the market's collateral) |
+| Parlay pool `["parlay"]` (2 Dec 22:17 UTC, `venue-admin parlay-init` then `parlay-fund 300`) | `Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes`: enabled; 300 mUSDC from the admin (init `3iR8m8Vg…`, fund `2a5qhHNr…`). NEAR's limits (min stake 0.1, win fee 2 %, combined odds ≤ 1,000×, default leg cap 1 % of depth) except max payout 250 mUSDC. Demo legs get a 25 % cap. |
+| Turbo feeds (3 Dec, `set_turbo_feed`) | SOL `DtTYpS6W36s41TR2icN1wbAiVM3grT7WFtJrGV3ZQCAA` (Pyth `7UVimffx…`, 300 s rounds, close window 60 s); BTC `HWnPwGYmWRexw4w51EpmVKDaq7DkLHXbDw53YetJU6Vk` (Pyth `4cSM2e6r…`, window 150 s) |
+| Turbo keeper (`services/keeper`, `scripts/devnet/run-keeper.sh`, health 127.0.0.1:18792) | `DVss8NtavX2i5JPUYmjZqpHdvrHyGLE728vFBM6jQo3r`; first rounds opened, settled and closed 2 Dec 16:00–16:06 UTC (SOL settle `3JemTMzu…`, BTC open `66ENxzzZ…`) |
 | VenueConfig `["venue"]` (526 B; `caller_authority` = the Authority PDA above) | `fS5RpBUikiyLWo1ZCQ252aFmN3ix1bU4zJyVYNiejgB` |
 | Venue vault `["vault"]` (mUSDC token account owned by the VenueConfig PDA) | `C5NwwBJ5CBtwayrKvRvYcwjmZp97VW2wEjWCURHuyNmz` |
+
+## Demo venue markets and the first parlay (2 Dec, UTC)
+
+`venue-demo-markets` created four markets privately as the demo user: a public 250 mUSDC deposit
+`DNeMXzmJ…`, then four relayed MKT_CREATEs of 50 mUSDC each. Every question resolves from a Pyth price, and every
+market is open past the judging. All four are approved parlay legs with a 25 % cap.
+
+| Key | Market id / address | Question | Outcomes | Closes (UTC) |
+|---|---|---|---|---|
+| sol-70-dec15 | 3103259059688688541 / `9fjasR5g58uDE9MW7DqKcbTkxLwvqhZGH19EybR2i7bR` | Will SOL/USD be above $70 at 00:00 UTC on 15 Dec 2026? | Yes, No | 14 Dec 23:00 |
+| sol-80-dec31 | 3542846405604944757 / `GcMvcQDCBTZjSBmi7HStFudyhdF8Ndj5Wop8Z5436r1p` | Will SOL/USD be above $80 at 00:00 UTC on 31 Dec 2026? | Yes, No | 30 Dec 23:00 |
+| btc-buckets-jan1 | 6827298406178734425 / `5Jo3iNvC46xdz2AT6SzxDghJpkzeBpbyN5nZsMKmfTqL` | Where will BTC/USD be at 00:00 UTC on 1 Jan 2027? | Below $55,000; $55,000 to $65,000; Above $65,000 | 31 Dec 23:00 |
+| best-december | 6971941852176166373 / `F1FZPkdJbYH7rWZsmRKvkeZZfV73rg4HbSuTRmeEVQyT` | Which of SOL, BTC and ETH gains the most in December 2026? | SOL, BTC, ETH, None: all three fall | 30 Dec 23:00 |
+
+**The first parlay (`parlay-smoke`).**
+- **The slip.** Yes on sol-70-dec15 and "$55,000 to $65,000" on btc-buckets-jan1. Stake 2 mUSDC at 6×, so the payout
+  is 12 mUSDC.
+- **The transaction.** A private PARLAY_BUY relayed by `WryP7s…`, signature
+  `4TsygrGiqw4Zg85RRMjAu8mAE4qkaMA4yfyC137KdCohMCQXMCSFU8PqEGJGVqvPqe4EhNy5b1V6xWe64PJT6fav`: 228,957 CU, 1,059 B.
+  The user's key and mUSDC account appear nowhere in it.
+- **The ticket.** Ticket `5xK7STeHzSjyA9p4mrUd3Lm8UZXTFQpGryA8NtHHYf79`, asset 2227736036139686921. The wallet holds
+  its kind-5 note of 12 mUSDC. `/v1/venue/parlay/tickets/5xK7…` serves it ACTIVE, both legs pending, and a claim
+  would be refused now with `ParlayNotFinal`.
+- **A bug the run found.** The indexer did not record the minted amount of actions 14 and 15, so wallets could not
+  see a ticket note. Fixed in `services/api/src/indexer/parse.ts`. The one leaf indexed before the fix (tree 0, index
+  77) was set to the chain's `Leaves.minted_amount`, 12,000,000, with the service stopped and the DB backed up
+  first.
+
+## SBPFv3: devnet refuses v0/v1/v2 deploys since 2 Dec
+
+Devnet activated `disable_sbpf_v0_v1_v2_deployment` (feature `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`, slot
+528,768,000) on 2 Dec; `enable_sbpf_v3_deployment_and_execution` (`5cC3foj77CWun58pC51ebHFUWavHWKarWyR5UUik7dnC`) is
+active since slot 461,808,000. Read both feature accounts with `getAccountInfo`: the 3.1.14 CLI does not know these ids.
+- **The symptom.** A deploy or upgrade of a v0 ELF fails at the loader with "Detected sbpf_version required by the
+  executable which are not enabled", then "invalid account data for instruction". A v2 ELF fails the same way.
+  Programs already deployed as v0 keep running; only new deploys and upgrades are refused.
+- **The build.** `solana/scripts/build.sh` builds SBPFv3 by default (`SBF_ARCH=v3`) with platform-tools v1.58, the
+  first release with the `sbpfv3` sysroot (v1.52 has none). It is installed once with
+  `cargo-build-sbf --install-only --tools-version v1.58`, here into build-cache through a `~/.cache/solana/v1.58`
+  symlink. The v3 ELFs are smaller: veiled 628,464 B (v0: 724,352), the venue 876,120 B (v0: 1,016,616). The whole
+  LiteSVM suite (202 tests) passes on them.
+- **The deploy.** The installed `solana` CLI (3.1.14) cannot parse a v3 ELF ("invalid file header", also with
+  `--skip-feature-verify`). `scripts/devnet/upgrade-program.mts` does the upgrade through the loader instead:
+  create and initialize a buffer, write it in 900-byte chunks (one awaited send at a time, 3 per second: the public
+  RPC drops parallel sends), re-read the buffer until every chunk matches, then `Upgrade`. It checks the ELF is v3,
+  the authority is the admin, and the ProgramData is large enough; afterwards it compares the ProgramData bytes with
+  the ELF. `--buffer <address>` resumes an interrupted run. Devnet validates the ELF at the `Upgrade` instruction.
+- **Rollback.** The e04dc17 binaries are v0 and can no longer be deployed; a rollback is a v3 build of that commit.
+- **The cost of a failed attempt.** A failed deploy still extends the ProgramData (paid) and leaves the buffer: close
+  it (`solana program close <buffer>`) to get its rent back. Devnet rent is about 2,575 lamports per byte here.
 
 ## Config
 

@@ -14,13 +14,20 @@ export { IDL as VEILED_IDL, eventsFromTransaction, type VeiledEvent } from '../.
 // The venue (NEAR-PORT §2.2): ids/PDAs, the FPMM math twin (the numbers the program computes), the IDL and the
 // event decoder. One copy of each, shared with wallets.
 export {
-  assetIdFromHash, marketPda as venueMarketPda, metadataBytes, metadataHash, packCreateTimes, unpackCreateTimes,
-  vaultPda as venueVaultPda, venueConfigPda,
+  assetIdFromHash, committeePda as venueCommitteePda, marketPda as venueMarketPda, metadataBytes, metadataHash, packCreateTimes, roundId,
+  turboFeedPda, turboRoundPda, unpackCreateTimes, vaultPda as venueVaultPda, venueConfigPda,
 } from '../../../packages/sdk/src/venue/ids.js';
+// Turbo's pari-mutuel twin (fee, stake, payout) for quotes.
+export * as turboMath from '../../../packages/sdk/src/venue/turbo.js';
 export * as venueMath from '../../../packages/sdk/src/venue/math.js';
 export { FpmmError, type Reserves as VenueReserves } from '../../../packages/sdk/src/venue/math.js';
 export {
   VENUE_IDL, decodeVenueEvent, parseVenueEvents, venueLookupTableAddresses,
   type VenueEvent, type KnownVenueEvent,
 } from '../../../packages/sdk/src/program/index.js';
+// Every venue event (markets, resolution, turbo): imported from the module, the program index lists the Stage 1 names.
+export { VENUE_EVENT_NAMES, venueEventSubject } from '../../../packages/sdk/src/program/venue-events.js';
+// Parlays (actions 14–15): the PDAs and ticket id of program/pda.ts, and the quote twin (packages/sdk/src/venue/parlay.ts).
+export { parlayAssetId, parlayGlobalsPda, parlayTicketId, parlayTicketPda } from '../../../packages/sdk/src/program/pda.js';
+export * as parlayMath from '../../../packages/sdk/src/venue/parlay.js';
 export { ACTION as SDK_ACTION, KIND, VENUE_PROGRAM_ID as SDK_VENUE_PROGRAM_ID } from '../../../packages/sdk/src/constants.js';

@@ -91,7 +91,29 @@ export const VeiledVenueErrorCode = {
   AlreadyClaimed: 6088,
   NotDisputer: 6089,
   LosingDispute: 6090,
-  VoteInProgress: 6091
+  VoteInProgress: 6091,
+  ParlayDisabled: 6092,
+  ParlayMinStake: 6093,
+  ParlayLegCount: 6094,
+  ParlayLegAccounts: 6095,
+  ParlayDuplicateLeg: 6096,
+  ParlayLegNotApproved: 6097,
+  ParlayLegClosed: 6098,
+  ParlayLegOdds: 6099,
+  ParlayCombinedOdds: 6100,
+  ParlayMaxPayout: 6101,
+  ParlayPoolCapacity: 6102,
+  ParlayLegLiquidity: 6103,
+  ParlayBadTicket: 6104,
+  ParlayTicketExists: 6105,
+  ParlayBadGlobals: 6106,
+  ParlayNotFinal: 6107,
+  TicketLost: 6108,
+  ParlayAlreadyClaimed: 6109,
+  ParlayAlreadySettled: 6110,
+  ParlayWrongAmount: 6111,
+  ParlayPoolReserved: 6112,
+  ParlayTicketOpen: 6113
 };
 
 export type VeiledVenueErrorName = keyof typeof VeiledVenueErrorCode;

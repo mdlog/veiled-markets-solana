@@ -619,7 +619,7 @@ pub struct Spend {
     pub min_output: u64,
     /// Default: now + 600.
     pub valid_until: Option<i64>,
-    /// WITHDRAW recipient. Default: the wallet itself.
+    /// WITHDRAW recipient (default: the wallet itself); PARLAY_BUY: the outcomes, byte i = leg i.
     pub recipient: Option<Pubkey>,
     /// MKT_CREATE: the metadata hash of the market being created (its id is derived from it).
     pub create_hash: Option<[u8; 32]>,
@@ -666,6 +666,8 @@ pub struct Prepared {
     pub out_class: Option<(u64, u64, u64)>,
     /// Negative tests: pass Treasury USDC as the venue's `caller_usdc`.
     pub caller_usdc_is_treasury: bool,
+    /// Accounts after `transact`'s own (parlays: `[ParlayGlobals, leg markets …]`).
+    pub remaining: Vec<AccountMeta>,
 }
 
 impl Env {
@@ -1473,6 +1475,8 @@ impl Env {
             Some(s.recipient.unwrap_or(w.key()))
         } else if s.action == ACTION_MKT_CREATE {
             s.create_hash.map(Pubkey::new_from_array)
+        } else if s.action == ACTION_PARLAY_BUY {
+            s.recipient
         } else {
             None
         };
@@ -1529,6 +1533,7 @@ impl Env {
             venue_vault: None,
             out_class: None,
             caller_usdc_is_treasury: false,
+            remaining: vec![],
         }
     }
 
@@ -1638,23 +1643,29 @@ impl Env {
 
     /// The spent class of a venue action, as `veiled` derives it (V1/V2): from the action and the venue market's id.
     pub fn venue_spend_class(&self, action: u8, side: u8, venue_market: Pubkey) -> (u64, u64, u64) {
+        if matches!(action, ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET | ACTION_PARLAY_BUY) {
+            return (KIND_BALANCE, USDC_ASSET, 0);
+        }
         let id = self.venue_market_id(venue_market);
         match action {
-            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET => (KIND_BALANCE, USDC_ASSET, 0),
             ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => (KIND_VENUE_SHARES, id, side as u64),
             ACTION_TURBO_CLAIM => (KIND_TURBO, id, side as u64),
+            ACTION_PARLAY_CLAIM => (KIND_PARLAY, id, 0),
             _ => (KIND_VENUE_LP, id, 0),
         }
     }
 
     /// The minted class the program books (V2), for the harness's note ledger.
     pub fn venue_out_class(&self, action: u8, side: u8, venue_market: Pubkey) -> (u64, u64, u64) {
+        if !matches!(action, ACTION_MKT_BUY | ACTION_TURBO_BET | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_PARLAY_BUY) {
+            return (KIND_BALANCE, USDC_ASSET, 0);
+        }
         let id = self.venue_market_id(venue_market);
         match action {
             ACTION_MKT_BUY => (KIND_VENUE_SHARES, id, side as u64),
             ACTION_TURBO_BET => (KIND_TURBO, id, side as u64),
-            ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_VENUE_LP, id, 0),
-            _ => (KIND_BALANCE, USDC_ASSET, 0),
+            ACTION_PARLAY_BUY => (KIND_PARLAY, id, 0),
+            _ => (KIND_VENUE_LP, id, 0),
         }
     }
 
@@ -1674,14 +1685,19 @@ impl Env {
     ) -> Prepared {
         // The market of a MKT_CREATE does not exist yet: its id is the one its metadata hash derives (the venue
         // checks that the account is that PDA).
+        // A PARLAY_BUY's ticket does not exist yet either (its class is USDC, so no id is read).
         let id = match (s.action, &s.create_hash) {
             (ACTION_MKT_CREATE, Some(h)) => venue_id(h),
+            (ACTION_PARLAY_BUY, _) => 0,
             _ => self.venue_market_id(venue_market.unwrap()),
         };
         let class = match s.action {
-            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET => (KIND_BALANCE, USDC_ASSET, 0),
+            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET | ACTION_PARLAY_BUY => {
+                (KIND_BALANCE, USDC_ASSET, 0)
+            }
             ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => (KIND_VENUE_SHARES, id, s.side as u64),
             ACTION_TURBO_CLAIM => (KIND_TURBO, id, s.side as u64),
+            ACTION_PARLAY_CLAIM => (KIND_PARLAY, id, 0),
             _ => (KIND_VENUE_LP, id, 0),
         };
         // The ext binds the venue account: the one account `transact` passes to the venue as `market`.
@@ -1741,7 +1757,9 @@ impl Env {
     }
 
     pub fn transact_ix(&self, p: &Prepared) -> Instruction {
-        self.transact_ix_with(p.nf1, p.nf2, p.args.clone(), self.transact_accounts(p))
+        let mut ix = self.transact_ix_with(p.nf1, p.nf2, p.args.clone(), self.transact_accounts(p));
+        ix.accounts.extend(p.remaining.iter().cloned());
+        ix
     }
 
     /// Instructions of a submission: the recipient's attestation (WITHDRAW) + transact.
@@ -2233,5 +2251,97 @@ impl Env {
             sum += m.market_credits as u128 + m.protocol_fees as u128 + m.bond_pool as u128 + m.resolver_reward as u128;
         }
         assert_eq!(sum, self.vault() as u128, "Σ market collateral + bonds + fee pots != vault");
+    }
+}
+
+// ------------------------------------------------------------------ parlays
+
+/// `["parlay"]` of the venue.
+pub fn parlay_globals_pda() -> Pubkey {
+    pda(&[venue::parlay::PARLAY_SEED], &VENUE)
+}
+
+/// The ticket id, computed here independently of both programs: `sha256(id_1 LE ‖ outcome_1 ‖ … ‖ nf1)`.
+pub fn parlay_ticket_id(legs: &[(u64, u8)], nf1: &[u8; 32]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    for (id, outcome) in legs {
+        h.update(id.to_le_bytes());
+        h.update([*outcome]);
+    }
+    h.update(nf1);
+    h.finalize().into()
+}
+
+/// `["ticket", ticket_id]` of the venue.
+pub fn parlay_ticket_pda(ticket_id: &[u8; 32]) -> Pubkey {
+    pda(&[venue::parlay::TICKET_SEED, ticket_id], &VENUE)
+}
+
+/// A kind-5 note's asset: the low 63 bits of the big-endian ticket id.
+pub fn parlay_asset(ticket_id: &[u8; 32]) -> u64 {
+    u64::from_be_bytes(ticket_id[24..32].try_into().unwrap()) & ((1u64 << 63) - 1)
+}
+
+/// PARLAY_BUY's `recipient`: byte i = the outcome of leg i, the rest zero.
+pub fn parlay_outcomes(legs: &[(u64, u8)]) -> Pubkey {
+    let mut r = [0u8; 32];
+    for (i, (_, o)) in legs.iter().enumerate() {
+        r[i] = *o;
+    }
+    Pubkey::new_from_array(r)
+}
+
+/// The parlay remaining accounts: the globals, then the legs (writable when a claim or settle writes them back).
+pub fn parlay_remaining(leg_ids: &[u64], legs_writable: bool) -> Vec<AccountMeta> {
+    let mut v = vec![AccountMeta::new(parlay_globals_pda(), false)];
+    for &id in leg_ids {
+        let k = venue_market_pda(id);
+        v.push(if legs_writable { AccountMeta::new(k, false) } else { AccountMeta::new_readonly(k, false) });
+    }
+    v
+}
+
+impl Env {
+    /// The nullifier a note's spend publishes: `P(sk, commitment)` (computed before the proof, as the SDK does).
+    pub fn note_nullifier(&self, n: usize) -> [u8; 32] {
+        let note = &self.notes[n];
+        poseidon(&[&self.wallets[note.wallet].sk, &note.commitment])
+    }
+
+    /// PARLAY_BUY from USDC note `n`: `out_amount` (the stake plus the relayer fee), the legs `(market id, outcome)` in
+    /// slip order, `min_payout`. The ticket PDA comes from the legs and the note's nullifier; the minted class is the
+    /// ticket's kind-5 note.
+    pub fn prepare_parlay_buy(&self, n: usize, legs: &[(u64, u8)], out_amount: u64, min_payout: u64) -> Prepared {
+        let nf1 = self.note_nullifier(n);
+        let tid = parlay_ticket_id(legs, &nf1);
+        let ticket = parlay_ticket_pda(&tid);
+        let mut s = Spend::new(self.notes[n].wallet, vec![n], ACTION_PARLAY_BUY, legs.len() as u8, None, out_amount);
+        s.min_output = min_payout;
+        s.recipient = Some(parlay_outcomes(legs));
+        let mut p = self.prepare_venue_spend(&s, Some(ticket), Some(VENUE), Some(VENUE_CONFIG), Some(VENUE_VAULT));
+        assert_eq!(p.nf1, nf1, "nf1 is P(sk, commitment) of the first input");
+        p.out_class = Some((KIND_PARLAY, parlay_asset(&tid), 0));
+        let ids: Vec<u64> = legs.iter().map(|l| l.0).collect();
+        p.remaining = parlay_remaining(&ids, false);
+        p
+    }
+
+    /// PARLAY_CLAIM of kind-5 note `n` (all of it) on `ticket`, passing the legs `leg_ids` (writable).
+    pub fn prepare_parlay_claim(&self, n: usize, ticket: Pubkey, leg_ids: &[u64]) -> Prepared {
+        let s = Spend::new(self.notes[n].wallet, vec![n], ACTION_PARLAY_CLAIM, 0, None, self.notes[n].amount);
+        let mut p = self.prepare_venue_spend(&s, Some(ticket), Some(VENUE), Some(VENUE_CONFIG), Some(VENUE_VAULT));
+        p.out_class = Some((KIND_BALANCE, USDC_ASSET, 0));
+        p.remaining = parlay_remaining(leg_ids, true);
+        p
+    }
+
+    pub fn parlay_globals(&self) -> venue::parlay::ParlayGlobals {
+        let a = self.svm.get_account(&parlay_globals_pda()).expect("parlay globals");
+        venue::parlay::ParlayGlobals::try_deserialize(&mut a.data.as_slice()).unwrap()
+    }
+
+    pub fn ticket(&self, key: &Pubkey) -> venue::parlay::Ticket {
+        let a = self.svm.get_account(key).unwrap_or_else(|| panic!("ticket {key}"));
+        venue::parlay::Ticket::try_deserialize(&mut a.data.as_slice()).unwrap()
     }
 }

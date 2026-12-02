@@ -87,7 +87,18 @@ export function combineOdds(oddsBps: readonly bigint[]): bigint {
 }
 
 export interface PricedLeg { marketId: bigint; outcome: number; oddsBps: bigint; depth: bigint }
-export interface ParlayLegInput { marketId: bigint; outcome: number; reserves: Reserves; numOutcomes: number }
+export interface ParlayLegInput {
+  marketId: bigint;
+  outcome: number;
+  reserves: Reserves;
+  numOutcomes: number;
+  /**
+   * The market's own payout cap in bps of its depth (`Market.parlay_leg_cap_bps`); undefined or 0 = the pool's
+   * default (`config.legPayoutBps`). Read `reserves` as the program prices them: the slot snapshot when the market
+   * traded in the current slot (`snap_slot`), else the live reserves (K-1).
+   */
+  capBps?: bigint;
+}
 
 export interface ParlayQuote {
   legs: PricedLeg[];
@@ -130,6 +141,21 @@ export function priceLegs(legs: readonly ParlayLegInput[]): PricedLeg[] {
 const minBig = (a: bigint, b: bigint): bigint => (a < b ? a : b);
 
 /**
+ * The tightest leg bound, times 10_000: min over the legs of depth_i × cap_i (cap_i the leg's own cap, else
+ * `legPayoutBps`). With one cap for every leg this is NEAR's `depth of the thinnest leg × leg_payout_bps`.
+ */
+function legBound(inputs: readonly ParlayLegInput[], legs: readonly PricedLeg[], cfg: ParlayConfig): bigint {
+  let bound: bigint | null = null;
+  for (let i = 0; i < legs.length; i++) {
+    const own = inputs[i]?.capBps;
+    const cap = own !== undefined && own > 0n ? own : cfg.legPayoutBps;
+    const b = legs[i]!.depth * cap;
+    bound = bound === null ? b : minBig(bound, b);
+  }
+  return bound ?? 0n;
+}
+
+/**
  * The exact quote NEAR `quote_parlay` gives: combined odds, payout, fee on a win, and max_stake from
  * the pool-capacity, max-payout and thinnest-leg caps (same floor order as NEAR).
  */
@@ -140,7 +166,7 @@ export function quoteParlay(input: QuoteParlayInput): ParlayQuote {
   if (combined > cfg.maxCombinedOddsBps) fail('CombinedOdds');
   const payout = (input.stake * combined) / ODDS_PRECISION;
   const fee = (payout * cfg.feeBps) / FEE_DENOMINATOR;
-  const depth = legs.reduce((m, l) => minBig(m, l.depth), legs[0]!.depth);
+  const bound = legBound(input.legs, legs, cfg);
   // Largest s with (exposure + s*c) * 1.1 <= pool + s (NEAR quote_parlay comment).
   const roomRaw = input.pool * ODDS_PRECISION - input.exposure * SAFETY_BPS;
   const room = roomRaw > 0n ? roomRaw : 0n;
@@ -148,7 +174,7 @@ export function quoteParlay(input: QuoteParlayInput): ParlayQuote {
   const perStake = perStakeRaw > 1n ? perStakeRaw : 1n;
   const byPool = room / perStake;
   const byCap = (cfg.maxPayout * ODDS_PRECISION) / combined;
-  const byLeg = (((depth * cfg.legPayoutBps) / FEE_DENOMINATOR) * ODDS_PRECISION) / combined;
+  const byLeg = ((bound / FEE_DENOMINATOR) * ODDS_PRECISION) / combined;
   return {
     legs,
     combinedOddsBps: combined,
@@ -167,7 +193,8 @@ export interface CheckParlayInput extends QuoteParlayInput {
 /**
  * Every acceptance check of NEAR `act_parlay_buy`, in NEAR's order, returning the quote when accepted:
  * min stake, leg pricing, combined-odds cap, slippage, max_payout, pool >= 110% of exposure after the
- * stake lands, and payout <= leg_payout_bps of the thinnest leg's depth.
+ * stake lands, and payout <= every leg's cap of its depth (veiled_venue `parlay::math::check_parlay_buy`; the
+ * shared vectors are test/vectors/parlay.json).
  */
 export function checkParlayBuy(input: CheckParlayInput): ParlayQuote {
   const cfg = resolveConfig(input.config);
@@ -178,8 +205,7 @@ export function checkParlayBuy(input: CheckParlayInput): ParlayQuote {
   const exposure = input.exposure + quote.potentialPayout;
   const pool = input.pool + input.stake;
   if (pool * ODDS_PRECISION < exposure * SAFETY_BPS) fail('PoolCapacity');
-  const depth = quote.legs.reduce((m, l) => minBig(m, l.depth), quote.legs[0]!.depth);
-  if (quote.potentialPayout * FEE_DENOMINATOR > depth * cfg.legPayoutBps) fail('LegLiquidity');
+  if (quote.potentialPayout * FEE_DENOMINATOR > legBound(input.legs, quote.legs, cfg)) fail('LegLiquidity');
   return quote;
 }
 

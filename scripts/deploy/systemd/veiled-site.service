@@ -1,0 +1,17 @@
+[Unit]
+Description=Veiled Markets web (app/ build) + /v1 and /ai proxy on 127.0.0.1:8797, behind the Cloudflare tunnel (veiled.mdloglabs.org)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/mdlog/Project-MDlabs/veiled-markets-solana
+Environment=WEB_DIST=/media/mdlog/mdlog/build-cache/veiled-solana/web-releases/current
+Environment=API_URL=http://127.0.0.1:18790
+Environment=AI_URL=http://127.0.0.1:18791
+Environment=HOST=127.0.0.1
+Environment=PORT=8797
+ExecStart=/usr/bin/env node scripts/deploy/serve-web.mjs
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

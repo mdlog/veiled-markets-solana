@@ -272,6 +272,222 @@ CREATE TABLE venue_metadata (
 CREATE INDEX venue_metadata_market ON venue_metadata (market);
 `,
   },
+  {
+    id: 6,
+    name: 'venue_resolution_turbo',
+    // NEAR-PORT I-5, every venue event: votes, disputes, the committee, bond claims, each market's resolution state,
+    // volume and price history, and turbo rounds. Event rows are keyed (signature, ord) like migration 5, so a rollback
+    // deletes them by signature; the state columns of venue_markets and venue_rounds are then recomputed from the
+    // remaining rows in chain order (slot, signature, ord). Turbo bets and claims carry no identity, and nothing
+    // here links one bet or claim to another: a bet is stored as its round and side only (no amount), a claim not at
+    // all. Pools and fee pots come from the round-wide snapshots the events carry.
+    sql: `
+-- The market's resolution and trading state as its events give it, replayed after every apply and rollback.
+-- The live Market account stays authoritative for open markets (the clock moves a market without an event).
+ALTER TABLE venue_markets ADD COLUMN status SMALLINT NOT NULL DEFAULT 1;
+ALTER TABLE venue_markets ADD COLUMN winner SMALLINT;
+ALTER TABLE venue_markets ADD COLUMN resolved_by SMALLINT;
+ALTER TABLE venue_markets ADD COLUMN resolved_at BIGINT;
+ALTER TABLE venue_markets ADD COLUMN cancel_reason SMALLINT;
+ALTER TABLE venue_markets ADD COLUMN trading_closed SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE venue_markets ADD COLUMN closed_ts BIGINT;
+ALTER TABLE venue_markets ADD COLUMN early_close SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE venue_markets ADD COLUMN voting_deadline BIGINT;
+ALTER TABLE venue_markets ADD COLUMN dispute_deadline BIGINT;
+ALTER TABLE venue_markets ADD COLUMN voted_outcome SMALLINT;
+ALTER TABLE venue_markets ADD COLUMN total_voters INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE venue_markets ADD COLUMN total_bonded TEXT NOT NULL DEFAULT '0';
+ALTER TABLE venue_markets ADD COLUMN disputed SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE venue_markets ADD COLUMN escalated_at BIGINT;
+ALTER TABLE venue_markets ADD COLUMN escalate_reason SMALLINT;
+ALTER TABLE venue_markets ADD COLUMN committee_deadline BIGINT;
+ALTER TABLE venue_markets ADD COLUMN committee_outcome SMALLINT;
+ALTER TABLE venue_markets ADD COLUMN volume TEXT NOT NULL DEFAULT '0';
+ALTER TABLE venue_markets ADD COLUMN trade_count INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX venue_markets_status ON venue_markets (status, slot);
+-- Voted: one bonded vote by a wallet (votes are public, signed by the voter).
+CREATE TABLE venue_votes (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  market TEXT NOT NULL,
+  voter TEXT NOT NULL,
+  outcome SMALLINT NOT NULL,
+  bond TEXT NOT NULL,
+  first SMALLINT NOT NULL,
+  evidence TEXT NOT NULL,
+  voting_deadline BIGINT NOT NULL,
+  dispute_deadline BIGINT NOT NULL,
+  total_voters INTEGER NOT NULL,
+  total_bonded TEXT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_votes_market ON venue_votes (market, slot);
+-- Disputed.
+CREATE TABLE venue_disputes (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  market TEXT NOT NULL,
+  disputer TEXT NOT NULL,
+  original_outcome SMALLINT NOT NULL,
+  proposed_outcome SMALLINT NOT NULL,
+  bond TEXT NOT NULL,
+  disputed_at BIGINT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_disputes_market ON venue_disputes (market, slot);
+-- CommitteeSet: the whole committee each time (members as a JSON array of base58 keys).
+CREATE TABLE venue_committee_sets (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  members TEXT NOT NULL,
+  quorum SMALLINT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_committee_sets_slot ON venue_committee_sets (slot);
+-- CommitteeVoted.
+CREATE TABLE venue_committee_votes (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  market TEXT NOT NULL,
+  member TEXT NOT NULL,
+  outcome SMALLINT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_committee_votes_market ON venue_committee_votes (market, slot);
+-- A market's state changes: TradingClosed, EarlyCloseSet, VotesCounted, Escalated, CommitteeDecided, Resolved,
+-- Cancelled. outcome = the winner, counted or decided outcome. code = Resolved.by, Cancelled.reason or
+-- Escalated.reason. at_ts = the time the event sets. deadline = the next deadline it sets. data = the whole event.
+CREATE TABLE venue_market_changes (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  market TEXT NOT NULL,
+  event TEXT NOT NULL,
+  outcome SMALLINT,
+  code SMALLINT,
+  actor TEXT,
+  at_ts BIGINT,
+  deadline BIGINT,
+  data TEXT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_market_changes_market ON venue_market_changes (market, slot);
+-- BondClaimed: kind 1 vote, 2 dispute.
+CREATE TABLE venue_bond_claims (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  market TEXT NOT NULL,
+  claimant TEXT NOT NULL,
+  kind SMALLINT NOT NULL,
+  outcome SMALLINT NOT NULL,
+  bond TEXT NOT NULL,
+  slash_share TEXT NOT NULL,
+  reward TEXT NOT NULL,
+  paid TEXT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_bond_claims_market ON venue_bond_claims (market, slot);
+-- Outcome prices (bps, JSON array of n integers) after each MarketCreated, MarketTraded and LiquidityChanged:
+-- the chart. source = create, trade or liquidity.
+CREATE TABLE venue_prices (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  market TEXT NOT NULL,
+  source TEXT NOT NULL,
+  prices TEXT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_prices_market ON venue_prices (market, slot);
+-- One row per turbo round, from RoundOpened. The settle, cancel and close columns are replayed from
+-- venue_round_events, bets_up and bets_down counted from venue_round_bets. pool_up and pool_down are the round-wide
+-- pools of the newest event that carries them (pools_slot): a bet while the round is open, then the settlement or
+-- cancel, which fixes them. Prices are Pyth integers with exponent expo (decimal strings).
+CREATE TABLE venue_rounds (
+  round TEXT PRIMARY KEY,
+  round_id TEXT NOT NULL,
+  asset_id TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  opener TEXT NOT NULL,
+  price_account TEXT NOT NULL,
+  feed_id TEXT NOT NULL,
+  open_price TEXT NOT NULL,
+  open_conf TEXT NOT NULL,
+  expo INTEGER NOT NULL,
+  open_publish_time BIGINT NOT NULL,
+  open_ts BIGINT NOT NULL,
+  close_ts BIGINT NOT NULL,
+  betting_deadline BIGINT NOT NULL,
+  close_window BIGINT NOT NULL,
+  status SMALLINT NOT NULL DEFAULT 1,
+  winner SMALLINT,
+  close_price TEXT,
+  close_conf TEXT,
+  close_publish_time BIGINT,
+  cancelled_by_admin SMALLINT,
+  pool_up TEXT NOT NULL DEFAULT '0',
+  pool_down TEXT NOT NULL DEFAULT '0',
+  pools_slot BIGINT,
+  bets_up INTEGER NOT NULL DEFAULT 0,
+  bets_down INTEGER NOT NULL DEFAULT 0,
+  closed SMALLINT NOT NULL DEFAULT 0,
+  swept TEXT,
+  fee_pot TEXT,
+  unclaimed TEXT,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  signature TEXT NOT NULL
+);
+CREATE INDEX venue_rounds_symbol ON venue_rounds (symbol, open_ts);
+CREATE INDEX venue_rounds_status ON venue_rounds (status, open_ts);
+CREATE INDEX venue_rounds_sig ON venue_rounds (signature);
+-- RoundSettled, RoundCancelled, RoundClosed (round-wide figures only).
+CREATE TABLE venue_round_events (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  round TEXT NOT NULL,
+  event TEXT NOT NULL,
+  status SMALLINT,
+  winner SMALLINT,
+  price TEXT,
+  conf TEXT,
+  publish_time BIGINT,
+  pool_up TEXT,
+  pool_down TEXT,
+  by_admin SMALLINT,
+  swept TEXT,
+  fee_pot TEXT,
+  unclaimed TEXT,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_round_events_round ON venue_round_events (round, slot);
+-- TurboBet: the round and the side only, to count bets per side. No amount, fee, stake or pool snapshot of the
+-- bet, and no claim rows at all: nothing here links one bet or claim to another.
+CREATE TABLE venue_round_bets (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  round TEXT NOT NULL,
+  side SMALLINT NOT NULL,
+  slot BIGINT NOT NULL,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX venue_round_bets_round ON venue_round_bets (round, slot);
+`,
+  },
 ];
 
 export async function migrate(db: SqlDriver): Promise<number[]> {

@@ -1,0 +1,1488 @@
+{
+  "comment": "Parlay vectors shared by packages/sdk/test/venue-parlay-vectors.test.ts (parlay.ts) and solana/tests/tests/parlay_venue.rs (veiled_venue: host math and on chain). Expected values were generated from parlay.ts; amounts are micro-USDC strings, odds basis points (10000 = 1x). config overrides DEFAULT_PARLAY_CONFIG (minStake 100000, maxPayout 100000000000, feeBps 200, maxCombinedOddsBps 10000000, legPayoutBps 100); capBps is a market's own cap (Market.parlay_leg_cap_bps).",
+  "defaults": {
+    "minStake": "100000",
+    "maxPayout": "100000000000",
+    "feeBps": "200",
+    "maxCombinedOddsBps": "10000000",
+    "legPayoutBps": "100"
+  },
+  "buys": [
+    {
+      "name": "NEAR behaviour: two even legs at 2x, 0.2 staked pays 0.8",
+      "stake": "200000",
+      "pool": "50000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "20000"
+        ],
+        "combinedOddsBps": "40000",
+        "payout": "800000",
+        "feeIfWon": "16000",
+        "netIfWon": "784000",
+        "maxStake": "250000"
+      }
+    },
+    {
+      "name": "NEAR behaviour: 0.3 at 4x is above 1% of the 100-unit depth",
+      "stake": "300000",
+      "pool": "50000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "LegLiquidity"
+      }
+    },
+    {
+      "name": "skewed two legs, the cheaper and the dearer side",
+      "stake": "3000000",
+      "pool": "10000000000",
+      "exposure": "100000000",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "11",
+          "outcome": 2,
+          "reserves": [
+            "9090000000",
+            "11000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "12",
+          "outcome": 1,
+          "reserves": [
+            "30000000000",
+            "10000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "22101",
+          "40000"
+        ],
+        "combinedOddsBps": "88404",
+        "payout": "26521200",
+        "feeIfWon": "530424",
+        "netIfWon": "25990776",
+        "maxStake": "20564680"
+      }
+    },
+    {
+      "name": "three legs over 2, 3 and 4 outcomes",
+      "stake": "300000",
+      "pool": "5000000000",
+      "exposure": "250000000",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "21",
+          "outcome": 1,
+          "reserves": [
+            "800000000",
+            "1200000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "22",
+          "outcome": 3,
+          "reserves": [
+            "700000000",
+            "900000000",
+            "1500000000",
+            "0"
+          ],
+          "numOutcomes": 3
+        },
+        {
+          "marketId": "23",
+          "outcome": 4,
+          "reserves": [
+            "2000000000",
+            "1800000000",
+            "2200000000",
+            "2500000000"
+          ],
+          "numOutcomes": 4
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "16666",
+          "48095",
+          "47752"
+        ],
+        "combinedOddsBps": "382756",
+        "payout": "11482680",
+        "feeIfWon": "229653",
+        "netIfWon": "11253027",
+        "maxStake": "418020"
+      }
+    },
+    {
+      "name": "four legs near the combined cap",
+      "stake": "1000000",
+      "pool": "100000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "31",
+          "outcome": 1,
+          "reserves": [
+            "1000000000000",
+            "217800000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "32",
+          "outcome": 1,
+          "reserves": [
+            "1000000000000",
+            "217800000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "33",
+          "outcome": 1,
+          "reserves": [
+            "1000000000000",
+            "217800000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "34",
+          "outcome": 2,
+          "reserves": [
+            "217800000000",
+            "1000000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "55913",
+          "55913",
+          "55913",
+          "55913"
+        ],
+        "combinedOddsBps": "9773508",
+        "payout": "977350800",
+        "feeIfWon": "19547016",
+        "netIfWon": "957803784",
+        "maxStake": "4456946"
+      }
+    },
+    {
+      "name": "four legs above 1000x combined",
+      "stake": "1000000",
+      "pool": "100000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "31",
+          "outcome": 1,
+          "reserves": [
+            "1000000000000",
+            "200000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "32",
+          "outcome": 1,
+          "reserves": [
+            "1000000000000",
+            "200000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "33",
+          "outcome": 1,
+          "reserves": [
+            "1000000000000",
+            "200000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "34",
+          "outcome": 1,
+          "reserves": [
+            "1000000000000",
+            "200000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "CombinedOdds"
+      }
+    },
+    {
+      "name": "four legs over 2, 2, 3 and 4 outcomes",
+      "stake": "250000",
+      "pool": "20000000000",
+      "exposure": "1000000000",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "35",
+          "outcome": 1,
+          "reserves": [
+            "3000000000",
+            "2000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "36",
+          "outcome": 2,
+          "reserves": [
+            "2500000000",
+            "4000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "37",
+          "outcome": 2,
+          "reserves": [
+            "3000000000",
+            "3500000000",
+            "2800000000",
+            "0"
+          ],
+          "numOutcomes": 3
+        },
+        {
+          "marketId": "38",
+          "outcome": 3,
+          "reserves": [
+            "4000000000",
+            "3000000000",
+            "5000000000",
+            "4500000000"
+          ],
+          "numOutcomes": 4
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "25000",
+          "26000",
+          "34166",
+          "50277"
+        ],
+        "combinedOddsBps": "1116546",
+        "payout": "27913650",
+        "feeIfWon": "558273",
+        "netIfWon": "27355377",
+        "maxStake": "358247"
+      }
+    },
+    {
+      "name": "a leg above 100x",
+      "stake": "1000000",
+      "pool": "100000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "41",
+          "outcome": 1,
+          "reserves": [
+            "100000000000",
+            "900000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "42",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "LegOdds"
+      }
+    },
+    {
+      "name": "a leg at the 100x bound is accepted",
+      "stake": "100000",
+      "pool": "100000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "41",
+          "outcome": 1,
+          "reserves": [
+            "990000000000",
+            "10000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "42",
+          "outcome": 1,
+          "reserves": [
+            "500000000000",
+            "500000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "1000000",
+          "20000"
+        ],
+        "combinedOddsBps": "2000000",
+        "payout": "20000000",
+        "feeIfWon": "400000",
+        "netIfWon": "19600000",
+        "maxStake": "1000000"
+      }
+    },
+    {
+      "name": "a leg that floors to 1x",
+      "stake": "1000000",
+      "pool": "100000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "43",
+          "outcome": 1,
+          "reserves": [
+            "1",
+            "10000000000000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "42",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "LegOdds"
+      }
+    },
+    {
+      "name": "outcome 3 on a two-outcome market",
+      "stake": "1000000",
+      "pool": "100000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "42",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "44",
+          "outcome": 3,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "BadOutcome"
+      }
+    },
+    {
+      "name": "the same market twice",
+      "stake": "1000000",
+      "pool": "100000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "45",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "45",
+          "outcome": 2,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "DuplicateLeg"
+      }
+    },
+    {
+      "name": "one leg",
+      "stake": "1000000",
+      "pool": "100000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "45",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "LegCount"
+      }
+    },
+    {
+      "name": "five legs",
+      "stake": "1000000",
+      "pool": "100000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "51",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "52",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "53",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "54",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "55",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "LegCount"
+      }
+    },
+    {
+      "name": "below min stake (checked before the legs)",
+      "stake": "99999",
+      "pool": "100000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "45",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "45",
+          "outcome": 2,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "MinStake"
+      }
+    },
+    {
+      "name": "exactly min stake",
+      "stake": "100000",
+      "pool": "100000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "46",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "47",
+          "outcome": 2,
+          "reserves": [
+            "60000000",
+            "40000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "16666"
+        ],
+        "combinedOddsBps": "33332",
+        "payout": "333320",
+        "feeIfWon": "6666",
+        "netIfWon": "326654",
+        "maxStake": "240009"
+      }
+    },
+    {
+      "name": "slippage: min payout one above",
+      "stake": "200000",
+      "pool": "50000000",
+      "exposure": "0",
+      "minPayout": "800001",
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "Slippage"
+      }
+    },
+    {
+      "name": "slippage: min payout exactly met",
+      "stake": "200000",
+      "pool": "50000000",
+      "exposure": "0",
+      "minPayout": "800000",
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "20000"
+        ],
+        "combinedOddsBps": "40000",
+        "payout": "800000",
+        "feeIfWon": "16000",
+        "netIfWon": "784000",
+        "maxStake": "250000"
+      }
+    },
+    {
+      "name": "max payout one below the payout",
+      "stake": "2000000",
+      "pool": "10000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "config": {
+        "maxPayout": "7999999"
+      },
+      "legs": [
+        {
+          "marketId": "61",
+          "outcome": 1,
+          "reserves": [
+            "5000000000",
+            "5000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "62",
+          "outcome": 1,
+          "reserves": [
+            "5000000000",
+            "5000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "MaxPayout"
+      }
+    },
+    {
+      "name": "max payout exactly the payout",
+      "stake": "2000000",
+      "pool": "10000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "config": {
+        "maxPayout": "8000000"
+      },
+      "legs": [
+        {
+          "marketId": "61",
+          "outcome": 1,
+          "reserves": [
+            "5000000000",
+            "5000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "62",
+          "outcome": 1,
+          "reserves": [
+            "5000000000",
+            "5000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "20000"
+        ],
+        "combinedOddsBps": "40000",
+        "payout": "8000000",
+        "feeIfWon": "160000",
+        "netIfWon": "7840000",
+        "maxStake": "2000000"
+      }
+    },
+    {
+      "name": "pool at exactly 110% of exposure after the buy",
+      "stake": "200000",
+      "pool": "10800000",
+      "exposure": "9200000",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "20000"
+        ],
+        "combinedOddsBps": "40000",
+        "payout": "800000",
+        "feeIfWon": "16000",
+        "netIfWon": "784000",
+        "maxStake": "200000"
+      }
+    },
+    {
+      "name": "pool one unit short of 110%",
+      "stake": "200000",
+      "pool": "10799999",
+      "exposure": "9200000",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "PoolCapacity"
+      }
+    },
+    {
+      "name": "an empty pool",
+      "stake": "200000",
+      "pool": "0",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "PoolCapacity"
+      }
+    },
+    {
+      "name": "combined cap lowered by config",
+      "stake": "200000",
+      "pool": "50000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "config": {
+        "maxCombinedOddsBps": "39999"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "CombinedOdds"
+      }
+    },
+    {
+      "name": "per-leg caps: the deep leg at 1% binds",
+      "stake": "2500000",
+      "pool": "1000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "71",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "capBps": "5000"
+        },
+        {
+          "marketId": "72",
+          "outcome": 1,
+          "reserves": [
+            "500000000",
+            "500000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "20000"
+        ],
+        "combinedOddsBps": "40000",
+        "payout": "10000000",
+        "feeIfWon": "200000",
+        "netIfWon": "9800000",
+        "maxStake": "2500000"
+      }
+    },
+    {
+      "name": "per-leg caps: one unit over the deep leg cap",
+      "stake": "2500001",
+      "pool": "1000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "71",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "capBps": "5000"
+        },
+        {
+          "marketId": "72",
+          "outcome": 1,
+          "reserves": [
+            "500000000",
+            "500000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "LegLiquidity"
+      }
+    },
+    {
+      "name": "per-leg caps: a market cap below the default binds",
+      "stake": "1000000",
+      "pool": "1000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "73",
+          "outcome": 1,
+          "reserves": [
+            "500000000",
+            "500000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "capBps": "20"
+        },
+        {
+          "marketId": "74",
+          "outcome": 1,
+          "reserves": [
+            "500000000",
+            "500000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "LegLiquidity"
+      }
+    },
+    {
+      "name": "per-leg caps: exactly at a market cap below the default",
+      "stake": "500000",
+      "pool": "1000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "73",
+          "outcome": 1,
+          "reserves": [
+            "500000000",
+            "500000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "capBps": "20"
+        },
+        {
+          "marketId": "74",
+          "outcome": 1,
+          "reserves": [
+            "500000000",
+            "500000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "20000"
+        ],
+        "combinedOddsBps": "40000",
+        "payout": "2000000",
+        "feeIfWon": "40000",
+        "netIfWon": "1960000",
+        "maxStake": "500000"
+      }
+    },
+    {
+      "name": "default cap raised by config",
+      "stake": "1000000",
+      "pool": "1000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "config": {
+        "legPayoutBps": "500"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "20000"
+        ],
+        "combinedOddsBps": "40000",
+        "payout": "4000000",
+        "feeIfWon": "80000",
+        "netIfWon": "3920000",
+        "maxStake": "1250000"
+      }
+    },
+    {
+      "name": "a 10% fee",
+      "stake": "5000000",
+      "pool": "10000000000",
+      "exposure": "3000000000",
+      "minPayout": "0",
+      "config": {
+        "feeBps": "1000"
+      },
+      "legs": [
+        {
+          "marketId": "81",
+          "outcome": 2,
+          "reserves": [
+            "33330000000",
+            "66670000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "82",
+          "outcome": 3,
+          "reserves": [
+            "10000000000",
+            "20000000000",
+            "30000000000",
+            "0"
+          ],
+          "numOutcomes": 3
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "30003",
+          "55000"
+        ],
+        "combinedOddsBps": "165016",
+        "payout": "82508000",
+        "feeIfWon": "8250800",
+        "netIfWon": "74257200",
+        "maxStake": "18180055"
+      }
+    },
+    {
+      "name": "no fee",
+      "stake": "5000000",
+      "pool": "10000000000",
+      "exposure": "3000000000",
+      "minPayout": "0",
+      "config": {
+        "feeBps": "0"
+      },
+      "legs": [
+        {
+          "marketId": "81",
+          "outcome": 2,
+          "reserves": [
+            "33330000000",
+            "66670000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "82",
+          "outcome": 3,
+          "reserves": [
+            "10000000000",
+            "20000000000",
+            "30000000000",
+            "0"
+          ],
+          "numOutcomes": 3
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "30003",
+          "55000"
+        ],
+        "combinedOddsBps": "165016",
+        "payout": "82508000",
+        "feeIfWon": "0",
+        "netIfWon": "82508000",
+        "maxStake": "18180055"
+      }
+    },
+    {
+      "name": "odd reserves floor at every step",
+      "stake": "123457",
+      "pool": "777777000000",
+      "exposure": "12345000000",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "91",
+          "outcome": 1,
+          "reserves": [
+            "7777777777",
+            "3333333331",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "92",
+          "outcome": 2,
+          "reserves": [
+            "123456789011",
+            "98765431013",
+            "55555557017",
+            "0"
+          ],
+          "numOutcomes": 3
+        },
+        {
+          "marketId": "93",
+          "outcome": 4,
+          "reserves": [
+            "10000019001",
+            "20000003003",
+            "30000001007",
+            "9999991009"
+          ],
+          "numOutcomes": 4
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "33333",
+          "35777",
+          "28333"
+        ],
+        "combinedOddsBps": "337885",
+        "payout": "4171426",
+        "feeIfWon": "83428",
+        "netIfWon": "4087998",
+        "maxStake": "1973057"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "status": 2,
+      "payout": "800000",
+      "stake": "200000",
+      "feeBps": "200",
+      "paid": "784000"
+    },
+    {
+      "status": 2,
+      "payout": "999999",
+      "stake": "100000",
+      "feeBps": "200",
+      "paid": "980000"
+    },
+    {
+      "status": 2,
+      "payout": "123456789",
+      "stake": "1000000",
+      "feeBps": "1000",
+      "paid": "111111111"
+    },
+    {
+      "status": 2,
+      "payout": "5000000",
+      "stake": "1000000",
+      "feeBps": "0",
+      "paid": "5000000"
+    },
+    {
+      "status": 4,
+      "payout": "800000",
+      "stake": "200000",
+      "feeBps": "200",
+      "paid": "200000"
+    }
+  ],
+  "settle": [
+    {
+      "legStates": [
+        1,
+        1
+      ],
+      "status": 2
+    },
+    {
+      "legStates": [
+        1,
+        2
+      ],
+      "status": 3
+    },
+    {
+      "legStates": [
+        0,
+        2
+      ],
+      "status": 3
+    },
+    {
+      "legStates": [
+        1,
+        0
+      ],
+      "status": 1
+    },
+    {
+      "legStates": [
+        3,
+        0
+      ],
+      "status": 1
+    },
+    {
+      "legStates": [
+        1,
+        3
+      ],
+      "status": 4
+    },
+    {
+      "legStates": [
+        3,
+        3
+      ],
+      "status": 4
+    },
+    {
+      "legStates": [
+        3,
+        2
+      ],
+      "status": 3
+    },
+    {
+      "legStates": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "status": 2
+    },
+    {
+      "legStates": [
+        1,
+        1,
+        3,
+        1
+      ],
+      "status": 4
+    },
+    {
+      "legStates": [
+        2,
+        3,
+        0,
+        1
+      ],
+      "status": 3
+    }
+  ]
+}

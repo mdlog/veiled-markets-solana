@@ -449,7 +449,7 @@ fn bad_action_side_reveal_recipient_combinations() {
     let n = usdc_note(&env, alice);
     let p = env.prepare(&Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC));
     let mut q = p.clone();
-    q.args.action = 14; // 5-13 are the venue actions (12-13 turbo); 14 is parlay, not in this program yet
+    q.args.action = 16; // 5-15 are the venue actions (12-13 turbo, 14-15 parlays); 16 is not an action
     assert_veiled_err(env.submit(&q), VeiledError::BadAction);
     // Turbo (12, 13) is a venue action now: without its venue accounts it is refused before any proof work.
     for action in [12u8, 13] {

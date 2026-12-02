@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { Container, Reveal, Rule, Stagger, StaggerItem } from './shared'
 import { Wordmark } from './LandingNav'
 import { LINKS } from './data'
-import { FEATURES } from '@/lib/solana/config'
+import { accountUrl, FEATURES } from '@/lib/solana/config'
 
 type FooterLink = { label: string; to?: string; href?: string }
 
@@ -32,7 +32,8 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
     links: [
       { label: 'Program', href: LINKS.contract },
       { label: 'Verify a disclosure', to: '/verify' },
-      ...(FEATURES.turbo ? [{ label: 'Oracle audit log', href: LINKS.auditLog }] : []),
+      // Solana has no Turbo oracle operator or audit log: rounds settle from Pyth in veiled_venue (devnet address).
+      ...(FEATURES.venueMarkets ? [{ label: 'Venue program', href: accountUrl('8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos') }] : []),
       { label: 'Source code', href: LINKS.github },
       { label: 'Brand kit', to: '/brand-kit' },
     ],

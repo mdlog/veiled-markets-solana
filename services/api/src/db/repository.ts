@@ -2,6 +2,7 @@
 // Postgres (deployment). Everything stored here is public chain data or relayer bookkeeping: no IPs, no secrets.
 import { migrate } from './migrations.js';
 import { openDriver, type Queryable, type SqlDriver } from './driver.js';
+import { venueMath, type VenueReserves } from '../sdk.js';
 
 export interface LeafRow {
   /** Tree id (§12 F-02); indexes restart at 0 in each tree. */
@@ -48,6 +49,148 @@ export interface VenueRows {
   }[];
   liquidity: { ord: number; market: string; added: boolean; usdc: string; lp: string; totalLp: string; reserves: string[] }[];
   outcomes: { ord: number; market: string; kind: 'resolved' | 'cancelled'; winner: number | null; resolvedBy: number | null }[];
+  // Migration 6 (every other venue event); the parser always fills them, absent = none.
+  votes?: {
+    ord: number; market: string; voter: string; outcome: number; bond: string; first: boolean; evidence: string; votingDeadline: number;
+    disputeDeadline: number; totalVoters: number; totalBonded: string;
+  }[];
+  disputes?: { ord: number; market: string; disputer: string; originalOutcome: number; proposedOutcome: number; bond: string; disputedAt: number }[];
+  committeeSets?: { ord: number; members: string[]; quorum: number }[];
+  committeeVotes?: { ord: number; market: string; member: string; outcome: number }[];
+  /** TradingClosed, EarlyCloseSet, VotesCounted, Escalated, CommitteeDecided, Resolved, Cancelled. */
+  changes?: {
+    ord: number; market: string; event: string; outcome: number | null; code: number | null; actor: string | null; atTs: number | null;
+    deadline: number | null; data: unknown;
+  }[];
+  bondClaims?: {
+    ord: number; market: string; claimant: string; kind: number; outcome: number; bond: string; slashShare: string; reward: string; paid: string;
+  }[];
+  /** RoundOpened. */
+  rounds?: {
+    round: string; roundId: string; assetId: string; symbol: string; opener: string; priceAccount: string; feedId: string; openPrice: string;
+    openConf: string; expo: number; openPublishTime: number; openTs: number; closeTs: number; bettingDeadline: number; closeWindow: number;
+  }[];
+  /** RoundSettled, RoundCancelled, RoundClosed. */
+  roundEvents?: {
+    ord: number; round: string; event: string; status: number | null; winner: number | null; price: string | null; conf: string | null;
+    publishTime: number | null; poolUp: string | null; poolDown: string | null; byAdmin: boolean | null; swept: string | null;
+    feePot: string | null; unclaimed: string | null;
+  }[];
+  /** TurboBet: the side is stored (to count bets per side); the round-wide pools after it only update the round row. */
+  roundBets?: { ord: number; round: string; side: number; poolUp: string; poolDown: string }[];
+}
+
+/** A venue market's state as its indexed events give it (migration 6). Times are unix seconds. */
+export interface IndexedVenueState {
+  market: string;
+  /** Outcomes (from MarketCreated). */
+  n: number;
+  status: number;
+  winner: number | null;
+  resolvedBy: number | null;
+  resolvedAt: number | null;
+  cancelReason: number | null;
+  tradingClosed: boolean;
+  closedTs: number | null;
+  earlyClose: boolean;
+  votingDeadline: number | null;
+  disputeDeadline: number | null;
+  votedOutcome: number | null;
+  totalVoters: number;
+  totalBonded: string;
+  disputed: boolean;
+  escalatedAt: number | null;
+  escalateReason: number | null;
+  committeeDeadline: number | null;
+  committeeOutcome: number | null;
+  volume: string;
+  tradeCount: number;
+}
+
+export interface VenueVoteRow {
+  signature: string;
+  voter: string;
+  outcome: number;
+  bond: string;
+  first: boolean;
+  evidence: string;
+  slot: number;
+  blockTime: number | null;
+}
+
+export interface VenueDisputeRow {
+  signature: string;
+  disputer: string;
+  originalOutcome: number;
+  proposedOutcome: number;
+  bond: string;
+  disputedAt: number;
+  slot: number;
+  blockTime: number | null;
+}
+
+export interface VenueCommitteeVoteRow {
+  signature: string;
+  member: string;
+  outcome: number;
+  slot: number;
+  blockTime: number | null;
+}
+
+export interface VenueChangeRow {
+  signature: string;
+  event: string;
+  outcome: number | null;
+  code: number | null;
+  actor: string | null;
+  atTs: number | null;
+  deadline: number | null;
+  slot: number;
+  blockTime: number | null;
+}
+
+export interface VenuePriceRow {
+  source: 'create' | 'trade' | 'liquidity';
+  /** Per outcome, bps (they sum to 10,000 up to rounding). */
+  pricesBps: number[];
+  slot: number;
+  blockTime: number | null;
+  signature: string;
+}
+
+/** A turbo round as the index holds it (migration 6). Prices are Pyth integers with exponent `expo`. */
+export interface IndexedRound {
+  round: string;
+  roundId: string;
+  assetId: string;
+  symbol: string;
+  opener: string;
+  priceAccount: string;
+  feedId: string;
+  openPrice: string;
+  openConf: string;
+  expo: number;
+  openPublishTime: number;
+  openTs: number;
+  closeTs: number;
+  bettingDeadline: number;
+  closeWindow: number;
+  status: number;
+  winner: number | null;
+  closePrice: string | null;
+  closeConf: string | null;
+  closePublishTime: number | null;
+  cancelledByAdmin: boolean | null;
+  poolUp: string;
+  poolDown: string;
+  betsUp: number;
+  betsDown: number;
+  closed: boolean;
+  swept: string | null;
+  feePot: string | null;
+  unclaimed: string | null;
+  slot: number;
+  blockTime: number | null;
 }
 
 export interface VenueTradeRow {
@@ -273,6 +416,262 @@ export class Repository {
         [tx.signature, o.ord, o.market, o.kind, o.winner, o.resolvedBy, tx.slot, tx.blockTime],
       );
     }
+    const at = [tx.slot, tx.blockTime];
+    for (const x of v.votes ?? []) {
+      await q.run(
+        'INSERT INTO venue_votes (signature, ord, market, voter, outcome, bond, first, evidence, voting_deadline, dispute_deadline, total_voters, total_bonded, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (signature, ord) DO NOTHING',
+        [tx.signature, x.ord, x.market, x.voter, x.outcome, x.bond, x.first ? 1 : 0, x.evidence, x.votingDeadline, x.disputeDeadline, x.totalVoters, x.totalBonded, ...at],
+      );
+    }
+    for (const x of v.disputes ?? []) {
+      await q.run(
+        'INSERT INTO venue_disputes (signature, ord, market, disputer, original_outcome, proposed_outcome, bond, disputed_at, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (signature, ord) DO NOTHING',
+        [tx.signature, x.ord, x.market, x.disputer, x.originalOutcome, x.proposedOutcome, x.bond, x.disputedAt, ...at],
+      );
+    }
+    for (const x of v.committeeSets ?? []) {
+      await q.run(
+        'INSERT INTO venue_committee_sets (signature, ord, members, quorum, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (signature, ord) DO NOTHING',
+        [tx.signature, x.ord, JSON.stringify(x.members), x.quorum, ...at],
+      );
+    }
+    for (const x of v.committeeVotes ?? []) {
+      await q.run(
+        'INSERT INTO venue_committee_votes (signature, ord, market, member, outcome, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (signature, ord) DO NOTHING',
+        [tx.signature, x.ord, x.market, x.member, x.outcome, ...at],
+      );
+    }
+    for (const x of v.changes ?? []) {
+      await q.run(
+        'INSERT INTO venue_market_changes (signature, ord, market, event, outcome, code, actor, at_ts, deadline, data, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (signature, ord) DO NOTHING',
+        [tx.signature, x.ord, x.market, x.event, x.outcome, x.code, x.actor, x.atTs, x.deadline, json(x.data), ...at],
+      );
+    }
+    for (const x of v.bondClaims ?? []) {
+      await q.run(
+        'INSERT INTO venue_bond_claims (signature, ord, market, claimant, kind, outcome, bond, slash_share, reward, paid, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (signature, ord) DO NOTHING',
+        [tx.signature, x.ord, x.market, x.claimant, x.kind, x.outcome, x.bond, x.slashShare, x.reward, x.paid, ...at],
+      );
+    }
+    for (const r of v.rounds ?? []) {
+      await q.run(
+        'INSERT INTO venue_rounds (round, round_id, asset_id, symbol, opener, price_account, feed_id, open_price, open_conf, expo, open_publish_time, open_ts, close_ts, betting_deadline, close_window, slot, block_time, signature) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) ON CONFLICT (round) DO NOTHING',
+        [r.round, r.roundId, r.assetId, r.symbol, r.opener, r.priceAccount, r.feedId, r.openPrice, r.openConf, r.expo, r.openPublishTime, r.openTs, r.closeTs, r.bettingDeadline, r.closeWindow, ...at, tx.signature],
+      );
+    }
+    for (const x of v.roundEvents ?? []) {
+      await q.run(
+        'INSERT INTO venue_round_events (signature, ord, round, event, status, winner, price, conf, publish_time, pool_up, pool_down, by_admin, swept, fee_pot, unclaimed, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) ON CONFLICT (signature, ord) DO NOTHING',
+        [tx.signature, x.ord, x.round, x.event, x.status, x.winner, x.price, x.conf, x.publishTime, x.poolUp, x.poolDown, x.byAdmin === null ? null : x.byAdmin ? 1 : 0, x.swept, x.feePot, x.unclaimed, ...at],
+      );
+    }
+    for (const x of v.roundBets ?? []) {
+      await q.run('INSERT INTO venue_round_bets (signature, ord, round, side, slot) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (signature, ord) DO NOTHING', [
+        tx.signature, x.ord, x.round, x.side, tx.slot,
+      ]);
+      // The round-wide pools after the bet, unless a newer event already set them (the indexers may apply out of order).
+      await q.run(
+        'UPDATE venue_rounds SET pool_up = $1, pool_down = $2, pools_slot = $3 WHERE round = $4 AND status = 1 AND (pools_slot IS NULL OR pools_slot <= $3)',
+        [x.poolUp, x.poolDown, tx.slot, x.round],
+      );
+    }
+    // Price points: creation (the program splits the liquidity evenly), then the reserves after each trade or LP change.
+    const nOf = new Map(v.markets.map((m) => [m.market, m.n]));
+    const prices: { ord: number; market: string; source: string; reserves: string[] }[] = [
+      ...v.markets.map((m) => ({
+        ord: v.events.findIndex((e) => e.name === 'MarketCreated' && e.market === m.market),
+        market: m.market,
+        source: 'create',
+        reserves: Array.from({ length: m.n }, () => (BigInt(m.liquidity) / BigInt(m.n)).toString()),
+      })),
+      ...v.trades.map((t) => ({ ord: t.ord, market: t.market, source: 'trade', reserves: t.reserves })),
+      ...v.liquidity.map((l) => ({ ord: l.ord, market: l.market, source: 'liquidity', reserves: l.reserves })),
+    ];
+    for (const p of prices) {
+      const n = nOf.get(p.market) ?? (await this.venueMarketN(q, p.market));
+      // A trade of a market whose creation is not indexed (yet): its price row is added when the creation arrives.
+      if (n === null || p.ord < 0) continue;
+      await this.putPrice(q, tx.signature, p.ord, p.market, p.source, p.reserves, n, tx.slot, tx.blockTime);
+    }
+    const markets = new Set([...v.events.map((e) => e.market)].filter((m): m is string => m !== null));
+    for (const m of markets) await this.refreshVenueMarket(q, m);
+    for (const r of new Set([...(v.rounds ?? []).map((x) => x.round), ...(v.roundEvents ?? []).map((x) => x.round), ...(v.roundBets ?? []).map((x) => x.round)])) {
+      await this.refreshVenueRound(q, r);
+    }
+  }
+
+  private async venueMarketN(q: Queryable, market: string): Promise<number | null> {
+    const [r] = await q.all('SELECT n FROM venue_markets WHERE market = $1', [market]);
+    return r ? n(r.n) : null;
+  }
+
+  private async putPrice(
+    q: Queryable, signature: string, ord: number, market: string, source: string, reserves: readonly string[], count: number, slot: number,
+    blockTime: number | null,
+  ): Promise<void> {
+    const r = [0, 1, 2, 3].map((i) => BigInt(reserves[i] ?? 0)) as VenueReserves;
+    let bps: number[];
+    try {
+      bps = venueMath.pricesBps(r, count).map(Number);
+    } catch {
+      return; // reserves the FPMM cannot price (never on chain): no point rather than a made-up one
+    }
+    await q.run(
+      'INSERT INTO venue_prices (signature, ord, market, source, prices, slot, block_time) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (signature, ord) DO NOTHING',
+      [signature, ord, market, source, JSON.stringify(bps), slot, blockTime],
+    );
+  }
+
+  /**
+   * Recomputes a venue market's state columns from its indexed events, in chain order: what one apply or rollback
+   * changed is never patched in place, so the two indexers (veiled and venue addresses) may store transactions in any
+   * order and a rollback leaves the state the remaining events give. Also adds the price points of trades indexed
+   * before the market's creation, and the volume and trade count.
+   */
+  private async refreshVenueMarket(q: Queryable, market: string): Promise<void> {
+    const [row] = await q.all('SELECT n FROM venue_markets WHERE market = $1', [market]);
+    if (!row) return;
+    const count = n(row.n);
+    const missing = await q.all(
+      `SELECT x.signature, x.ord, x.reserves, x.slot, x.block_time, x.src FROM (
+         SELECT signature, ord, reserves, slot, block_time, 'trade' AS src FROM venue_trades WHERE market = $1
+         UNION ALL SELECT signature, ord, reserves, slot, block_time, 'liquidity' AS src FROM venue_liquidity WHERE market = $1
+       ) x LEFT JOIN venue_prices p ON p.signature = x.signature AND p.ord = x.ord WHERE p.signature IS NULL LIMIT 1000`,
+      [market],
+    );
+    for (const t of missing) {
+      await this.putPrice(q, String(t.signature), n(t.ord), market, String(t.src), JSON.parse(String(t.reserves)) as string[], count, n(t.slot), nn(t.block_time));
+    }
+
+    // Votes and disputes are bounded by the program (≤ 255 voters, one dispute); state changes are a handful.
+    type Ev = { slot: number; sig: string; ord: number; kind: string; r: Record<string, unknown> };
+    const evs: Ev[] = [];
+    const load = async (kind: string, sql: string) => {
+      for (const r of await q.all(sql, [market])) evs.push({ slot: n(r.slot), sig: String(r.signature), ord: n(r.ord), kind: kind === 'change' ? String(r.event) : kind, r });
+    };
+    await load('Voted', 'SELECT * FROM venue_votes WHERE market = $1 ORDER BY slot, signature, ord LIMIT 1000');
+    await load('Disputed', 'SELECT * FROM venue_disputes WHERE market = $1 ORDER BY slot, signature, ord LIMIT 100');
+    await load('change', 'SELECT * FROM venue_market_changes WHERE market = $1 ORDER BY slot, signature, ord LIMIT 1000');
+    evs.sort((a, b) => a.slot - b.slot || (a.sig < b.sig ? -1 : a.sig > b.sig ? 1 : 0) || a.ord - b.ord);
+
+    const st = {
+      status: 1, winner: null as number | null, resolvedBy: null as number | null, resolvedAt: null as number | null,
+      cancelReason: null as number | null, tradingClosed: 0, closedTs: null as number | null, earlyClose: 0,
+      votingDeadline: null as number | null, disputeDeadline: null as number | null, votedOutcome: null as number | null, totalVoters: 0,
+      totalBonded: '0', disputed: 0, escalatedAt: null as number | null, escalateReason: null as number | null,
+      committeeDeadline: null as number | null, committeeOutcome: null as number | null,
+    };
+    const final = () => st.status === 3 || st.status === 4;
+    for (const e of evs) {
+      const r = e.r;
+      switch (e.kind) {
+        case 'TradingClosed':
+          st.tradingClosed = 1;
+          st.closedTs = nn(r.at_ts);
+          if (st.status === 1) st.status = 2;
+          break;
+        case 'EarlyCloseSet':
+          st.earlyClose = n(r.code);
+          break;
+        case 'Voted':
+          st.votingDeadline = n(r.voting_deadline);
+          st.disputeDeadline = n(r.dispute_deadline);
+          st.totalVoters = n(r.total_voters);
+          st.totalBonded = String(r.total_bonded);
+          if (!final()) st.status = 5;
+          break;
+        case 'VotesCounted': {
+          const o = n(r.outcome);
+          st.votedOutcome = o >= 1 ? o : null;
+          st.disputeDeadline = nn(r.deadline);
+          const d = JSON.parse(String(r.data)) as { totalVoters?: number; totalBonded?: string };
+          if (d.totalVoters !== undefined) st.totalVoters = Number(d.totalVoters);
+          if (d.totalBonded !== undefined) st.totalBonded = String(d.totalBonded);
+          // A tie (outcome 0) goes straight to the committee (R-5): Escalated follows.
+          if (!final()) st.status = o >= 1 ? 6 : 7;
+          break;
+        }
+        case 'Disputed':
+          st.disputed = 1;
+          if (!final()) st.status = 7;
+          break;
+        case 'Escalated':
+          st.escalatedAt = nn(r.at_ts);
+          st.escalateReason = nn(r.code);
+          st.committeeDeadline = nn(r.deadline);
+          if (!final()) st.status = 7;
+          break;
+        case 'CommitteeDecided':
+          st.committeeOutcome = nn(r.outcome);
+          break;
+        case 'Resolved':
+          st.status = 3;
+          st.winner = nn(r.outcome);
+          st.resolvedBy = nn(r.code);
+          // A Stage 1 payload has no resolved_at; 0 is the program's "not set".
+          st.resolvedAt = nn(r.at_ts) || null;
+          break;
+        case 'Cancelled':
+          st.status = 4;
+          st.cancelReason = nn(r.code);
+          break;
+        default:
+          break;
+      }
+    }
+    const [stats] = await q.all('SELECT COUNT(*) AS c, SUM(CAST(usdc AS BIGINT)) AS v FROM venue_trades WHERE market = $1', [market]);
+    await q.run(
+      `UPDATE venue_markets SET status = $1, winner = $2, resolved_by = $3, resolved_at = $4, cancel_reason = $5, trading_closed = $6, closed_ts = $7,
+         early_close = $8, voting_deadline = $9, dispute_deadline = $10, voted_outcome = $11, total_voters = $12, total_bonded = $13, disputed = $14,
+         escalated_at = $15, escalate_reason = $16, committee_deadline = $17, committee_outcome = $18, volume = $19, trade_count = $20 WHERE market = $21`,
+      [
+        st.status, st.winner, st.resolvedBy, st.resolvedAt, st.cancelReason, st.tradingClosed, st.closedTs, st.earlyClose, st.votingDeadline,
+        st.disputeDeadline, st.votedOutcome, st.totalVoters, st.totalBonded, st.disputed, st.escalatedAt, st.escalateReason, st.committeeDeadline,
+        st.committeeOutcome, BigInt(String(stats?.v ?? 0)).toString(), n(stats?.c), market,
+      ],
+    );
+  }
+
+  /** Recomputes a round's settle / cancel / close columns and its bet counts from the indexed events (chain order). */
+  private async refreshVenueRound(q: Queryable, round: string): Promise<void> {
+    const [row] = await q.all('SELECT round FROM venue_rounds WHERE round = $1', [round]);
+    if (!row) return;
+    const evs = await q.all('SELECT * FROM venue_round_events WHERE round = $1 ORDER BY slot, signature, ord LIMIT 100', [round]);
+    const st = {
+      status: 1, winner: null as number | null, closePrice: null as string | null, closeConf: null as string | null,
+      closePublishTime: null as number | null, byAdmin: null as number | null, closed: 0, swept: null as string | null,
+      feePot: null as string | null, unclaimed: null as string | null, pools: null as [string, string, number] | null,
+    };
+    for (const r of evs) {
+      if (r.event === 'RoundSettled') {
+        st.status = n(r.status);
+        st.winner = nn(r.winner);
+        st.closePrice = s(r.price);
+        st.closeConf = s(r.conf);
+        st.closePublishTime = nn(r.publish_time);
+        st.pools = [String(r.pool_up), String(r.pool_down), n(r.slot)];
+      } else if (r.event === 'RoundCancelled') {
+        st.status = 3;
+        st.byAdmin = nn(r.by_admin);
+        st.pools = [String(r.pool_up), String(r.pool_down), n(r.slot)];
+      } else if (r.event === 'RoundClosed') {
+        st.closed = 1;
+        st.swept = s(r.swept);
+        st.feePot = s(r.fee_pot);
+        st.unclaimed = s(r.unclaimed);
+      }
+    }
+    const counts = await q.all('SELECT side, COUNT(*) AS c FROM venue_round_bets WHERE round = $1 GROUP BY side', [round]);
+    const bets = (side: number) => n(counts.find((c) => n(c.side) === side)?.c);
+    await q.run(
+      `UPDATE venue_rounds SET status = $1, winner = $2, close_price = $3, close_conf = $4, close_publish_time = $5, cancelled_by_admin = $6, closed = $7,
+         swept = $8, fee_pot = $9, unclaimed = $10, bets_up = $11, bets_down = $12 WHERE round = $13`,
+      [st.status, st.winner, st.closePrice, st.closeConf, st.closePublishTime, st.byAdmin, st.closed, st.swept, st.feePot, st.unclaimed, bets(1), bets(2), round],
+    );
+    // A settlement or cancel fixes the pools for good.
+    if (st.pools) {
+      await q.run('UPDATE venue_rounds SET pool_up = $1, pool_down = $2, pools_slot = $3 WHERE round = $4', [st.pools[0], st.pools[1], st.pools[2], round]);
+    }
   }
 
   async markFinalized(signatures: string[]): Promise<number> {
@@ -287,11 +686,19 @@ export class Repository {
   /** Removes everything a (rolled back) transaction produced. */
   async rollbackTx(signature: string): Promise<void> {
     await this.db.tx(async (q) => {
+      // The markets and rounds this transaction touched, before its rows go: their state is replayed without it.
+      const touched = (await q.all('SELECT DISTINCT market FROM venue_events WHERE signature = $1 AND market IS NOT NULL', [signature])).map((r) => String(r.market));
       for (const t of [
         'leaves', 'roots', 'nullifiers', 'events', 'registered_markets',
-        'venue_markets', 'venue_trades', 'venue_liquidity', 'venue_outcomes', 'venue_events', 'txs',
+        'venue_markets', 'venue_trades', 'venue_liquidity', 'venue_outcomes', 'venue_events',
+        'venue_votes', 'venue_disputes', 'venue_committee_sets', 'venue_committee_votes', 'venue_market_changes', 'venue_bond_claims', 'venue_prices',
+        'venue_rounds', 'venue_round_events', 'venue_round_bets', 'txs',
       ]) {
         await q.run(`DELETE FROM ${t} WHERE signature = $1`, [signature]);
+      }
+      for (const m of touched) {
+        await this.refreshVenueMarket(q, m);
+        await this.refreshVenueRound(q, m);
       }
     });
   }
@@ -493,6 +900,24 @@ export class Repository {
     return new Map(rows.map((r) => [String(r.market), { trades: n(r.c), volume: BigInt(String(r.v ?? 0)).toString() }]));
   }
 
+  /**
+   * Trade count and USDC volume of the given markets, from the indexed trades (bounded by the IN list): it counts a
+   * market whose creation the index does not hold (venue_markets keeps the same figures once it does).
+   */
+  async venueTradeStatsFor(markets: string[]): Promise<Map<string, { trades: number; volume: string }>> {
+    const out = new Map<string, { trades: number; volume: string }>();
+    const unique = [...new Set(markets)];
+    for (let i = 0; i < unique.length; i += 200) {
+      const batch = unique.slice(i, i + 200);
+      const rows = await this.db.all(
+        `SELECT market, COUNT(*) AS c, SUM(CAST(usdc AS BIGINT)) AS v FROM venue_trades WHERE market IN (${inList(batch.length)}) GROUP BY market`,
+        batch,
+      );
+      for (const r of rows) out.set(String(r.market), { trades: n(r.c), volume: BigInt(String(r.v ?? 0)).toString() });
+    }
+    return out;
+  }
+
   /** The generic venue log, newest first (`name` filters). */
   async venueEvents(opts: { market?: string; name?: string; limit: number }): Promise<{ signature: string; ord: number; name: string; known: boolean; market: string | null; data: unknown; slot: number }[]> {
     const where: string[] = [];
@@ -512,6 +937,198 @@ export class Repository {
       data: JSON.parse(String(r.data)) as unknown,
       slot: n(r.slot),
     }));
+  }
+
+  /** The indexed state of many venue markets (migration 6), by address (absent = never seen created). */
+  async venueStates(markets: string[]): Promise<Map<string, IndexedVenueState>> {
+    const out = new Map<string, IndexedVenueState>();
+    const unique = [...new Set(markets)];
+    for (let i = 0; i < unique.length; i += 200) {
+      const batch = unique.slice(i, i + 200);
+      for (const r of await this.db.all(`SELECT * FROM venue_markets WHERE market IN (${inList(batch.length)})`, batch)) {
+        out.set(String(r.market), this.venueStateRow(r));
+      }
+    }
+    return out;
+  }
+
+  private venueStateRow(r: Record<string, unknown>): IndexedVenueState {
+    return {
+      market: String(r.market),
+      n: n(r.n),
+      status: n(r.status),
+      winner: nn(r.winner),
+      resolvedBy: nn(r.resolved_by),
+      resolvedAt: nn(r.resolved_at),
+      cancelReason: nn(r.cancel_reason),
+      tradingClosed: n(r.trading_closed) === 1,
+      closedTs: nn(r.closed_ts),
+      earlyClose: n(r.early_close) === 1,
+      votingDeadline: nn(r.voting_deadline),
+      disputeDeadline: nn(r.dispute_deadline),
+      votedOutcome: nn(r.voted_outcome),
+      totalVoters: n(r.total_voters),
+      totalBonded: String(r.total_bonded ?? '0'),
+      disputed: n(r.disputed) === 1,
+      escalatedAt: nn(r.escalated_at),
+      escalateReason: nn(r.escalate_reason),
+      committeeDeadline: nn(r.committee_deadline),
+      committeeOutcome: nn(r.committee_outcome),
+      volume: String(r.volume ?? '0'),
+      tradeCount: n(r.trade_count),
+    };
+  }
+
+  /** A market's bonded votes in chain order (the program allows at most 255). */
+  async venueVotes(market: string, limit: number): Promise<VenueVoteRow[]> {
+    const rows = await this.db.all('SELECT * FROM venue_votes WHERE market = $1 ORDER BY slot, signature, ord LIMIT $2', [market, limit]);
+    return rows.map((r) => ({
+      signature: String(r.signature),
+      voter: String(r.voter),
+      outcome: n(r.outcome),
+      bond: String(r.bond),
+      first: n(r.first) === 1,
+      evidence: String(r.evidence),
+      slot: n(r.slot),
+      blockTime: nn(r.block_time),
+    }));
+  }
+
+  async venueDisputes(market: string, limit: number): Promise<VenueDisputeRow[]> {
+    const rows = await this.db.all('SELECT * FROM venue_disputes WHERE market = $1 ORDER BY slot, signature, ord LIMIT $2', [market, limit]);
+    return rows.map((r) => ({
+      signature: String(r.signature),
+      disputer: String(r.disputer),
+      originalOutcome: n(r.original_outcome),
+      proposedOutcome: n(r.proposed_outcome),
+      bond: String(r.bond),
+      disputedAt: n(r.disputed_at),
+      slot: n(r.slot),
+      blockTime: nn(r.block_time),
+    }));
+  }
+
+  async venueCommitteeVotes(market: string, limit: number): Promise<VenueCommitteeVoteRow[]> {
+    const rows = await this.db.all('SELECT * FROM venue_committee_votes WHERE market = $1 ORDER BY slot, signature, ord LIMIT $2', [market, limit]);
+    return rows.map((r) => ({ signature: String(r.signature), member: String(r.member), outcome: n(r.outcome), slot: n(r.slot), blockTime: nn(r.block_time) }));
+  }
+
+  /** The newest indexed CommitteeSet (null when none was seen). */
+  async latestCommitteeSet(): Promise<{ members: string[]; quorum: number; slot: number } | null> {
+    const [r] = await this.db.all('SELECT * FROM venue_committee_sets ORDER BY slot DESC, signature DESC, ord DESC LIMIT 1');
+    return r ? { members: JSON.parse(String(r.members)) as string[], quorum: n(r.quorum), slot: n(r.slot) } : null;
+  }
+
+  /** A market's state changes (TradingClosed ... Cancelled) in chain order. */
+  async venueChanges(market: string, limit: number): Promise<VenueChangeRow[]> {
+    const rows = await this.db.all('SELECT * FROM venue_market_changes WHERE market = $1 ORDER BY slot, signature, ord LIMIT $2', [market, limit]);
+    return rows.map((r) => ({
+      signature: String(r.signature),
+      event: String(r.event),
+      outcome: nn(r.outcome),
+      code: nn(r.code),
+      actor: s(r.actor),
+      atTs: nn(r.at_ts),
+      deadline: nn(r.deadline),
+      slot: n(r.slot),
+      blockTime: nn(r.block_time),
+    }));
+  }
+
+  /** A market's claimed bonds (public: bonds are posted by wallets) in chain order. */
+  async venueBondClaims(market: string, limit: number): Promise<{ signature: string; claimant: string; kind: number; outcome: number; bond: string; paid: string; slot: number }[]> {
+    const rows = await this.db.all('SELECT * FROM venue_bond_claims WHERE market = $1 ORDER BY slot, signature, ord LIMIT $2', [market, limit]);
+    return rows.map((r) => ({
+      signature: String(r.signature),
+      claimant: String(r.claimant),
+      kind: n(r.kind),
+      outcome: n(r.outcome),
+      bond: String(r.bond),
+      paid: String(r.paid),
+      slot: n(r.slot),
+    }));
+  }
+
+  /** The newest `limit` price points of a market (from slot `fromSlot` on), oldest first. */
+  async venuePrices(market: string, opts: { fromSlot?: number; limit: number }): Promise<VenuePriceRow[]> {
+    const rows = await this.db.all(
+      'SELECT * FROM (SELECT * FROM venue_prices WHERE market = $1 AND slot >= $2 ORDER BY slot DESC, signature DESC, ord DESC LIMIT $3) p ORDER BY slot, signature, ord',
+      [market, opts.fromSlot ?? 0, opts.limit],
+    );
+    return rows.map((r) => ({
+      source: String(r.source) as VenuePriceRow['source'],
+      pricesBps: JSON.parse(String(r.prices)) as number[],
+      slot: n(r.slot),
+      blockTime: nn(r.block_time),
+      signature: String(r.signature),
+    }));
+  }
+
+  private roundRow(r: Record<string, unknown>): IndexedRound {
+    return {
+      round: String(r.round),
+      roundId: String(r.round_id),
+      assetId: String(r.asset_id),
+      symbol: String(r.symbol),
+      opener: String(r.opener),
+      priceAccount: String(r.price_account),
+      feedId: String(r.feed_id),
+      openPrice: String(r.open_price),
+      openConf: String(r.open_conf),
+      expo: n(r.expo),
+      openPublishTime: n(r.open_publish_time),
+      openTs: n(r.open_ts),
+      closeTs: n(r.close_ts),
+      bettingDeadline: n(r.betting_deadline),
+      closeWindow: n(r.close_window),
+      status: n(r.status),
+      winner: nn(r.winner),
+      closePrice: s(r.close_price),
+      closeConf: s(r.close_conf),
+      closePublishTime: nn(r.close_publish_time),
+      cancelledByAdmin: r.cancelled_by_admin === null || r.cancelled_by_admin === undefined ? null : n(r.cancelled_by_admin) === 1,
+      poolUp: String(r.pool_up),
+      poolDown: String(r.pool_down),
+      betsUp: n(r.bets_up),
+      betsDown: n(r.bets_down),
+      closed: n(r.closed) === 1,
+      swept: s(r.swept),
+      feePot: s(r.fee_pot),
+      unclaimed: s(r.unclaimed),
+      slot: n(r.slot),
+      blockTime: nn(r.block_time),
+    };
+  }
+
+  /** Indexed turbo rounds, newest open time first, with the total matching the filters. */
+  async venueRounds(f: { symbol?: string; status?: number; offset: number; limit: number }): Promise<{ total: number; rounds: IndexedRound[] }> {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (f.symbol !== undefined) where.push(`symbol = $${args.push(f.symbol)}`);
+    if (f.status !== undefined) where.push(`status = $${args.push(f.status)}`);
+    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const [c] = await this.db.all(`SELECT COUNT(*) AS c FROM venue_rounds ${w}`, args);
+    const rows = await this.db.all(
+      `SELECT * FROM venue_rounds ${w} ORDER BY open_ts DESC, round DESC LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
+      [...args, f.limit, f.offset],
+    );
+    return { total: n(c?.c), rounds: rows.map((r) => this.roundRow(r)) };
+  }
+
+  async venueRound(round: string): Promise<IndexedRound | null> {
+    const [r] = await this.db.all('SELECT * FROM venue_rounds WHERE round = $1', [round]);
+    return r ? this.roundRow(r) : null;
+  }
+
+  /** Indexed rounds by address (for joining live round accounts with what the index keeps). */
+  async venueRoundsByAddress(rounds: string[]): Promise<Map<string, IndexedRound>> {
+    const out = new Map<string, IndexedRound>();
+    const unique = [...new Set(rounds)];
+    for (let i = 0; i < unique.length; i += 200) {
+      const batch = unique.slice(i, i + 200);
+      for (const r of await this.db.all(`SELECT * FROM venue_rounds WHERE round IN (${inList(batch.length)})`, batch)) out.set(String(r.round), this.roundRow(r));
+    }
+    return out;
   }
 
   // ---- relays ----

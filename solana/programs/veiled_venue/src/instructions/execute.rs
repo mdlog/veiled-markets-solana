@@ -122,7 +122,7 @@ pub fn handle_execute(ctx: Context<Execute>, call: VenueCall) -> Result<()> {
                 ACTION_MKT_SELL => mkt_sell(&ctx, cfg, &mut m, &call, slot)?,
                 ACTION_MKT_REDEEM => mkt_redeem(&ctx, cfg, &mut m, &call)?,
                 ACTION_MKT_REFUND => mkt_refund(&ctx, cfg, &mut m, &call)?,
-                ACTION_LP_ADD => lp_add(&ctx, cfg, &mut m, &call)?,
+                ACTION_LP_ADD => lp_add(&ctx, cfg, &mut m, &call, slot)?,
                 _ => lp_withdraw(&ctx, cfg, &mut m, &call, now)?,
             };
             let mut data = ctx.accounts.market.try_borrow_mut_data()?;
@@ -132,6 +132,9 @@ pub fn handle_execute(ctx: Context<Execute>, call: VenueCall) -> Result<()> {
         }
         crate::turbo::ACTION_TURBO_BET | crate::turbo::ACTION_TURBO_CLAIM => {
             crate::turbo::execute::execute_turbo(&ctx, cfg, &call, now)?
+        }
+        crate::parlay::ACTION_PARLAY_BUY | crate::parlay::ACTION_PARLAY_CLAIM => {
+            crate::parlay::execute::execute_parlay(&ctx, cfg, &call, now, slot)?
         }
         _ => return err!(VenueError::BadAction),
     };
@@ -222,9 +225,9 @@ fn mkt_refund(ctx: &Context<Execute>, cfg: &VenueConfig, m: &mut Market, call: &
     Ok(VenueResult { minted: paid, usdc_out: paid })
 }
 
-fn lp_add(ctx: &Context<Execute>, cfg: &VenueConfig, m: &mut Market, call: &VenueCall) -> Result<VenueResult> {
+fn lp_add(ctx: &Context<Execute>, cfg: &VenueConfig, m: &mut Market, call: &VenueCall, slot: u64) -> Result<VenueResult> {
     require!(!cfg.is_paused(PAUSE_LP_ADD), VenueError::Paused);
-    let lp = market_ops::lp_add(m, cfg, call.amount_in, call.min_output)?;
+    let lp = market_ops::lp_add(m, cfg, call.amount_in, call.min_output, slot)?;
     check_usdc_in(ctx, cfg)?;
     emit!(LiquidityChanged {
         market: market_address(m.id),

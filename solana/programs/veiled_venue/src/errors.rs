@@ -194,4 +194,49 @@ pub enum VenueError {
     LosingDispute,
     #[msg("A bonded vote has started: only the vote, a dispute or the committee decides now")]
     VoteInProgress,
+    // --- parlays (src/parlay; appended after the resolution block, never reordered) ---
+    #[msg("Parlay: the house pool is not enabled")]
+    ParlayDisabled,
+    #[msg("Parlay: the stake is below min_stake")]
+    ParlayMinStake,
+    #[msg("Parlay: a ticket has 2 to 4 legs")]
+    ParlayLegCount,
+    #[msg("Parlay: the leg accounts are not the ticket's (count, order or market)")]
+    ParlayLegAccounts,
+    #[msg("Parlay: two legs on the same market")]
+    ParlayDuplicateLeg,
+    #[msg("Parlay: the market is not an approved parlay leg")]
+    ParlayLegNotApproved,
+    #[msg("Parlay: the leg market is not open for trading")]
+    ParlayLegClosed,
+    #[msg("Parlay: a leg's odds must be above 1x and at most 100x")]
+    ParlayLegOdds,
+    #[msg("Parlay: the combined odds exceed max_combined_odds_bps")]
+    ParlayCombinedOdds,
+    #[msg("Parlay: the payout exceeds max_payout")]
+    ParlayMaxPayout,
+    #[msg("Parlay: the pool would hold less than 110% of its exposure")]
+    ParlayPoolCapacity,
+    #[msg("Parlay: the payout exceeds the leg cap of a leg's depth")]
+    ParlayLegLiquidity,
+    #[msg("Parlay: the account is not the ticket of these legs and nullifier")]
+    ParlayBadTicket,
+    #[msg("Parlay: the ticket already exists")]
+    ParlayTicketExists,
+    #[msg("Parlay: the account is not the parlay globals")]
+    ParlayBadGlobals,
+    #[msg("Parlay: a leg is not final yet")]
+    ParlayNotFinal,
+    #[msg("Parlay: a leg lost; the ticket pays nothing")]
+    TicketLost,
+    #[msg("Parlay: the ticket was already claimed")]
+    ParlayAlreadyClaimed,
+    #[msg("Parlay: the ticket is already settled")]
+    ParlayAlreadySettled,
+    #[msg("Parlay: a claim spends the whole ticket note (amount = payout)")]
+    ParlayWrongAmount,
+    #[msg("Parlay: the withdrawal would leave the pool below 110% of its exposure")]
+    ParlayPoolReserved,
+    #[msg("Parlay: the ticket still owes a claim")]
+    ParlayTicketOpen,
 }
