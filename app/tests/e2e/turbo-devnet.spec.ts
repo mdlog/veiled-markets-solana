@@ -14,6 +14,11 @@
  * TURBO_BET (12) must not ask the wallet to sign, and its relayed transaction must not name the wallet. With
  * TURBO_DEVNET_SETTLE=1 the spec also waits for the round to settle (the keeper, or anyone, within its window) and
  * claims a win privately (TURBO_CLAIM 13) or checks that a loss is shown as lost.
+ *
+ * Most devnet rounds have no bets. The keeper settles them all the same, and the program then marks a round with no
+ * stake on the winning side `cancelled` (every stake refunds, settle_round in turbo/instructions.rs), so History
+ * lists settled rounds of both kinds, the refunded ones labelled "No winning stake · refunded". A lone tester's bet
+ * therefore wins (its side closed ahead) or is refunded; it cannot lose.
  */
 import { readFileSync } from 'node:fs'
 import { Keypair } from '@solana/web3.js'
@@ -106,11 +111,12 @@ test('live devnet turbo: a private bet on a keeper round, the stake in Portfolio
   await nav(page, 'Portfolio')
   await expect(page.getByText(`${NAMES[SYMBOL] ?? SYMBOL} Up or Down`).first()).toBeVisible({ timeout: 60_000 })
 
-  // VerifyTurbo: a settled round's prices, read on chain from the Pyth account, with the round and Pyth links.
+  // VerifyTurbo: a settled round's prices, read on chain from the Pyth account, with the round and Pyth links. The
+  // newest settled round (History polls every 30 s), with a bet or not.
   await goInApp(page, `/turbo/${SYMBOL}`)
   await page.getByRole('button', { name: 'History' }).first().click()
   const verify = page.locator('a[href^="/verify/turbo/"]').first()
-  await expect(verify).toBeVisible({ timeout: 60_000 })
+  await expect(verify).toBeVisible({ timeout: 90_000 })
   await goInApp(page, (await verify.getAttribute('href'))!)
   await expect(page.getByText('Verify Turbo Market')).toBeVisible()
   await expect(page.getByText(new RegExp(`resolve · ${SYMBOL}`, 'i')).first()).toBeVisible({ timeout: 60_000 })
@@ -130,6 +136,11 @@ test('live devnet turbo: a private bet on a keeper round, the stake in Portfolio
       return (await page.getByText(/\bLost\b/).first().isVisible()) ? 'lost' : 'waiting'
     }, { timeout: 600_000, intervals: [15_000] })
     .not.toBe('waiting')
+  // The tester's own round on VerifyTurbo: settled, and either paid UP/DOWN or refunded (no stake on the winner).
+  await goInApp(page, `/verify/turbo/${round.round}`)
+  await expect(page.getByText(new RegExp(`resolve · ${SYMBOL}`, 'i')).first()).toBeVisible({ timeout: 60_000 })
+  await shot(page, 'verify-own')
+  await nav(page, 'Portfolio')
   await unredeemed.click()
   const claim = page.getByRole('button', { name: /^(Claim|Refund)$/ }).first()
   if (!(await claim.isVisible())) return

@@ -46,6 +46,7 @@ interface ResolvedEntry {
   create_tx?: string             // the TurboRound account (opened by the keeper, settled on chain)
   resolve_tx?: string            // the Pyth price account the round opened and settled from
   create_timestamp?: string      // create timestamp (ISO)
+  refunded?: boolean             // settled with no stake on the winning side: the program cancels it, stakes refund
   create_block?: number          // aleo block height at create
   resolve_block?: number         // aleo block height at resolve
 }
@@ -150,8 +151,10 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
     const fetchHistory = async () => {
       try {
         // The settled rounds, newest first (live ones from their accounts, older ones from the index). 200 rows
-        // ≈ 17 hours of 5-minute rounds; the summary card counts them.
-        const resolveRows = await listTurboRounds({ symbol, status: 'resolved', limit: 200 })
+        // ≈ 17 hours of 5-minute rounds; the summary card counts them. A round settled with no stake on the winning
+        // side ends `cancelled` (every stake refunds) but still has both prices read on chain, so it is listed too;
+        // only a round cancelled before any settle (no close price) is left out.
+        const resolveRows = (await listTurboRounds({ symbol, limit: 200 })).filter(r => r.close_price && (r.status === 'resolved' || r.status === 'cancelled'))
         if (cancelled) return
 
         setTotalRoundsCount(resolveRows.length)
@@ -165,7 +168,8 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
             market_id: r.round,
             baseline_price: baseline,
             closing_price: closing,
-            direction: r.winner === 'up' ? 'UP' : 'DOWN',
+            direction: r.winner ? (r.winner === 'up' ? 'UP' : 'DOWN') : closing > baseline ? 'UP' : 'DOWN',
+            refunded: r.status === 'cancelled',
             timestamp: new Date((r.close_price?.publish_time ?? r.close_ts) * 1000).toISOString(),
             create_tx: r.round,
             resolve_tx: r.price_account,
@@ -458,7 +462,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                     <div className="space-y-2 overflow-x-auto">
                       {history.length === 0 ? (
                         <div className="text-center py-12 text-sm text-surface-500">
-                          No resolved markets yet. History will appear here.
+                          No settled rounds yet. History will appear here.
                         </div>
                       ) : (
                         <>
@@ -540,6 +544,11 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                                 )}>
                                   {isUp ? 'UP' : 'DOWN'}
                                 </span>
+                                {h.refunded && (
+                                  <span className="text-[11px] text-amber-300/80 mt-0.5" title="Settled at a real Pyth price, but nobody had staked on the winning side: the program cancelled the round and every stake refunds.">
+                                    No winning stake · refunded
+                                  </span>
+                                )}
                                 <span className="text-[11px] text-surface-500 tabular-nums mt-0.5">
                                   {new Date(h.timestamp).toLocaleString([], {
                                     month: 'short', day: 'numeric',

@@ -1,6 +1,7 @@
 import { motion, AnimatePresence } from 'framer-motion'
 import { X, Trash2, Ticket, AlertCircle, Shield, Coins, Layers3, ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import {
   useParlayStore,
   oddsBpsToDisplay,
@@ -180,6 +181,13 @@ export function ParlaySlip() {
   const limitMessage = limitsError ?? (limits ? parlayStakeLimitError(slipStake, limits, slipTokenType) : null)
   const error = legMessage ?? limitMessage ?? balanceError ?? validationMessage
   const canContinue = wallet.connected && !error && !(funding && funding.status !== 'ok')
+
+  // The drawer covers the right of the page, where a market's trade panel is: going to another page closes it to its
+  // badge, so the next leg's outcome buttons are not under it.
+  const { pathname } = useLocation()
+  useEffect(() => {
+    closeSlip()
+  }, [pathname, closeSlip])
 
   if (slipLegs.length === 0 && !slipOpen && !showConfirm) return null
 

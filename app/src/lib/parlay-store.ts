@@ -262,7 +262,9 @@ export const useParlayStore = create<ParlayState>()(
           label,
           `${oddsBpsToDisplay(oddsBps)}x`,
         )
-        set({ slipLegs: nextLegs, slipOpen: true })
+        // The drawer stays as it was: adding a leg shows the slip's badge. Opened here, the drawer covered the trade
+        // panel of this market and of the next one the user went to for another leg.
+        set({ slipLegs: nextLegs })
       },
 
       removeLeg: (marketId: string) => {
