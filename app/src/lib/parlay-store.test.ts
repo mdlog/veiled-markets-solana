@@ -98,9 +98,15 @@ describe('addLeg', () => {
     expect(useParlayStore.getState().slipLegs).toEqual([]);
   });
 
-  it('puts an approved, open market on the slip', () => {
+  it('puts an approved, open market on the slip, without opening the drawer over the page', () => {
     useParlayStore.getState().addLeg(market(), 2);
     expect(useParlayStore.getState().slipLegs).toMatchObject([{ marketId: '933field', outcome: 2, outcomeLabel: 'No' }]);
+    expect(useParlayStore.getState().slipOpen).toBe(false);
+  });
+
+  it('leaves an open drawer open (a leg added from the dashboard while the user reads the slip)', () => {
+    useParlayStore.setState({ slipOpen: true });
+    useParlayStore.getState().addLeg(market(), 1);
     expect(useParlayStore.getState().slipOpen).toBe(true);
   });
 });

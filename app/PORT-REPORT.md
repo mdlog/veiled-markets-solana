@@ -704,3 +704,45 @@ and that the wallet signed nothing. `npx playwright test --list` loads both.
 - The round title still says "5 Minutes" (devnet rounds are 300 s); the demo's rounds are 90 s.
 - No auto-close after Done: the receipt stays until the user closes it (and the e2e closes it).
 - `node scripts/sdk-types.mjs` must run before `tsc` in a fresh checkout (it writes `node_modules/.veiled-sdk-types`).
+
+### S3.9 Devnet findings after the merge (a924166), and their fixes
+
+**parlay-devnet stopped at its second leg (spec line 75).** Adding a leg opened the slip drawer (`aside`, fixed,
+right, z-50), and it stayed open on the next market, over that page's trade panel and its outcome buttons. Now:
+
+- `addLeg` no longer opens the drawer: the slip shows as its badge ("Parlay Slip · 1 leg"), and the market's button
+  turns into `Remove "…" from Parlay`. A drawer the user opened stays open when a leg is added from the dashboard.
+- Any page change closes the drawer to its badge (`ParlaySlip`, on `pathname`).
+- `parlay-flow.spec.ts` checks both: the drawer stays hidden after each add, and opens from the badge and closes on a
+  page change. `parlay-store.test.ts` covers the two `addLeg` cases.
+- The devnet spec's outcome click matched the moving "Other Markets" list on a market whose outcome is SOL ("SOL $69-$77
+  Yes 56.2%"). It now matches the trade panel's whole button name ("SOL 31% $0.31", "Yes $0.46"), and checks the
+  drawer stays hidden after each add. Read-only check against the live API (preview of this tree, no transaction):
+  both live legs (3103259059688688541 Yes, 6971941852176166373 SOL) go on the slip and the slip lists 2 legs.
+
+**turbo-devnet found no settled round in History (spec line 113).** Why devnet rounds end `cancelled`, from the
+program, the keeper's code, its `/health` and its log (`c/devnet/keeper.log`), read only:
+
+- `settle_round` (veiled_venue `turbo/instructions.rs`) sets `status = RESOLVED` only when the winning side has
+  stake; with none it sets `CANCELLED` (every stake refunds) but still records the close price. Nearly every devnet
+  round has no bets, so it settles at a real Pyth price and ends `cancelled`. By design.
+- The keeper only cancels a round still unsettled after `close_ts + close_window`. Its log has 218 `settled` and 3
+  `cancelled`: SOL and BTC at close 1796246400 (the first Pyth update came 109 s and 172 s after the close, past the
+  60 s and 150 s windows) and SOL `HaSQQ5jN…` at 1796254500. Of the 98 rounds the API lists, 93 are cancelled with a
+  close price (settled, empty), 1 cancelled without one, 1 resolved, 3 active.
+- **The tester's round settled.** SOL `2uNiJaNu…` (open 1796265600, close 1796265900), UP 0.985050 USDC: the keeper
+  settled it 8 s after the close (close 71.0241 > baseline 70.9508), status `resolved`, winner UP, nothing claimed
+  yet. A lone bettor wins or is refunded; it cannot lose.
+
+Fix in the app: **History lists every settled round**, resolved or refunded; a refunded one is labelled "No winning
+stake · refunded" (direction from the two prices, as the program decides it). A round cancelled before any settle
+has no close price and is left out. **VerifyTurbo says how such a round ended**: "Settled DOWN at the price below,
+with no stake on the winning side: the program cancelled the round, and every stake refunds", or "Cancelled before a
+settle …". On the live API (read only): 15 settled SOL rounds listed, 14 refunded and the tester's resolved one
+(`turbo-live-history.png`, `turbo-live-verify-refunded.png`). `turbo-devnet.spec.ts` explains this in its header;
+with `TURBO_DEVNET_SETTLE=1` it now also opens the tester's own round on VerifyTurbo after the settle, then claims.
+
+To re-run on devnet (the reviewer; it sends relayed transactions): rebuild the all-flags preview from this tree, then
+`TURBO_DEVNET_URL=… TURBO_DEVNET_KEY=… TURBO_DEVNET_SETTLE=1 npx playwright test turbo-devnet --project=desktop
+--workers=1` and `PARLAY_DEVNET_URL=… PARLAY_DEVNET_KEY=… npx playwright test parlay-devnet --project=desktop
+--workers=1`. The tester's winning stake on `2uNiJaNu…` can be claimed from Portfolio → Unredeemed (TURBO_CLAIM).

@@ -105,7 +105,7 @@ async function fetchAuditEntries(marketId: string): Promise<AuditEntry[]> {
     aleo_block: '',
     aleo_tx_id: r.price_account,
     operator_address: r.round,
-    metadata: { feed_id: r.feed_id, open_ts: r.open_ts, close_ts: r.close_ts, close_window: r.close_window, winner: r.winner },
+    metadata: { feed_id: r.feed_id, open_ts: r.open_ts, close_ts: r.close_ts, close_window: r.close_window, winner: r.winner, status: r.status },
     created_at: new Date(at * 1000).toISOString(),
     price_source: 'pyth',
   })
@@ -305,6 +305,20 @@ export function VerifyTurbo() {
           <a href="/bug-bounty" className="text-blue-400 hover:underline">/bug-bounty</a>.
         </div>
       </div>
+
+      {/* How the round ended, when it did not pay a winning side: both ways refund every stake. */}
+      {resolveRow?.metadata.status === 'cancelled' && (
+        <p data-testid="round-outcome" className="rounded-xl border border-amber-500/20 bg-amber-500/[0.06] p-4 text-sm text-amber-200">
+          Settled {marketDirection ?? ''} at the price below, with no stake on the winning side: the program cancelled the
+          round, and every stake refunds.
+        </p>
+      )}
+      {entries.some((e) => e.event === 'cancel') && (
+        <p data-testid="round-outcome" className="rounded-xl border border-amber-500/20 bg-amber-500/[0.06] p-4 text-sm text-amber-200">
+          Cancelled before a settle: no Pyth update was settled inside the close window (or the venue admin cancelled
+          it). Every stake refunds.
+        </p>
+      )}
 
       <div className="space-y-4">
         {entries.map((e) => {

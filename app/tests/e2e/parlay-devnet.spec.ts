@@ -29,7 +29,11 @@ const STAKE = process.env.PARLAY_DEVNET_STAKE ?? '1'
 const LEGS = process.env.PARLAY_DEVNET_LEGS ?? ''
 const CLAIM = !!process.env.PARLAY_DEVNET_CLAIM
 const SHOTS = new URL('../../docs/port-screens/', import.meta.url)
-const exact = (label: string) => new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
+/**
+ * The trade panel's outcome button, all of its name: "<label> $0.46" or "<label> 31% $0.31". A bare `^<label>` also
+ * matched the moving "Other Markets" list ("SOL > $73 on …", "SOL $69-$77 Yes 56.2%") on a market whose outcome is SOL.
+ */
+const outcomeButton = (label: string) => new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( \\d+(\\.\\d+)?%)? \\$\\d+(\\.\\d+)?$`)
 
 test.skip(!URL_ || !KEY, 'set PARLAY_DEVNET_URL and PARLAY_DEVNET_KEY to run parlays against devnet')
 test.use({ baseURL: URL_, actionTimeout: 90_000 })
@@ -72,8 +76,10 @@ test('live devnet parlay: two approved legs, a private buy, and the ticket in My
   for (const p of picks) {
     await goInApp(page, `/market/${p.id}`)
     await expect(page.getByRole('heading', { level: 1 }).filter({ hasNotText: 'Veiled Markets' }).first()).toBeVisible({ timeout: 60_000 })
-    await page.getByRole('button', { name: exact(p.label) }).first().click()
+    await page.getByRole('button', { name: outcomeButton(p.label) }).first().click()
     await page.getByRole('button', { name: `Add "${p.label}" to Parlay` }).click()
+    // The slip shows as its badge: the drawer would cover the next market's trade panel.
+    await expect(page.locator('aside').filter({ hasText: 'Build your slip' })).toBeHidden()
   }
 
   // The slip quotes the legs live; the tester's private balance covers the stake (no deposit here).

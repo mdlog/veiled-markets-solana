@@ -3,6 +3,7 @@
 // saying which leg; it now marks the leg and asks for it to be removed.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
 import type { Market } from '@/lib/store';
 
 vi.hoisted(() => {
@@ -97,19 +98,19 @@ beforeEach(() => {
 describe('ParlaySlip', () => {
   it('marks a leg whose market lost its parlay approval and asks for it to be removed', () => {
     seed(useRealMarketsStore, { markets: [market('933field'), market('31field', { parlayLeg: false })] });
-    const html = renderToStaticMarkup(<ParlaySlip />);
+    const html = renderToStaticMarkup(<MemoryRouter><ParlaySlip /></MemoryRouter>);
     expect(html.split(PARLAY_LEG_NOT_APPROVED)).toHaveLength(2);
     expect(html).toContain('Remove the leg marked above: its market cannot be in a parlay now.');
   });
 
   it('counts every marked leg in the message', () => {
     seed(useRealMarketsStore, { markets: [market('933field', { status: 2 }), market('31field', { parlayLeg: false })] });
-    const html = renderToStaticMarkup(<ParlaySlip />);
+    const html = renderToStaticMarkup(<MemoryRouter><ParlaySlip /></MemoryRouter>);
     expect(html).toContain('Remove the 2 legs marked above: their markets cannot be in a parlay now.');
   });
 
   it('marks nothing while the markets are not loaded (placement still checks with the contract)', () => {
-    const html = renderToStaticMarkup(<ParlaySlip />);
+    const html = renderToStaticMarkup(<MemoryRouter><ParlaySlip /></MemoryRouter>);
     expect(html).not.toContain(PARLAY_LEG_NOT_APPROVED);
     expect(html).not.toContain('marked above');
   });

@@ -18,14 +18,6 @@ useFlagPreview({ flags: 'venueMarkets,resolution,committee,parlays', port: 4177,
 const CHAIN = 'Which chain settles the most stablecoin volume in December 2026?'
 const MODEL = 'Will an open-weights model top the LMArena text leaderboard before February 2027?'
 
-/** Closes the parlay slip if it is open (its × button; the backdrop has the same name). */
-async function closeSlip(page: Page) {
-  const slip = page.locator('aside').filter({ hasText: 'Build your slip' })
-  await page.waitForTimeout(500)
-  if (await slip.isVisible()) await slip.getByRole('button', { name: 'Close parlay slip' }).click()
-  await expect(slip).toBeHidden()
-}
-
 async function openMarket(page: Page, question: string) {
   await nav(page, 'Markets')
   await page.getByRole('button', { name: new RegExp(question.replace(/[?]/g, '\\?')) }).first().click()
@@ -52,16 +44,26 @@ test('buy a two-leg parlay privately after a deposit it offered, then refund it 
   await expect(buyNotice.getByRole('button', { name: 'Deposit 5.00 USDC privately first' })).toBeVisible()
   expect(await signCount(page)).toBe(signsAtStart)
 
-  // Two approved legs, from their market pages. Adding a leg opens the slip; it is closed to browse to the next one.
+  // Two approved legs, from their market pages. Adding a leg shows the slip's badge, not the drawer: the drawer
+  // covers the right of the page, where the trade panel is (devnet finding: it took the next market's outcome clicks).
   const slip = page.locator('aside').filter({ hasText: 'Build your slip' })
+  const badge = page.getByRole('button', { name: /Parlay Slip/ })
   await page.getByRole('button', { name: 'Add "Solana" to Parlay' }).click()
-  await closeSlip(page)
+  await expect(badge).toContainText('1 leg')
+  await expect(slip).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Remove "Solana" from Parlay' })).toBeVisible()
+  // The drawer opens from its badge, and a page change closes it again.
+  await badge.click()
+  await expect(slip).toBeVisible()
+  await goInApp(page, '/dashboard')
+  await expect(slip).toBeHidden()
   await openMarket(page, MODEL)
   await page.getByRole('button', { name: /^Yes/ }).first().click()
   await page.getByRole('button', { name: 'Add "Yes" to Parlay' }).click()
+  await expect(slip).toBeHidden()
 
   // The slip: a live quote, and a deposit offered first (the stake plus the relayer fee, rounded up to whole USDC).
-  if (!(await slip.isVisible())) await page.getByRole('button', { name: /Parlay Slip/ }).click()
+  await badge.click()
   await expect(slip).toBeVisible()
   await expect(slip).toContainText('2 legs')
   await slip.getByPlaceholder('0.00').fill('1')
