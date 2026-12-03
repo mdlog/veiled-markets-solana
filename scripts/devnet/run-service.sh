@@ -17,11 +17,11 @@ if [ -f "$DEVNET_DIR/api.pid" ] && kill -0 "$(cat "$DEVNET_DIR/api.pid")" 2>/dev
 fi
 (
   export NODE_ENV=production LOG_LEVEL=info HOST=127.0.0.1 PORT="$DEVNET_API_PORT"
-  export CLUSTER=devnet RPC_URL="$DEVNET_RPC" USDC_MINT=3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ
+  export CLUSTER=devnet RPC_URL="$DEVNET_SERVICE_RPC" USDC_MINT=3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ
   export DATABASE_URL="sqlite:$DEVNET_DIR/api.db" VEILED_PROGRAM_ID="$VEILED_PROGRAM_ID"
   # Gentle on the public endpoint (100 requests / 10 s per IP).
   export INDEXER_ENABLED=true INDEXER_POLL_SEC="${DEVNET_INDEXER_POLL_SEC:-5}" INDEXER_FINALIZE_SEC=30
-  export MARKETS_REFRESH_SEC="${DEVNET_MARKETS_REFRESH_SEC:-60}"
+  export MARKETS_REFRESH_SEC="${DEVNET_MARKETS_REFRESH_SEC:-180}"
   export RELAYER_ENABLED=true RELAYER_KEYPAIR_PATH="$DEVNET_KEYS/devnet-relayer.json" RELAYER_ALERT_SOL=0.3
   # Devnet SOL has no price: relay fees fall to the floors (min_fee), so MKT_CREATE's rent never hits max_fee (0.2 USDC).
   export RELAYER_SOL_USD="${DEVNET_SOL_USD:-0}"
@@ -35,4 +35,4 @@ fi
 )
 for _ in $(seq 1 60); do curl -sf "$DEVNET_API/v1/health" >/dev/null && break; sleep 1; done
 curl -sf "$DEVNET_API/v1/health" >/dev/null || { echo "service did not start, see $DEVNET_DIR/api.log"; tail -20 "$DEVNET_DIR/api.log"; exit 1; }
-echo "service up at $DEVNET_API (devnet, $DEVNET_RPC_NAME RPC, pid $(cat "$DEVNET_DIR/api.pid"))"
+echo "service up at $DEVNET_API (devnet, $DEVNET_SERVICE_RPC_NAME RPC, pid $(cat "$DEVNET_DIR/api.pid"))"
