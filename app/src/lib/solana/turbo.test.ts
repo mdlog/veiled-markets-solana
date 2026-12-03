@@ -17,7 +17,7 @@ vi.hoisted(() => {
 const mode = vi.hoisted(() => ({ mock: true }));
 vi.mock('./mode', async (importOriginal) => ({ ...(await importOriginal<typeof import('./mode')>()), isMockData: () => mode.mock }));
 
-import { chainedOf, currentTurboRound, invalidateTurbo, listTurboRounds, pythNumber, readTurboPrice, readTurboRound, sideName, sideNumber, turboClaimable, turboNetStake, turboOdds, turboSymbols } from './turbo';
+import { chainedOf, currentTurboRound, invalidateTurbo, listTurboRounds, pythNumber, readTurboPrice, readTurboRound, sideName, sideNumber, turboClaimable, turboDue, turboNetStake, turboOdds, turboSymbols } from './turbo';
 import { mockCancelTurboRound, mockTurboBet, mockTurboClaim, MOCK_TURBO_DURATION } from './mock/turbo';
 
 const price = (value: string, publish_time = 1_800_000_000) => ({ price: '0', conf: '0', expo: -8, value, publish_time });
@@ -95,6 +95,20 @@ describe('payouts (the program rules)', () => {
   it('refunds the stake on a cancelled round, and pays nothing before a settle', () => {
     expect(turboClaimable(round({ status: 'cancelled' }), 1, 1_234_567n)).toBe(1_234_567n);
     expect(turboClaimable(round(), 1, 1_000_000n)).toBeNull();
+  });
+
+  it('says what a stake is owed, as Portfolio shows it (the devnet tester: a lone UP stake that won, one refunded)', () => {
+    expect(turboDue(null, 1, 985_050n)).toEqual({ state: 'unknown', amount: null });
+    expect(turboDue(round(), 1, 985_050n)).toEqual({ state: 'open', amount: null });
+    // 2uNiJaNu…: UP alone, settled UP. The lone stake takes the whole pool, its own.
+    const won = round({ status: 'resolved', winner: 'up', pools: { up: '985050', down: '0' } } as Partial<TurboRound>);
+    expect(turboDue(won, 1, 985_050n)).toEqual({ state: 'won', amount: 985_050n });
+    expect(turboDue(round({ status: 'resolved', winner: 'down' }), 1, 1_000_000n)).toEqual({ state: 'lost', amount: null });
+    // 6SvuVRw9…: settled with no stake on the winning side, so the program cancelled it: the stake comes back.
+    expect(turboDue(round({ status: 'cancelled', pools: { up: '985050', down: '0' } } as Partial<TurboRound>), 1, 985_050n)).toEqual({
+      state: 'refund',
+      amount: 985_050n,
+    });
   });
 
   it('quotes what a side pays per unit if the round closed now', () => {

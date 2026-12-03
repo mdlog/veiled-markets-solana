@@ -746,3 +746,30 @@ To re-run on devnet (the reviewer; it sends relayed transactions): rebuild the a
 `TURBO_DEVNET_URL=… TURBO_DEVNET_KEY=… TURBO_DEVNET_SETTLE=1 npx playwright test turbo-devnet --project=desktop
 --workers=1` and `PARLAY_DEVNET_URL=… PARLAY_DEVNET_KEY=… npx playwright test parlay-devnet --project=desktop
 --workers=1`. The tester's winning stake on `2uNiJaNu…` can be claimed from Portfolio → Unredeemed (TURBO_CLAIM).
+
+### S3.10 Turbo claims in Portfolio (devnet finding on 762108d)
+
+turbo-devnet with `TURBO_DEVNET_SETTLE=1` bet, waited for the settle, then found no Claim or Refund button. Two
+causes:
+
+- **The private positions row only pointed elsewhere.** A turbo stake read "Claim or refund it from My Bets once the
+  round settles." on Portfolio, which is the My Bets page (`/my-bets` redirects to it). The row now reads its round
+  (`/v1/venue/rounds/:id`, every 20 s until it settles) and says what is due, with `turboDue` (turbo.ts, unit
+  tested with the two devnet cases): "Won: claim 0.99 USDC.", "Refunded: claim the stake back (0.99 USDC).", "Lost:
+  this side pays nothing." or "Open: the round settles after its close at 10:50." A won or refunded stake has its
+  claim button right there: TURBO_CLAIM (13), proved in this browser and relayed, with its steps on the button;
+  then "Claimed", the relayed transaction's link, the bet records of that side marked paid, and a vault rescan.
+- **The spec's poll read the tab before it rendered.** My Bets switches tabs through `AnimatePresence mode="wait"`,
+  and the spec checked for the button right after the click, every 15 s, so it never saw it. The spec now claims from
+  the stake's row (`[data-testid="turbo-position"][data-round=<its round>]`), waits for `data-state` won, refund or
+  lost, checks the words, claims, and checks the relayed claim does not name the wallet and the wallet signed
+  nothing.
+
+On devnet (GETs only): the tester's `2uNiJaNu…` is `resolved`, UP, pools 0.985050 / 0 → "Won: claim 0.99 USDC";
+`6SvuVRw9…` closed lower with only UP stake, so the program cancelled it → "Refunded: claim the stake back". Neither
+has been claimed. `turbo-flow.spec.ts` now refunds the cancelled demo round from the row (`turbo-refund-due.png`) and
+checks that My Bets' Unredeemed tab is then empty.
+
+Gates on this tree (after `git merge solana` 7d56c76, merge commit 0ec868b): tsc clean, vitest 233 passed in 38 files,
+build ok, parity 96 files and 0 violations, `flow smoke venue-flow turbo-flow parlay-flow` 42 passed (run once the
+api3 worktree's own e2e had released ports 4174–4177).

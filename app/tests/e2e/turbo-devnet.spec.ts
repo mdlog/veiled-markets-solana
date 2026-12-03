@@ -12,8 +12,9 @@
  * USDC (default 1): this spec does not deposit (devnet.spec.ts does), and a short balance fails with the ticket's words.
  *
  * TURBO_BET (12) must not ask the wallet to sign, and its relayed transaction must not name the wallet. With
- * TURBO_DEVNET_SETTLE=1 the spec also waits for the round to settle (the keeper, or anyone, within its window) and
- * claims a win privately (TURBO_CLAIM 13) or checks that a loss is shown as lost.
+ * TURBO_DEVNET_SETTLE=1 the spec also waits for the round to settle (the keeper, or anyone, within its window), and
+ * the stake's row in Portfolio's private positions says what is due ("Won: claim …", "Refunded: claim the stake
+ * back …") and claims it there, privately (TURBO_CLAIM 13): no wallet signature, the wallet not named.
  *
  * Most devnet rounds have no bets. The keeper settles them all the same, and the program then marks a round with no
  * stake on the winning side `cancelled` (every stake refunds, settle_round in turbo/instructions.rs), so History
@@ -124,30 +125,33 @@ test('live devnet turbo: a private bet on a keeper round, the stake in Portfolio
   await shot(page, 'verify')
 
   if (!SETTLE) return
-  // After the close and its settle window: a win is claimed privately, a loss is shown as lost.
-  await page.waitForTimeout(Math.max(0, round.close_ts + 200 - now()) * 1000)
-  await nav(page, 'Portfolio')
-  const unredeemed = page.getByRole('button', { name: /^Unredeemed/ })
-  await expect
-    .poll(async () => {
-      await unredeemed.click()
-      if (await page.getByRole('button', { name: /^(Claim|Refund)$/ }).first().isVisible()) return 'claim'
-      await page.getByRole('button', { name: /^Resolved/ }).click()
-      return (await page.getByText(/\bLost\b/).first().isVisible()) ? 'lost' : 'waiting'
-    }, { timeout: 600_000, intervals: [15_000] })
-    .not.toBe('waiting')
+  // After the close and its settle window (the keeper settles within it; an unsettled round is cancelled after it).
+  await page.waitForTimeout(Math.max(0, round.close_ts + round.close_window + 15 - now()) * 1000)
   // The tester's own round on VerifyTurbo: settled, and either paid UP/DOWN or refunded (no stake on the winner).
   await goInApp(page, `/verify/turbo/${round.round}`)
-  await expect(page.getByText(new RegExp(`resolve · ${SYMBOL}`, 'i')).first()).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText(new RegExp(`(resolve|cancel) · ${SYMBOL}`, 'i')).first()).toBeVisible({ timeout: 120_000 })
   await shot(page, 'verify-own')
+
+  // Portfolio's private positions: the stake's row says what is due and claims it right there, privately (TURBO_CLAIM
+  // 13, proved here and relayed). The row reads the round every 20 s until it is settled.
   await nav(page, 'Portfolio')
-  await unredeemed.click()
-  const claim = page.getByRole('button', { name: /^(Claim|Refund)$/ }).first()
-  if (!(await claim.isVisible())) return
-  await claim.click()
-  await page.getByRole('button', { name: /^(Redeem|Claim Refund)$/ }).click({ timeout: 60_000 })
-  await expect(page.getByText(/Submitted/).first()).toBeVisible({ timeout: 300_000 })
-  await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(1)
+  const row = page.locator(`[data-testid="turbo-position"][data-round="${round.round}"]`)
+  await expect(row).toHaveAttribute('data-state', /^(won|refund|lost)$/, { timeout: 180_000 })
+  const state = await row.getAttribute('data-state')
+  if (state === 'lost') {
+    // A lone tester cannot lose (see the header); with other bettors on the round it can.
+    await expect(row).toContainText('Lost: this side pays nothing.')
+    return
+  }
+  await expect(row).toContainText(state === 'won' ? 'Won: claim' : 'Refunded: claim the stake back')
+  await shot(page, 'due')
+  const relaysBefore = relays.length
+  await row.getByRole('button', { name: /^Claim/ }).click()
+  // Claimed: the row says so, or it is gone once the vault's rescan sees the spent note.
+  await expect
+    .poll(async () => ((await row.count()) === 0 ? 'gone' : await row.getAttribute('data-state')), { timeout: 300_000 })
+    .toMatch(/^(claimed|gone)$/)
+  await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(relaysBefore)
   expect(await txCount(page)).toBe(txBefore)
   expect(await accountsOf(relays.at(-1) ?? '')).not.toContain(me)
   await shot(page, 'claim')
