@@ -1,23 +1,30 @@
 import { Link } from 'react-router-dom'
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import {
-  AlertTriangle, ArrowLeft, BookOpen, ChevronRight, Code, Coins, Cpu, Database, ExternalLink, FlaskConical,
-  Gavel, Globe, Info, Layers, Lightbulb, ListOrdered, MapPin, Network, Radio, Send, Server, Shield, Terminal, Wallet,
+  AlertTriangle, ArrowLeft, BookOpen, ChevronRight, Code, Coins, Cpu, Database, ExternalLink, FileSearch, FlaskConical,
+  Gavel, Globe, Info, Layers, Lightbulb, ListOrdered, MapPin, Network, Radio, Scale, Send, Server, Shield, Terminal, Wallet,
 } from 'lucide-react'
 import { Footer } from '../components/Footer'
 import { FEATURES, PMAMM_PROGRAM, SETUP_LEVEL, USDC_FAUCET_URL, VEILED_PROGRAM } from '@/lib/solana/config'
 
 // ============================================================================
 // Docs: the developer reference for Veiled Markets on Solana devnet. Route /docs (/api-docs redirects here).
-// Facts follow docs/solana/ARCHITECTURE.md, DEVNET.md and NEAR-PORT.md, solana/programs/veiled_venue/REPORT.md,
-// services/api (src/app.ts, VENUE-REPORT.md), circuits/build/MANIFEST.json and circuits/ceremony/RESULT.md. The API
-// examples are real output of the devnet API's read-only GETs (3 Dec 2026). FEATURES says what the app shows today;
-// the venue features are deployed on devnet and switched on in the app one by one (NEAR-PORT §4.3).
+// Facts follow docs/solana/ARCHITECTURE.md, DEVNET.md, EVIDENCE-DESIGN.md and NEAR-PORT.md,
+// solana/programs/veiled_venue/REPORT.md, services/api (src/app.ts, VENUE-REPORT.md), circuits/build/MANIFEST.json and
+// circuits/ceremony/RESULT.md. The API examples are real output of the devnet API's read-only GETs (3 Dec 2026).
+// FEATURES says what the app shows today; the venue features are deployed on devnet and switched on in the app one by
+// one (NEAR-PORT §4.3). With FEATURES.pmamm on, the page reads as it did before the pm-AMM sunset (pm-AMM markets,
+// curated and external, and their recipes); with it off, it documents the venue alone: markets, resolution with the AI
+// resolver, evidence pots, turbo rounds and parlays, and recipes on the venue's routes.
 // ============================================================================
 
 /** veiled_venue on devnet (docs/solana/DEVNET.md, Addresses). */
 const VENUE_PROGRAM = '8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos'
 const MUSDC = '3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ'
+/** The AI judge of the evidence pots, which is also the AI resolver's voting key (DEVNET.md; GET /v1/evidence/:id). */
+const AI_JUDGE = '2W4b5Vx3xyaBPsTTsiUBn12aUWxke2zqvcc2krvFi7VQ'
+/** The parlay pool, ParlayGlobals `["parlay"]` (DEVNET.md; GET /v1/venue/parlay). */
+const PARLAY_POOL = 'Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes'
 const SITE = 'https://veiled.mdloglabs.org'
 const REPO = 'https://github.com/mdlog/veiled-markets-solana'
 const EXPLORER = 'https://explorer.solana.com'
@@ -192,55 +199,65 @@ function Steps({ steps }: { steps: { title: string; body: ReactNode }[] }) {
 
 // ---------------------------------------------------------------- table of contents
 
-// Keep in sync with the SectionHeader ids below.
-const toc = [
-  {
-    group: 'Getting started',
-    items: [
-      { id: 'overview', label: 'Overview' },
-      { id: 'use-the-app', label: 'Use the app' },
-      { id: 'architecture', label: 'Architecture' },
-    ],
-  },
-  {
-    group: 'Protocol',
-    items: [
-      { id: 'privacy', label: 'Privacy model' },
-      { id: 'markets', label: 'Prediction markets' },
-      { id: 'resolution', label: 'Resolution' },
-      { id: 'turbo', label: 'Turbo rounds' },
-      { id: 'parlays', label: 'Parlays' },
-      { id: 'tokens', label: 'Token' },
-    ],
-  },
-  {
-    group: 'Reference',
-    items: [
-      { id: 'program-api', label: 'Program instructions' },
-      { id: 'circuit', label: 'Circuit' },
-      { id: 'api', label: 'Services API (/v1)' },
-      { id: 'addresses', label: 'Devnet addresses' },
-    ],
-  },
-  {
-    group: 'Recipes',
-    items: [
-      { id: 'recipe-read-markets', label: 'Read markets and prices' },
-      { id: 'recipe-pool-state', label: 'Read the note pool' },
-      { id: 'recipe-quote', label: 'Quote a private trade' },
-      { id: 'recipe-run-locally', label: 'Run it locally' },
-    ],
-  },
-  {
-    group: 'Deployment',
-    items: [
-      { id: 'deployment', label: 'Devnet deployment' },
-      { id: 'limits', label: 'Limits and what is missing' },
-    ],
-  },
-]
+interface TocGroup {
+  group: string
+  items: { id: string; label: string }[]
+}
 
-const SECTION_IDS = toc.flatMap((g) => g.items.map((i) => i.id))
+/**
+ * The sidebar. Keep in sync with the SectionHeader ids below. A pm-AMM build keeps the list it always had; a venue-only
+ * build adds the evidence pots and their recipe.
+ */
+function tocFor(pmamm: boolean): TocGroup[] {
+  return [
+    {
+      group: 'Getting started',
+      items: [
+        { id: 'overview', label: 'Overview' },
+        { id: 'use-the-app', label: 'Use the app' },
+        { id: 'architecture', label: 'Architecture' },
+      ],
+    },
+    {
+      group: 'Protocol',
+      items: [
+        { id: 'privacy', label: 'Privacy model' },
+        { id: 'markets', label: 'Prediction markets' },
+        { id: 'resolution', label: 'Resolution' },
+        ...(pmamm ? [] : [{ id: 'evidence', label: 'Evidence pots' }]),
+        { id: 'turbo', label: 'Turbo rounds' },
+        { id: 'parlays', label: 'Parlays' },
+        { id: 'tokens', label: 'Token' },
+      ],
+    },
+    {
+      group: 'Reference',
+      items: [
+        { id: 'program-api', label: 'Program instructions' },
+        { id: 'circuit', label: 'Circuit' },
+        { id: 'api', label: 'Services API (/v1)' },
+        { id: 'addresses', label: 'Devnet addresses' },
+      ],
+    },
+    {
+      group: 'Recipes',
+      items: [
+        { id: 'recipe-read-markets', label: 'Read markets and prices' },
+        { id: 'recipe-pool-state', label: 'Read the note pool' },
+        { id: 'recipe-quote', label: 'Quote a private trade' },
+        ...(pmamm ? [] : [{ id: 'recipe-evidence', label: 'Read an evidence pot' }]),
+        { id: 'recipe-run-locally', label: 'Run it locally' },
+      ],
+    },
+    {
+      group: 'Deployment',
+      items: [
+        { id: 'deployment', label: 'Devnet deployment' },
+        { id: 'limits', label: 'Limits and what is missing' },
+      ],
+    },
+  ]
+}
 
 /** The section whose header has scrolled past the sticky page header (the last one at the bottom of the page). */
 function useScrollSpy(ids: string[], offset = 120): string {
@@ -276,7 +293,7 @@ function useScrollSpy(ids: string[], offset = 120): string {
   return active
 }
 
-function TocLinks({ active, onPick }: { active: string; onPick?: () => void }) {
+function TocLinks({ toc, active, onPick }: { toc: TocGroup[]; active: string; onPick?: () => void }) {
   return (
     <>
       {toc.map((group) => (
@@ -348,10 +365,66 @@ console.log('pm-AMM fee    ', usdc(q.pmamm_fee), 'mUSDC')
 console.log('price YES     ', q.price_before.toFixed(4), '→', q.price_after.toFixed(4))
 console.log('buy cap       ', usdc(q.buy_cap), 'mUSDC per private buy')`
 
+// The venue-only build's recipes (FEATURES.pmamm off). Their outputs below are real runs against the devnet API.
+
+const VENUE_MARKETS = `// Lists Veiled's markets open for trading with each outcome's price, then reads one by its id. Node 18+.
+const API = 'https://veiled.mdloglabs.org' // or http://127.0.0.1:18790 for a services API of your own
+const get = (path) => fetch(API + path).then((r) => r.json())
+
+const { count, markets } = await get('/v1/venue/markets?status=active&limit=5')
+console.log(count + ' markets open for trading')
+for (const m of markets) {
+  const labels = m.metadata?.outcomeLabels ?? m.prices.map((_, i) => 'outcome ' + (i + 1))
+  const odds = m.prices.map((p, i) => labels[i] + ' ' + (p * 100).toFixed(1) + '%').join(', ')
+  const hours = Math.round((m.close_ts - Date.now() / 1000) / 3600)
+  console.log(m.market_id + '  ' + hours + ' h left  ' + odds + '  ' + (m.metadata?.question ?? '(no text on this API)'))
+}
+
+// One market by its id (or its address): where its result is read, its stage, and the venue's limits now.
+const m = await get('/v1/venue/markets/' + markets[0].market_id)
+console.log('\\nsource  ', m.metadata?.resolutionSource)
+console.log('phase   ', m.phase + ' until', new Date(m.close_ts * 1000).toISOString())
+console.log('trades  ', m.trades + ', volume', Number(m.volume) / 1e6, 'mUSDC; one private buy at most', Number(m.max_buy) / 1e6, 'mUSDC')`
+
+const VENUE_QUOTE = `// What a private buy of 5 mUSDC of Yes would get now, and every fee on it. Read-only. Node 18+.
+const API = 'https://veiled.mdloglabs.org'
+const MARKET = '8877569551314935789' // the Fed funds market (trading closes 9 Dec 18:00 UTC)
+
+// The relayer quotes by the market's address, which the market's own record gives.
+const { market } = await fetch(API + '/v1/venue/markets/' + MARKET).then((r) => r.json())
+const q = await fetch(API + '/v1/quote?action=mkt_buy&market=' + market + '&side=1&amount=5000000').then((r) => r.json())
+if (q.error) throw new Error(q.error.code + ': ' + q.error.message)
+const usdc = (s) => (Number(s) / 1e6).toFixed(6)
+console.log('shares out    ', usdc(q.expected_output), '(at least', usdc(q.min_output) + ' with', q.slippage_bps, 'bps slippage)')
+console.log('relayer fee   ', usdc(q.relayer_fee), 'mUSDC, to', q.fee_recipient)
+console.log('venue fees    ', usdc(q.venue_fee), 'mUSDC')
+console.log('price Yes     ', q.price_before.toFixed(4), '→', q.price_after.toFixed(4))
+console.log('buy cap       ', usdc(q.buy_cap), 'mUSDC per private buy')`
+
+const EVIDENCE_POT = `// One market's evidence pot: its terms, the AI judge's forecast and every item with its verdict. Read-only. Node 18+.
+const API = 'https://veiled.mdloglabs.org'
+const MARKET = '3046565608907295194' // "Will SOL be above $67 at 07:40 UTC on 3 December 2026?" (settled: No)
+
+const { pot, forecast, items } = await fetch(API + '/v1/evidence/' + MARKET).then((r) => r.json())
+const usdc = (s) => Number(s) / 1e6
+const pct = (p) => p.slice(0, pot.n).map((x) => x / 100 + '%').join(' / ')
+const VERDICT = ['not judged yet', 'new information', 'duplicate', 'unverifiable', 'irrelevant']
+console.log('stake', usdc(pot.stake), 'mUSDC, subsidy', usdc(pot.subsidy), 'mUSDC, judge', pot.judge)
+console.log('forecast', pct(pot.forecast), 'after', forecast.length, 'updates on chain;', pot.judged, 'of', pot.items, 'items judged')
+for (const i of items) {
+  // The text and its salt are public from the pot's cutoff; before it, only the hash, the verdict and the numbers.
+  const text = i.content ? i.content.note.slice(0, 48) + '…' : 'hash ' + i.contentHash.slice(0, 16) + '…'
+  console.log('#' + i.index, VERDICT[i.verdict].padEnd(16), pct(i.pRefresh), '→', pct(i.pAfter), ' ', text)
+}`
+
 // ---------------------------------------------------------------- page
 
 export function Docs() {
-  const active = useScrollSpy(SECTION_IDS)
+  // pm-AMM builds keep every pm-AMM section and recipe; venue-only builds document the venue alone.
+  const pm = FEATURES.pmamm
+  const toc = useMemo(() => tocFor(pm), [pm])
+  const sectionIds = useMemo(() => toc.flatMap((g) => g.items.map((i) => i.id)), [toc])
+  const active = useScrollSpy(sectionIds)
   const mobileToc = useRef<HTMLDetailsElement>(null)
 
   return (
@@ -375,7 +448,7 @@ export function Docs() {
         {/* Sticky TOC sidebar */}
         <aside className="hidden lg:block">
           <nav aria-label="Table of contents" className="sticky top-24 max-h-[calc(100vh-6rem)] overflow-y-auto pr-2 pb-6">
-            <TocLinks active={active} />
+            <TocLinks toc={toc} active={active} />
           </nav>
         </aside>
 
@@ -395,6 +468,7 @@ export function Docs() {
             </summary>
             <nav aria-label="Table of contents" className="px-4 pb-4 pt-1">
               <TocLinks
+                toc={toc}
                 active={active}
                 onPick={() => {
                   if (mobileToc.current) mobileToc.current.open = false
@@ -406,23 +480,45 @@ export function Docs() {
           {/* ══════════════ GETTING STARTED ══════════════ */}
           <section className="mb-16">
             <SectionHeader id="overview" icon={BookOpen} title="Overview" />
-            <P>
-              Veiled Markets is a private account on Solana&apos;s public prediction markets. Your balance and your
-              positions are notes in a pool held by the Veiled program, <C>{VEILED_PROGRAM}</C>, and every trade is
-              made by that pool, so the market sees the pool, never your wallet.
-            </P>
+            {pm ? (
+              <P>
+                Veiled Markets is a private account on Solana&apos;s public prediction markets. Your balance and your
+                positions are notes in a pool held by the Veiled program, <C>{VEILED_PROGRAM}</C>, and every trade is
+                made by that pool, so the market sees the pool, never your wallet.
+              </P>
+            ) : (
+              <P>
+                Veiled Markets is a private prediction market on Solana. Its markets live in the venue program,{' '}
+                <C>veiled_venue</C>. Your balance and your positions are notes in a pool held by the Veiled program,{' '}
+                <C>{VEILED_PROGRAM}</C>, and every trade is made by that pool, so the market sees the pool, never your
+                wallet.
+              </P>
+            )}
             <div className="grid sm:grid-cols-2 gap-3 mb-4">
               {[
-                {
-                  icon: Layers,
-                  title: 'pm-AMM markets',
-                  desc: 'Binary YES/NO markets on pm-AMM, the on-chain prediction market maker on Solana. The Veiled pool trades on Veiled’s curated markets and on external markets it vetted and listed. In the app.',
-                },
+                ...(pm
+                  ? [
+                      {
+                        icon: Layers,
+                        title: 'pm-AMM markets',
+                        desc: 'Binary YES/NO markets on pm-AMM, the on-chain prediction market maker on Solana. The Veiled pool trades on Veiled’s curated markets and on external markets it vetted and listed. In the app.',
+                      },
+                    ]
+                  : []),
                 {
                   icon: Gavel,
-                  title: 'Veiled’s own markets',
+                  title: pm ? 'Veiled’s own markets' : 'Veiled’s markets',
                   desc: `The veiled_venue program: FPMM markets with 2 to 4 outcomes, created privately, with liquidity from the private balance and resolution by bonded vote, dispute and committee. ${status(FEATURES.venueMarkets)}`,
                 },
+                ...(pm
+                  ? []
+                  : [
+                      {
+                        icon: Scale,
+                        title: 'Evidence pots',
+                        desc: `Anyone, typically an AI agent, stakes on a dated, sourced fact. An AI judge moves a public forecast, and the program pays each fact by how far it moved that forecast toward the outcome. ${status(FEATURES.evidence)}`,
+                      },
+                    ]),
                 {
                   icon: Radio,
                   title: 'Turbo rounds',
@@ -443,20 +539,30 @@ export function Docs() {
                 </div>
               ))}
             </div>
-            <P muted>
-              Trades, redemptions, liquidity, market creation and turbo bets all go through one instruction,{' '}
-              <C>transact</C>: your browser proves that you own the notes it spends, and the relayer signs and pays for
-              the transaction, so your wallet never signs it. Deposits are ordinary public transactions from your
-              wallet, and a withdrawal can only pay the wallet that deposited. Votes, disputes and bond claims on
-              Veiled&apos;s own markets are public transactions from the voter&apos;s wallet.
-            </P>
+            {pm ? (
+              <P muted>
+                Trades, redemptions, liquidity, market creation and turbo bets all go through one instruction,{' '}
+                <C>transact</C>: your browser proves that you own the notes it spends, and the relayer signs and pays for
+                the transaction, so your wallet never signs it. Deposits are ordinary public transactions from your
+                wallet, and a withdrawal can only pay the wallet that deposited. Votes, disputes and bond claims on
+                Veiled&apos;s own markets are public transactions from the voter&apos;s wallet.
+              </P>
+            ) : (
+              <P muted>
+                Trades, redemptions, liquidity, market creation, turbo bets, parlays and evidence all go through one
+                instruction, <C>transact</C>: your browser proves that you own the notes it spends, and the relayer signs
+                and pays for the transaction, so your wallet never signs it. Deposits are ordinary public transactions
+                from your wallet, and a withdrawal can only pay the wallet that deposited. Votes, disputes and bond
+                claims are public transactions from the voter&apos;s wallet.
+              </P>
+            )}
             <Table
               rows={[
                 ['Network', 'Solana devnet (tokens have no monetary value; there is no mainnet deployment)'],
                 ['Veiled program', <A key="v" href={addressUrl(VEILED_PROGRAM)}>{VEILED_PROGRAM}</A>],
                 ['Venue program', <A key="vv" href={addressUrl(VENUE_PROGRAM)}>{VENUE_PROGRAM}</A>],
-                ['pm-AMM program', <A key="p" href={addressUrl(PMAMM_PROGRAM)}>{PMAMM_PROGRAM}</A>],
-                ['Token', 'mUSDC, pm-AMM’s devnet USDC (6 decimals)'],
+                ...(pm ? [['pm-AMM program', <A key="p" href={addressUrl(PMAMM_PROGRAM)}>{PMAMM_PROGRAM}</A>]] : []),
+                ['Token', pm ? 'mUSDC, pm-AMM’s devnet USDC (6 decimals)' : 'mUSDC, a devnet test dollar (6 decimals)'],
                 ['Wallet', 'Phantom, Solflare, Backpack or another Wallet Standard wallet'],
                 ['App and API', <A key="s" href={SITE}>veiled.mdloglabs.org</A>],
                 ['Source', <A key="g" href={REPO}>github.com/mdlog/veiled-markets-solana</A>],
@@ -493,10 +599,16 @@ export function Docs() {
                 },
                 {
                   title: 'Get test mUSDC',
-                  body: (
+                  body: pm ? (
                     <>
                       <B>Get test mUSDC</B>, under Portfolio&apos;s summary, asks pm-AMM&apos;s devnet faucet to send mUSDC to
                       your wallet. If the browser cannot reach it, a link to the <A href={USDC_FAUCET_URL}>pm-AMM devnet app</A> appears instead.
+                    </>
+                  ) : (
+                    <>
+                      <B>Get test mUSDC</B>, under Portfolio&apos;s summary, asks the devnet faucet to send mUSDC, a test
+                      dollar with no value, to your wallet. If the browser cannot reach it, a link to the{' '}
+                      <A href={USDC_FAUCET_URL}>faucet&apos;s web page</A> appears instead.
                     </>
                   ),
                 },
@@ -506,11 +618,15 @@ export function Docs() {
                 },
                 {
                   title: 'Trade privately',
-                  body: 'Open a market, pick YES or NO and an amount, and confirm. Your browser builds the zero-knowledge proof and the relayer submits the trade; your wallet approves nothing. Trades spend only your private balance: if it is too small, the app asks you to deposit more first. You can sell at any time while the market is open.',
+                  body: pm
+                    ? 'Open a market, pick YES or NO and an amount, and confirm. Your browser builds the zero-knowledge proof and the relayer submits the trade; your wallet approves nothing. Trades spend only your private balance: if it is too small, the app asks you to deposit more first. You can sell at any time while the market is open.'
+                    : 'Open a market, pick an outcome and an amount, and confirm. Your browser builds the zero-knowledge proof and the relayer submits the trade; your wallet approves nothing. Trades spend only your private balance: if it is too small, the app asks you to deposit more first. You can sell at any time while the market is open.',
                 },
                 {
                   title: 'Redeem',
-                  body: 'When a market resolves, claim the position from Portfolio (the Claimable tab) or redeem it on its market page. The payout, less the relayer fee, goes into your private balance.',
+                  body: pm
+                    ? 'When a market resolves, claim the position from Portfolio (the Claimable tab) or redeem it on its market page. The payout, less the relayer fee, goes into your private balance.'
+                    : 'When a market resolves, claim the position from Portfolio (the Claimable tab) or redeem it on its market page. A cancelled market refunds each position pro rata, claimed the same way. The payout, less the relayer fee, goes into your private balance.',
                 },
                 {
                   title: 'Withdraw',
@@ -526,7 +642,9 @@ export function Docs() {
 
           <section className="mb-16">
             <SectionHeader id="architecture" icon={Network} title="Architecture" />
-            <CodeBlock title="components">{`Browser (React + Vite): app/src/lib/solana/ and packages/sdk
+            {pm ? (
+              <>
+                <CodeBlock title="components">{`Browser (React + Vite): app/src/lib/solana/ and packages/sdk
   wallet   Solana Wallet Adapter (Wallet Standard): Phantom, Solflare, Backpack …
   notes    note keys from one signature; trial-decrypts the memos served by /v1/tree
   prover   snarkjs Groth16 in a web worker (/zk/spend_v2.wasm, /zk/spend_v2_final.zkey)
@@ -545,26 +663,68 @@ services/api, on the app's origin (scripts/deploy/serve-web.mjs proxies /v1/*)
   relayer        fee payer WryP7…aBd: quotes, signs and sends transact
   indexer        the programs' events: tree leaves, memos, nullifiers, venue markets
   radar          holders by market and positions by wallet, read from chain`}</CodeBlock>
-            <P>
-              The Veiled program holds the note pool and makes every trade: its Authority PDA trades on pm-AMM and calls{' '}
-              <C>veiled_venue::execute</C> by CPI, so the market programs see one pool account, never a user. A private
-              action is one transaction signed only by the relayer. On devnet a pm-AMM buy or sell took 0.63 to 0.68M
-              compute units, and a venue action 223k to 247k.
-            </P>
+                <P>
+                  The Veiled program holds the note pool and makes every trade: its Authority PDA trades on pm-AMM and calls{' '}
+                  <C>veiled_venue::execute</C> by CPI, so the market programs see one pool account, never a user. A private
+                  action is one transaction signed only by the relayer. On devnet a pm-AMM buy or sell took 0.63 to 0.68M
+                  compute units, and a venue action 223k to 247k.
+                </P>
+              </>
+            ) : (
+              <>
+                <CodeBlock title="components">{`Browser (React + Vite): app/src/lib/solana/ and packages/sdk
+  wallet   Solana Wallet Adapter (Wallet Standard): Phantom, Solflare, Backpack …
+  notes    note keys from one signature; trial-decrypts the memos served by /v1/tree
+  prover   snarkjs Groth16 in a web worker (/zk/spend_v2.wasm, /zk/spend_v2_final.zkey)
+   │
+   ├─ deposit + screening attestation, signed by your wallet ───────────────┐
+   │                                                                         ▼
+   └─ proof + args ─▶ POST /v1/relay ─▶ relayer signs transact ─▶  veiled  DUq696…Ss4i
+                                                                    ├─ note pool: trees, roots, nullifier PDAs
+                                                                    └─ CPI veiled_venue  8SBHdD…qNos: execute
+                                                                         markets, LP, turbo, parlays, evidence
+
+services/api, on the app's origin (scripts/deploy/serve-web.mjs proxies /v1/*)
+  screening      deposit and withdrawal attestations (a deny list on devnet)
+  relayer        fee payer WryP7…aBd: quotes, signs and sends transact
+  indexer        the programs' events: tree leaves, memos, nullifiers, venue markets, votes
+  venue          markets and their metadata, quotes, turbo rounds, parlays
+  evidence       pots, item text after its commit, the judge's and the AI resolver's receipts
+services/resolver (/ai)   Claude: drafting, review, source check, forecasts, verdicts and vote decisions
+services/keeper           turbo rounds; with AI_AGENT=1 it sends the judge's forecasts and the AI resolver's votes`}</CodeBlock>
+                <P>
+                  The Veiled program holds the note pool and makes every trade: its Authority PDA calls{' '}
+                  <C>veiled_venue::execute</C> by CPI, so the venue sees one pool account, never a user. A private action
+                  is one transaction signed only by the relayer. On devnet a venue action took 223k to 247k compute units.
+                </P>
+              </>
+            )}
             <P muted>
               The app and the API share one origin. <C>scripts/deploy/serve-web.mjs</C> serves the built app and
               proxies <C>/v1/*</C> to the services API on <C>127.0.0.1</C>, behind a Cloudflare Tunnel.
             </P>
             <Table
               head={['Call', 'Signed by', 'Public']}
-              rows={[
-                ['deposit, with the Ed25519 screening attestation before it', 'your wallet', 'wallet, amount'],
-                ['transact: BUY, SELL, REDEEM, WITHDRAW and venue actions 5–13', 'the relayer (fee payer)', 'the action, market, outcome and amounts, not your wallet; a WITHDRAW names its recipient'],
-                ['register_market, settle, settle_market, open_round, settle_round, initiate_escalation', 'anyone', 'everything'],
-                ['vote_outcome, dispute_resolution, claim_voter_bond, claim_dispute_bond', 'the voter or disputer', 'everything'],
-                ['committee_vote_resolve', 'a committee member (on devnet, keys the operator holds)', 'everything'],
-                ['create_curated_market, resolve_curated_market, set_market_listed, admin_resolve, set_committee, config changes', 'the admin', 'everything'],
-              ]}
+              rows={
+                pm
+                  ? [
+                      ['deposit, with the Ed25519 screening attestation before it', 'your wallet', 'wallet, amount'],
+                      ['transact: BUY, SELL, REDEEM, WITHDRAW and venue actions 5–13', 'the relayer (fee payer)', 'the action, market, outcome and amounts, not your wallet; a WITHDRAW names its recipient'],
+                      ['register_market, settle, settle_market, open_round, settle_round, initiate_escalation', 'anyone', 'everything'],
+                      ['vote_outcome, dispute_resolution, claim_voter_bond, claim_dispute_bond', 'the voter or disputer', 'everything'],
+                      ['committee_vote_resolve', 'a committee member (on devnet, keys the operator holds)', 'everything'],
+                      ['create_curated_market, resolve_curated_market, set_market_listed, admin_resolve, set_committee, config changes', 'the admin', 'everything'],
+                    ]
+                  : [
+                      ['deposit, with the Ed25519 screening attestation before it', 'your wallet', 'wallet, amount'],
+                      ['transact: WITHDRAW and venue actions 5–17', 'the relayer (fee payer)', 'the action, market, outcome and amounts, not your wallet; a WITHDRAW names its recipient'],
+                      ['settle_market, initiate_escalation, open_round, settle_round, settle_ticket', 'anyone', 'everything'],
+                      ['vote_outcome, dispute_resolution, claim_voter_bond, claim_dispute_bond', 'the voter or disputer, the AI resolver included', 'everything'],
+                      ['refresh_forecast, judge_evidence', 'the pot’s judge (the AI judge’s key)', 'everything on chain; the receipt behind each hash is public from the pot’s cutoff'],
+                      ['committee_vote_resolve', 'a committee member (on devnet, keys the operator holds)', 'everything'],
+                      ['admin_resolve, set_committee, open_evidence_pot, the parlay pool and its legs, config changes', 'the admin', 'everything'],
+                    ]
+              }
             />
           </section>
 
@@ -589,14 +749,25 @@ commitment  = Poseidon(kind, asset, sub, amount, ownerBlind)
 nullifier   = Poseidon(sk, commitment)                 published when the note is spent`}</CodeBlock>
             <Table
               head={['kind', 'Note', 'asset', 'sub', 'amount']}
-              rows={[
-                ['1', 'Private balance', '1 (USDC)', '0', 'micro-USDC'],
-                ['2', 'pm-AMM shares', 'pm-AMM market id', '1 YES, 2 NO', 'shares'],
-                ['3', 'Venue LP', 'venue market id', '0', 'LP units'],
-                ['4', 'Turbo stake', 'round id', '1 UP, 2 DOWN', 'stake after the fee'],
-                ['5', 'Parlay ticket', 'reserved: parlays are not deployed', '—', '—'],
-                ['6', 'Venue shares', 'venue market id', 'outcome 1–4', 'shares'],
-              ]}
+              rows={
+                pm
+                  ? [
+                      ['1', 'Private balance', '1 (USDC)', '0', 'micro-USDC'],
+                      ['2', 'pm-AMM shares', 'pm-AMM market id', '1 YES, 2 NO', 'shares'],
+                      ['3', 'Venue LP', 'venue market id', '0', 'LP units'],
+                      ['4', 'Turbo stake', 'round id', '1 UP, 2 DOWN', 'stake after the fee'],
+                      ['5', 'Parlay ticket', 'reserved: parlays are not deployed', '—', '—'],
+                      ['6', 'Venue shares', 'venue market id', 'outcome 1–4', 'shares'],
+                    ]
+                  : [
+                      ['1', 'Private balance', '1 (USDC)', '0', 'micro-USDC'],
+                      ['3', 'Venue LP', 'venue market id', '0', 'LP units'],
+                      ['4', 'Turbo stake', 'round id', '1 UP, 2 DOWN', 'stake after the fee'],
+                      ['5', 'Parlay ticket', 'ticket id', '0', 'the potential payout'],
+                      ['6', 'Venue shares', 'venue market id', 'outcome 1–4', 'shares'],
+                      ['7', 'Evidence item', 'item id', '0', 'the pot’s stake'],
+                    ]
+              }
             />
             <P muted>
               Every private action spends up to two notes of the same kind, asset, sub and origin, uses{' '}
@@ -607,22 +778,42 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
             <div className="grid sm:grid-cols-2 gap-3 mb-4">
               <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-700/30">
                 <div className="text-xs font-semibold text-emerald-400 uppercase tracking-wider mb-2">Private</div>
-                <ul className="text-xs text-surface-300 space-y-1 leading-relaxed">
-                  <li>• Which wallet holds which shares, LP note or turbo stake</li>
-                  <li>• Which wallet placed each trade, redemption or bet</li>
-                  <li>• Your private balance</li>
-                  <li>• Your history of trades and claims</li>
-                </ul>
+                {pm ? (
+                  <ul className="text-xs text-surface-300 space-y-1 leading-relaxed">
+                    <li>• Which wallet holds which shares, LP note or turbo stake</li>
+                    <li>• Which wallet placed each trade, redemption or bet</li>
+                    <li>• Your private balance</li>
+                    <li>• Your history of trades and claims</li>
+                  </ul>
+                ) : (
+                  <ul className="text-xs text-surface-300 space-y-1 leading-relaxed">
+                    <li>• Which wallet holds which shares, LP note, turbo stake, parlay ticket or evidence item</li>
+                    <li>• Which wallet placed each trade, redemption, bet or ticket, or sent each piece of evidence</li>
+                    <li>• Your private balance</li>
+                    <li>• Your history of trades and claims</li>
+                  </ul>
+                )}
               </div>
               <div className="p-4 rounded-xl bg-rose-500/5 border border-rose-700/30">
                 <div className="text-xs font-semibold text-rose-400 uppercase tracking-wider mb-2">Public</div>
-                <ul className="text-xs text-surface-300 space-y-1 leading-relaxed">
-                  <li>• Deposits and withdrawals: wallet, amount</li>
-                  <li>• Each pool trade: market, side, amount, time (the market maker is public)</li>
-                  <li>• Each venue action and turbo bet: market or round, outcome, amount</li>
-                  <li>• Votes, disputes and bonds on Veiled&apos;s own markets</li>
-                  <li>• To the relayer: the IP address a request comes from</li>
-                </ul>
+                {pm ? (
+                  <ul className="text-xs text-surface-300 space-y-1 leading-relaxed">
+                    <li>• Deposits and withdrawals: wallet, amount</li>
+                    <li>• Each pool trade: market, side, amount, time (the market maker is public)</li>
+                    <li>• Each venue action and turbo bet: market or round, outcome, amount</li>
+                    <li>• Votes, disputes and bonds on Veiled&apos;s own markets</li>
+                    <li>• To the relayer: the IP address a request comes from</li>
+                  </ul>
+                ) : (
+                  <ul className="text-xs text-surface-300 space-y-1 leading-relaxed">
+                    <li>• Deposits and withdrawals: wallet, amount</li>
+                    <li>• Each venue action and turbo bet: market or round, outcome, amount, time</li>
+                    <li>• Each parlay ticket: legs, outcomes, stake and payout</li>
+                    <li>• Each evidence item: content hash, stake, verdict and the forecasts around it; its text from the pot&apos;s cutoff</li>
+                    <li>• Votes, disputes and bonds, the AI resolver&apos;s included</li>
+                    <li>• To the relayer: the IP address a request comes from</li>
+                  </ul>
+                )}
               </div>
             </div>
             <H3>Finding your notes</H3>
@@ -642,31 +833,41 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
 
           <section className="mb-16">
             <SectionHeader id="markets" icon={Layers} title="Prediction markets" />
-            <P>
-              Two market makers sit behind the pool: pm-AMM for binary markets, which the app trades today, and the FPMM
-              in <C>veiled_venue</C> for Veiled&apos;s own markets. {status(FEATURES.venueMarkets)}
-            </P>
-            <H3>pm-AMM markets</H3>
-            <P muted>
-              pm-AMM is Solana&apos;s on-chain market maker for binary markets, and anyone can create a market on it. The
-              pool trades a market once it is registered (<C>register_market</C> creates its MarketRecord and the
-              pool&apos;s YES and NO accounts). Private buys also need the market to be listed. Selling, redeeming and
-              withdrawing never depend on the listing.
-            </P>
-            <Table
-              head={['Market', 'Created by', 'Resolved by']}
-              rows={[
-                ['Curated', <>Veiled&apos;s admin, with <C>create_curated_market</C> (liquidity from the Treasury)</>, <>Veiled&apos;s admin, with <C>resolve_curated_market</C>, from the source written into the market</>],
-                ['External', 'anyone, on pm-AMM; listed after Veiled vets its resolver, liquidity and time to expiry', 'the market’s own authority'],
-              ]}
-            />
-            <Bullets>
-              <li>Fees: pm-AMM&apos;s 2% swap fee on the USDC side of every buy and sell, split between the pm-AMM DAO and the market&apos;s creator. On curated markets the creator half goes to the Veiled Treasury.</li>
-              <li>One private buy can put at most 10% of the market&apos;s liquidity into the swap (<C>max_buy_bps</C> 1,000).</li>
-              <li>The relayer refuses a BUY or SELL after the market&apos;s end time; pm-AMM would revert it.</li>
-              <li>After resolution anyone can call <C>settle</C>, which claims the pool&apos;s whole winning position in one CPI. A REDEEM settles inline if nobody has yet. Settlement is all or nothing per market.</li>
-            </Bullets>
-            <H3>Veiled&apos;s own markets (FPMM)</H3>
+            {pm ? (
+              <>
+                <P>
+                  Two market makers sit behind the pool: pm-AMM for binary markets, which the app trades today, and the FPMM
+                  in <C>veiled_venue</C> for Veiled&apos;s own markets. {status(FEATURES.venueMarkets)}
+                </P>
+                <H3>pm-AMM markets</H3>
+                <P muted>
+                  pm-AMM is Solana&apos;s on-chain market maker for binary markets, and anyone can create a market on it. The
+                  pool trades a market once it is registered (<C>register_market</C> creates its MarketRecord and the
+                  pool&apos;s YES and NO accounts). Private buys also need the market to be listed. Selling, redeeming and
+                  withdrawing never depend on the listing.
+                </P>
+                <Table
+                  head={['Market', 'Created by', 'Resolved by']}
+                  rows={[
+                    ['Curated', <>Veiled&apos;s admin, with <C>create_curated_market</C> (liquidity from the Treasury)</>, <>Veiled&apos;s admin, with <C>resolve_curated_market</C>, from the source written into the market</>],
+                    ['External', 'anyone, on pm-AMM; listed after Veiled vets its resolver, liquidity and time to expiry', 'the market’s own authority'],
+                  ]}
+                />
+                <Bullets>
+                  <li>Fees: pm-AMM&apos;s 2% swap fee on the USDC side of every buy and sell, split between the pm-AMM DAO and the market&apos;s creator. On curated markets the creator half goes to the Veiled Treasury.</li>
+                  <li>One private buy can put at most 10% of the market&apos;s liquidity into the swap (<C>max_buy_bps</C> 1,000).</li>
+                  <li>The relayer refuses a BUY or SELL after the market&apos;s end time; pm-AMM would revert it.</li>
+                  <li>After resolution anyone can call <C>settle</C>, which claims the pool&apos;s whole winning position in one CPI. A REDEEM settles inline if nobody has yet. Settlement is all or nothing per market.</li>
+                </Bullets>
+              </>
+            ) : (
+              <P>
+                Veiled&apos;s markets run on the FPMM in <C>veiled_venue</C>: 2, 3 or 4 outcomes in USDC, created
+                privately, traded and given liquidity from the private balance, and resolved by bonded vote.{' '}
+                {status(FEATURES.venueMarkets)}
+              </P>
+            )}
+            <H3>{pm ? <>Veiled&apos;s own markets (FPMM)</> : <>Veiled&apos;s markets (FPMM)</>}</H3>
             <P muted>
               A venue market has 2, 3 or 4 outcomes and one reserve per outcome. Its text (question, outcome labels,
               description, category, resolution source) is stored by the API, and the chain keeps only its hash; the
@@ -674,6 +875,21 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
               creator&apos;s USDC becomes the first liquidity and comes back as a private LP note. There is no creator
               account on chain, so the creator fee goes to the market&apos;s liquidity pool.
             </P>
+            {!pm && (
+              <>
+                <H3>Creating a market</H3>
+                <Bullets>
+                  <li><B>Describe it to AI.</B> One sentence becomes a draft: the question, the rules, a source the resolver can read, and the deadlines.</li>
+                  <li><B>AI review.</B> The draft is scored 1 to 10 on clarity, verifiability, timing, source and manipulation resistance, with the text the resolver reads from the source today, and checked against the open markets for a duplicate. Create opens when every score is 7 or more.</li>
+                  <li><B>Opening price.</B> A new market starts at an equal price per outcome. The success screen asks the AI forecaster (the model and prompt that start the market&apos;s evidence pot) for an opening forecast, and the creator moves the market there with ordinary private buys.</li>
+                  <li><B>Rules locked.</B> Before a trade, the market page hashes the rules it shows and checks them against the Market account and the market id, then states who settles the market and when.</li>
+                </Bullets>
+                <P muted>
+                  The AI steps run off chain, on <C>services/resolver</C> with Claude.
+                  {FEATURES.aiResolver ? '' : ' They are not in the app yet.'}
+                </P>
+              </>
+            )}
             <CodeBlock title="FPMM (solana/crates/veiled-fpmm, checked against 2,400 shared test vectors)">{`price_i = (1 / r_i) / Σ_k (1 / r_k)
 
 buy outcome i with a tokens (after fees):
@@ -688,7 +904,7 @@ sell outcome i, releasing t (gross) for the shares offered:
   shares_needed = x − r_i + t
   new reserves:  r_i = x,  r_k = r_k − t
   seller receives t − protocol fee − creator fee − LP fee`}</CodeBlock>
-            <H3>Fees on Veiled&apos;s own markets (devnet)</H3>
+            <H3>{pm ? <>Fees on Veiled&apos;s own markets (devnet)</> : 'Fees (devnet)'}</H3>
             <Table
               head={['', 'Protocol', 'Creator (to the LP pool)', 'LP', 'Total']}
               rows={[
@@ -726,12 +942,21 @@ sell outcome i, releasing t (gross) for the shares offered:
 
           <section className="mb-16">
             <SectionHeader id="resolution" icon={Gavel} title="Resolution" />
-            <P>
-              A pm-AMM market is resolved by its authority: Veiled&apos;s admin for a curated market, the creator for an
-              external one. On devnet the curated markets name a Coinbase SOL-USD one-minute candle as their source,
-              cross-checked with Pyth on chain. Veiled&apos;s own markets resolve by bonded vote, dispute and committee.{' '}
-              {status(FEATURES.resolution)}
-            </P>
+            {pm ? (
+              <P>
+                A pm-AMM market is resolved by its authority: Veiled&apos;s admin for a curated market, the creator for an
+                external one. On devnet the curated markets name a Coinbase SOL-USD one-minute candle as their source,
+                cross-checked with Pyth on chain. Veiled&apos;s own markets resolve by bonded vote, dispute and committee.{' '}
+                {status(FEATURES.resolution)}
+              </P>
+            ) : (
+              <P>
+                Veiled&apos;s markets resolve by bonded vote, dispute and committee, in public, wallet-signed
+                instructions. The AI resolver takes part as one bonded voter with a public receipt. Each market page has
+                a Settlement report tab: the decision as a timeline, with its transactions, the AI&apos;s receipt, the
+                votes and the evidence. {status(FEATURES.resolution)}
+              </P>
+            )}
             <H3>How a result is decided</H3>
             <Table
               head={['Stage', 'What happens']}
@@ -749,6 +974,22 @@ sell outcome i, releasing t (gross) for the shares offered:
               On devnet the committee is three keys the operator holds, with a quorum of 2, so the operator can decide a
               disputed market. Mainnet needs distinct signers or a multisig (R-9 in the port plan).
             </Callout>
+            {!pm && (
+              <>
+                <H3>The AI resolver</H3>
+                <Bullets>
+                  <li>It votes only on markets with an <A href="#evidence">evidence pot</A>. After the close it reads the resolution source and the evidence revealed at the cutoff, and casts an ordinary bonded <C>vote_outcome</C> only at a confidence of 0.9 or more.</li>
+                  <li>The vote&apos;s evidence is the URL of its receipt, <C>/v1/ai/receipts/&lt;sha256&gt;</C>: the sources it read and its reasoning, public and never redacted.</li>
+                  <li>It is one of the three voters a market needs. It can be disputed and lose its bond like any voter, and the committee path is unchanged. Once the market is final it claims its bond back like any voter.</li>
+                  <li>Its key, <C>{AI_JUDGE}</C>, is also the evidence pots&apos; judge. The keeper sends its votes (<C>services/keeper</C>, <C>AI_AGENT=1</C>).</li>
+                </Bullets>
+                <P muted>
+                  {FEATURES.evidence
+                    ? 'The market page’s resolve panel shows the AI’s vote, its confidence, its reasoning and the receipt.'
+                    : 'The AI resolver votes on devnet; the app does not show its vote card yet.'}
+                </P>
+              </>
+            )}
             <H3>Bonds, fees and cancellation</H3>
             <Bullets>
               <li>A vote&apos;s bond is the larger of vote_bond and bond_floor_bps of the market&apos;s collateral: on devnet, 1 mUSDC or 1% of the collateral, whichever is more.</li>
@@ -772,6 +1013,50 @@ sell outcome i, releasing t (gross) for the shares offered:
               ]}
             />
           </section>
+
+          {!pm && (
+            <section className="mb-16">
+              <SectionHeader id="evidence" icon={Scale} title="Evidence pots" />
+              <P>
+                A market can carry an evidence pot that pays for facts. Anyone, typically an AI agent, sends a dated,
+                sourced fact. An AI judge moves a public forecast in the order the chain recorded the items, and when the
+                market resolves the program pays each item by how far it moved that forecast toward the real outcome.{' '}
+                {status(FEATURES.evidence)}
+              </P>
+              <Table
+                head={['Step', 'What happens']}
+                rows={[
+                  ['Pot', <>The admin opens at most one per market with <C>open_evidence_pot</C>: the judge&apos;s key, a stake per item, a subsidy, a cutoff no later than the close, and the starting forecast. On devnet each pot has a 5 mUSDC stake and a 50 mUSDC subsidy.</>],
+                  ['Commit (16)', <>Private and relayed: <C>EVIDENCE_COMMIT</C> spends the stake from a note and puts only the sha256 of <C>{'{market, note, links, salt}'}</C> on chain. The slot fixes the item&apos;s place in the queue. The text goes to the API only after the commit is on chain, and the API refuses text for a hash that is not.</>],
+                  ['Judge', <>In commit order, before the close: the judge writes a refresh on public information (credited to nobody) and its forecast after reading the item, both on chain with the hash of a receipt. A verdict is new information, duplicate (naming the earlier item), unverifiable or irrelevant; only new information may move the forecast. Text still missing 3 minutes after its commit is judged unverifiable.</>],
+                  ['Reveal', 'From the cutoff the API serves every text with its salt and the full receipts (reasoning and sources read), so anyone can check each hash. Before it, only the verdicts and the numbers.'],
+                  ['Claim (17)', <>Private and relayed: <C>EVIDENCE_CLAIM</C> spends the item&apos;s note once the market is resolved or cancelled and returns the payout as a USDC note. Claims never expire.</>],
+                ]}
+              />
+              <CodeBlock title="payout (rescaled Brier score; forecasts in bps, computed by the program at claim)">{`Q(p, o) = (1 + 2·p_o − Σ_k p_k²) / 2
+Δ       = Q(p_after, winner) − Q(p_refresh, winner)
+r       = min(1, subsidy / (stake × Σ of every positive Δ on the winner))
+pay     = stake × (1 + Δ)        if Δ ≤ 0
+pay     = stake × (1 + r·Δ)      if Δ > 0`}</CodeBlock>
+              <Bullets>
+                <li>Gains come only from the subsidy, so two items that push the forecast both ways net at most zero, whoever sends them. Hedging does not pay, and nobody needs to know who the sender is.</li>
+                <li>The lost part of a stake stays locked in the pot for good. No move, an item the judge never reached, or a cancelled market returns the stake.</li>
+                <li>Once the market is final, <C>close_evidence_pot</C> returns to the funder only the part of the subsidy no item earned.</li>
+                <li>The judge is one key the operator runs, trusted for its forecasts only; its model call is not verified on chain. It cannot take a stake, change a payout or see who sent an item.</li>
+              </Bullets>
+              <P muted>
+                On the demo market of 3 December, which resolved No, the item that moved the forecast toward No received
+                8.68 mUSDC for its 5 mUSDC stake, the two that moved it toward Yes 4.06 and 3.30, and a duplicate 4.99,
+                each after the 0.01 mUSDC relayer fee (<C>docs/solana/DEVNET.md</C>).
+              </P>
+              <Callout tone="tip">
+                Building an agent that sends evidence? The{' '}
+                <Link to="/agents" className="text-brand-400 hover:text-brand-300">For agents</Link> page has a
+                one-command starter that lists the open pots, the skill file to hand the agent, and the send and claim
+                commands. The <A href="#recipe-evidence">evidence recipe</A> below reads a pot.
+              </Callout>
+            </section>
+          )}
 
           <section className="mb-16">
             <SectionHeader id="turbo" icon={Radio} title="Turbo rounds" />
@@ -817,20 +1102,39 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
 
           <section className="mb-16">
             <SectionHeader id="parlays" icon={ListOrdered} title="Parlays" />
-            <Callout tone="warn">
-              Parlays are not deployed on Solana. Note kind 5 and actions 14 (PARLAY_BUY) and 15 (PARLAY_CLAIM) are
-              reserved; the Veiled program refuses them today, and the app keeps parlays off.
-            </Callout>
-            <P muted>
-              The plan (N-33 to N-38 in the port plan, docs/solana) puts parlays on Veiled&apos;s own markets: a ticket of 2 to 4
-              legs, each one outcome on a different market approved as a leg, that pays only if every leg wins. pm-AMM
-              markets cannot be legs.
-            </P>
-            <Bullets>
-              <li>Each leg is priced from its market&apos;s reserves at the start of the slot, so a trade in the same slot cannot move the odds; at most 100× per leg and 1000× combined.</li>
-              <li>The parlay pool must cover 110% of what open tickets can win, and each leg&apos;s payout is capped at a share of its market&apos;s depth (1% by default).</li>
-              <li>A winning ticket pays its potential payout minus a 2% fee.</li>
-            </Bullets>
+            {pm ? (
+              <>
+                <Callout tone="warn">
+                  Parlays are not deployed on Solana. Note kind 5 and actions 14 (PARLAY_BUY) and 15 (PARLAY_CLAIM) are
+                  reserved; the Veiled program refuses them today, and the app keeps parlays off.
+                </Callout>
+                <P muted>
+                  The plan (N-33 to N-38 in the port plan, docs/solana) puts parlays on Veiled&apos;s own markets: a ticket of 2 to 4
+                  legs, each one outcome on a different market approved as a leg, that pays only if every leg wins. pm-AMM
+                  markets cannot be legs.
+                </P>
+                <Bullets>
+                  <li>Each leg is priced from its market&apos;s reserves at the start of the slot, so a trade in the same slot cannot move the odds; at most 100× per leg and 1000× combined.</li>
+                  <li>The parlay pool must cover 110% of what open tickets can win, and each leg&apos;s payout is capped at a share of its market&apos;s depth (1% by default).</li>
+                  <li>A winning ticket pays its potential payout minus a 2% fee.</li>
+                </Bullets>
+              </>
+            ) : (
+              <>
+                <P>
+                  A ticket of 2 to 4 legs, each one outcome on a different market the admin approved as a leg, against a
+                  house pool the admin funds (300 mUSDC on devnet). It pays only if every leg wins. The buy (action 14) and
+                  the claim (15) are private and relayed. {status(FEATURES.parlays)}
+                </P>
+                <Bullets>
+                  <li>Each leg is priced from its market&apos;s reserves at the start of the slot, so a trade in the same slot cannot move the odds; at most 100× per leg and 1,000× combined.</li>
+                  <li>The parlay pool must cover 110% of what open tickets can win, and each leg&apos;s payout is capped at a share of its market&apos;s depth (1% by default).</li>
+                  <li>The ticket&apos;s address is derived from the legs, the outcomes and the first nullifier, so the relayer cannot swap a leg.</li>
+                  <li>A winning ticket pays its potential payout minus a 2% fee, fixed at purchase. A lost leg loses the ticket; a cancelled leg with none lost returns the stake, without the fee. A claim needs every leg final.</li>
+                  <li>On devnet: a stake of at least 0.1 mUSDC and a payout of at most 250 mUSDC.</li>
+                </Bullets>
+              </>
+            )}
           </section>
 
           <section className="mb-16">
@@ -838,12 +1142,24 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
             <Table
               head={['Token', 'Mint', 'Decimals', 'Used for']}
               rows={[
-                ['mUSDC (devnet USDC)', <A key="m" href={addressUrl(MUSDC)}>{MUSDC}</A>, '6', 'the private balance, every market, bonds and turbo stakes'],
+                pm
+                  ? ['mUSDC (devnet USDC)', <A key="m" href={addressUrl(MUSDC)}>{MUSDC}</A>, '6', 'the private balance, every market, bonds and turbo stakes']
+                  : ['mUSDC (devnet test dollar)', <A key="m" href={addressUrl(MUSDC)}>{MUSDC}</A>, '6', 'the private balance, every market, bonds, turbo stakes, parlay tickets and evidence stakes'],
               ]}
             />
             <P muted>
-              The pool holds one token. On devnet it is pm-AMM&apos;s mUSDC, which has no value; <B>Get test mUSDC</B> on
-              Portfolio asks the devnet faucet for some. A deposit also needs a little devnet SOL for its transaction
+              {pm ? (
+                <>
+                  The pool holds one token. On devnet it is pm-AMM&apos;s mUSDC, which has no value; <B>Get test mUSDC</B> on
+                  Portfolio asks the devnet faucet for some.
+                </>
+              ) : (
+                <>
+                  The pool holds one token. On devnet it is mUSDC, a test dollar with no value; <B>Get test mUSDC</B> on
+                  Portfolio asks the devnet faucet for some.
+                </>
+              )}{' '}
+              A deposit also needs a little devnet SOL for its transaction
               fee. Private actions need no SOL: the relayer pays the Solana fees and the rent of the two nullifier
               accounts each action creates (about 0.00095 SOL each, not recovered), and charges for them in USDC.
             </P>
@@ -869,13 +1185,14 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
   root, tree_id       a recent root of the tree the spent notes are in
   change_commitment   the change note
   out_amount          released from the spent notes (USDC or shares)
-  action, side        see below; side = outcome, or 0
+  action, side        see below; side = outcome${pm ? '' : ', the leg count for PARLAY_BUY'}, or 0
   min_output          slippage bound
   fee                 relayer fee in micro-USDC, min_fee ≤ fee ≤ max_fee, paid to Treasury USDC
   mint_owner_blind    owner field of the note the program mints
   reveal_origin, origin_out   1 and the origin for WITHDRAW, else 0
   valid_until         at most 3,600 s ahead
-  recipient           WITHDRAW: the wallet paid; MKT_CREATE: the metadata hash
+  recipient           WITHDRAW: the wallet paid; MKT_CREATE: the metadata hash${pm ? '' : `
+                      PARLAY_BUY: byte i = leg i's outcome; EVIDENCE_COMMIT: the content hash`}
   new_memo, change_memo       ≤ 96 bytes each
 }`}</CodeBlock>
             <P muted>
@@ -888,9 +1205,13 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
             <Table
               head={['action', 'Name', 'Spends', 'Mints', 'Effect']}
               rows={[
-                ['1', 'BUY', 'balance', 'pm-AMM shares', 'swaps out_amount − fee USDC for YES or NO on pm-AMM'],
-                ['2', 'SELL', 'pm-AMM shares', 'balance', 'swaps shares for USDC; the fee comes from the proceeds'],
-                ['3', 'REDEEM', 'winning shares', 'balance', 'settles inline if needed; 1 share = 1 micro-USDC'],
+                ...(pm
+                  ? [
+                      ['1', 'BUY', 'balance', 'pm-AMM shares', 'swaps out_amount − fee USDC for YES or NO on pm-AMM'],
+                      ['2', 'SELL', 'pm-AMM shares', 'balance', 'swaps shares for USDC; the fee comes from the proceeds'],
+                      ['3', 'REDEEM', 'winning shares', 'balance', 'settles inline if needed; 1 share = 1 micro-USDC'],
+                    ]
+                  : []),
                 ['4', 'WITHDRAW', 'balance', '—', 'pays out_amount − fee to the origin wallet, with a fresh screening attestation'],
                 ['5', 'MKT_BUY', 'balance', 'venue shares', 'veiled_venue buy of outcome 1–4'],
                 ['6', 'MKT_SELL', 'venue shares', 'balance', 'veiled_venue sell'],
@@ -901,17 +1222,33 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
                 ['11', 'MKT_CREATE', 'balance', 'venue LP', 'creates the market (n outcomes, close and resolution deadline in min_output)'],
                 ['12', 'TURBO_BET', 'balance', 'turbo stake', 'bet UP or DOWN on a round'],
                 ['13', 'TURBO_CLAIM', 'turbo stake', 'balance', 'a winner’s payout or a cancelled round’s refund'],
+                ...(pm
+                  ? []
+                  : [
+                      ['14', 'PARLAY_BUY', 'balance', 'parlay ticket', 'a ticket of 2–4 legs against the parlay pool; the note holds its potential payout'],
+                      ['15', 'PARLAY_CLAIM', 'parlay ticket', 'balance', 'a won ticket’s payout less the win fee, or the stake when a leg was cancelled'],
+                      ['16', 'EVIDENCE_COMMIT', 'balance', 'evidence item', 'stakes on an item whose content hash is in recipient; before the pot’s cutoff'],
+                      ['17', 'EVIDENCE_CLAIM', 'evidence item', 'balance', 'the item’s payout once the market is resolved or cancelled'],
+                    ]),
               ]}
             />
             <H3>veiled: other instructions</H3>
             <MethodList
               methods={[
                 { name: 'deposit(amount, inner, memo)', tag: 'depositor', desc: 'Needs the Ed25519 screening attestation instruction right before it. Enforces the caps, moves USDC to Pool USDC and inserts the note with the depositor’s origin.' },
-                { name: 'register_market()', tag: 'anyone', desc: 'Checks a pm-AMM market (owner, collateral mint, not resolved, end in the future) and creates its MarketRecord and the pool’s YES and NO accounts.' },
-                { name: 'settle()', tag: 'anyone', desc: 'After pm-AMM resolution: claims the pool’s whole winning position by CPI and records the winning side.' },
+                ...(pm
+                  ? [
+                      { name: 'register_market()', tag: 'anyone', desc: 'Checks a pm-AMM market (owner, collateral mint, not resolved, end in the future) and creates its MarketRecord and the pool’s YES and NO accounts.' },
+                      { name: 'settle()', tag: 'anyone', desc: 'After pm-AMM resolution: claims the pool’s whole winning position by CPI and records the winning side.' },
+                    ]
+                  : []),
                 { name: 'advance_tree(id)', tag: 'payer', desc: 'Grows a tree account toward its full size (at most 10,240 bytes a call); trees roll over when one fills up.' },
-                { name: 'create_curated_market(params), resolve_curated_market(side)', tag: 'admin', desc: 'Creates a pm-AMM market whose authority is the Veiled Authority PDA, funded from the Treasury, and resolves it after its end.' },
-                { name: 'set_market_listed(listed)', tag: 'admin', desc: 'Opens or closes a market for new private buys. Sells, redeems and withdrawals are never blocked.' },
+                ...(pm
+                  ? [
+                      { name: 'create_curated_market(params), resolve_curated_market(side)', tag: 'admin', desc: 'Creates a pm-AMM market whose authority is the Veiled Authority PDA, funded from the Treasury, and resolves it after its end.' },
+                      { name: 'set_market_listed(listed)', tag: 'admin', desc: 'Opens or closes a market for new private buys. Sells, redeems and withdrawals are never blocked.' },
+                    ]
+                  : []),
                 { name: 'set_deposits_paused(paused)', tag: 'guardian or admin', desc: 'Pauses deposits only. Trades, redeems and withdrawals have no pause.' },
                 { name: 'update_config(update)', tag: 'admin', desc: 'Caps and roles, at once.' },
                 { name: 'propose_config, apply_config, cancel_config', tag: 'admin', desc: 'Fee limits and the screening key, only after a public timelock (600 s on devnet, 72 h on mainnet).' },
@@ -921,10 +1258,18 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
               ]}
             />
             <H3>veiled_venue: execute</H3>
-            <CodeBlock title="called by veiled's transact for actions 5–13">{`execute(VenueCall { action: u8, amount_in: u64, side: u8, min_output: u64, extra: Vec<u8> })
+            {pm ? (
+              <CodeBlock title="called by veiled's transact for actions 5–13">{`execute(VenueCall { action: u8, amount_in: u64, side: u8, min_output: u64, extra: Vec<u8> })
 return data: VenueResult { minted: u64 LE, usdc_out: u64 LE }
 accounts: [caller = veiled Authority PDA (signer), payer = relayer (signer), config, vault, market | round,
            caller_usdc, fee_to, token_program, system_program]`}</CodeBlock>
+            ) : (
+              <CodeBlock title="called by veiled's transact for actions 5–17">{`execute(VenueCall { action: u8, amount_in: u64, side: u8, min_output: u64, extra: Vec<u8> })
+return data: VenueResult { minted: u64 LE, usdc_out: u64 LE }
+accounts: [caller = veiled Authority PDA (signer), payer = relayer (signer), config, vault,
+           market | round | ticket | evidence item, caller_usdc, fee_to, token_program, system_program]
+remaining accounts: parlays (14–15) the parlay pool, then the leg markets; evidence (16–17) the pot, then the market`}</CodeBlock>
+            )}
             <P muted>
               After every action the vault must equal its balance before minus <C>usdc_out</C>; the venue checks this,
               and <C>veiled</C> measures the same deltas on its side.
@@ -963,6 +1308,29 @@ accounts: [caller = veiled Authority PDA (signer), payer = relayer (signer), con
                 { name: 'open_round(symbol, open_ts), settle_round, cancel_round, close_round', tag: 'anyone (cancel: also the admin before a settle)', desc: 'See Turbo rounds above.' },
               ]}
             />
+            {!pm && (
+              <>
+                <H3>veiled_venue: parlays</H3>
+                <MethodList
+                  methods={[
+                    { name: 'init_parlay(params), set_parlay_config(params)', tag: 'admin', desc: 'Creates the parlay pool, or replaces its settings. Open tickets keep their payout and the fee they were bought under.' },
+                    { name: 'fund_parlay_pool(amount)', tag: 'admin', desc: 'Moves USDC from the admin into the pool.' },
+                    { name: 'withdraw_parlay_pool(amount), withdraw_parlay_fees', tag: 'admin', desc: 'To Veiled’s Treasury USDC only. The pool keeps 110% of the open exposure.' },
+                    { name: 'set_parlay_leg(approved, cap_bps)', tag: 'admin', desc: 'Approves or withdraws a market as a leg, with its own payout cap (0 = the pool’s default). Open tickets are never affected.' },
+                    { name: 'settle_ticket, close_ticket', tag: 'anyone', desc: 'Settles a ticket from its legs; closes one that owes nothing, its rent back to its payer.' },
+                  ]}
+                />
+                <H3>veiled_venue: evidence pots</H3>
+                <MethodList
+                  methods={[
+                    { name: 'open_evidence_pot(stake, subsidy, cutoff, judge, p0)', tag: 'admin', desc: 'Once per market still open for trading: the terms, and the subsidy from the admin into the vault. The cutoff is no later than the close.' },
+                    { name: 'refresh_forecast(p, receipt_hash)', tag: 'the pot’s judge', desc: 'With no item waiting, before the close: moves the forecast on public information.' },
+                    { name: 'judge_evidence(index, p_refresh, p_after, verdict, receipt_hash)', tag: 'the pot’s judge', desc: 'In commit order, before the close. Any verdict but new information keeps p_after equal to p_refresh.' },
+                    { name: 'close_evidence_pot', tag: 'admin', desc: 'Once the market is final: the subsidy no item earned back to the funder. Claims keep working.' },
+                  ]}
+                />
+              </>
+            )}
           </section>
 
           <section className="mb-16">
@@ -1006,52 +1374,114 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
               The app&apos;s own API, on the same origin: <C>{SITE}/v1/…</C>. Amounts are decimal strings in micro
               units, times are Unix seconds, and fields are snake_case. Errors have the shape{' '}
               <C>{'{"error":{"code","message","details?"}}'}</C>. Requests are rate-limited per IP (by default 600 reads a
-              minute, 10 relays and 20 screenings).
+              minute, 10 relays and 20 screenings{pm ? '' : ', and 20 evidence texts an hour'}).
             </P>
-            <Table
-              head={['Route', 'Parameters', 'Returns']}
-              rows={[
-                ['GET /v1/health', '—', 'RPC, database, indexer, relayer, market index, screening and tree status'],
-                ['GET /v1/config', '—', 'program ids, PDAs, fee bounds, caps, lookup tables, venue accounts'],
-                ['GET /v1/markets', 'status = live | expired | resolved, collateral, registered, q, offset, limit, cluster', 'pm-AMM markets with prices, liquidity, listing and the private buy cap'],
-                ['GET /v1/markets/:market', 'cluster', 'one market, its price history and recent swaps'],
-                ['GET /v1/quote', 'action, amount, side, market, recipient, slippage_bps (default 100, at most 5,000)', 'expected output, min_output, relayer and market fees, rent, buy cap'],
-                ['GET /v1/screen', 'address', 'a screening attestation (address, expires_at, signature) or 403'],
-                ['POST /v1/relay', <>nf1, nf2, market, args (TransactArgs, from the SDK)</>, 'signature, status, idempotent'],
-                ['POST /v1/markets/:market/register', '—', 'registers a pm-AMM market, paid by the relayer'],
-                ['GET /v1/tree', 'from, limit (≤ 5,000), tree', 'leaves in order: commitment, memo, action, market, side, slot, signature'],
-                ['GET /v1/tree/root', 'tree', 'the latest root, next index, capacity and recent roots'],
-                ['GET /v1/nullifiers', 'from, limit', 'spent nullifiers in order'],
-                ['GET /v1/radar/market/:market', '—', 'every holder of YES and NO, with the Veiled pool labelled'],
-                ['GET /v1/radar/wallet/:wallet', '—', 'a wallet’s pm-AMM positions and its pool deposits and withdrawals'],
-                ['GET /v1/venue/markets', 'status, category (1–8), listed, limit (≤ 200), offset', 'venue markets with metadata, prices, reserves and volume'],
-                ['GET /v1/venue/markets/:id', '—', 'one venue market'],
-                ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, slippage_bps', 'output, min_output, fees, prices before and after'],
-                ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
-                ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
-              ]}
-            />
-            <P muted>
-              <C>/v1/quote</C> takes <C>action</C> = buy, sell, redeem, withdraw, mkt_buy, mkt_sell, mkt_redeem,
-              mkt_refund, lp_add, lp_withdraw or mkt_create. The <C>/v1/admin/*</C> routes (relayer pause, lookup
-              tables, listing) need the operator&apos;s bearer token.
-            </P>
-            <CodeBlock title="GET /v1/quote?action=buy&market=aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C&amount=5000000&side=1">{`{"action":"buy","market":"aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C","side":1,"amount":"5000000",
+            {pm ? (
+              <>
+                <Table
+                  head={['Route', 'Parameters', 'Returns']}
+                  rows={[
+                    ['GET /v1/health', '—', 'RPC, database, indexer, relayer, market index, screening and tree status'],
+                    ['GET /v1/config', '—', 'program ids, PDAs, fee bounds, caps, lookup tables, venue accounts'],
+                    ['GET /v1/markets', 'status = live | expired | resolved, collateral, registered, q, offset, limit, cluster', 'pm-AMM markets with prices, liquidity, listing and the private buy cap'],
+                    ['GET /v1/markets/:market', 'cluster', 'one market, its price history and recent swaps'],
+                    ['GET /v1/quote', 'action, amount, side, market, recipient, slippage_bps (default 100, at most 5,000)', 'expected output, min_output, relayer and market fees, rent, buy cap'],
+                    ['GET /v1/screen', 'address', 'a screening attestation (address, expires_at, signature) or 403'],
+                    ['POST /v1/relay', <>nf1, nf2, market, args (TransactArgs, from the SDK)</>, 'signature, status, idempotent'],
+                    ['POST /v1/markets/:market/register', '—', 'registers a pm-AMM market, paid by the relayer'],
+                    ['GET /v1/tree', 'from, limit (≤ 5,000), tree', 'leaves in order: commitment, memo, action, market, side, slot, signature'],
+                    ['GET /v1/tree/root', 'tree', 'the latest root, next index, capacity and recent roots'],
+                    ['GET /v1/nullifiers', 'from, limit', 'spent nullifiers in order'],
+                    ['GET /v1/radar/market/:market', '—', 'every holder of YES and NO, with the Veiled pool labelled'],
+                    ['GET /v1/radar/wallet/:wallet', '—', 'a wallet’s pm-AMM positions and its pool deposits and withdrawals'],
+                    ['GET /v1/venue/markets', 'status, category (1–8), listed, limit (≤ 200), offset', 'venue markets with metadata, prices, reserves and volume'],
+                    ['GET /v1/venue/markets/:id', '—', 'one venue market'],
+                    ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, slippage_bps', 'output, min_output, fees, prices before and after'],
+                    ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
+                    ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
+                  ]}
+                />
+                <P muted>
+                  <C>/v1/quote</C> takes <C>action</C> = buy, sell, redeem, withdraw, mkt_buy, mkt_sell, mkt_redeem,
+                  mkt_refund, lp_add, lp_withdraw or mkt_create. The <C>/v1/admin/*</C> routes (relayer pause, lookup
+                  tables, listing) need the operator&apos;s bearer token.
+                </P>
+                <CodeBlock title="GET /v1/quote?action=buy&market=aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C&amount=5000000&side=1">{`{"action":"buy","market":"aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C","side":1,"amount":"5000000",
  "expected_output":"10725276","min_output":"10618023","slippage_bps":100,
  "relayer_fee":"10000","pmamm_fee":"99800","network_rent_lamports":"1893120","network_fee_lamports":"29000",
  "network_cost_usdc":"0","relayer_margin_usdc":"10000","sol_usd":0,"creates_token_account":false,
  "price_before":0.45368550430926746,"price_after":0.458217163055975,"avg_price":0.465256092244153,
  "fee_recipient":"CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85","valid_until_suggested":1796228379,
  "max_fee":"200000","listed":true,"buy_cap":"75063829"}`}</CodeBlock>
-            <CodeBlock title="GET /v1/venue/quote?market=4009151831334233383&action=buy&outcome=1&amount=1000000">{`{"market":"33nMFd8KFgsA8vHpzf2twmhyDC1s4Bk4NGx7MfogoXhd","action":"buy","outcome":1,"amount_in":"1000000",
+                <CodeBlock title="GET /v1/venue/quote?market=4009151831334233383&action=buy&outcome=1&amount=1000000">{`{"market":"33nMFd8KFgsA8vHpzf2twmhyDC1s4Bk4NGx7MfogoXhd","action":"buy","outcome":1,"amount_in":"1000000",
  "out":"2037343","gross":null,"min_output":"2016969","slippage_bps":100,
  "fees":{"protocol":"5000","creator":"5000","lp":"0"},
  "prices_before":[0.4568,0.2715,0.2715],"prices_after":[0.5154,0.2422,0.2422],"avg_price":0.490835}`}</CodeBlock>
-            <CodeBlock title="GET /v1/health (excerpt)">{`{"status":"ok","version":"0.1.0","cluster":"devnet",
+                <CodeBlock title="GET /v1/health (excerpt)">{`{"status":"ok","version":"0.1.0","cluster":"devnet",
  "indexer":{"enabled":true,"lag_slots":0,"leaves":54},
  "relayer":{"enabled":true,"paused":false,"fee_payer":"WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd","low_balance":false},
  "screening":{"signer":"FjtjukKPmJeRwwtmiH7qJx7eoz8G4PD6RGT8gst83Ke6","provider":"denylist"},
  "tree":{"active":0,"next_index":54,"capacity":1048576,"fill":0.000051,"alarm":false}}`}</CodeBlock>
+              </>
+            ) : (
+              <>
+                <Table
+                  head={['Route', 'Parameters', 'Returns']}
+                  rows={[
+                    ['GET /v1/health', '—', 'RPC, database, indexer, relayer, screening and tree status'],
+                    ['GET /v1/config', '—', 'program ids, PDAs, fee bounds, caps, lookup tables, the venue’s accounts, fees, limits and resolution rules'],
+                    ['GET /v1/venue/markets', 'status, phase, category (1–8), listed, q, limit (≤ 200), offset', 'markets with metadata, prices, reserves, volume, phase and resolution state'],
+                    ['GET /v1/venue/markets/:id', 'id = decimal market id or address', 'one market: the list fields, its limits and fees, and the last 20 trades'],
+                    ['GET /v1/venue/markets/:id/trades', 'limit (≤ 200), before', 'trades and liquidity changes, newest first; no wallet'],
+                    ['GET /v1/venue/markets/:id/history', 'limit (≤ 2,000), from_slot', 'outcome prices after each trade or liquidity change'],
+                    ['GET /v1/venue/markets/:id/votes', '—', 'the resolution stage, the bonds required now, the votes, the dispute, the committee and the bond claims'],
+                    ['GET /v1/venue/votes', 'voter, limit', 'a wallet’s votes, disputes and committee votes, with each bond’s claim state'],
+                    ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, slippage_bps', 'output, min_output, fees, prices before and after'],
+                    ['GET /v1/quote', 'action, amount, side, market (address), recipient, slippage_bps (default 100, at most 5,000)', 'the relayer’s figures: expected output, min_output, relayer and venue fees, rent, buy cap'],
+                    ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
+                    ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
+                    ['GET /v1/evidence/:marketId', '—', 'the pot, the forecast path and every item; texts and salts from the cutoff'],
+                    ['POST /v1/evidence/:marketId/content', 'note, links (≤ 2), salt', 'an item’s text, taken only once its hash is on chain'],
+                    ['GET /v1/evidence/receipts/:hash', '—', 'a judge receipt: verdict and numbers until the cutoff, whole after'],
+                    ['GET /v1/ai/receipts/:hash', '—', 'an AI resolver vote receipt: sources read and reasoning, never redacted'],
+                    ['GET /v1/venue/rounds', 'symbol, status = active | resolved | cancelled, offset, limit', 'turbo rounds, newest first, with per-side totals only'],
+                    ['GET /v1/venue/rounds/:id', '—', 'one round: open and close prices, pools, betting deadline'],
+                    ['GET /v1/venue/turbo/feeds', '—', 'the turbo feeds with the latest Pyth price'],
+                    ['GET /v1/venue/parlay', '—', 'the parlay pool: balance, open exposure, limits'],
+                    ['GET /v1/venue/parlay/legs', 'offset, limit', 'the markets a slip may use, with odds and caps'],
+                    ['GET /v1/venue/parlay/quote', 'legs = <market_id>:<outcome>,…, stake, min_payout, slippage_bps', 'the slip priced as PARLAY_BUY would price it now, with the relayer fee'],
+                    ['GET /v1/venue/parlay/tickets/:address', '—', 'a ticket, its legs and what a claim would get now'],
+                    ['GET /v1/screen', 'address', 'a screening attestation (address, expires_at, signature) or 403'],
+                    ['POST /v1/relay', <>nf1, nf2, market, legs, evidence_market_id, args (TransactArgs, from the SDK)</>, 'signature, status, idempotent'],
+                    ['GET /v1/tree', 'from, limit (≤ 5,000), tree', 'leaves in order: commitment, memo, action, market, side, slot, signature'],
+                    ['GET /v1/tree/root', 'tree', 'the latest root, next index, capacity and recent roots'],
+                    ['GET /v1/nullifiers', 'from, limit', 'spent nullifiers in order'],
+                    ['GET /v1/wallet/:address/balances', '—', 'a wallet’s SOL and mUSDC, read through the server’s RPC'],
+                  ]}
+                />
+                <P muted>
+                  <C>/v1/quote</C> takes <C>action</C> = withdraw, mkt_buy, mkt_sell, mkt_redeem, mkt_refund, lp_add,
+                  lp_withdraw, mkt_create, turbo_bet, turbo_claim, parlay_buy, parlay_claim, evidence_commit or
+                  evidence_claim. The <C>/v1/admin/*</C> routes (relayer pause, lookup tables) need the operator&apos;s
+                  bearer token.
+                </P>
+                <CodeBlock title="GET /v1/quote?action=mkt_buy&market=9E51vjJsCkbDafoiXNrkQ19oqjWqVHfQDxt3nDVdtVsA&side=1&amount=5000000 (excerpt)">{`{"action":"mkt_buy","market":"9E51vjJsCkbDafoiXNrkQ19oqjWqVHfQDxt3nDVdtVsA","side":1,"amount":"5000000",
+ "expected_output":"7777584","min_output":"7699808","slippage_bps":100,
+ "relayer_fee":"10000","venue_fee":"49900","network_rent_lamports":"1893120","network_fee_lamports":"11000",
+ "price_before":0.5998,"price_after":0.669,"avg_price":0.641587,
+ "fee_recipient":"CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85","valid_until_suggested":1796313659,
+ "max_fee":"200000","buy_cap":"10203506","cu_limit":300000}`}</CodeBlock>
+                <CodeBlock title="GET /v1/venue/quote?market=6971941852176166373&action=buy&outcome=1&amount=1000000">{`{"market":"F1FZPkdJbYH7rWZsmRKvkeZZfV73rg4HbSuTRmeEVQyT","action":"buy","outcome":1,"amount_in":"1000000",
+ "out":"2898790","gross":null,"min_output":"2869802","slippage_bps":100,
+ "fees":{"protocol":"5000","creator":"5000","lp":"0"},
+ "prices_before":[0.3107,0.2297,0.2297,0.2297],"prices_after":[0.3744,0.2085,0.2085,0.2085],"avg_price":0.344971}`}</CodeBlock>
+                <CodeBlock title="GET /v1/health (excerpt)">{`{"status":"ok","version":"0.1.0","cluster":"devnet",
+ "indexer":{"enabled":true,"lag_slots":0,"leaves":274},
+ "relayer":{"enabled":true,"paused":false,"fee_payer":"WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd","low_balance":false},
+ "screening":{"signer":"FjtjukKPmJeRwwtmiH7qJx7eoz8G4PD6RGT8gst83Ke6","provider":"denylist"},
+ "tree":{"active":0,"next_index":274,"capacity":1048576,"fill":0.000261,"alarm":false}}`}</CodeBlock>
+              </>
+            )}
           </section>
 
           <section className="mb-16">
@@ -1072,8 +1502,12 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                 ['Tree 0', <C key="11">FfgSh7EobtPYyAGY4tCvdry4cjwWMQut6E9hvdgoRb1c</C>],
                 ['Global lookup table', <C key="12">3YgJQeVc3muzmV2uSAo7ZBdKxASuEkQxNkGo2Z1qxkVW</C>],
                 ['mUSDC mint', <A key="13" href={addressUrl(MUSDC)}>{MUSDC}</A>],
-                ['pm-AMM program', <A key="14" href={addressUrl(PMAMM_PROGRAM)}>{PMAMM_PROGRAM}</A>],
-                ['pm-AMM DAO mUSDC', <C key="15">8b3zL2mXyVC33xuobCRcDhSGxzFHm61HJvZWDEyYm7Dp</C>],
+                ...(pm
+                  ? [
+                      ['pm-AMM program', <A key="14" href={addressUrl(PMAMM_PROGRAM)}>{PMAMM_PROGRAM}</A>],
+                      ['pm-AMM DAO mUSDC', <C key="15">8b3zL2mXyVC33xuobCRcDhSGxzFHm61HJvZWDEyYm7Dp</C>],
+                    ]
+                  : []),
                 ['Venue program (veiled_venue)', <A key="16" href={addressUrl(VENUE_PROGRAM)}>{VENUE_PROGRAM}</A>],
                 ['Venue ProgramData', <C key="17">7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM</C>],
                 ['VenueConfig', <C key="18">fS5RpBUikiyLWo1ZCQ252aFmN3ix1bU4zJyVYNiejgB</C>],
@@ -1082,6 +1516,12 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                 ['Turbo feed SOL', <C key="21">DtTYpS6W36s41TR2icN1wbAiVM3grT7WFtJrGV3ZQCAA</C>],
                 ['Turbo feed BTC', <C key="22">HWnPwGYmWRexw4w51EpmVKDaq7DkLHXbDw53YetJU6Vk</C>],
                 ['Turbo keeper', <C key="23">DVss8NtavX2i5JPUYmjZqpHdvrHyGLE728vFBM6jQo3r</C>],
+                ...(pm
+                  ? []
+                  : [
+                      ['Parlay pool', <A key="24" href={addressUrl(PARLAY_POOL)}>{PARLAY_POOL}</A>],
+                      ['AI judge and AI resolver (one key)', <A key="25" href={addressUrl(AI_JUDGE)}>{AI_JUDGE}</A>],
+                    ]),
               ]}
             />
             <P muted>
@@ -1103,17 +1543,40 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
               has a one-command starter for the venue's markets and evidence pots, the skill file to hand the agent, and the
               limits it will meet.
             </P>
-            <P muted>
-              Every pm-AMM market the index knows, filtered to the live ones Veiled has registered. A listed market is
-              open for private buys.
-            </P>
-            <CodeBlock title="read-markets.mjs">{READ_MARKETS}</CodeBlock>
-            <CodeBlock title="output (devnet, 3 Dec 2026)">{`9 live registered markets
+            {pm ? (
+              <>
+                <P muted>
+                  Every pm-AMM market the index knows, filtered to the live ones Veiled has registered. A listed market is
+                  open for private buys.
+                </P>
+                <CodeBlock title="read-markets.mjs">{READ_MARKETS}</CodeBlock>
+                <CodeBlock title="output (devnet, 3 Dec 2026)">{`9 live registered markets
 2zeVJPBK…  YES 77.6%  21 h left  listed  Crowd Vault: SOL Holds Above $69.00 (48h Perp Liq Shield)
 DKnQ1azW…  YES 32.1%  28 h left  listed  SOL > $73 on Dec 3 20:00 UTC
 8e1grmPx…  YES 50.9%  40 h left  listed  SOL>=87.50 by 2026-12-04 08:00Z
 Fzkx1tzT…  YES 51.1%  138 h left  listed  Will SOL be >= $72 on Coinbase at 10:00 UTC, 8 Dec 2026?
 aNn5LN8t…  YES 45.4%  437 h left  listed  Sutli demo: SOL above $74 at 12-20 21:00 UTC?`}</CodeBlock>
+              </>
+            ) : (
+              <>
+                <P muted>
+                  Every market open for trading, newest first, with each outcome&apos;s price, then one market by its
+                  id. A market&apos;s question, rules and source are stored by the API that took them; the chain keeps
+                  their hash, and the market page checks one against the other.
+                </P>
+                <CodeBlock title="read-markets.mjs">{VENUE_MARKETS}</CodeBlock>
+                <CodeBlock title="output (devnet, 3 Dec 2026)">{`12 markets open for trading
+8877569551314935789  146 h left  Yes 60.0%, No 40.0%  Will the upper limit of the Fed funds target range (FRED DFEDTARU) be 4.00% for 10 December 2026?
+5556459122724637314  142 h left  Yes 80.0%, No 20.0%  Will the Bank of Canada's overnight rate target be 2.50% for 10 December 2026, after its 9 December decision?
+8937046106035693382  79 h left  Yes 56.0%, No 44.0%  Will SOL-USD close at or above $65.00 on Coinbase on Sunday 6 December 2026 (UTC)?
+5701732483348338111  86 h left  Yes 43.8%, No 56.2%  Will the Rhine at Kaub read below 85 cm at 12:00 UTC on 7 December 2026?
+6496814324861347077  68 h left  Yes 58.0%, No 42.0%  Will George Russell finish third in the 2026 Formula 1 Drivers' Championship?
+
+source   https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFEDTARU&cosd=2026-11-01
+phase    trading until 2026-12-09T18:00:00.000Z
+trades   1, volume 5.66424 mUSDC; one private buy at most 10.203506 mUSDC`}</CodeBlock>
+              </>
+            )}
           </section>
 
           <section className="mb-16">
@@ -1123,36 +1586,94 @@ aNn5LN8t…  YES 45.4%  437 h left  listed  Sutli demo: SOL above $74 at 12-20 2
               and a zero leaf, because leaves go in pairs; the memos are opaque without the owner&apos;s key.
             </P>
             <CodeBlock title="pool-state.mjs">{POOL_STATE}</CodeBlock>
-            <CodeBlock title="output (devnet, 3 Dec 2026)">{`program DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i on devnet
+            {pm ? (
+              <CodeBlock title="output (devnet, 3 Dec 2026)">{`program DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i on devnet
 pool holds 42.835638 mUSDC; cap 100000
 relayer fee 0.01 to 0.2 mUSDC, paid to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
 tree 0 leaves 54 of 1048576 root 0a72308b684549fb…
 leaf 0 0a6605fee9c4766b… memo 79 bytes
 leaf 1 0000000000000000… memo 0 bytes
 leaf 2 25356dbe7b42cf2b… memo 79 bytes`}</CodeBlock>
+            ) : (
+              <CodeBlock title="output (devnet, 3 Dec 2026)">{`program DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i on devnet
+pool holds 455.558745 mUSDC; cap 100000
+relayer fee 0.01 to 0.2 mUSDC, paid to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
+tree 0 leaves 274 of 1048576 root 26262ed9370f3eee…
+leaf 0 0a6605fee9c4766b… memo 79 bytes
+leaf 1 0000000000000000… memo 0 bytes
+leaf 2 25356dbe7b42cf2b… memo 79 bytes`}</CodeBlock>
+            )}
           </section>
 
           <section className="mb-16">
             <SectionHeader id="recipe-quote" icon={FlaskConical} title="Quote a private trade" />
-            <P muted>
-              The relayer&apos;s quote for a private buy: what the proof will commit to as <C>min_output</C> and{' '}
-              <C>fee</C>. Nothing is signed or sent.
-            </P>
-            <CodeBlock title="quote.mjs">{QUOTE}</CodeBlock>
-            <CodeBlock title="output (devnet, 3 Dec 2026)">{`shares out     10.725275 (at least 10.618022 with 100 bps slippage)
+            {pm ? (
+              <>
+                <P muted>
+                  The relayer&apos;s quote for a private buy: what the proof will commit to as <C>min_output</C> and{' '}
+                  <C>fee</C>. Nothing is signed or sent.
+                </P>
+                <CodeBlock title="quote.mjs">{QUOTE}</CodeBlock>
+                <CodeBlock title="output (devnet, 3 Dec 2026)">{`shares out     10.725275 (at least 10.618022 with 100 bps slippage)
 relayer fee    0.010000 mUSDC, to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
 pm-AMM fee     0.099800 mUSDC
 price YES      0.4537 → 0.4582
 buy cap        75.063829 mUSDC per private buy`}</CodeBlock>
+              </>
+            ) : (
+              <>
+                <P muted>
+                  The relayer&apos;s quote for a private buy (<C>action=mkt_buy</C>): what the proof will commit to as{' '}
+                  <C>min_output</C> and <C>fee</C>. The relayer takes its fee from the amount first, so the venue trades
+                  the rest. <C>GET /v1/venue/quote</C> gives the venue&apos;s own figures for the same trade: every
+                  outcome&apos;s price and the fee split, without the relayer. Nothing is signed or sent.
+                </P>
+                <CodeBlock title="quote.mjs">{VENUE_QUOTE}</CodeBlock>
+                <CodeBlock title="output (devnet, 3 Dec 2026)">{`shares out     7.777584 (at least 7.699808 with 100 bps slippage)
+relayer fee    0.010000 mUSDC, to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
+venue fees     0.049900 mUSDC
+price Yes      0.5998 → 0.6690
+buy cap        10.203506 mUSDC per private buy`}</CodeBlock>
+              </>
+            )}
           </section>
+
+          {!pm && (
+            <section className="mb-16">
+              <SectionHeader id="recipe-evidence" icon={FileSearch} title="Read an evidence pot" />
+              <P muted>
+                A pot&apos;s terms, the forecast the AI judge has written on chain, and every item with its verdict.
+                Before the pot&apos;s cutoff the API serves each item&apos;s hash, verdict and numbers; the text and the
+                full receipts follow at the cutoff. To send evidence and claim, see{' '}
+                <Link to="/agents" className="text-brand-400 hover:text-brand-300">For agents</Link>.
+              </P>
+              <CodeBlock title="evidence.mjs">{EVIDENCE_POT}</CodeBlock>
+              <CodeBlock title="output (devnet, 3 Dec 2026)">{`stake 5 mUSDC, subsidy 50 mUSDC, judge 2W4b5Vx3xyaBPsTTsiUBn12aUWxke2zqvcc2krvFi7VQ
+forecast 27% / 73% after 8 updates on chain; 4 of 4 items judged
+#0 new information  50% / 50% → 66% / 34%   Coinbase SOL-USD last traded at $67.41 at 06:12 …
+#1 duplicate        73% / 27% → 73% / 27%   SOL is trading at about $67.4 on Coinbase this m…
+#2 new information  70% / 30% → 91% / 9%   Coinbase SOL-USD rose to $68.27 at 06:32 UTC on …
+#3 new information  90% / 10% → 27% / 73%   Coinbase SOL-USD fell to $66.62 at 07:18 UTC on …`}</CodeBlock>
+            </section>
+          )}
 
           <section className="mb-16">
             <SectionHeader id="recipe-run-locally" icon={Server} title="Run it locally" />
-            <P muted>
-              The services API and the app against devnet. With only <C>RPC_URL</C> set, the API runs the market
-              index, Radar and the indexer; the relayer is off unless you give it a fee-payer key, so this setup reads
-              and quotes but does not relay.
-            </P>
+            {pm ? (
+              <P muted>
+                The services API and the app against devnet. With only <C>RPC_URL</C> set, the API runs the market
+                index, Radar and the indexer; the relayer is off unless you give it a fee-payer key, so this setup reads
+                and quotes but does not relay.
+              </P>
+            ) : (
+              <P muted>
+                The services API and the app against devnet. With only <C>RPC_URL</C> set, the API reads the
+                venue&apos;s markets, venue quotes and evidence pots from the chain. The relayer and the indexer stay off
+                until you turn them on (<C>RELAYER_ENABLED</C> with a fee-payer key, <C>INDEXER_ENABLED</C>), so this
+                setup reads but does not relay. A market&apos;s question and rules live in the API that took them, so a
+                fresh local API lists the markets without their text.
+              </P>
+            )}
             <CodeBlock title="terminal">{`# 1. Services API (Node 22), read-only against devnet
 cd services/api
 npm ci && npm run build
@@ -1165,12 +1686,22 @@ npm install
 npm run dev          # copies the circuit build (circuits/build) into public/zk first
 
 # Any page with ?source=mock runs on the built-in demo data instead of the API.`}</CodeBlock>
-            <P muted>
-              The devnet deployment itself is run with <C>scripts/devnet/</C> (<C>run.mjs bootstrap</C>,{' '}
-              <C>smoke</C>, <C>venue-init</C>, <C>venue-smoke</C>, <C>resolve</C>, and <C>run-service.sh</C>), which
-              need the operator&apos;s keys. A full private round trip on a local validator, with the real pm-AMM
-              binary, runs with <C>scripts/e2e/run.sh</C>.
-            </P>
+            {pm ? (
+              <P muted>
+                The devnet deployment itself is run with <C>scripts/devnet/</C> (<C>run.mjs bootstrap</C>,{' '}
+                <C>smoke</C>, <C>venue-init</C>, <C>venue-smoke</C>, <C>resolve</C>, and <C>run-service.sh</C>), which
+                need the operator&apos;s keys. A full private round trip on a local validator, with the real pm-AMM
+                binary, runs with <C>scripts/e2e/run.sh</C>.
+              </P>
+            ) : (
+              <P muted>
+                The devnet deployment itself is run with <C>scripts/devnet/</C> (<C>run.mjs bootstrap</C>,{' '}
+                <C>venue-init</C>, <C>venue-smoke</C>, <C>venue-demo-markets</C>, <C>venue-resolution</C>,{' '}
+                <C>evidence-pots</C>, and <C>run-service.sh</C>, <C>run-keeper.sh</C>), which need the operator&apos;s
+                keys. Both programs&apos; instructions run on a local runtime in the LiteSVM suite:{' '}
+                <C>cd solana &amp;&amp; ./scripts/build.sh &amp;&amp; ./scripts/test.sh</C>.
+              </P>
+            )}
           </section>
 
           {/* ══════════════ DEPLOYMENT ══════════════ */}
@@ -1186,7 +1717,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                 ['deposit (min, max)', '1 to 1,000 mUSDC'],
                 ['wallet_cap_24h', '5,000 mUSDC'],
                 ['tvl_cap', '100,000 mUSDC'],
-                ['max_buy_bps', '1,000 (10% of a market’s liquidity per private buy)'],
+                ...(pm ? [['max_buy_bps', '1,000 (10% of a market’s liquidity per private buy)']] : []),
                 ['valid_until', 'at most 3,600 s ahead'],
                 ['config timelock', '600 s (72 h on mainnet)'],
                 ['screening', 'a local deny list (the Range risk API when a key is configured)'],
@@ -1194,23 +1725,48 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
             />
             <Table
               head={['Feature', 'On chain', 'In the app']}
-              rows={[
-                ['Private pm-AMM trading, deposit, withdraw', 'deployed', 'yes'],
-                ['Veiled’s own markets (veiled_venue)', 'deployed', FEATURES.venueMarkets ? 'yes' : 'not yet'],
-                ['Private market creation', 'deployed', FEATURES.create ? 'yes' : 'not yet'],
-                ['Liquidity from the private balance', 'deployed', FEATURES.liquidity ? 'yes' : 'not yet'],
-                ['Bonded resolution, disputes', 'deployed', FEATURES.resolution ? 'yes' : 'not yet'],
-                ['Committee', 'deployed: 3 operator-held keys, quorum 2', FEATURES.committee ? 'yes' : 'not yet'],
-                ['Turbo rounds', 'deployed: SOL and BTC feeds, run by a keeper', FEATURES.turbo ? 'yes' : 'not yet'],
-                ['Parlays', 'not deployed', FEATURES.parlays ? 'yes' : 'no'],
-              ]}
+              rows={
+                pm
+                  ? [
+                      ['Private pm-AMM trading, deposit, withdraw', 'deployed', 'yes'],
+                      ['Veiled’s own markets (veiled_venue)', 'deployed', FEATURES.venueMarkets ? 'yes' : 'not yet'],
+                      ['Private market creation', 'deployed', FEATURES.create ? 'yes' : 'not yet'],
+                      ['Liquidity from the private balance', 'deployed', FEATURES.liquidity ? 'yes' : 'not yet'],
+                      ['Bonded resolution, disputes', 'deployed', FEATURES.resolution ? 'yes' : 'not yet'],
+                      ['Committee', 'deployed: 3 operator-held keys, quorum 2', FEATURES.committee ? 'yes' : 'not yet'],
+                      ['Turbo rounds', 'deployed: SOL and BTC feeds, run by a keeper', FEATURES.turbo ? 'yes' : 'not yet'],
+                      ['Parlays', 'not deployed', FEATURES.parlays ? 'yes' : 'no'],
+                    ]
+                  : [
+                      ['Note pool: deposit, withdraw', 'deployed', 'yes'],
+                      ['Veiled’s markets (veiled_venue): private trading', 'deployed', FEATURES.venueMarkets ? 'yes' : 'not yet'],
+                      ['Private market creation', 'deployed', FEATURES.create ? 'yes' : 'not yet'],
+                      ['AI drafting, review and opening forecast', 'off chain: services/resolver', FEATURES.aiResolver ? 'yes' : 'not yet'],
+                      ['Liquidity from the private balance', 'deployed', FEATURES.liquidity ? 'yes' : 'not yet'],
+                      ['Bonded resolution, disputes', 'deployed', FEATURES.resolution ? 'yes' : 'not yet'],
+                      ['Committee', 'deployed: 3 operator-held keys, quorum 2', FEATURES.committee ? 'yes' : 'not yet'],
+                      ['Evidence pots and the AI judge', 'deployed: the judge runs in the keeper', FEATURES.evidence ? 'yes' : 'not yet'],
+                      ['The AI resolver’s bonded vote', 'deployed: the keeper votes with the AI key', FEATURES.evidence ? 'yes' : 'not yet'],
+                      ['Turbo rounds', 'deployed: SOL and BTC feeds, run by a keeper', FEATURES.turbo ? 'yes' : 'not yet'],
+                      ['Parlays', 'deployed: a 300 mUSDC house pool from the admin', FEATURES.parlays ? 'yes' : 'not yet'],
+                    ]
+              }
             />
-            <P muted>
-              On devnet a private BUY took 679,988 compute units, a SELL 633,091, a WITHDRAW 200,864 and a deposit 47,399;
-              each relayed transaction is a v0 transaction with one lookup table, signed only by the relayer. The
-              venue smoke test (private MKT_CREATE, MKT_BUY, MKT_SELL, LP_ADD) passed with 960-byte transactions of 223k
-              to 247k compute units.
-            </P>
+            {pm ? (
+              <P muted>
+                On devnet a private BUY took 679,988 compute units, a SELL 633,091, a WITHDRAW 200,864 and a deposit 47,399;
+                each relayed transaction is a v0 transaction with one lookup table, signed only by the relayer. The
+                venue smoke test (private MKT_CREATE, MKT_BUY, MKT_SELL, LP_ADD) passed with 960-byte transactions of 223k
+                to 247k compute units.
+              </P>
+            ) : (
+              <P muted>
+                On devnet a WITHDRAW took 200,864 compute units, a deposit 47,399 and a 2-leg PARLAY_BUY 228,957; each
+                relayed transaction is a v0 transaction with lookup tables, signed only by the relayer. The venue smoke
+                test (private MKT_CREATE, MKT_BUY, MKT_SELL, LP_ADD) passed with 960-byte transactions of 223k to 247k
+                compute units.
+              </P>
+            )}
             <P muted>
               The app is built with <C>npm run build</C> in <C>app/</C> and served with the API on one origin by{' '}
               <C>scripts/deploy/serve-web.mjs</C>, behind a Cloudflare Tunnel, at <A href={SITE}>veiled.mdloglabs.org</A>.
@@ -1220,25 +1776,49 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
           <section className="mb-16">
             <SectionHeader id="limits" icon={AlertTriangle} title="Limits and what is missing" />
             <H3>Not in the app, or not built yet</H3>
-            <P muted>
-              Veiled&apos;s own markets, private creation, liquidity, bonded resolution, the committee and Turbo are
-              deployed on devnet and switched on in the app one at a time; the table above shows which are on.
-              Parlays, governance proposals and the AI resolver&apos;s votes are not on Solana. Turbo bets are not
-              relayed yet.
-            </P>
+            {pm ? (
+              <P muted>
+                Veiled&apos;s own markets, private creation, liquidity, bonded resolution, the committee and Turbo are
+                deployed on devnet and switched on in the app one at a time; the table above shows which are on.
+                Parlays, governance proposals and the AI resolver&apos;s votes are not on Solana. Turbo bets are not
+                relayed yet.
+              </P>
+            ) : (
+              <P muted>
+                Every feature in the table above is on devnet and switched on in the app one at a time; the table shows
+                which are on. Governance proposals are not on Solana. Not built: NEAR&apos;s gasless deposits and
+                cross-chain USDC, an exit to Privacy Rings, and perps.
+              </P>
+            )}
             <H3>Known limits</H3>
-            <Bullets>
-              <li><B>Unaudited.</B> The programs, the circuit and the relayer have had internal review and tests only. An external audit is a condition for mainnet.</li>
-              <li><B>Devnet only.</B> No real money. Mainnet is gated on a new ceremony, an audit and legal review.</li>
-              <li><B>Trusted setup.</B> The proving key comes from a ceremony whose three contributions came from one party. See <A href="#circuit">Circuit</A>.</li>
-              <li><B>Resolution trust.</B> Veiled&apos;s admin, a single key on devnet, resolves curated markets. On Veiled&apos;s own markets the committee is three keys the operator holds (quorum 2). See <A href="#resolution">Resolution</A>.</li>
-              <li><B>Central roles.</B> The admin lists and delists markets, changes caps at once and fees or the screening key after the timelock, pauses deposits and venue trading, and upgrades both programs. It cannot freeze withdrawals, take more than the capped fee, send fees anywhere but the Treasury, or spend notes.</li>
-              <li><B>One relayer.</B> If it is down, private actions wait. It pays the fees and cannot alter a trade.</li>
-              <li><B>Small anonymity set.</B> With few users, a position is hidden among few. The pool hides who trades, not when or how much. See <A href="#privacy">Privacy model</A>.</li>
-              <li><B>Screened exits.</B> The screening service can refuse a wallet&apos;s attestation, and with it that wallet&apos;s withdrawal.</li>
-              <li><B>Pooled settlement.</B> The pool claims a resolved market&apos;s winnings for every private holder at once; if that claim fails, no private winner of that market can redeem until it succeeds. A market that is never resolved locks its shares.</li>
-              <li><B>Your note key.</B> It is derived from your wallet&apos;s signature. If you lose the wallet, you lose the notes.</li>
-            </Bullets>
+            {pm ? (
+              <Bullets>
+                <li><B>Unaudited.</B> The programs, the circuit and the relayer have had internal review and tests only. An external audit is a condition for mainnet.</li>
+                <li><B>Devnet only.</B> No real money. Mainnet is gated on a new ceremony, an audit and legal review.</li>
+                <li><B>Trusted setup.</B> The proving key comes from a ceremony whose three contributions came from one party. See <A href="#circuit">Circuit</A>.</li>
+                <li><B>Resolution trust.</B> Veiled&apos;s admin, a single key on devnet, resolves curated markets. On Veiled&apos;s own markets the committee is three keys the operator holds (quorum 2). See <A href="#resolution">Resolution</A>.</li>
+                <li><B>Central roles.</B> The admin lists and delists markets, changes caps at once and fees or the screening key after the timelock, pauses deposits and venue trading, and upgrades both programs. It cannot freeze withdrawals, take more than the capped fee, send fees anywhere but the Treasury, or spend notes.</li>
+                <li><B>One relayer.</B> If it is down, private actions wait. It pays the fees and cannot alter a trade.</li>
+                <li><B>Small anonymity set.</B> With few users, a position is hidden among few. The pool hides who trades, not when or how much. See <A href="#privacy">Privacy model</A>.</li>
+                <li><B>Screened exits.</B> The screening service can refuse a wallet&apos;s attestation, and with it that wallet&apos;s withdrawal.</li>
+                <li><B>Pooled settlement.</B> The pool claims a resolved market&apos;s winnings for every private holder at once; if that claim fails, no private winner of that market can redeem until it succeeds. A market that is never resolved locks its shares.</li>
+                <li><B>Your note key.</B> It is derived from your wallet&apos;s signature. If you lose the wallet, you lose the notes.</li>
+              </Bullets>
+            ) : (
+              <Bullets>
+                <li><B>Unaudited.</B> The programs, the circuit and the relayer have had internal review and tests only. An external audit is a condition for mainnet.</li>
+                <li><B>Devnet only.</B> No real money. Mainnet is gated on a new ceremony, an audit and legal review.</li>
+                <li><B>Trusted setup.</B> The proving key comes from a ceremony whose three contributions came from one party. See <A href="#circuit">Circuit</A>.</li>
+                <li><B>Resolution trust.</B> The committee is three keys the operator holds (quorum 2), so the operator can decide a disputed market. See <A href="#resolution">Resolution</A>.</li>
+                <li><B>The AI judge.</B> One key the operator runs, trusted for its forecasts only; its model call is not verified on chain. Every forecast is on chain before the outcome is known, with a receipt that is public from the cutoff. See <A href="#evidence">Evidence pots</A>.</li>
+                <li><B>Central roles.</B> The admin changes caps at once and fees or the screening key after the timelock, pauses deposits and venue trading, opens evidence pots, funds the parlay pool and approves its legs, and upgrades both programs. It cannot freeze withdrawals, take more than the capped fee, send fees anywhere but the Treasury, or spend notes.</li>
+                <li><B>One relayer.</B> If it is down, private actions wait. It pays the fees and cannot alter a trade.</li>
+                <li><B>Small anonymity set.</B> With few users, a position is hidden among few. The pool hides who trades, not when or how much. See <A href="#privacy">Privacy model</A>.</li>
+                <li><B>Screened exits.</B> The screening service can refuse a wallet&apos;s attestation, and with it that wallet&apos;s withdrawal.</li>
+                <li><B>The parlay house.</B> The parlay pool takes the other side of every ticket. Leg caps bound one ticket, not the sum of tickets on one leg, so a run of winning tickets can drain the pool down to what the 110% rule allows.</li>
+                <li><B>Your note key.</B> It is derived from your wallet&apos;s signature. If you lose the wallet, you lose the notes.</li>
+              </Bullets>
+            )}
 
             <div className="mt-8 p-4 rounded-xl bg-brand-500/[0.04] border border-brand-500/[0.1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
