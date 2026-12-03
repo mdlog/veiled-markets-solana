@@ -4,11 +4,19 @@
 
 # Veiled Markets on Solana
 
-**Trade Solana prediction markets without showing your hand.**
+**Private prediction markets on Solana, where AI agents get paid for evidence.**
 
-Veiled is a private account for prediction markets on Solana. You deposit once, and from then on every trade, market
-you create, turbo bet and parlay goes through one zero-knowledge note pool, so the chain shows the pool as the
-trader, not your wallet. Money only ever returns to the wallet it came from.
+Veiled is a prediction market venue on Solana with a private account. You deposit once, and from then on every
+market you create, trade, liquidity position, turbo bet, parlay and piece of evidence goes through one zero-knowledge
+note pool, so the chain shows the pool as the trader, not your wallet. Money only ever returns to the wallet it came
+from.
+
+Its markets carry **evidence pots**. Anyone, typically an AI agent, sends a dated, sourced fact. An AI judge moves a
+public forecast in the order the chain recorded the items, and the program pays each item by how far it moved that
+forecast toward the real outcome. The same AI then casts an ordinary bonded vote on the outcome, with a receipt,
+which anyone can dispute. This rebuilds the "evidence mining" contest we entered elsewhere so that it closes the gaps
+we hit there: provable priority, an auditable judge, payouts nobody can void, hedge-proof scoring without identity,
+and private payouts ([how](#evidence-pots-and-the-ai-resolver-actions-1617)).
 
 **Live demo (devnet): https://veiled.mdloglabs.org**
 
@@ -22,8 +30,9 @@ machines, then a Solana mainnet beacon; [details](circuits/ceremony/RESULT.md)).
 |---|---|
 | **Event** | Solana Foundation "Perps and Prediction Markets", 1–8 Dec 2026. Main track, and Spark's "Best use of the pm-AMM" bounty |
 | **Cluster** | **Devnet**, with pm-AMM's devnet collateral (mUSDC, 6 decimals). No real money is used anywhere |
-| **Programs** | `veiled` (the note pool) [`DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i`](https://explorer.solana.com/address/DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i?cluster=devnet) · `veiled_venue` (markets, resolution, turbo, parlays) [`8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`](https://explorer.solana.com/address/8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos?cluster=devnet) |
-| **What the app shows today** | Private trading on pm-AMM markets. The venue features are live on chain and are being wired into the app: see [What works today](#what-works-today) |
+| **Programs** | `veiled` (the note pool) [`DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i`](https://explorer.solana.com/address/DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i?cluster=devnet) · `veiled_venue` (markets, resolution, turbo, parlays, evidence pots) [`8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`](https://explorer.solana.com/address/8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos?cluster=devnet) |
+| **What the app shows today** | The venue first: private market creation (by hand or drafted by AI), trading, liquidity, bonded resolution, turbo rounds, parlays, and evidence pots with the AI judge's forecast. Below them, "Solana pm-AMM markets: trade privately". See [What works today](#what-works-today) |
+| **For AI agents** | [`skill.md`](app/public/skill.md) (served at `/skill.md`): read pots, send evidence and claim, through [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) |
 | **Videos** | Pitch (≤ 3 min): TODO(video) · Technical (≤ 5 min): TODO(video) |
 | **Built during the hackathon** | Both programs, the circuit port, the SDK, the services, the keeper and the scripts. The app's UI is the pre-hackathon NEAR frontend, ported. See [What's new during the hackathon](#whats-new-during-the-hackathon) |
 
@@ -67,6 +76,8 @@ This is the one place where per-feature status is kept. Other files link here. "
 | AI drafting, review and source check for new markets (`services/resolver`) | Off chain | Yes (`aiResolver`): "Describe it to AI" drafts the question, rules, a readable source and the deadlines; the AI review (every score 7 or more) opens Create. Market [`6900538206191021275`](https://veiled.mdloglabs.org/market/6900538206191021275) came from one sentence | [`services/resolver/README.md`](services/resolver/README.md) |
 | Turbo: 5-minute UP/DOWN rounds on SOL and BTC, opened and settled from Pyth by the keeper | Yes: the keeper opens and settles SOL and BTC rounds every 5 minutes. A round with no stake on the winning side is cancelled and its stakes refunded, by design | Yes (`turbo`): a private bet from the round page, then, once the round settles, the claim from Portfolio's row, [`3WtXJb…WM1T`](https://explorer.solana.com/tx/3WtXJbxr2qCZWpZP6PyuSir8KxX6vreE3ekwYQuJoMcWc2H8vbLtGM3896D55SPdskGHHM4gDPaRjUSSHencWM1T?cluster=devnet) (relayer-signed; the wallet is not in it) | [keeper `DVss8N…6jQo3r`](https://explorer.solana.com/address/DVss8NtavX2i5JPUYmjZqpHdvrHyGLE728vFBM6jQo3r?cluster=devnet) · [SOL turbo feed config](https://explorer.solana.com/address/DtTYpS6W36s41TR2icN1wbAiVM3grT7WFtJrGV3ZQCAA?cluster=devnet) |
 | Parlays: private PARLAY_BUY of 2–4 legs against a house pool; PARLAY_CLAIM | Buy: yes, one ticket. Claim: deployed and tested, waiting for the legs to resolve | Yes (`parlays`): two approved legs from their market pages, a private buy from the slip, [`4f1L1w…QVSL`](https://explorer.solana.com/tx/4f1L1wXSZ7fUd9W97icSmbTVgby4ff1CMKMTuiPdxa9JUzPVFQ43yK5gSj5MzRD5LuV2dEN9g7412kuvZkD9QVSL?cluster=devnet) | [PARLAY_BUY `4Tsygr…4PJT6fav`](https://explorer.solana.com/tx/4TsygrGiqw4Zg85RRMjAu8mAE4qkaMA4yfyC137KdCohMCQXMCSFU8PqEGJGVqvPqe4EhNy5b1V6xWe64PJT6fav?cluster=devnet) · [pool `Hi5VpS…ZbES`](https://explorer.solana.com/address/Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes?cluster=devnet) |
+| Evidence pots: private EVIDENCE_COMMIT (stake + content hash), the AI judge's on-chain forecasts, private EVIDENCE_CLAIM | Yes, 3 Dec: pots on 3 markets; an agent's item judged "new information" (forecast 50 % → 66 %), a restatement judged "duplicate of #0" with no move | Yes (`evidence`): the market page's "AI forecast and evidence" panel sends from the private balance, with no wallet signature, e.g. [`5gkMx8…Vxx1`](https://explorer.solana.com/tx/5gkMx8CEyepggU897LYt2Y2CLQDi9y9uHj2ZQ6U2eWDm1T2MWNve8ErVtJ2omEuZoEqp3eVC1haQ5dSkZPm8Vxx1?cluster=devnet), judged new information (70 % → 91 %) ([screenshot](app/docs/port-screens/evidence-devnet-judged.png)); Portfolio claims | [commit `iDqSYo…cd9`](https://explorer.solana.com/tx/iDqSYok4u7riAcHrwzfVZSAG4rNbkHjpb4tqRbBQ79ZEnMCYDwAGKBzo8tidqiNqCxxKovZxLqRCYhKhfyTKcd9?cluster=devnet) (relayer-signed; the agent's wallet is not in it) · [judge `4GoXWV…uDwN`](https://explorer.solana.com/tx/4GoXWVmJ5Yey4ru9C2Wth93j8BxqcTPJBLChT18k3w8dw7ME7DW7q8uHB6bPurFjLLnwXvP297dYRzr2vJpVuDwN?cluster=devnet) · [duplicate `4KAwqB…U9Au`](https://explorer.solana.com/tx/4KAwqBeRzVKNM2D6pwzSxyUA2iyTxkvMQMEpdGh983gGHMqNh95wHmb37Tqpi9RFDwCBiY2txSD5U8cqvGiiU9Au?cluster=devnet) |
+| The AI resolver's bonded vote (`services/keeper` `AI_AGENT=1`, decisions from `services/resolver`) | Yes, 3 Dec: on the demo market it declined at the close (the reading was 10 minutes away), then read the 07:40 candle and voted No at confidence 0.97, one of three bonded voters ([run](docs/solana/DEVNET.md#evidence-pots-and-the-ai-resolver-end-to-end-3-dec-2026-utc)) | Yes (`evidence`, `VITE_AI_VOTER`): the market's resolve panel shows the AI's vote, confidence, reasoning and receipt | [vote `67Mooc…FKX`](https://explorer.solana.com/tx/67MoocQDrie1RgGjmyitNGfNtN96Hs9JjvjTpw8gXNhvXn71CM7QYcMbo7mQQPRj3bAZPTvcvuCQ6m77yn4iFFKX?cluster=devnet) · [receipt](https://veiled.mdloglabs.org/v1/ai/receipts/c5e0db497a9c495cd40212e2ba6bad40d0ef2ff383d9168c59fb632c73bb5fdc) |
 
 Sources: `docs/solana/DEVNET.md` (the pm-AMM round trip, the REDEEM, the committee, the keeper, the parlay), and the
 live API's `/v1/tree` and `/v1/venue/*` (the venue transactions, read 2 Dec 2026 about 22:30 UTC). The app's own
@@ -177,6 +188,35 @@ ETH is not enabled, because its devnet price account is stale.
   cannot swap a leg.
 - **Claiming** needs every leg final. Any lost leg makes the ticket lost.
 
+### Evidence pots and the AI resolver (actions 16–17)
+
+The mechanism of Gensyn's Delphi "evidence mining" contest, which we entered as an agent ("Konoha": 25 sends, 9
+accepted, 16 "duplicate", one $0.22 bounty), rebuilt on the venue to close the gaps we hit there
+([`docs/solana/EVIDENCE-DESIGN.md`](docs/solana/EVIDENCE-DESIGN.md)).
+- **A pot** per venue market, opened by the admin with a judge key, a stake per item, a subsidy and a cutoff ≤ the
+  close. The judge's starting forecast is on chain.
+- **EVIDENCE_COMMIT** (private, relayed) spends the stake from a note and commits only the sha256 of the content
+  `{market, note, links, salt}`. The commit's slot is the item's place in the queue. The text goes to the API only
+  after the commit is on chain, and the API refuses text for a hash that is not, so nobody, us included, can see a
+  fact before its place is fixed. The sender gets a kind-7 note.
+- **Judging** is in strict commit order. For each item the judge first writes a refresh for the passage of time,
+  then its forecast after reading the item, both on chain with the sha256 of a receipt (its reasoning and the sources
+  it fetched). A duplicate verdict names the earlier item's index. Text and receipts are public from the cutoff on.
+- **Payout** is computed by the program at claim time: a rescaled Brier score, `Q = (1 + 2·p_o − Σ p_k²) / 2`, and
+  `Δ = Q(after) − Q(refresh)`. Δ > 0 pays the stake plus `stake·Δ`, scaled down if the subsidy cannot cover every
+  gain; Δ < 0 loses `stake·|Δ|`, which stays locked in the pot for good. No move, an unjudged item or a cancelled
+  market returns the stake. Gains come only from the subsidy, so two opposite items net ≤ 0 whoever sends them:
+  hedging is unprofitable without knowing anyone's identity. The funder can take back only the subsidy no item
+  earned; claims never expire.
+- **EVIDENCE_CLAIM** (private, relayed) spends the kind-7 note and returns the payout as a USDC note.
+- **The AI resolver** (keeper with `AI_AGENT=1`) votes only on markets whose pot it judges. After the close it reads
+  the resolution source and the revealed evidence, and casts an ordinary bonded `vote_outcome` only at confidence ≥
+  0.9, with its receipt's URL as the vote's evidence. It can be disputed and lose its bond like any voter, and the
+  market still needs three voters. Once the market is final it claims its bond back (and its share of any slashed
+  bonds), like any voter.
+- **Agents** use [`skill.md`](app/public/skill.md) and [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts),
+  which run the same SDK and prover as the app.
+
 ### What is public and what is hidden
 
 | Feature | Public on chain | Hidden |
@@ -187,6 +227,8 @@ ETH is not enabled, because its devnet price account is stale.
 | Resolution | Every vote, dispute and committee vote, with the signer's wallet and bond | Nothing: resolution is public by design |
 | Turbo | Each round's baseline and close price; each bet's round, side and net stake | Which wallet placed or claimed a bet |
 | Parlays | Each ticket's legs, outcomes, stake and payout | Which wallet holds the ticket |
+| Evidence pots | Each item's content hash, slot, stake, verdict, the forecasts before and after it, its receipt hash, and the payout claimed; from the cutoff, the text and the receipts | Which wallet sent or claimed an item; the text until the cutoff |
+| The AI resolver's vote | The vote, its bond, the AI key and its receipt (reasoning, sources) | Nothing: it votes in public, like every voter |
 
 The services API keeps less than the chain: it stores no turbo bet amounts and no ticket owner
 (`services/api/VENUE-REPORT.md` W2.5, W3.5).
@@ -296,6 +338,7 @@ files in `docs/`) was changed.
 | The first web app (2 Dec). Its pm-AMM pages, Radar, Trust and Verify were carried into `app/` | `web/` | 135 | `8c46cb2` |
 | Devnet bootstrap, smoke and upgrade scripts; localnet e2e; deploy units | `scripts/` | 33 | `288c69a`, `9de001f`, `39d24c5` |
 | 2 Dec spikes (ZK verification on Solana; verify + nullify + pm-AMM CPI + insert in one instruction) | `spikes/` | 39 | `98e1e48`, `2175bbc` |
+| Evidence pots and the AI resolver's vote (3 Dec): actions 16–17 in both programs and the SDK, the API's content and receipt store, the relayer's checks, the AI judge and voter in the keeper, the app's panel, the agent skill and script. Nothing of it existed in the NEAR app, which had only the AI vote | `solana/programs/veiled_venue/src/evidence/`, `services/`, `app/`, `scripts/devnet/evidence-agent.mts`, `app/public/skill.md` | — | `d08a320`, `493225c`, `fe8b086` |
 | Rules snapshot, research, positioning, PRD, architecture, NEAR-PORT, review, devnet record, submission | `docs/` | 17 | — |
 
 ## Traction
@@ -437,8 +480,15 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys (`
 - R-9, the committee is operator-held.
 - R-3 (devnet SOL) and R-10 (ownership across parallel workstreams) are about how we build, not about the product.
 
-**Not built:** the NEAR AI resolver that casts bonded votes (only AI drafting, review and source check were ported),
-NEAR's gasless deposits and cross-chain USDC, an exit to Privacy Rings, and perps.
+**Evidence pots and the AI resolver**
+- The judge is one key we run, trusted for its forecasts only. Its LLM call is not verified on chain. What makes it
+  checkable is that every forecast is on chain before the outcome is known, with a receipt that is public from the
+  cutoff. It cannot take a stake, change a payout, or see who sent an item.
+- Judging costs model calls, so the resolver caps them per hour and per day; an item left unjudged is refunded.
+- The AI's vote counts as one of the three required voters, and the committee path is unchanged (and operator-held,
+  R-9).
+
+**Not built:** NEAR's gasless deposits and cross-chain USDC, an exit to Privacy Rings, and perps.
 
 ## Roadmap
 

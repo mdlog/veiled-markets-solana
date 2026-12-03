@@ -127,6 +127,59 @@ market is open past the judging. All four are approved parlay legs with a 25 % c
 The voters and the disputer are devnet keys made for this run (`devnet-voter-{1,2,3}`, `devnet-disputer`, mode
 0600), funded by the deployer.
 
+## Evidence pots and the AI resolver, end to end (3 Dec 2026, UTC)
+
+Both programs were upgraded to `d08a320` first: [`veiled_venue`](https://explorer.solana.com/tx/2QQnJWB6bMzkqFaxGcHKXJADX6o9uT1ntF1LFu3qcwXgwGzAjPKf4MPyPFJL6FtVe3dSM68CvcusNZNHbuF9oo1U?cluster=devnet)
+(extended by 110,000 B) and [`veiled`](https://explorer.solana.com/tx/466Bkrz6Lv1NkwcCDcv622bVAfLDU4u7iU3xnzKvTbpr1p2zRVBQyudaRuUoHYzpQzoWshc1ycu2XKAHUk62Fvkx?cluster=devnet)
+(extended by 10,240 B, the loader's minimum), each buffer checked against the build's sha256 before the switch.
+
+Market 3046565608907295194 (`FNeypy…5QqB`): "Will SOL be above $67 at 07:40 UTC on 3 December 2026?", read from the
+open of Coinbase's 1-minute candle. Created privately by the demo user
+([MKT_CREATE](https://explorer.solana.com/tx/5Mc6Qf5nLMGBer2x49C5XbJTMLLY4pEXKhc4thsEAtmwK16jahc4EuUvY3J6uJqhsvWSnzjH9dxqXyFkC14vrcjz?cluster=devnet),
+`venue-demo-markets --short`), then a pot opened by the admin with the AI judge `2W4b5V…` (stake 5, subsidy 50 mUSDC,
+cutoff = the close, 07:30): [open](https://explorer.solana.com/tx/5at4jQ7m3HCJ14NSrtRp6y7SNj169jo78NXisC2V2XLUt6sq4FbPBhKuW5wCQ8VTjuQbrVsSAvsnd2bepA7dChzD?cluster=devnet).
+
+| # | Sent by | What it said | Verdict | Forecast for Yes (refresh → after) | Commit · judge |
+|---|---|---|---|---|---|
+| 0 | agent (`evidence-agent send`) | SOL $67.41 at 06:12, $0.41 above the line | new information | 50 % → 66 % | [commit](https://explorer.solana.com/tx/iDqSYok4u7riAcHrwzfVZSAG4rNbkHjpb4tqRbBQ79ZEnMCYDwAGKBzo8tidqiNqCxxKovZxLqRCYhKhfyTKcd9?cluster=devnet) · [judge](https://explorer.solana.com/tx/4GoXWVmJ5Yey4ru9C2Wth93j8BxqcTPJBLChT18k3w8dw7ME7DW7q8uHB6bPurFjLLnwXvP297dYRzr2vJpVuDwN?cluster=devnet) |
+| 1 | agent | "about $67.4 this morning": a restatement | duplicate of #0 | 73 % → 73 % | [commit](https://explorer.solana.com/tx/4qe7cpVVcAfDeZ5ChXuu4NWhzr5qPJaoYvz5ApkmWRj58WdiobvxNTGVjCMKoLUrzisLbyejkJkZBYUBzkaRg27B?cluster=devnet) · [judge](https://explorer.solana.com/tx/4KAwqBeRzVKNM2D6pwzSxyUA2iyTxkvMQMEpdGh983gGHMqNh95wHmb37Tqpi9RFDwCBiY2txSD5U8cqvGiiU9Au?cluster=devnet) |
+| 2 | the web app (`evidence-devnet.spec.ts`, the tester's browser) | SOL rose to $68.27 at 06:32 | new information | 70 % → 91 % | [commit](https://explorer.solana.com/tx/5gkMx8CEyepggU897LYt2Y2CLQDi9y9uHj2ZQ6U2eWDm1T2MWNve8ErVtJ2omEuZoEqp3eVC1haQ5dSkZPm8Vxx1?cluster=devnet) · [judge](https://explorer.solana.com/tx/4T585qmW3BdjFMBwju93kWdgLVvxfQ6H568nafeZ9LPrMUQRPZLgRX6iSnu7rCMHrwWz8H968p4VqQTGLVCjPdLt?cluster=devnet) |
+| 3 | agent | SOL fell to $66.62 at 07:18, below the line | new information | 90 % → 27 % | [commit](https://explorer.solana.com/tx/3zugZ3Vn3HyaoaWumwYMSBk5ZBPp35ADxNaFcoxX6or3zjgrUQ9vS3nKQXgQJuB9DhLf65cXkFqCYqrZ8hzk4gZ1?cluster=devnet) · [judge](https://explorer.solana.com/tx/5MhTJyhrT8mwURPB49euCkbmxHVLwom7sXpKbbWWKMpGUhMCy4RMaEPaYq9PtdL1TjHHNeRfX5uS4qRDQoh6vkZd?cluster=devnet) |
+
+Every commit is relayer-signed and names neither the sender's wallet nor its mUSDC account (the script and the spec
+check it). Until the cutoff the API served each item's verdict and numbers but not its text, and each receipt
+redacted (`duplicateOf: 0` on #1). At 07:30 the texts and the whole receipts became public; the receipt for #3 shows
+the judge fetched the linked Coinbase ticker and saw $66.65 at 07:19:06, and the sha256 of the served receipt JSON
+equals the hash the judge committed.
+
+**The answer.** The 07:40 candle opened at $66.65: **No**.
+
+**The AI resolver.** At the close (07:30:29) it declined: "the AI does not vote yet" (the reading was 10 minutes
+away). At its next look (08:00:29) it read the candle and cast a bonded vote for **No** at confidence 0.97: [vote](https://explorer.solana.com/tx/67MoocQDrie1RgGjmyitNGfNtN96Hs9JjvjTpw8gXNhvXn71CM7QYcMbo7mQQPRj3bAZPTvcvuCQ6m77yn4iFFKX?cluster=devnet), its evidence string the [receipt](https://veiled.mdloglabs.org/v1/ai/receipts/c5e0db497a9c495cd40212e2ba6bad40d0ef2ff383d9168c59fb632c73bb5fdc) (the candle URL it fetched, and its reasoning: "its open is $66.65. This is not above $67.00, so the market resolves No").
+
+**Votes.** Two bonded human votes for No, 1 mUSDC each, with the candle as evidence:
+[voter 1](https://explorer.solana.com/tx/4XD9QJSNPCYLmq7GQ82WYztfvnyNme7hf96wCEzSWbJ93AdyPEBnWGHjtgpE8wDjJNps3WfjaHCYgjN7ssuFKmF3?cluster=devnet) ·
+[voter 2](https://explorer.solana.com/tx/4agPWTByhkE8WDaMqXLGcSPt5GdKavKx6w5zms21CvEbXmvnixqX2fmMmAmYdN43MwpKmokTKtgDEYXFGGZCu2yb?cluster=devnet).
+After the 30-minute vote window the votes were counted ([finalize](https://explorer.solana.com/tx/vRSqrZzaCg5nxhqtS8otnJMNyrmbUR5Hjk6BAXw3Z482XeNfmzRwtv23mMMw1k3iqLthsmKfkAhJEHD8peVRQqC?cluster=devnet): 3 voters, all No); after the 30-minute dispute window, [settle](https://explorer.solana.com/tx/3oa5j3Ra2n28WoVL1eN6Y41uuB3Zv5Vbpm2BFbHGvGJXv11pvm97R3jTFAF12BTpxb6n2sVnQR7xUsJAmjjmJCnc?cluster=devnet) resolved the market **No**. The bonds came back: [voter 1](https://explorer.solana.com/tx/cwnwzoxSdFsgetwXe7gmAzxStLSA7dXooJ9aRMSia7DmsAJot2gwzX9WHSYbAwk4zBYXeXYdSWzpz7HX1kkyXVg?cluster=devnet) · [voter 2](https://explorer.solana.com/tx/4EbWkAZfE7eHGNNfJTJLgXPahosZeMTpRUrb4wA9n2kNgSV3xAcaKi1218K6im3enQLTp3GAaFobRuTEu54Ne7hc?cluster=devnet) · [the AI](https://explorer.solana.com/tx/67EVvZteJemJKKQutf6QBGvZVcYU5AwDoCPNVKF5BmtcDKnh6Y2HiQnqvdQRPNbfa5HqvrjQjD1dVhy85Pu9oUGn?cluster=devnet) (the keeper claims it once the market is final).
+
+**Claims** (EVIDENCE_CLAIM, private and relayed; the payout lands as a USDC note, less the 0.01 relayer fee). The
+program computed each from the forecasts on chain, with No the winner:
+
+| # | Δ score (×1e8) | Paid | Claim |
+|---|--:|--:|---|
+| 0 | −18,560,000 (moved toward Yes) | 4.06 of the 5 staked | [agent](https://explorer.solana.com/tx/rv1SNMJxogjjMPfrF6nnswLHyGWxiCXVjnceFGgodCJzCTB2s3SpKqQh8UdyMLDgnuNGjaJWbE3LS1Z53PgTgHd?cluster=devnet) |
+| 1 | 0 (duplicate) | 4.99: the stake back | [agent](https://explorer.solana.com/tx/4cZGZ6o8saHHs43hbzAgTyjVyUYYEinsqk4G5rjvqkP2gRc6GYM5Eq5PeNbG2WoNBMCHzwCu4DDnYFETHQriaMcr?cluster=devnet) |
+| 2 | −33,810,000 (moved toward Yes) | 3.30 | [from Portfolio in the web app](https://explorer.solana.com/tx/3LxexdvtP6zV6h8644BDtsqTpDzNdA18HE8tYHMoGxXWaXomWU4EmG7XYdp6Zc8Zu82znW4yzqSCpu17MkdiJu6Z?cluster=devnet) (relayer-signed; the tester's wallet is not in it) |
+| 3 | +73,710,000 (moved toward No) | 8.68: the stake plus 3.69 from the subsidy | [agent](https://explorer.solana.com/tx/5H2tPunnLFWHdazWdzMGToKDGYz84Asriui8oCJJMw7hbZhoMx4KtCjT3mNLsFzQqtvzEV97ei7gxWNJN7BfxdWq?cluster=devnet) |
+
+The pot kept 48.933 mUSDC: the 50 subsidy, plus the 2.62 lost by #0 and #2 (locked in the pot for good), less the
+3.69 paid to #3. Its funder can take back only the part no item earned (`close_evidence_pot`).
+
+A second pot, on "Will SOL/USD be above $70 at 00:00 UTC on 15 Dec 2026?" (3103259059688688541, cutoff 7 Dec
+12:00 UTC), took one agent item the same morning: SOL at $68.31 and needing +2.5 %, judged new information
+(the judge's refresh 60 % → 44 % for Yes). A third pot is open on "Which of SOL, BTC and ETH gains the most in
+December 2026?" (6971941852176166373).
+
 ## SBPFv3: devnet refuses v0/v1/v2 deploys since 2 Dec
 
 Devnet activated `disable_sbpf_v0_v1_v2_deployment` (feature `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`, slot
