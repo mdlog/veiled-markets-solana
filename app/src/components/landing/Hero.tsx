@@ -202,7 +202,7 @@ function FactsStrip({ openMarkets }: { openMarkets: number | null }) {
   const items: { value: ReactNode; label: string }[] = [
     { value: openMarkets === null ? '—' : <CountUp to={openMarkets} />, label: 'Markets open now' },
     FEATURES.turbo
-      ? { value: <CountUp to={5} format={(n) => `${Math.round(n)} min`} />, label: 'Turbo rounds on BTC, ETH, SOL' }
+      ? { value: <CountUp to={5} format={(n) => `${Math.round(n)} min`} />, label: 'Turbo rounds on SOL and BTC' }
       : { value: facts.relayerMaxFee === null ? '—' : formatUsdc(facts.relayerMaxFee, { unit: false }), label: 'Most the relayer can charge per private action (USDC)' },
     {
       value: facts.notes === null ? '—' : <CountUp to={facts.notes} format={(n) => Math.round(n).toLocaleString('en-US')} />,
