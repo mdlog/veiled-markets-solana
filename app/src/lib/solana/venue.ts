@@ -68,14 +68,18 @@ export const VENUE_STATUS_NUMBER: Record<string, number> = {
 /** A decimal venue market id ("4009151831334233383"). */
 export const isVenueId = (key: string): boolean => /^\d+$/.test(key);
 
-/** Every venue market the API lists (all statuses, or one phase), newest first. */
-export function listVenueMarkets(f: { phase?: VenuePhase } = {}): Promise<VenueMarketSummary[]> {
+/**
+ * Every venue market the API lists (all statuses, or one phase), newest first. The API leaves out the markets its
+ * operator hid (test and smoke markets); `includeHidden` asks for them too, for the places that name a market a wallet
+ * already holds (Portfolio, parlay tickets) rather than offer it.
+ */
+export function listVenueMarkets(f: { phase?: VenuePhase; includeHidden?: boolean } = {}): Promise<VenueMarketSummary[]> {
   if (isMockData()) return Promise.resolve(mockVenueMarkets().filter((m) => !f.phase || m.phase === f.phase));
-  return cachedView(`venue:list:${f.phase ?? ''}`, 5000, async () => {
+  return cachedView(`venue:list:${f.phase ?? ''}:${f.includeHidden ? 'all' : 'shown'}`, 5000, async () => {
     const out: VenueMarketSummary[] = [];
     const limit = 200;
     for (let offset = 0; offset < 2000; offset += limit) {
-      const page = await call('/v1/venue/markets', () => api.venueMarkets({ offset, limit, ...(f.phase ? { phase: f.phase } : {}) }));
+      const page = await call('/v1/venue/markets', () => api.venueMarkets({ offset, limit, ...(f.phase ? { phase: f.phase } : {}), ...(f.includeHidden ? { include_hidden: true } : {}) }));
       out.push(...page.markets);
       if (out.length >= page.count || page.markets.length < limit) break;
     }

@@ -256,7 +256,7 @@ export class VeiledApi {
   // ---- venue (NEAR-PORT §2.2) ----
 
   /** Venue markets; `q` searches the question, description and outcome labels. */
-  venueMarkets(f: { status?: VenueStatus; phase?: VenuePhase; category?: number; listed?: boolean; q?: string; offset?: number; limit?: number } = {}): Promise<VenueMarketsResponse> {
+  venueMarkets(f: { status?: VenueStatus; phase?: VenuePhase; category?: number; listed?: boolean; include_hidden?: boolean; q?: string; offset?: number; limit?: number } = {}): Promise<VenueMarketsResponse> {
     return this.request('GET', '/v1/venue/markets', f);
   }
 

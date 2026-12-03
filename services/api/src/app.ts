@@ -619,6 +619,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
     const category = p.category === undefined || p.category === '' ? undefined : intParam(p.category, 'category', 0, 0, 255);
     if (p.listed !== undefined && p.listed !== 'true' && p.listed !== 'false') throw badRequest('bad_input', 'listed must be true or false');
+    if (p.include_hidden !== undefined && p.include_hidden !== 'true' && p.include_hidden !== 'false') throw badRequest('bad_input', 'include_hidden must be true or false');
     const text = p.q === undefined || p.q.trim() === '' ? undefined : p.q.trim().toLowerCase().slice(0, 64);
     const offset = intParam(p.offset, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
     const limit = intParam(p.limit, 'limit', 50, 1, 200);
@@ -637,6 +638,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (p.status) all = all.filter((m) => m.status === p.status);
     if (p.phase) all = all.filter((m) => m.phase === p.phase);
     if (category !== undefined) all = all.filter((m) => m.metadata?.category === category);
+    if (p.include_hidden !== 'true' && cfg.venue.hidden.size) all = all.filter((m) => !cfg.venue.hidden.has(m.market_id));
     if (p.listed) all = all.filter((m) => m.listed === (p.listed === 'true'));
     if (text) all = all.filter((m) => metadataMatches(m.metadata, text));
     return { updated_at: now, count: all.length, offset, limit, markets: all.slice(offset, offset + limit) };

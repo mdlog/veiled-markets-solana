@@ -29,6 +29,8 @@ fi
   # Devnet SOL has no price: relay fees fall to the floors (min_fee), so MKT_CREATE's rent never hits max_fee (0.2 USDC).
   export RELAYER_SOL_USD="${DEVNET_SOL_USD:-0}"
   export VENUE_PROGRAM_ID="${VENUE_PROGRAM_ID:-8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos}"
+  # Test and smoke markets kept off the market list (one decimal id per line; # starts a comment). Still readable by id.
+  [ -f "$DEVNET_DIR/venue-hidden-markets" ] && export VENUE_HIDDEN_MARKETS="$(sed 's/#.*//' "$DEVNET_DIR/venue-hidden-markets" | tr -s ' \n\t' ',')"
   export SCREENING_KEYPAIR_PATH="$DEVNET_KEYS/devnet-screening.json"
   ADMIN_TOKEN="$(cat "$DEVNET_DIR/admin-token")"
   export ADMIN_TOKEN

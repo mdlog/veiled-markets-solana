@@ -72,7 +72,7 @@ export function useVenueNames(version?: unknown): Map<string, VenueName> {
   useEffect(() => {
     if (!FEATURES.venueMarkets) return
     let live = true
-    listVenueMarkets()
+    listVenueMarkets({ includeHidden: true })
       .then((list) => {
         if (!live) return
         setNames(new Map(list.map((m) => {
@@ -448,7 +448,7 @@ function EvidenceRow({ p, venues, hidden, report }: { p: PositionView; venues: M
       const f = await findEvidenceItem(itemId).catch(() => null)
       if (!live || !f?.view.pot) return
       setFound({ marketId: f.marketId, pot: f.view.pot, item: f.item })
-      const m = (await listVenueMarkets().catch(() => [])).find((x) => x.market_id === f.marketId)
+      const m = (await listVenueMarkets({ includeHidden: true }).catch(() => [])).find((x) => x.market_id === f.marketId)
       if (live && m) setMarket({ status: m.status, winner: m.winner })
     }
     void read()

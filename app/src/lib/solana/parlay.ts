@@ -343,7 +343,7 @@ export async function ownedParlays(): Promise<OwnedParlay[]> {
     if (!seen || (seen.status !== 'unspent' && n.status === 'unspent')) tickets.set(key, n);
   }
   if (tickets.size === 0) return [];
-  const markets = new Map((await listVenueMarkets().catch(() => [])).map((m) => [m.market_id, m]));
+  const markets = new Map((await listVenueMarkets({ includeHidden: true }).catch(() => [])).map((m) => [m.market_id, m]));
   const out: OwnedParlay[] = [];
   for (const note of tickets.values()) {
     const address = ticketOfNote(note);

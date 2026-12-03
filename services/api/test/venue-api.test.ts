@@ -38,6 +38,7 @@ const SECOND_PDA = venueProgram.marketPda(SECOND);
 
 let app: FastifyInstance;
 let env: VenueEnv;
+let baseDeps: AppDeps;
 
 beforeAll(async () => {
   // The relayer's clock is the wall clock here (the markets' times are set from it).
@@ -64,6 +65,7 @@ beforeAll(async () => {
     rpcStatus: async () => ({ ok: true, latencyMs: 1, slot: 1 }),
     version: 'test',
   };
+  baseDeps = deps;
   app = await buildApp(deps);
   // Two indexed trades on MARKET.
   await env.repo.applyTx({
@@ -180,6 +182,25 @@ describe('GET /v1/venue/markets and /v1/venue/markets/:id', () => {
     expect((await get('/v1/venue/markets?limit=1')).json()).toMatchObject({ count: 2, limit: 1 });
     expect((await get('/v1/venue/markets?status=open')).json().error.code).toBe('bad_input');
     expect((await get('/v1/venue/markets?listed=maybe')).json().error.code).toBe('bad_input');
+  });
+
+  it('leaves VENUE_HIDDEN_MARKETS out of the list unless include_hidden=true; a hidden market stays readable by id', async () => {
+    const hiddenApp = await buildApp({
+      ...baseDeps,
+      config: loadConfig({ RPC_URL: 'http://rpc.invalid', CLUSTER: 'localnet', USDC_MINT: USDC, LOG_LEVEL: 'silent', ADMIN_TOKEN: ADMIN, VENUE_HIDDEN_MARKETS: '77, 123' }),
+    });
+    try {
+      const list = async (qs: string) => (await hiddenApp.inject({ method: 'GET', url: `/v1/venue/markets${qs}` })).json();
+      expect((await list('')).markets.map((m: { market_id: string }) => m.market_id)).toEqual([MARKET_ID.toString()]);
+      expect((await list('')).count).toBe(1);
+      expect((await list('?include_hidden=true')).markets.map((m: { market_id: string }) => m.market_id)).toEqual([MARKET_ID.toString(), '77']);
+      expect((await list('?include_hidden=false')).count).toBe(1);
+      expect((await list('?include_hidden=yes')).error.code).toBe('bad_input');
+      expect((await hiddenApp.inject({ method: 'GET', url: '/v1/venue/markets/77' })).json()).toMatchObject({ market_id: '77', status: 'resolved' });
+    } finally {
+      await hiddenApp.close();
+    }
+    expect(() => loadConfig({ RPC_URL: 'http://rpc.invalid', CLUSTER: 'localnet', USDC_MINT: USDC, VENUE_HIDDEN_MARKETS: '77,abc' })).toThrow(/VENUE_HIDDEN_MARKETS/);
   });
 
   it('serves one market by decimal id or PDA: on-chain state, prices, collateral, fees, LP supply, venue parameters, recent trades', async () => {

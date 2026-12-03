@@ -46,6 +46,9 @@ const Env = z.object({
   VENUE_REFRESH_SEC: int(10, 1, 3_600),
   // Wave 4: how old a venue account read for display may be (0 = always read; quotes and relays always read now).
   VENUE_ACCOUNT_CACHE_MS: int(3_000, 0, 10_000),
+  // Venue market ids (decimal, comma separated) left out of GET /v1/venue/markets unless ?include_hidden=true: test and
+  // smoke markets an operator does not want on the market list. They stay readable by id, tradable and claimable.
+  VENUE_HIDDEN_MARKETS: z.string().default(''),
   VK_PATH: optStr,
   CORS_ORIGINS: z.string().default('*'),
   TRUSTED_PROXIES: int(1, 0, 10),
@@ -135,7 +138,7 @@ export interface Config {
   veiledProgramId?: string;
   /** The venue program (NEAR-PORT §2.1); undefined = venue support off. */
   venueProgramId?: string;
-  venue: { refreshSec: number; accountCacheMs: number };
+  venue: { refreshSec: number; accountCacheMs: number; hidden: ReadonlySet<string> };
   /** spend_v2 verifying key for the relayer's off-chain proof check (default circuits/build/verification_key.json). */
   vkPath?: string;
   veiledIdlPath?: string;
@@ -218,6 +221,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const usdcMint = e.USDC_MINT ?? (e.CLUSTER === 'localnet' ? undefined : PM_AMM_USDC[e.CLUSTER]);
   if (!usdcMint) throw new ConfigError('USDC_MINT is required on localnet');
 
+  const venueHidden = new Set(parseList(e.VENUE_HIDDEN_MARKETS));
+  for (const id of venueHidden) if (!/^\d{1,20}$/.test(id)) throw new ConfigError(`VENUE_HIDDEN_MARKETS: ${id} is not a decimal market id`);
   const denylist = new Set(parseList(e.SCREEN_DENYLIST));
   if (e.SCREEN_DENYLIST_FILE) {
     for (const a of parseList(readFileSync(e.SCREEN_DENYLIST_FILE, 'utf8'))) denylist.add(a);
@@ -257,7 +262,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     usdcMint,
     veiledProgramId: programId,
     venueProgramId,
-    venue: { refreshSec: e.VENUE_REFRESH_SEC, accountCacheMs: e.VENUE_ACCOUNT_CACHE_MS },
+    venue: { refreshSec: e.VENUE_REFRESH_SEC, accountCacheMs: e.VENUE_ACCOUNT_CACHE_MS, hidden: venueHidden },
     vkPath: e.VK_PATH,
     veiledIdlPath: e.VEILED_IDL_PATH,
     corsOrigins: e.CORS_ORIGINS.trim() === '*' ? '*' : parseList(e.CORS_ORIGINS),
