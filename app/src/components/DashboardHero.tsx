@@ -593,7 +593,7 @@ export function DashboardHero({
           showGrid={false}
         />
         ) : activeMarkets[currentSlide] ? (
-          // Turbo rounds are a venue feature (FEATURES.turbo is off): the hero slides through the live pm-AMM markets.
+          // Turbo rounds are a venue feature (FEATURES.turbo is off): the hero slides through the live markets.
           <AnimatePresence initial={false} mode="wait">
             <motion.div
               key={activeMarkets[currentSlide].id}

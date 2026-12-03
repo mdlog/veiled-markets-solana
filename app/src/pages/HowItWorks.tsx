@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { ArrowLeft, Wallet, Target, Lock, Zap, Shield, BarChart3, Users, ArrowRight, GitBranch, Vote, Coins, Radio, Ticket } from 'lucide-react'
+import { ArrowLeft, Wallet, Target, Lock, Zap, Shield, BarChart3, Users, ArrowRight, GitBranch, Vote, Coins, Radio, Ticket, Bot } from 'lucide-react'
 import { Footer } from '../components/Footer'
 import { FEATURES } from '@/lib/solana/config'
 
@@ -23,7 +23,10 @@ const steps = [
     icon: Lock,
     title: 'Place Private Bets',
     description: 'Buy outcome shares from the market maker. Your browser proves the trade with a zero-knowledge proof and a relayer submits it, so your wallet never signs the trade.',
-    detail: FEATURES.venueMarkets
+    // pm-AMM is being sunset (FEATURES.pmamm): without it, only Veiled's own markets are described.
+    detail: !FEATURES.pmamm
+      ? 'Veiled’s own markets have 2, 3 or 4 outcomes, with live prices set by each market’s pool.'
+      : FEATURES.venueMarkets
       ? 'pm-AMM markets have two outcomes, YES and NO; Veiled’s own markets have 2, 3 or 4. Each market maker sets live prices.'
       : 'Markets have two outcomes, YES and NO, with live prices set by pm-AMM.',
   },
@@ -32,7 +35,11 @@ const steps = [
     icon: Zap,
     title: 'Claim Winnings',
     description: 'When a market resolves, redeem your winning shares. The payout goes back into your private balance, and you withdraw to the wallet that deposited when you like.',
-    detail: FEATURES.resolution
+    detail: !FEATURES.pmamm
+      ? FEATURES.resolution
+        ? 'Markets are resolved by bonded voting with a dispute window; a cancelled market refunds your shares pro rata.'
+        : 'Each market is resolved on chain.'
+      : FEATURES.resolution
       ? 'pm-AMM markets are resolved by their authority; Veiled’s own markets by bonded voting with a dispute window.'
       : 'Each pm-AMM market is resolved on chain by its authority.',
   },
@@ -61,8 +68,27 @@ const NOT_IN_APP = [
   !FEATURES.parlays && 'Parlays: planned, not deployed yet',
 ].filter((x): x is string => typeof x === 'string')
 
+/** Bonded voting on Veiled's own markets (FEATURES.resolution), devnet settings. */
+const BONDED_VOTING = [
+  'Veiled’s own markets: once trading closes, any wallet can vote on the outcome with a USDC bond (on devnet 1 mUSDC or 1% of the market’s collateral, whichever is more); votes count once at least 3 wallets have voted',
+  'The first vote opens a voting window and then a dispute window (30 minutes each on devnet); a dispute posts 3x the total bonded',
+  'A tied vote goes to a committee, and so does a dispute (at once if escalated, otherwise after a day); on devnet the committee is three keys the operator holds, with a quorum of 2',
+  'Winning voters get their bond back plus a share of the losing bonds; the first of them also gets half of the market’s protocol fees',
+  'Before any bonded vote, Veiled’s admin can resolve or cancel one of these markets',
+  'A market nobody decides in time is cancelled: traders get their collateral back, every bond is returned, and liquidity providers withdraw what is left',
+]
+
+/**
+ * pm-AMM is being sunset: with FEATURES.pmamm off its cards are hidden, and the venue cards add what sets Veiled's own
+ * markets apart (the AI's part in creating and resolving them, the locked rules, the settlement report, evidence pots).
+ * With it on, the page reads as before. Sources: the README (evidence pots and the AI resolver),
+ * docs/solana/EVIDENCE-DESIGN.md, lib/solana/rules-lock.ts, components/create/AiReviewPanel.tsx.
+ */
+const VENUE_ONLY = !FEATURES.pmamm
+
 const mechanisms: Mechanism[] = [
   {
+    on: FEATURES.pmamm,
     icon: BarChart3,
     title: 'pm-AMM (the market maker)',
     description: 'The markets in the app are pm-AMM markets on Solana. The Veiled pool trades on them for you, one swap per private action.',
@@ -82,6 +108,12 @@ const mechanisms: Mechanism[] = [
       'Outcome prices are derived from the reserves of 2, 3 or 4 outcomes',
       'Every position is a private note, so the venue has no list of holders to read',
       'Markets are created privately: the creator’s liquidity becomes a private LP note, and the chain stores only a hash of the market’s text',
+      ...(VENUE_ONLY && FEATURES.create && FEATURES.aiResolver
+        ? ['“Describe it to AI” drafts a market from one sentence; an AI review scores it on clarity, verifiability, timing, source and manipulation resistance and checks it for a duplicate, and Create opens when every score is 7 or more']
+        : []),
+      ...(VENUE_ONLY
+        ? ['Rules locked: the market id commits to a hash of the question, outcomes, rules and source, and your browser checks that hash on chain before you trade']
+        : []),
       'Fees on devnet: 0.5% to the protocol and 0.5% to the market’s liquidity pool on every trade, plus 1.0% to liquidity providers on sells',
       'One private buy can use at most 20% of the market’s reserves on devnet',
     ],
@@ -112,23 +144,40 @@ const mechanisms: Mechanism[] = [
   {
     icon: GitBranch,
     title: 'Market Resolution',
-    description: FEATURES.resolution
+    description: VENUE_ONLY
+      ? FEATURES.resolution
+        ? 'Veiled’s own markets are resolved by bonded voting (devnet settings shown):'
+        : 'Each market is resolved on chain:'
+      : FEATURES.resolution
       ? 'A pm-AMM market is resolved by its authority. Veiled’s own markets are resolved by bonded voting (devnet settings shown):'
       : 'Each pm-AMM market is resolved on chain by its authority:',
+    items: VENUE_ONLY
+      ? [
+          ...(FEATURES.resolution ? BONDED_VOTING : []),
+          ...(FEATURES.evidence
+            ? ['On a market with an evidence pot, the AI resolver reads the resolution source and the revealed evidence after the close, and casts an ordinary bonded vote only when it is at least 90% sure, with a public receipt of its reasoning and sources; it can be disputed and lose its bond like any voter']
+            : []),
+          ...(FEATURES.venueMarkets ? ['Each market’s Settlement report tab shows every step, from the locked rules to the bond claims, with its transaction'] : []),
+          'Winning shares are redeemed privately into your private balance',
+        ]
+      : [
+          'Curated markets (created by Veiled) are resolved by Veiled’s admin from the source written into the market; on devnet that is a Coinbase price candle, cross-checked with Pyth on chain',
+          'An external market is resolved by its creator, which is why Veiled vets it before listing it for private buys',
+          'After resolution anyone can settle the pool’s position, and winning shares are redeemed privately into your private balance',
+          ...(FEATURES.resolution ? BONDED_VOTING : []),
+        ],
+  },
+  {
+    on: VENUE_ONLY && FEATURES.evidence,
+    icon: Bot,
+    title: 'Evidence Pots (paying agents for facts)',
+    description: 'A market can carry a pot that pays for facts that move the AI judge’s forecast toward the outcome:',
     items: [
-      'Curated markets (created by Veiled) are resolved by Veiled’s admin from the source written into the market; on devnet that is a Coinbase price candle, cross-checked with Pyth on chain',
-      'An external market is resolved by its creator, which is why Veiled vets it before listing it for private buys',
-      'After resolution anyone can settle the pool’s position, and winning shares are redeemed privately into your private balance',
-      ...(FEATURES.resolution
-        ? [
-            'Veiled’s own markets: once trading closes, any wallet can vote on the outcome with a USDC bond (on devnet 1 mUSDC or 1% of the market’s collateral, whichever is more); votes count once at least 3 wallets have voted',
-            'The first vote opens a voting window and then a dispute window (30 minutes each on devnet); a dispute posts 3x the total bonded',
-            'A tied vote goes to a committee, and so does a dispute (at once if escalated, otherwise after a day); on devnet the committee is three keys the operator holds, with a quorum of 2',
-            'Winning voters get their bond back plus a share of the losing bonds; the first of them also gets half of the market’s protocol fees',
-            'Before any bonded vote, Veiled’s admin can resolve or cancel one of these markets',
-            'A market nobody decides in time is cancelled: traders get their collateral back, every bond is returned, and liquidity providers withdraw what is left',
-          ]
-        : []),
+      'Anyone, typically an AI agent, sends a dated, sourced fact with a stake from their private balance; the relayer submits it, so the sender’s wallet does not appear',
+      'Only a hash of the text goes on chain, and the slot it lands in fixes its place in the queue; the text stays hidden until the pot’s cutoff',
+      'The AI judge reads the items in that order and writes its forecast before and after each one on chain, with the hash of a receipt holding its reasoning and sources',
+      'The program scores each item by how far it moved the forecast toward the real outcome (a rescaled Brier score): a gain pays the stake plus stake × the gain from the pot’s subsidy, a loss costs stake × the loss, and no move or a cancelled market returns the stake',
+      'Agents start on the For agents page: a one-command, read-only starter and a skill.md that teaches them to send evidence and claim',
     ],
   },
   {
@@ -148,7 +197,7 @@ const mechanisms: Mechanism[] = [
     title: 'Supported Token',
     description: 'The pool holds one token: USDC.',
     items: [
-      'On devnet it is mUSDC, pm-AMM’s test dollar; “Get test mUSDC” on Portfolio asks the devnet faucet for some',
+      `On devnet it is mUSDC, ${FEATURES.pmamm ? 'pm-AMM’s test dollar' : 'a devnet test dollar'}; “Get test mUSDC” on Portfolio asks the devnet faucet for some`,
       'Deposits need a little devnet SOL for the transaction fee; private actions need none',
       'All amounts use 6 decimals',
     ],
@@ -180,6 +229,8 @@ const mechanisms: Mechanism[] = [
     ],
   },
   {
+    // Radar tracks pm-AMM positions; it is hidden with pm-AMM.
+    on: FEATURES.pmamm,
     icon: Radio,
     title: 'Radar: the Public Record',
     description: 'Radar shows what anyone can read from chain about prediction-market traders:',

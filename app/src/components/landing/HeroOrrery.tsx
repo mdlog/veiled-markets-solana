@@ -495,17 +495,24 @@ function TurboPlaque({ loading }: { loading: boolean }) {
     )
   }
   // Turbo rounds are a venue feature (FEATURES.turbo): without them, the plaque says no market is open and points to
-  // the public record of the ones that were.
+  // the public record of the ones that were. Radar tracks pm-AMM positions and is hidden with pm-AMM (FEATURES.pmamm);
+  // without it the plaque points to how Veiled's own markets work.
   if (!FEATURES.turbo) {
     return (
       <div className={plaque}>
-        <p className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-brand-300">pm-AMM</p>
+        <p className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-brand-300">{FEATURES.pmamm ? 'pm-AMM' : 'Markets'}</p>
         <p className="mt-2.5 font-display text-[19px] leading-[1.3] text-[#f3efe6] sm:text-[20px]">
           No market is open right now.
         </p>
-        <Link to="/radar" className="mt-3 inline-flex items-center gap-1.5 text-[14px] text-brand-300 hover:text-brand-200">
-          See past trades on Radar <ArrowRight className="h-4 w-4" aria-hidden />
-        </Link>
+        {FEATURES.pmamm ? (
+          <Link to="/radar" className="mt-3 inline-flex items-center gap-1.5 text-[14px] text-brand-300 hover:text-brand-200">
+            See past trades on Radar <ArrowRight className="h-4 w-4" aria-hidden />
+          </Link>
+        ) : (
+          <Link to="/how-it-works" className="mt-3 inline-flex items-center gap-1.5 text-[14px] text-brand-300 hover:text-brand-200">
+            See how a market works <ArrowRight className="h-4 w-4" aria-hidden />
+          </Link>
+        )}
       </div>
     )
   }
