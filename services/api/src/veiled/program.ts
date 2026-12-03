@@ -57,6 +57,17 @@ export interface VeiledConfig {
   attestationMaxTtl: number | null;
   cluster: number | null;
   version: number | null;
+  /** §12 F-04: the timelocked change `propose_config` left in Config.pending (null when `pending_eta` is 0). */
+  pending: VeiledPendingChange | null;
+}
+
+/** Config.pending: each value is the new one, null when it does not change (`None`). */
+export interface VeiledPendingChange {
+  eta: number;
+  screeningSigner: string | null;
+  attestationMaxTtl: number | null;
+  minFee: bigint | null;
+  maxFee: bigint | null;
 }
 
 export interface MarketRecordInfo {
@@ -104,6 +115,20 @@ const keyOrNull = (v: unknown) => {
   const k = asKey(v);
   return k === DEFAULT_PUBKEY ? null : k;
 };
+/** Config.pending as decoded (an `Option` is null when `None`); nothing is pending while `pending_eta` is 0. */
+function pendingOf(eta: number | null, raw: unknown): VeiledPendingChange | null {
+  if (!eta || !raw || typeof raw !== 'object') return null;
+  const p = raw as Record<string, unknown>;
+  const opt = <T,>(v: unknown, f: (x: unknown) => T): T | null => (v === undefined || v === null ? null : f(v));
+  return {
+    eta,
+    screeningSigner: opt(pick(p, 'screening_signer'), asKey),
+    attestationMaxTtl: opt(pick(p, 'attestation_max_ttl'), asNum),
+    minFee: opt(pick(p, 'min_fee'), asBig),
+    maxFee: opt(pick(p, 'max_fee'), asBig),
+  };
+}
+
 /** Account-name aliases for building instructions from an IDL we did not write. */
 const ALIASES: Record<string, string[]> = {
   relayer: ['relayer', 'payer', 'fee_payer'],
@@ -239,6 +264,7 @@ export class VeiledProgram {
       attestationMaxTtl: num('attestation_max_ttl'),
       cluster: num('cluster'),
       version: num('version'),
+      pending: pendingOf(num('pending_eta'), pick(c, 'pending')),
     };
   }
 

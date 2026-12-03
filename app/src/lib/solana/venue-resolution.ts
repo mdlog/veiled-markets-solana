@@ -3,18 +3,16 @@
 // here reads the RPC: the API reads the Market, VenueConfig, Vote, Committee and CommitteeVote accounts and indexes
 // their events.
 //
-// The API's `resolution` carries every rule input (status, deadlines, tallies, dispute, committee); it does not carry
-// the Market's bond bookkeeping (`bond_pool`, `resolver_reward`, `win_claimed`, `dispute_claimed`). Those are filled
-// from what the API does serve (see `resolverRewardOf`) or left at 0, and listed as an API need in PORT-REPORT.md.
+// The API's `resolution` carries every rule input (status, deadlines, tallies, dispute, committee) and the Market's
+// bond bookkeeping (`bond_pool`, `resolver_reward`, `win_claimed`, `dispute_claimed`) as the account stores them, so
+// the claim previews of venue-advance.ts run on the program's own numbers.
 import type {
   ConfigResponse,
   VenueMarketDetailResponse,
   VenueMarketSummary,
   VenuePhase,
-  VenueResolution,
   VenueSettings,
   VenueVote as ApiVenueVote,
-  VenueVotesResponse,
 } from '@veiled/sdk/api/types';
 import { FLAG, RESOLVED_BY, TIER_COMMITTEE, VENUE_STATUS, type VenueMarketState } from './venue-advance';
 import type { VenueCommittee, VenueParams, VenueVote } from './venue-accounts';
@@ -66,23 +64,11 @@ const RESOLVED_BY_NUMBER: Record<string, number> = {
 const big = (x: string | null | undefined): bigint => (x ? BigInt(x) : 0n);
 
 /**
- * What the market's resolver was paid (`resolver_reward`): `resolve` moves `protocol_fees × resolver_reward_bps /
- * 10 000` out of the protocol fees when the winning side has a stake. The API serves the fees after that move, so the
- * reward is recovered from them (to within one micro-USDC of rounding). 0 when the market did not resolve by a vote.
- */
-export function resolverRewardOf(protocolFeesAfter: bigint, rewardBps: number, resolvedBy: VenueResolution['resolved_by'], winStake: bigint): bigint {
-  if (resolvedBy === null || resolvedBy === 'admin' || winStake === 0n || rewardBps <= 0 || rewardBps >= 10_000) return 0n;
-  const before = (protocolFeesAfter * 10_000n) / BigInt(10_000 - rewardBps);
-  return (before * BigInt(rewardBps)) / 10_000n;
-}
-
-/**
  * The Market account's resolution state, from the API's `resolution` (null when the server sent none). `status` is
  * the stored one, as the account holds it: `advance` moves it with the clock, as it does for the account.
  */
 export function stateOfResolution(
   d: VenueMarketSummary & Partial<Pick<VenueMarketDetailResponse, 'fees'>>,
-  rewardBps = 0,
 ): (VenueMarketState & { id: bigint }) | null {
   const r = d.resolution;
   if (!r) return null;
@@ -93,18 +79,14 @@ export function stateOfResolution(
     (r.early_close_allowed ? FLAG.EARLY_CLOSE : 0) |
     (committeeFinal ? FLAG.COMMITTEE_FINALIZED : 0) |
     (r.tie ? FLAG.VOTE_TIE : 0);
-  const winner = d.winner ?? 0;
-  const disputeBond = big(r.dispute?.bond);
-  const winStake = winner >= 1 ? (bonds[winner - 1] ?? 0n) + (r.dispute && r.dispute.proposed_outcome === winner ? disputeBond : 0n) : 0n;
-  const protocolFees = big(d.fees?.protocol);
   return {
     id: BigInt(d.market_id),
     n: d.n,
     status: STATUS_NUMBER[r.status] ?? STATUS_NUMBER[d.status] ?? VENUE_STATUS.ACTIVE,
-    winner,
+    winner: d.winner ?? 0,
     flags,
     marketCredits: big(d.collateral),
-    protocolFees,
+    protocolFees: big(d.fees?.protocol),
     closeTs: r.close_ts,
     resolutionDeadline: r.resolution_deadline,
     resolvedAt: d.resolved_at ?? 0,
@@ -116,18 +98,18 @@ export function stateOfResolution(
     tallyFinalized: r.voted_outcome !== null || r.tie,
     votedOutcome: r.voted_outcome ?? 0,
     disputer: r.dispute?.disputer ?? null,
-    disputeBond,
+    disputeBond: big(r.dispute?.bond),
     disputedAt: r.dispute?.disputed_at ?? 0,
     disputeOutcome: r.dispute?.proposed_outcome ?? 0,
-    disputeClaimed: false,
+    disputeClaimed: r.dispute_claimed === true,
     escalationTier: r.escalated_at !== null && r.escalated_at !== undefined ? TIER_COMMITTEE : 0,
     escalatedAt: r.escalated_at ?? 0,
     committeeOutcome: r.committee_outcome ?? 0,
     committeeAt: committeeFinal ? (d.resolved_at ?? 0) : 0,
     resolvedBy: r.resolved_by ? (RESOLVED_BY_NUMBER[r.resolved_by] ?? 0) : 0,
-    bondPool: 0n,
-    resolverReward: resolverRewardOf(protocolFees, rewardBps, r.resolved_by, winStake),
-    winClaimed: 0n,
+    bondPool: big(r.bond_pool),
+    resolverReward: big(r.resolver_reward),
+    winClaimed: big(r.win_claimed),
   };
 }
 
@@ -172,8 +154,8 @@ export const voteOfApi = (v: ApiVenueVote): VenueVote => ({
   evidence: v.evidence,
 });
 
-/** The committee a market's /votes names (the Committee account, else the last indexed CommitteeSet), or null. */
-export function committeeOfVotes(v: Pick<VenueVotesResponse, 'committee'>): VenueCommittee | null {
-  const c = v.committee;
-  return c.members && c.members.length ? { members: c.members, quorum: c.quorum ?? 0 } : null;
+/** The committee /v1/config `venue` names (the Committee account), or null before one is set. */
+export function committeeOfConfig(v: Pick<VenueSettings, 'committee'> | null | undefined): VenueCommittee | null {
+  const c = v?.committee;
+  return c ? { members: c.members, quorum: c.quorum } : null;
 }

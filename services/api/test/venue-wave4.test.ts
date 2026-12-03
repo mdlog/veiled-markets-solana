@@ -217,6 +217,38 @@ describe('market phase', () => {
   });
 });
 
+describe('market resolution: the bond bookkeeping', () => {
+  it('bond_pool, resolver_reward, win_claimed and dispute_claimed as the account stores them (list, detail, votes)', async () => {
+    const e = await makeVenueEnv();
+    const DISP = key(91);
+    // Resolved to 2 over a losing dispute (1 + 9 USDC lost to 2 USDC won); the second winning voter has claimed
+    // (1 USDC stake + 5 USDC share out of the pool), the first one, the resolver, not yet.
+    await e.setMarket(mk(7_301n, {
+      status: VENUE_STATUS.RESOLVED, winner: 2, ...after,
+      raw: {
+        bonds: [1, 2, 0, 0].map((x) => bn(BigInt(x) * M)), total_voters: 3, total_bonded: bn(3n * M), tally_finalized: true, voted_outcome: 2,
+        disputer: DISP, dispute_outcome: 1, dispute_bond: bn(9n * M), bond_pool: bn(6n * M), resolver_reward: bn(9_950), win_claimed: bn(M),
+      },
+    }));
+    // Cancelled: the disputer took the bond back.
+    await e.setMarket(mk(7_302n, { status: VENUE_STATUS.CANCELLED, ...after, raw: { disputer: DISP, dispute_outcome: 3, dispute_bond: bn(4n * M), dispute_claimed: true } }));
+    await e.setMarket(mk(7_303n));
+    const a = await appFor(e, e.venueState);
+    try {
+      const want = { bond_pool: '6000000', resolver_reward: '9950', win_claimed: '1000000', dispute_claimed: false };
+      const list = (await a.inject({ method: 'GET', url: '/v1/venue/markets?limit=200' })).json();
+      const byId = new Map<string, { resolution: Record<string, unknown> }>(list.markets.map((m: { market_id: string; resolution: Record<string, unknown> }) => [m.market_id, m]));
+      expect(byId.get('7301')!.resolution).toMatchObject(want);
+      expect(byId.get('7302')!.resolution).toMatchObject({ bond_pool: '0', resolver_reward: '0', win_claimed: '0', dispute_claimed: true });
+      expect(byId.get('7303')!.resolution).toMatchObject({ bond_pool: '0', resolver_reward: '0', win_claimed: '0', dispute_claimed: false });
+      expect((await a.inject({ method: 'GET', url: '/v1/venue/markets/7301' })).json().resolution).toMatchObject(want);
+      expect((await a.inject({ method: 'GET', url: '/v1/venue/markets/7301/votes' })).json().resolution).toMatchObject(want);
+    } finally {
+      await a.close();
+    }
+  });
+});
+
 describe('GET /v1/venue/markets/:id/trades', () => {
   it('trades and LP changes, newest first, with fees and reserves after; nothing names a wallet', async () => {
     const r = await get('/v1/venue/markets/7001/trades');
@@ -369,7 +401,8 @@ describe('/v1/config venue', () => {
         resolver_reward_bps: 50,
         winner_claim_priority_sec: 3_600,
       },
-      committee: { size: 3, quorum: 2 },
+      // The members too, so the committee desk reads them without a market's /votes.
+      committee: { size: 3, quorum: 2, members: MEMBERS.map((k) => k.toBase58()) },
       paused: { bits: 0, trading: false, create: false, lp_add: false, turbo: false, parlay: false },
       parlay: {
         enabled: true, min_stake: '100000', max_payout: '100000000000', fee_bps: 200, default_leg_cap_bps: 100, max_combined_odds_bps: '10000000', min_legs: 2, max_legs: 4,

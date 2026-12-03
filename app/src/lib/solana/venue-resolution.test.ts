@@ -1,10 +1,15 @@
 // The resolution pages read the API (API wave 4), not the Market/VenueConfig/Committee accounts. The fixtures are what
 // the devnet API served on 3 Dec 2026 for the venue-resolution run's market EP7JcXa4… (id 3130699985079955038): three
-// bonded votes (one wrong), a wrong dispute, the committee deciding No, then the bond claims.
+// bonded votes (one wrong), a wrong dispute, the committee deciding No, then the bond claims. The bond bookkeeping
+// (`bond_pool` … `dispute_claimed`) and the committee members in `venue` are that market's account and the Committee
+// account as devnet held them the same day.
 import { describe, expect, it } from 'vitest';
-import type { VenueMarketDetailResponse, VenueSettings, VenueVotesResponse } from '@veiled/sdk/api/types';
-import { advance, FLAG, RESOLVED_BY, TIER_COMMITTEE, VENUE_STATUS } from './venue-advance';
-import { AWAITING_VOTE_PHASES, committeeOfVotes, PHASE_STATUS, phaseStatus, resolverRewardOf, stateOfResolution, venueParamsOf, voteOfApi } from './venue-resolution';
+import type { VenueMarketDetailResponse, VenueSettings } from '@veiled/sdk/api/types';
+import { advance, FLAG, RESOLVED_BY, TIER_COMMITTEE, VENUE_STATUS, voterClaim } from './venue-advance';
+import { AWAITING_VOTE_PHASES, committeeOfConfig, PHASE_STATUS, phaseStatus, stateOfResolution, venueParamsOf, voteOfApi } from './venue-resolution';
+import { MOCK_VENUE_PARAMS, mockVenueAccount, mockVenueMarket, mockVenueMarkets } from './mock/venue';
+
+const MEMBERS = ['Ef4ZeQPd2qjbEoU2rwmzFbgLz2tRihRdbeUW3QDLA1Sg', 'CK8dvsDWbUXTX4g3UHcwY9x2eAkTMsp5vUTTBFooZH1X', 'CfWssfihFd9Rfj1BbKqqr3fGJcZEcmAYxqoLbpAmBKzW'];
 
 const DEVNET_VENUE: VenueSettings = {
   fees: { protocol_bps: 50, creator_bps: 50, lp_bps: 100 },
@@ -23,7 +28,7 @@ const DEVNET_VENUE: VenueSettings = {
     resolver_reward_bps: 5000,
     winner_claim_priority_sec: 0,
   },
-  committee: { size: 3, quorum: 2 },
+  committee: { size: 3, quorum: 2, members: MEMBERS },
   paused: { bits: 0, trading: false, create: false, lp_add: false, turbo: false, parlay: false },
   parlay: { enabled: true, min_stake: '100000', max_payout: '250000000', fee_bps: 200, default_leg_cap_bps: 100, max_combined_odds_bps: '10000000', min_legs: 2, max_legs: 4 },
   turbo_feeds: 2,
@@ -70,8 +75,19 @@ const RESOLVED = {
     committee_outcome: 2,
     resolved_by: 'committee',
     cancel_reason: null,
+    // Both winning votes claimed (2 USDC of stake), so the pool is empty and the resolver's reward was paid.
+    bond_pool: '0',
+    resolver_reward: '0',
+    win_claimed: '2000000',
+    dispute_claimed: false,
   },
 } as unknown as VenueMarketDetailResponse;
+
+/** The same market right after the committee resolved it, before any claim (what the account held then). */
+const JUST_RESOLVED = {
+  ...RESOLVED,
+  resolution: { ...RESOLVED.resolution!, bond_pool: '12000000', resolver_reward: '9950', win_claimed: '0' },
+} as VenueMarketDetailResponse;
 
 describe('venueParamsOf (/v1/config venue)', () => {
   it('maps the devnet settings onto the rules the pages read', () => {
@@ -103,7 +119,7 @@ describe('venueParamsOf (/v1/config venue)', () => {
 });
 
 describe('stateOfResolution (the API resolution as the Market account)', () => {
-  const s = stateOfResolution(RESOLVED, 5000)!;
+  const s = stateOfResolution(RESOLVED)!;
 
   it('carries the votes, the dispute and the committee decision', () => {
     expect(s.id).toBe(3130699985079955038n);
@@ -124,8 +140,20 @@ describe('stateOfResolution (the API resolution as the Market account)', () => {
     expect(s.marketCredits).toBe(4_254_388n);
   });
 
-  it('recovers the resolver reward the first winning voter was paid (6.009950 = bond 1 + share 5 + reward 0.009950)', () => {
-    expect(s.resolverReward).toBe(9_950n);
+  it('carries the bond bookkeeping as the account stores it', () => {
+    expect(s.bondPool).toBe(0n);
+    expect(s.resolverReward).toBe(0n);
+    expect(s.winClaimed).toBe(2_000_000n);
+    expect(s.disputeClaimed).toBe(false);
+    expect(stateOfResolution({ ...RESOLVED, resolution: { ...RESOLVED.resolution!, dispute_claimed: true } })!.disputeClaimed).toBe(true);
+  });
+
+  it('previews the claims the devnet run paid from the served reward: 6.009950 to the first voter, 6 to the second', () => {
+    const j = stateOfResolution(JUST_RESOLVED)!;
+    expect(j.resolverReward).toBe(9_950n);
+    expect(voterClaim(j, { outcome: 2, bond: 1_000_000n, first: true })).toBe(6_009_950n);
+    expect(voterClaim(j, { outcome: 2, bond: 1_000_000n, first: false })).toBe(6_000_000n);
+    expect(voterClaim(j, { outcome: 1, bond: 1_000_000n, first: true })).toBe(0n);
   });
 
   it('is final, so the rules twin leaves it as it is', () => {
@@ -137,16 +165,18 @@ describe('stateOfResolution (the API resolution as the Market account)', () => {
   });
 });
 
-describe('resolverRewardOf', () => {
-  it('is 0 for an admin resolution, a market nobody won, or no reward', () => {
-    expect(resolverRewardOf(9950n, 5000, 'admin', 1n)).toBe(0n);
-    expect(resolverRewardOf(9950n, 5000, 'votes', 0n)).toBe(0n);
-    expect(resolverRewardOf(9950n, 0, 'votes', 1n)).toBe(0n);
-  });
-
-  it('inverts the fee split of a vote resolution', () => {
-    // 10 % reward of 1,000 fees: 100 paid, 900 left.
-    expect(resolverRewardOf(900n, 1000, 'votes', 1n)).toBe(100n);
+describe('the demo venue serves the same resolution', () => {
+  it("round-trips each demo account's bond bookkeeping through its served resolution", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const pick = (m: { bondPool: bigint; resolverReward: bigint; winClaimed: bigint; disputeClaimed: boolean }) =>
+      ({ bondPool: m.bondPool, resolverReward: m.resolverReward, winClaimed: m.winClaimed, disputeClaimed: m.disputeClaimed });
+    const markets = mockVenueMarkets();
+    for (const m of markets) {
+      const served = stateOfResolution(mockVenueMarket(m.market_id)!)!;
+      // The demo serves the account with the clock applied, as the API's reads settle it.
+      expect(pick(served), m.market_id).toEqual(pick(advance(mockVenueAccount(m.market)!, MOCK_VENUE_PARAMS, now)));
+    }
+    expect(markets.some((m) => m.resolution!.bond_pool !== '0')).toBe(true);
   });
 });
 
@@ -163,20 +193,11 @@ describe('phase', () => {
   });
 });
 
-describe('/votes', () => {
-  const votes = {
-    committee: {
-      members: ['Ef4ZeQPd2qjbEoU2rwmzFbgLz2tRihRdbeUW3QDLA1Sg', 'CK8dvsDWbUXTX4g3UHcwY9x2eAkTMsp5vUTTBFooZH1X', 'CfWssfihFd9Rfj1BbKqqr3fGJcZEcmAYxqoLbpAmBKzW'],
-      quorum: 2,
-      votes: [],
-      outcome: 2,
-      deadline: 1796344597,
-    },
-  } as unknown as VenueVotesResponse;
-
-  it('names the committee (3 operator-held devnet keys, quorum 2)', () => {
-    expect(committeeOfVotes(votes)).toEqual({ members: votes.committee.members, quorum: 2 });
-    expect(committeeOfVotes({ committee: { ...votes.committee, members: null } })).toBeNull();
+describe('committee and /votes', () => {
+  it('names the committee from /v1/config venue (3 operator-held devnet keys, quorum 2), with no market', () => {
+    expect(committeeOfConfig(DEVNET_VENUE)).toEqual({ members: MEMBERS, quorum: 2 });
+    expect(committeeOfConfig({ committee: null })).toBeNull();
+    expect(committeeOfConfig(null)).toBeNull();
   });
 
   it('reads an indexed vote as the Vote account', () => {

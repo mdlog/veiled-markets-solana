@@ -41,6 +41,11 @@ export interface ConfigResponse {
    */
   caps: { max_deposit: string; wallet_cap_24h: string; tvl_cap: string; tvl: string; min_deposit: string | null; max_buy_bps: number | null } | null;
   deposits_paused: boolean | null;
+  /**
+   * The change `propose_config` scheduled (Config.pending_eta and Config.pending, §12 F-04): `apply_config` may apply
+   * it from `eta`. Null when nothing is pending or before deployment. Optional: an older server does not send it.
+   */
+  pending_change?: PendingConfigChange | null;
   /** Longest valid_until − now the program accepts (§12 I-07: 3600 s). */
   max_valid_for: number;
   relayer: {
@@ -69,6 +74,18 @@ export interface ConfigResponse {
   venue_deployed?: boolean;
   /** The venue's settings, read from VenueConfig (cached); null before it is initialized or when the venue is off. */
   venue?: VenueSettings | null;
+}
+
+/** A timelocked Config change waiting out its delay. Each value is the new one; null = that value does not change. */
+export interface PendingConfigChange {
+  /** Unix seconds from which the admin may apply it. */
+  eta: number;
+  /** Micro-USDC. */
+  min_fee: string | null;
+  max_fee: string | null;
+  screening_signer: string | null;
+  /** Seconds. */
+  attestation_max_ttl: number | null;
 }
 
 /** `/v1/config` `venue`: what the app shows about how venue markets trade and resolve. */
@@ -106,8 +123,8 @@ export interface VenueSettings {
     /** Seconds after a resolution in which only winners claim (refunds wait). */
     winner_claim_priority_sec: number;
   };
-  /** The resolution committee (the Committee account), null before one is set. */
-  committee: { size: number; quorum: number } | null;
+  /** The resolution committee (the Committee account), members included: a committee page needs no market. Null before one is set. */
+  committee: { size: number; quorum: number; members: string[] } | null;
   /** `VenueConfig.paused` and its bits. Exits (redeem, refund, LP withdraw, claims) are never paused. */
   paused: { bits: number; trading: boolean; create: boolean; lp_add: boolean; turbo: boolean; parlay: boolean };
   /** The parlay pool's switch and limits, null before `init_parlay`. */
@@ -401,6 +418,20 @@ export interface VenueResolution {
   resolved_by: 'admin' | 'votes' | 'committee' | 'dispute' | null;
   /** From the indexed Cancelled event (null when not cancelled or not indexed). */
   cancel_reason: 'admin' | 'resolution_deadline' | 'committee_timeout' | null;
+  /**
+   * The account's bond bookkeeping, micro-USDC. `bond_pool`: the bonds the vault holds for this market (votes and the
+   * dispute, less what claims paid; after a resolution also the losing bonds until the winners claim their share).
+   */
+  bond_pool: string;
+  /**
+   * The resolver's reward, set aside from the protocol fees at resolution and still owed: 0 before, and again once the
+   * resolver's bond claim paid it (the paid amount is then only in that claim's event).
+   */
+  resolver_reward: string;
+  /** Winning stake already claimed; when it reaches the whole winning stake, the dust in `bond_pool` goes to the fees. */
+  win_claimed: string;
+  /** The disputer claimed the dispute bond (a dispute that lost is never claimed). */
+  dispute_claimed: boolean;
 }
 
 export interface VenueMarketsResponse {

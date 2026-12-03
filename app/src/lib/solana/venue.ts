@@ -25,7 +25,7 @@ import { isMockData } from './mode';
 import { cachedView, invalidateViews } from './rpc';
 import { advance, VENUE_STATUS, type VenueMarketState } from './venue-advance';
 import type { VenueCommittee, VenueParams, VenueVote } from './venue-accounts';
-import { committeeOfVotes, stateOfResolution, venueParamsOf, voteOfApi } from './venue-resolution';
+import { committeeOfConfig, stateOfResolution, venueParamsOf, voteOfApi } from './venue-resolution';
 import {
   MOCK_VENUE_PARAMS,
   mockPostMetadata,
@@ -108,17 +108,11 @@ export function readVenueRules(): Promise<VenueParams | null> {
   });
 }
 
-/** The committee's size and quorum as /v1/config `venue` serves them (null before one is set). */
-export function readVenueCommitteeSize(): Promise<{ size: number; quorum: number } | null> {
-  if (isMockData()) return Promise.resolve({ size: mockVenueCommittee(walletStore.get().publicKey).members.length, quorum: MOCK_VENUE_PARAMS.committeeQuorum });
-  return cachedView('venue:committee-size', 30_000, async () => (await call('/v1/config', () => api.config())).venue?.committee ?? null);
-}
-
 /** The Market account's resolution state, as stored, from the API's `resolution` (null when unreadable). */
 export async function readVenueState(pda: string): Promise<(VenueMarketState & { id: bigint }) | null> {
   if (isMockData()) return mockVenueAccount(pda);
-  const [d, rules] = await Promise.all([readVenueMarket(pda).catch(() => null), readVenueRules().catch(() => null)]);
-  return d ? stateOfResolution(d, rules?.resolverRewardBps ?? 0) : null;
+  const d = await readVenueMarket(pda).catch(() => null);
+  return d ? stateOfResolution(d) : null;
 }
 
 /** A market's votes, dispute, committee votes and the bonds a vote or a dispute costs now (public data). */
@@ -165,17 +159,12 @@ export async function readVenueVote(pda: string, voter: string): Promise<VenueVo
 }
 
 /**
- * The resolution committee, or null before the admin sets one. A failed read throws (it is not "no committee").
- * /v1/config serves its size and quorum; its members come with any market's /votes (the Committee account, else the
- * last indexed CommitteeSet), so they are read from the newest venue market's.
+ * The resolution committee (its members and quorum, from /v1/config `venue`), or null before the admin sets one. A
+ * failed read throws (it is not "no committee").
  */
-export async function readVenueCommittee(): Promise<VenueCommittee | null> {
-  if (isMockData()) return mockVenueCommittee(walletStore.get().publicKey);
-  const size = await readVenueCommitteeSize();
-  if (!size) return null;
-  const [first] = await listVenueMarkets();
-  const v = first ? await readVenueVotes(first.market) : null;
-  return (v && committeeOfVotes(v)) ?? { members: [], quorum: size.quorum };
+export function readVenueCommittee(): Promise<VenueCommittee | null> {
+  if (isMockData()) return Promise.resolve(mockVenueCommittee(walletStore.get().publicKey));
+  return cachedView('venue:committee', 30_000, async () => committeeOfConfig((await call('/v1/config', () => api.config())).venue));
 }
 
 /** A committee member's vote on a market (its outcome), or null. */

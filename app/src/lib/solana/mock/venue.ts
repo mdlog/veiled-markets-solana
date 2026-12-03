@@ -379,6 +379,10 @@ export function mockResolution(m: VenueMarketState, at = now()): VenueResolution
     committee_outcome: (m.flags & FLAG.COMMITTEE_FINALIZED) !== 0 ? m.committeeOutcome : null,
     resolved_by: m.status === VENUE_STATUS.RESOLVED ? (RESOLVED_BY_NAME[m.resolvedBy] ?? null) : null,
     cancel_reason: m.status === VENUE_STATUS.CANCELLED ? (escalated ? 'committee_timeout' : 'resolution_deadline') : null,
+    bond_pool: String(m.bondPool),
+    resolver_reward: String(m.resolverReward),
+    win_claimed: String(m.winClaimed),
+    dispute_claimed: m.disputeClaimed,
   };
 }
 
