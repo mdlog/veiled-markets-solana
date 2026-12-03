@@ -23,6 +23,7 @@ node scripts/devnet/run.mjs venue-smoke     # metadata → private MKT_CREATE �
 node scripts/devnet/run.mjs venue-admin status   # venue config, pending timelocked change, committee (read-only)
 node scripts/devnet/run.mjs venue-admin parlay-status   # ParlayGlobals (read-only); parlay-init / parlay-fund / parlay-leg change it
 node scripts/devnet/run.mjs venue-demo-markets --dry   # the demo markets (Pyth-resolved, open past judging); without --dry: create them privately
+node scripts/devnet/run.mjs venue-resolution   # a Pyth question resolved end to end: votes, a dispute, the committee, bond claims, private REDEEM + LP_WITHDRAW
 node scripts/devnet/run.mjs upgrade-program venue <so>  # buffer → write → Upgrade through the loader, for SBPFv3 ELFs (see below)
 node scripts/devnet/run.mjs turbo-feeds --check  # Pyth accounts and feed PDAs (read-only); without --check: set_turbo_feed
 bash scripts/devnet/run-keeper.sh                # the turbo keeper, detached (KEEPER_DRY_RUN=1 to simulate only)
@@ -98,6 +99,33 @@ market is open past the judging. All four are approved parlay legs with a 25 % c
   see a ticket note. Fixed in `services/api/src/indexer/parse.ts`. The one leaf indexed before the fix (tree 0, index
   77) was set to the chain's `Leaves.minted_amount`, 12,000,000, with the service stopped and the DB backed up
   first.
+
+## Venue resolution, end to end (3 Dec 2026, UTC)
+
+`node scripts/devnet/run.mjs venue-resolution` (`scripts/devnet/venue-resolution.mts`; steps and signatures in
+`$DEVNET_DIR/venue-resolution.json`). Market `EP7JcXa4Em4h8fdSFDkJEwPW6VUDVpC5gDUaAySVAWL` (id 3130699985079955038):
+"Will the Pyth SOL/USD price published closest to 00:05 UTC on 3 Dec 2026 be above $71.50?"
+
+1. **Created privately** by the demo user with 20 mUSDC of liquidity, then a private MKT_BUY of 2 mUSDC on each
+   outcome: [MKT_CREATE](https://explorer.solana.com/tx/3KMChmnWcr39mfyCz4FAcS2gyg1DCb5dUtw2cFGHxgJ9zFv7cHNURWbtru6vmxJrGcx4DJmooaurYYUufCQgaUC4?cluster=devnet) · [buy Yes](https://explorer.solana.com/tx/5mT6ZpWNPpkZTrVHw1QHg1ssSz9LJbHc84sAM4g5AvPbiEqywcvFNHMNEmPmW9o4ycKnq2Hk6X1EXMjybmFrNXjz?cluster=devnet) · [buy No](https://explorer.solana.com/tx/31zNvgmYipAAUygyQrmU254aTYAsoC13otbPt4jrfFTV42kgc5q8M185PXRi2HBpGgJvcoXycRPH2p4BzYU4z5At?cluster=devnet). All three are relayer-signed; the user's key and
+   mUSDC account appear in none of them.
+2. **The answer, read on chain.** Pyth SOL/USD (`7UVimffx…`) published at 00:05:15 UTC, 15 s after the close,
+   $70.5466 ± 0.0212: below $71.50, so **No** (7 updates sampled around the close).
+3. **Three bonded votes** (public, 1 mUSDC each): two for No, one deliberately for Yes. [vote 1](https://explorer.solana.com/tx/3mKBx37VzcqDqnE9rRb7LHvLpZBkXsW35vyuFnVEEaM9PzZQterRcii9UmQRiASQ5KTUdoVQJCFyDFAyv7HPvxH5?cluster=devnet) · [vote 2](https://explorer.solana.com/tx/5s1cf152ydXTDPT46pJqtPv28DBWaCgLZDvSSTMzfJAXbYubeSRqMyBAxSUGHGksUHdo6gfDeBMfTkNj95Z6idKp?cluster=devnet) · [vote 3](https://explorer.solana.com/tx/539UkAJD6uGEEeRFiCGL81ur17nymvNSDDCBsDHvo4msTsb4TENCrfNAMBiy8trWMg7ABkhmHNWPZwQXHbyJ5j5F?cluster=devnet).
+4. **A dispute for Yes** after the 30-minute vote window, bonded 9 mUSDC (3 × the bonded total), which counts the
+   vote first: [VotesCounted + Disputed](https://explorer.solana.com/tx/v7qwhyMxBKUwBnuq6DvNnGEQDNSxWPxL7E9Ff7wNePZrctamvB9pToeSkLaUXGMJHuD8kW7vt8xMQH9W37FkvnD?cluster=devnet). Then anyone escalates: [Escalated](https://explorer.solana.com/tx/4TM8NHqqXVhKmbtavcp4L61bi5i75qbS7UQq3M5e78CSWepyJgsnXNsNfDhJUuvNnXaTzmh7cCtwWaGEY3QH77kc?cluster=devnet).
+5. **The committee** (2 of the 3 operator-held devnet keys) votes No: [member 1](https://explorer.solana.com/tx/4y4cLDUvZtNvHqyE12JHLekT9hBcwB2sS74V6FHccjA1G2N2SoQpLSpxK7atQh11WzopdEZeUaL8DpmETG4BT2xY?cluster=devnet) · [member 2](https://explorer.solana.com/tx/28v5nSzm4JehoJWh1EutoAX5pWY2akTwg6cC2GC2r9o2jFHTygudcMwZYdUcJ2ArdKQU4yPqK7Mup9AZop7TxsFZ?cluster=devnet) ·
+   [CommitteeDecided](https://explorer.solana.com/tx/617VnQjorzBJWbh9KUeGKz7D8tyrznJsXSDagELqrCjEcYc4m6YyZMkTBYpSGrjbajUstPau2tbEVjtvgaLCzqvK?cluster=devnet) · [Resolved](https://explorer.solana.com/tx/5cEhwuE8KqEA87AWiQ2Sa7GnGg6wD7xQTBVnUELN1KvtwQd8JWCJ6DhfuEpdPrJLpkThRjsczUo94DgFiNYLkFzX?cluster=devnet) (winner No, by the committee).
+6. **Bonds.** The two right voters claimed 6.00995 and 6 mUSDC: their own bond plus half each of the slashed 10
+   (the wrong vote and the dispute). The first right voter also earned the resolver reward of 0.00995 mUSDC.
+   [claim 1](https://explorer.solana.com/tx/LgxLG38vArknnD76jpek6fhAAAtL8ks8kZxGbqz453Ymy735FNCLkUxsm7mFFAHRPgzxXCyiRgCSgLJ99vdhXYb?cluster=devnet) · [claim 2](https://explorer.solana.com/tx/5LuZFxi4AcFTEya4zCeQWtPmSbEhKDuJWkcysS6yYaheFMrq955Tvweu8VBQ18xCzE79X8tS5AkbKWri1C6Ep9yu?cluster=devnet). The wrong voter claimed 0: [claim 3](https://explorer.solana.com/tx/4ix65r8zp8bgfmEmZh9U8yJwmapbwz7LR85YjsM3bFNjkYXcRuFJheYrmt1ZztxjtmC48nSCE5kyJqBeS2iE1feZ?cluster=devnet). The disputer's claim is
+   refused with `LosingDispute` (simulated, not sent). The committee members closed their votes and took back
+   the rent: [close 1](https://explorer.solana.com/tx/4eabC8XieN8QXy87G46NxWpJXkoCEnLKVz7uijb2JUn5UfRpHWCgE2G23nKrm7vU9n3nbKV6CA4vmY9NzpvvuQgm?cluster=devnet) · [close 2](https://explorer.solana.com/tx/V84EKdNY7piydamfpvRCnS9XugNGnY9kyFwgrVXAaWLBxa4rCGyQoF89MNHRpNEcpfvA7i19LLFZ4vpf3LjHgPB?cluster=devnet).
+7. **Private exits.** [MKT_REDEEM](https://explorer.solana.com/tx/2Atbffr92GyzVXjMkzob7nz66FcBrn2pz7NDuXTRfbHm7vLsNKrGTwGs7cQ86Scz2BAqnVMc42huCGCbsseXKGtC?cluster=devnet) of the 4.254388 winning No shares, and [LP_WITHDRAW](https://explorer.solana.com/tx/PQbKeqMD428cHQrHTekPvHaSmVfGWg4tzPyFx1A5TuFue65CybpVdbhPUKMSwJY1yY2yA57YR998TaFw3X3RCdr?cluster=devnet) of the creator's
+   19.99 LP units. Both are relayer-signed, and the user's key and mUSDC account are absent from both.
+
+The voters and the disputer are devnet keys made for this run (`devnet-voter-{1,2,3}`, `devnet-disputer`, mode
+0600), funded by the deployer.
 
 ## SBPFv3: devnet refuses v0/v1/v2 deploys since 2 Dec
 
