@@ -40,8 +40,9 @@ machines, then a Solana mainnet beacon; [details](circuits/ceremony/RESULT.md)).
 
 Every prediction-market position on Solana is public. Pick any pm-AMM market and you can list its holders by
 wallet, with side, size and value; pick any wallet and you get every position it holds. No login or API key is
-needed, because it is all on chain. The app's **Radar** page (`/radar`) does exactly this on live devnet data
-([screenshot](app/docs/port-screens/radar.png)).
+needed, because it is all on chain. Our **Radar** page (`/radar`) did exactly this on live devnet data
+([screenshot](app/docs/port-screens/radar.png)); since the pm-AMM sunset of 3 Dec it ships only in builds with
+`VITE_FEATURES=pmamm`.
 
 **Who uses Veiled** (`docs/solana/POSITIONING.md`):
 - **Traders whose wallet is already known.** Each of their positions gets copied or traded against.
@@ -69,7 +70,7 @@ This is the one place where per-feature status is kept. Other files link here. "
 | WITHDRAW, only to the wallet that deposited | Yes | Yes | [WITHDRAW `4Fp7UA…gLR39`](https://explorer.solana.com/tx/4Fp7UA2y9xkLiFD1G2tKAmU83SZuLTxqqzP7kjm66zER2iSzu6vvbu3ys1HB6pk2NQD3t8jvups26EcbiSZgLR39?cluster=devnet) |
 | Radar: pm-AMM holders by wallet, and the pool's trail | Reads the chain | Only with `pmamm` (off in the release since 3 Dec) | [screenshot](app/docs/port-screens/radar.png) |
 | Selective disclosure: a note receipt checked against the chain | Reads the chain | Yes (`/verify`) | [screenshot](app/docs/port-screens/verify.png) |
-| Venue markets: private MKT_CREATE with 2–4 outcomes and creator liquidity | Yes: 5 markets | Yes (`venueMarkets`, `create`): created from the Create page, the wallet in no transaction, e.g. [`3ofP6A…MAsD`](https://explorer.solana.com/tx/3ofP6AQDV8YnG2TSDhAUiFcLE9T3KbQuFvvKS6t7qnLKdmPou4XTHW5y4gtxiuW51rspfWnrAzFtTJLX7NBDMAsD?cluster=devnet) | [create `4wsCs3…7Bc2k4Zr`](https://explorer.solana.com/tx/4wsCs3GykS2jptLEmKAVvnSKeAnwN6zXzY21mmQJ37VcJ1KS1wDnpvexYWcb6aevN91tg9EsR5KLwGRq7Bc2k4Zr?cluster=devnet) (market [`9fjasR…i7bR`](https://explorer.solana.com/address/9fjasR5g58uDE9MW7DqKcbTkxLwvqhZGH19EybR2i7bR?cluster=devnet)) |
+| Venue markets: private MKT_CREATE with 2–4 outcomes and creator liquidity | Yes: 20 markets by 3 Dec (12 trading and 2 settled on the list; test markets hidden) | Yes (`venueMarkets`, `create`): created from the Create page, the wallet in no transaction, e.g. [`3ofP6A…MAsD`](https://explorer.solana.com/tx/3ofP6AQDV8YnG2TSDhAUiFcLE9T3KbQuFvvKS6t7qnLKdmPou4XTHW5y4gtxiuW51rspfWnrAzFtTJLX7NBDMAsD?cluster=devnet) | [create `4wsCs3…7Bc2k4Zr`](https://explorer.solana.com/tx/4wsCs3GykS2jptLEmKAVvnSKeAnwN6zXzY21mmQJ37VcJ1KS1wDnpvexYWcb6aevN91tg9EsR5KLwGRq7Bc2k4Zr?cluster=devnet) (market [`9fjasR…i7bR`](https://explorer.solana.com/address/9fjasR5g58uDE9MW7DqKcbTkxLwvqhZGH19EybR2i7bR?cluster=devnet)) |
 | Venue trading: private MKT_BUY and MKT_SELL | Yes | Yes (`venueMarkets`), e.g. the buy [`3bg5U5…7sf8G`](https://explorer.solana.com/tx/3bg5U54q8AfxtwyVTuvrF5G5vcdsup2PzmCtyzZcotDwUXcj3u4FUpXDZhBVfQpE1Fy81UcfRNm9YaWFpan7sf8G?cluster=devnet) | [MKT_BUY `CrS2jM…4YG1RRg`](https://explorer.solana.com/tx/CrS2jML5SZv8mv5hdpjJFVUZYgnrvoQv5EghDnoojxABAWpLQV9Awx1Fq9UiKW32GGqDgPTNrZB9iALT4YG1RRg?cluster=devnet) · [MKT_SELL `g8DTQS…hX24G5w`](https://explorer.solana.com/tx/g8DTQSfEk86gu9C69zHyVtV9UYBqq3rVRDrWDnn3j9n8nZG4FH8gCvSssSNtEKY4vX9GB4sWMs2UeZmJhX24G5w?cluster=devnet) |
 | Venue liquidity: private LP_ADD; LP_WITHDRAW, MKT_REDEEM, MKT_REFUND | LP_ADD, LP_WITHDRAW and MKT_REDEEM yes ([resolution run](docs/solana/DEVNET.md#venue-resolution-end-to-end-3-dec-2026-utc)). MKT_REFUND (a cancelled market) is tested in LiteSVM, not yet run on devnet | Yes (`liquidity`): LP_ADD from the market's Liquidity tab, [`3rYHxV…1PxmC`](https://explorer.solana.com/tx/3rYHxVqErNnnrsRgE1exfMB49U9PWcsRA4dXLGCDDDUzazyLYBcfVLQaCCyrF3w7bMJanZiiUCfGBHrncZQ1PxmC?cluster=devnet) | [LP_ADD `5UabYg…aGau2TEh`](https://explorer.solana.com/tx/5UabYg7uAc2bUzxAi398s9NkyPjYiyBw4G2kEmyU6HyaN2FaFeEWvVj6PtSJ9rEAvt6Fuoy97cW8LLmxaGau2TEh?cluster=devnet) |
 | Resolution: bonded votes, disputes, committee | Yes, end to end on 3 Dec: three bonded votes, a dispute, the committee (2 of 3), settle and the bond claims, on a market resolved from Pyth ([run](docs/solana/DEVNET.md#venue-resolution-end-to-end-3-dec-2026-utc)) | Yes (`resolution`, `committee`): Close Market and a bonded vote from the market page; the committee desk lists the members from `/v1/config` | [committee `BCNiTo…W7u5m`](https://explorer.solana.com/address/BCNiToqHjkSTsf3JxzPQcav7dbny7LczLNaVyyDW7u5m?cluster=devnet) |
@@ -244,8 +245,9 @@ The services API keeps less than the chain: it stores no turbo bet amounts and n
 <!-- Numbers: solana/README.md "Measured compute units and transaction sizes"; solana/programs/veiled_venue/REPORT.md
      (perf.rs); docs/solana/DEVNET.md (devnet smoke and parlay). -->
 
-- **The liquidity is already here.** pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`) runs the same program on
-  devnet and mainnet. Veiled is a private account on top of that public liquidity.
+- **Prediction markets already run here, in public.** pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`) runs
+  the same program on devnet and mainnet, and every position on it can be read by wallet. Veiled's pool traded that
+  liquidity privately (actions 1–4) before the app moved to its own venue.
 - **Zero-knowledge verification is cheap.** Groth16 with 12 public inputs costs about 100k CU through the
   `alt_bn128` syscalls. Solana's Poseidon syscall matches circomlib, so the browser, the circuit and the program
   compute the same hashes.
@@ -380,7 +382,8 @@ know of no outside user and count none of them as users. Turbo rounds open and s
 but nobody has bet yet. Rounds from before 22:20 UTC are not in the API's index, so the turbo row undercounts.
 
 TODO(traction): final counts at submission. Count distinct depositing wallets minus the team's, private trades,
-volume and fees on pm-AMM, turbo rounds settled, and parlay tickets.
+venue volume and fees, evidence items judged and paid, markets settled by bonded votes, turbo rounds settled, and
+parlay tickets.
 
 ## Trust model and compliance
 
@@ -486,7 +489,7 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys (`
   and buys are capped.
 
 **Open risks from NEAR-PORT §6**
-- R-1, scope: the venue UI is still being wired (above).
+- R-1, scope: closed. The app is the venue; pm-AMM markets left the list on 3 Dec.
 - R-2, the new program and the `veiled` CPI change are unaudited.
 - R-4, Pyth on devnet.
 - R-6, compute and size. The tightest relayed action is a 4-leg PARLAY_BUY at 1,125 B.
@@ -507,7 +510,8 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys (`
 
 ## Roadmap
 
-1. Wire the venue into the app: markets, creation, LP and resolution first, then turbo and parlays.
+1. Resolution without our keys: AI judges and resolvers run by independent operators, and committee members we do
+   not hold, so no single key forecasts or votes on every pot.
 2. A multi-party phase-2 ceremony with at least three independent contributors (`circuits/ceremony/`, `make-kit.sh`).
 3. An external audit of both programs, the circuit and the services, then a legal review, before any mainnet
    deployment.

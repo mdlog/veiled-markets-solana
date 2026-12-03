@@ -1,7 +1,8 @@
 # Veiled on devnet
 
 Bootstrapped on 2 December 2026, 09:49–09:58 UTC. A smoke test ran at 09:59 UTC, and its private round trip
-passed. The service runs locally on `127.0.0.1:18790` against the public devnet RPC (it is not publicly hosted yet).
+passed. The service runs on `127.0.0.1:18790`, reads the chain through a Helius devnet RPC since 3 Dec, and is served
+publicly at https://veiled.mdloglabs.org/v1.
 
 Every figure below comes from the run's state files, which live outside the repo:
 - `/media/mdlog/mdlog/build-cache/veiled-solana/c/devnet/bootstrap.json`
