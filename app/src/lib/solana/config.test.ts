@@ -44,7 +44,7 @@ describe('VITE_FEATURES', () => {
   });
 
   it('turns on the listed venue flags, trimming spaces', () => {
-    const f = parseFeatures(' venueMarkets, create ,liquidity,resolution,committee, turbo,parlays');
+    const f = parseFeatures(' venueMarkets, create ,liquidity,resolution,committee, turbo,parlays, aiResolver');
     for (const flag of BUILDABLE_FEATURES) expect(f[flag], flag).toBe(true);
     expect(f.pmamm).toBe(true);
   });
@@ -65,12 +65,17 @@ describe('VITE_FEATURES', () => {
     expect(f.venueMarkets).toBe(false);
   });
 
-  it('cannot turn on proposals or the AI resolver, and ignores unknown names', () => {
-    const f = parseFeatures('proposals,aiResolver,nonsense,VENUEMARKETS');
+  it('turns on the AI resolver when listed (drafting still shows only when its /health says a model key is set)', () => {
+    const f = parseFeatures('aiResolver');
+    expect(f.aiResolver).toBe(true);
+    expect(f.create).toBe(false);
+  });
+
+  it('cannot turn on proposals, and ignores unknown names', () => {
+    const f = parseFeatures('proposals,nonsense,VENUEMARKETS');
     expect(f.turbo).toBe(false);
     expect(f.parlays).toBe(false);
     expect(f.proposals).toBe(false);
-    expect(f.aiResolver).toBe(false);
     expect(f.venueMarkets).toBe(false);
     expect('nonsense' in f).toBe(false);
   });

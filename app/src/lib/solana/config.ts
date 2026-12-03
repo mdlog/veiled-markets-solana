@@ -133,11 +133,13 @@ const DEFAULT_FEATURES = {
 export type FeatureFlag = keyof typeof DEFAULT_FEATURES;
 
 /**
- * The flags a build may turn on. Proposals and the AI resolver wait for their programs and services, so
- * VITE_FEATURES cannot turn them on yet. Turbo and parlays read the venue routes (/v1/venue/rounds, /turbo/feeds,
- * /parlay/*) and go through the engine (actions 12–15).
+ * The flags a build may turn on. Proposals wait for their program, so VITE_FEATURES cannot turn them on yet. Turbo and
+ * parlays read the venue routes (/v1/venue/rounds, /turbo/feeds, /parlay/*) and go through the engine (actions
+ * 12–15). aiResolver points the create page at services/resolver (VITE_AI_RESOLVER_URL, /ai behind serve-web.mjs):
+ * the source check works without a model key; "Describe it to AI" and the AI review show only when its /health
+ * reports a key (drafting not off).
  */
-export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['venueMarkets', 'create', 'liquidity', 'resolution', 'committee', 'turbo', 'parlays'];
+export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['venueMarkets', 'create', 'liquidity', 'resolution', 'committee', 'turbo', 'parlays', 'aiResolver'];
 
 /** The flags for a VITE_FEATURES value: the defaults, with each listed buildable flag turned on. Unknown names are ignored. */
 export function parseFeatures(list: string | undefined | null): Readonly<Record<FeatureFlag, boolean>> {
