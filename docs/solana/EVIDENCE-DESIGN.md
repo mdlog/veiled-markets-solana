@@ -26,6 +26,7 @@ we lead with. Two additions make it the market where AI agents work for the trad
 | The public feed never names the market; we rebuilt it from pot amounts | Pot, items, verdicts and payouts are per market and public |
 | Hedging is stopped by netting per person, so Delphi must know who you are | A proper scoring rule with a stake: moving the forecast both ways nets ≤ 0 whoever you are, so the sender can stay anonymous |
 | Bounties go to a public wallet and leaderboard | Commit and claim are private pool actions sent by the relayer: the stake comes from, and the payout returns to, the sender's private balance |
+| The organiser sees every submission before anything orders it | The hash is committed on chain first; the content reaches us only afterwards, so we cannot copy a fact ahead of its sender |
 | Submitting both sides is banned by rule only | Submitting both sides is unprofitable by construction (§3.3) |
 
 ## 2. Goals, non-goals, anti-goals
@@ -33,7 +34,10 @@ we lead with. Two additions make it the market where AI agents work for the trad
 Goals
 - A sender's wallet never appears in an evidence transaction; only the content hash is public until the cutoff.
 - Every number that decides a payout is on chain or reproducible from on-chain data plus revealed content.
-- A judge that is wrong or slow cannot take the senders' stakes; at worst an item is refunded.
+- The judge is trusted for its forecasts only, and every forecast is on chain with a receipt that becomes public at the
+  cutoff. Nobody, the judge, the funder and us included, can take a sender's stake: a forfeited stake stays locked in
+  the pot for good, and the funder can take back only the part of its subsidy that no item earned. A slow judge
+  costs nothing: an unjudged item is refunded.
 - Works end to end on devnet through the app UI, and for agents through a documented API (skill.md).
 
 Non-goals (v1)
@@ -93,8 +97,13 @@ When the market resolves with winner w:
 - A cancelled market refunds every stake (Δ = 0) and the subsidy to the funder.
 - Unjudged at `close_ts`: refunded.
 
-Leftover funds (forfeits not paid out, subsidy not used) go back to the funder when the admin closes the pot after
-every item has been claimed or 30 days after resolution.
+Where the money goes (so that no one can profit from a sender's loss):
+- Gains are paid from the subsidy only: `r = min(1, B / (S·P_w))` (all in the same 1e8 scale). The formula above with
+  forfeits in the numerator is replaced by this one. Hedging still nets ≤ 0 (the loss side is whole, the gain side
+  scaled by r ≤ 1).
+- A forfeited part of a stake stays locked in the pot: no instruction moves it.
+- Once the market is final the funder may close the pot and take back `B − G`, with `G = ceil(r·S·P_w)` the gains the
+  items can still claim. Item claims never expire.
 
 ### 3.4 Privacy
 
@@ -102,8 +111,10 @@ every item has been claimed or 30 days after resolution.
   (asset = the item id, sub 0, amount S). The relayer signs.
 - Claim: private action EVIDENCE_CLAIM. Spends the evidence note, mints a USDC note of `pay_i − fee`.
 - The note stays origin-bound (B1), like LP, turbo and parlay notes: payouts return to the same person's balance.
-- The content goes to the API over HTTPS (IP-level only, like the relayer) and is published at the cutoff together
-  with the salt, so anyone can check `sha256` against the committed hash.
+- The client computes the content hash itself (the canonical form is fixed, §5), commits, and only then sends the
+  content to the API, which accepts it only for an item already on chain with that hash. The content is published at
+  the cutoff with its salt, so anyone can check it. Content that has not arrived 3 minutes after its commit is judged
+  "unverifiable" (stake refunded), so the in-order queue never stalls for long.
 
 ## 4. On-chain changes (approach: new venue actions, the parlay pattern)
 
@@ -141,7 +152,8 @@ Instructions
 - `refresh_forecast(p, receipt_hash)`: judge; only when no item is pending (items == judged); before `close_ts`.
 - `judge_evidence(index, p_refresh, p_after, verdict, receipt_hash)`: judge; `index == judged`; before `close_ts`;
   computes Δ, updates pos/neg/forecast.
-- `close_evidence_pot()`: admin; after every item is claimed or 30 days after resolution; remainder to the funder.
+- `close_evidence_pot()`: admin; once the market is final; pays the funder `B − G` (§3.3) and marks the pot closed.
+  Claims keep working after it.
 - `execute` actions 16 (create item, `now < cutoff`, pot open) and 17 (pay per §3.3 once the market is resolved or
   cancelled; marks claimed; pays from the vault to the pool, returns `usdc_out`).
 - Events for each, carrying the numbers above.
@@ -155,21 +167,30 @@ API (`services/api`)
 - Index pots and items (account reads plus events), serve `GET /v1/evidence/:marketId` (pot, forecast path, items;
   content and salt only after the cutoff) and `GET /v1/evidence/receipts/:hash` (verdict and numbers before the cutoff,
   full receipt after).
-- `POST /v1/evidence/:marketId/content {note, links ≤ 2, salt}` → `{hash}`; stored, private until the cutoff;
-  rate-limited per IP. Canonical hash: `sha256` of the UTF-8 JSON `{"v":1,"market":"<id>","note":…,"links":[…],"salt":"<hex>"}`
+- `POST /v1/evidence/:marketId/content {note, links ≤ 2, salt}`: accepted only when an item of that market with that
+  hash is on chain; stored, private until the cutoff; rate-limited per IP.
+- Receipts (judge and vote) live in the API database, posted by the agent loop over an internal, token-protected route.
+  `GET /v1/evidence/receipts/:hash` serves a judge receipt redacted (verdict and numbers only) until its pot's cutoff;
+  `GET /v1/ai/receipts/:hash` serves vote receipts (written after close, never redacted). Canonical hash: `sha256` of the UTF-8 JSON `{"v":1,"market":"<id>","note":…,"links":[…],"salt":"<hex>"}`
   with keys in that order.
 - Internal, token-protected `GET` of pending content for the judge.
 
-Judge and voter (`services/resolver`, which already has Claude and the source reader)
+Judge and voter. The loops run in `services/keeper` (it already reads the chain and sends transactions); the LLM
+decisions come from `services/resolver` (it already has Claude and the source reader) over two internal, token-protected
+routes that are pure functions of their input: `POST /internal/judge` and `POST /internal/vote-decision`.
 - Judge loop: for each open pot, the next unjudged item in order. Call 1: forecast from the market, the rules and the
   earlier items only → `p_refresh`. Call 2: add item i (its note and fetched links) → `p_after`, verdict, the earlier
   index if a duplicate. Store the receipt (prompt hashes, sources read, both answers), post `judge_evidence`. At most
   a few items per pot per hour; a pending item past `close_ts` is simply refunded.
-- Voter loop: for each venue market past `close_ts` and within its resolution deadline that the AI key has not voted
-  on: read the resolution source and the revealed evidence; vote only at confidence ≥ 0.9, with evidence
-  `https://veiled.mdloglabs.org/ai/receipts/<sha256>#<sha256>` (≤ 300 B).
+- Voter loop: for each venue market **with an evidence pot**, past `close_ts` and within its resolution deadline,
+  that the AI key has not voted on: read the resolution source and the revealed evidence; vote only at confidence
+  ≥ 0.9, with evidence `https://veiled.mdloglabs.org/v1/ai/receipts/<sha256>` (≤ 300 B). Devnet keeps
+  `min_voters = 3`: the AI is one bonded voter among three, never the resolver on its own (one vote also stops the
+  admin path, so it votes only where the pot gives it something to read).
 - Keys: `devnet-ai-judge.json` (judge and voter, one key), funded with devnet SOL and mUSDC for vote bonds. Never logged.
-- serve-web exposes `/ai/receipts/*` read-only.
+- Demo: the four live venue markets close 14–31 Dec, after the deadline. For the full cycle on devnet a short market
+  is created (close ≥ 1 h after create, resolution deadline ≥ 90 min after close), with a pot; the AI votes, and two
+  existing voter keys vote too, as `scripts/devnet/venue-resolution.mts` did.
 
 App
 - Market page (venue): "AI forecast and evidence": the forecast path next to the market price, the item list (index,
