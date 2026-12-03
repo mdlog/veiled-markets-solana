@@ -8,11 +8,13 @@ import { formatUsdc } from '@/lib/solana/format'
 export function Faq() {
   const facts = useProtocolFacts()
   // Solana: pm-AMM's swap fee on every buy and sell, and the relayer's fee for submitting a private action. With pm-AMM
-  // off (FEATURES.pmamm), the fees of Veiled's own markets (devnet VenueConfig: 0.5% protocol and 0.5% to the market's
-  // pool on every trade, 1.0% to liquidity providers on a sell; scripts/devnet/venue-init.mts, /v1/config).
-  const fee = FEATURES.pmamm
-    ? `A buy or a sell pays pm-AMM’s ${formatPct(facts.feePct)} swap fee, split between the pm-AMM DAO and the market’s creator.`
-    : 'A buy pays 1.0%: 0.5% to the protocol and 0.5% to the market’s pool. A sell pays 2.0%: the same 1.0% plus 1.0% to the liquidity providers.'
+  // off (FEATURES.pmamm), the fees of Veiled's own markets (devnet VenueConfig: 0.5% protocol and 0.5% creator fee on
+  // every trade, 1.0% LP fee on a sell; scripts/devnet/venue-init.mts). The creator and LP fees stay in the market and
+  // belong to its liquidity providers (veiled_venue REPORT.md), who withdraw them with LP_WITHDRAW.
+  const fee =
+    FEATURES.pmamm
+      ? `A buy or a sell pays pm-AMM’s ${formatPct(facts.feePct)} swap fee, split between the pm-AMM DAO and the market’s creator.`
+      : 'A buy pays 1.0%: 0.5% to the protocol and 0.5% to the market’s liquidity providers. A sell pays 2.0%: 0.5% to the protocol and 1.5% to the liquidity providers.'
   const relayer =
     facts.relayerMaxFee === null
       ? 'The relayer submits each private action and pays its Solana fees and rent; it charges for them in USDC, within a cap the program enforces.'
