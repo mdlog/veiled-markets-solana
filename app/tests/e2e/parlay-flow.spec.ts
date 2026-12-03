@@ -105,7 +105,9 @@ test('buy a two-leg parlay privately after a deposit it offered, then refund it 
   }
 
   // PARLAY_CLAIM refunds the stake, privately.
-  await nav(page, 'Parlays')
+  // Parlays is not in the nav: Portfolio links My Parlays.
+  await nav(page, 'Portfolio')
+  await page.getByRole('link', { name: 'My Parlays' }).first().click()
   // A cancelled ticket is no longer Active: the Claimable tile counts it, and All lists it.
   await expect(page.getByText('1 ticket', { exact: true })).toBeVisible({ timeout: 60_000 })
   await page.getByRole('button', { name: /^All/ }).click()

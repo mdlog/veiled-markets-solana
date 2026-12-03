@@ -133,7 +133,9 @@ test('create a venue market privately, trade it, add and withdraw liquidity', as
   const signsAfterDeposit = await signCount(page)
 
   // MKT_CREATE: three outcomes, a category, the close time, the deadline and a written source.
-  await nav(page, 'Create')
+  // Create is not in the nav: the Markets page's New Market button opens it.
+  await nav(page, 'Markets')
+  await page.getByRole('button', { name: 'New Market' }).click()
   await page.getByRole('button', { name: /Write it yourself/ }).click()
   await page.getByLabel('Market Question *').fill(QUESTION)
   await page.getByLabel('Rules').fill('Resolves to the rollup with the most blob-carrying transactions in January 2027 on the source.')

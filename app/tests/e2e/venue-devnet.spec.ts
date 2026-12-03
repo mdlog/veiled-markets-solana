@@ -270,7 +270,8 @@ test('live devnet venue: deposit, create a market privately, then buy on it', as
 
   // MKT_CREATE: proven here, relayer-signed, with 20 mUSDC of the creator's liquidity.
   const date = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
-  await nav(page, 'Create')
+  await nav(page, 'Markets')
+  await page.getByRole('button', { name: 'New Market' }).click()
   await page.getByRole('button', { name: /Write it yourself/ }).click()
   await page.getByLabel('Market Question *').fill(CREATE_QUESTION)
   await page
@@ -340,7 +341,8 @@ test('live devnet venue: describe a market to AI, create it privately, then buy 
   const txBefore = await txCount(page)
 
   // The draft: one sentence in, a full market out (the AI takes ~15 s).
-  await nav(page, 'Create')
+  await nav(page, 'Markets')
+  await page.getByRole('button', { name: 'New Market' }).click()
   await page.getByRole('button', { name: /Describe it to AI/ }).click()
   await page.getByLabel('Market idea').fill(AI_IDEA)
   await page.getByRole('button', { name: 'Generate with AI' }).click()
