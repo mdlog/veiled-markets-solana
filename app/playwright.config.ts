@@ -19,6 +19,9 @@ export default defineConfig({
     { name: 'mobile', use: { ...devices['Pixel 7'], channel: 'chrome' }, testMatch: /smoke\.spec\.ts/ },
   ],
   webServer: {
+    // The flag-less build: .env.production turns the venue features on for releases, and smoke.spec.ts checks that a
+    // build without VITE_FEATURES hides them (venue-flow.spec.ts builds its own flagged preview on port 4175).
+    env: { VITE_FEATURES: '' },
     command: 'npm run build && npx vite preview --port 4174 --strictPort',
     port: 4174,
     reuseExistingServer: false,
