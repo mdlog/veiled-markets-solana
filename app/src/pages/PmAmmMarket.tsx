@@ -127,8 +127,20 @@ function YourPosition({ market }: { market: Detail }) {
         </Notice>
       )}
       {result && (
-        <div className="mt-4">
+        <div className="mt-4 space-y-4" data-testid="redeem-done">
           <Receipt result={result} mine={[{ label: 'Redeemed into your private balance', value: 'USDC, less the relayer fee' }]} />
+          <Button
+            variant="primary"
+            size="lg"
+            className="w-full"
+            onClick={() => {
+              run.reset();
+              setResult(null);
+              setError(null);
+            }}
+          >
+            Done
+          </Button>
         </div>
       )}
     </HandPanel>

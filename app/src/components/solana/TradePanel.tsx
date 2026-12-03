@@ -146,6 +146,13 @@ export function TradePanel({ market, className }: { market: Market; className?: 
     }
   };
 
+  // Back to an empty form after a finished trade (the receipt and the finished progress go).
+  const done = () => {
+    run.reset();
+    setResult(null);
+    setError(null);
+  };
+
   const max = () => {
     if (available === undefined) return;
     setInput(String(fromMicro(available)));
@@ -175,7 +182,16 @@ export function TradePanel({ market, className }: { market: Market; className?: 
 
   return (
     <HandPanel title="Trade privately" className={className}>
-      {foreign ? (
+      {result ? (
+        // A finished trade: what happened, then one way back to the form.
+        <div className="space-y-4" data-testid="trade-done">
+          <ProofProgress steps={runSteps} state={run.state} />
+          <Receipt result={result.r} mine={result.mine} />
+          <Button variant="primary" size="lg" className="w-full" onClick={done}>
+            Done
+          </Button>
+        </div>
+      ) : foreign ? (
         <Notice tone="info" title="Veiled cannot trade this market.">
           It settles in a token other than the pool&apos;s USDC. Its holders are still public on Radar.
         </Notice>
@@ -345,7 +361,6 @@ export function TradePanel({ market, className }: { market: Market; className?: 
               {error.next}
             </Notice>
           )}
-          {result && <Receipt result={result.r} mine={result.mine} />}
           <p className="text-xs text-surface-400">Your wallet does not sign this trade. A relayer submits it; the chain records the Veiled pool as the trader.</p>
         </div>
       )}

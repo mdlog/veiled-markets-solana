@@ -240,6 +240,9 @@ test('live devnet: unlock, deposit, private buy, sell, withdraw to origin', asyn
   // SELL the YES shares just bought.
   let sellSig = process.env.DEVNET_SELL_SIG ?? ''
   if (!sellSig) {
+    // A finished buy shows its receipt with Done, which brings the form back.
+    const done = page.getByTestId('trade-done').getByRole('button', { name: 'Done', exact: true })
+    if (await done.isVisible()) await done.click()
     await page.getByRole('radio', { name: 'Sell' }).click()
     await page.getByRole('button', { name: /^Held: / }).click()
     await page.getByRole('button', { name: 'Sell YES privately' }).click()

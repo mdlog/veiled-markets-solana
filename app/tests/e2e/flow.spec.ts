@@ -92,6 +92,13 @@ test('unlock, deposit, buy privately, see the veil on Radar, withdraw, disclose'
   // The position shows on the market page.
   await expect(page.getByRole('region', { name: 'Your position here' }).getByText(/worth/)).toBeVisible()
 
+  // Done closes the finished trade and brings back an empty form for the next one.
+  const finished = page.getByTestId('trade-done')
+  await finished.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(finished).toHaveCount(0)
+  await expect(page.getByLabel('Amount (USDC)')).toHaveValue('')
+  await expect(page.getByRole('button', { name: 'Buy YES privately' })).toBeVisible()
+
   // F8: Radar shows the pool, never the wallet; "Find the wallet" ends at the relayer.
   const address = marketUrl.split('/market/')[1]?.split('?')[0] ?? ''
   await nav(page, 'Radar')
