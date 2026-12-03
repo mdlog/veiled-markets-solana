@@ -9,6 +9,7 @@
 //   node scripts/devnet/run.mjs evidence-agent send <market id> --note "…" [--link https://…]…
 //   node scripts/devnet/run.mjs evidence-agent claim [<market id>]                      # every claimable item
 //   node scripts/devnet/run.mjs evidence-agent balance                                  # private notes
+//   node scripts/devnet/run.mjs evidence-agent deposit [mUSDC]                          # public deposit into the pool (default 10)
 //
 // Order matters, and the script keeps it: the content hash is committed on chain first, and the text is posted only
 // after that commit is indexed (the API refuses content for an item that is not on chain). The text and its salt are
@@ -262,13 +263,18 @@ async function main() {
   if (cmd === 'pots') return pots();
   if (cmd === 'show') return show(id(rest[0]));
   if (cmd === 'balance') return balance();
+  if (cmd === 'deposit') {
+    const amt = BigInt(Math.round(Number(rest[0] ?? '10') * 1e6));
+    if (amt < 1_000_000n) throw new Error('deposit at least 1 mUSDC');
+    return ensureNote(amt, amt);
+  }
   if (cmd === 'claim') return claim(rest[0] ? id(rest[0]) : null);
   if (cmd === 'send') {
     const note = flag('--note')[0];
     if (!note?.trim()) throw new Error('--note "…" is required: what the evidence says, at most 2,000 characters');
     return send(id(rest[0]), note, flag('--link'));
   }
-  throw new Error('usage: evidence-agent pots | show <market id> | send <market id> --note "…" [--link https://…]… | claim [<market id>] | balance');
+  throw new Error('usage: evidence-agent pots | show <market id> | send <market id> --note "…" [--link https://…]… | claim [<market id>] | balance | deposit [mUSDC]');
 }
 
 main()
