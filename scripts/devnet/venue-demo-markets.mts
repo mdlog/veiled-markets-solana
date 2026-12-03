@@ -210,44 +210,48 @@ const EVENT_SPECS: Spec[] = [
   },
   {
     key: 'wcc-2026-sindarov',
-    question: 'Will Javokhir Sindarov win the 2026 World Chess Championship match against Gukesh?',
+    question: 'Will FIDE announce Javokhir Sindarov as the winner of the 2026 World Chess Championship match by 18 December 2026?',
     outcomeLabels: ['Yes', 'No'],
-    description: `Resolves Yes if FIDE declares Javokhir Sindarov the winner of the 2026 World Chess Championship match against the champion, Gukesh Dommaraju, else No. A win on the board (7½ of the 14 classical games, or the tiebreaks after 7–7), a forfeit or a withdrawal all count as FIDE declares them. The resolver reads the English Wikipedia article "World Chess Championship 2026": its infobox, lead or results, whichever names the match winner. If the match is not finished by the resolution deadline (15 December 2026), no outcome is voted and the market is cancelled, refunding every position. After seven games Sindarov led 4½–2½; even 6½–2½ after game 9 is not a decision, so no result is possible before game 10 on 6 December. Trading closes at 12:00 UTC on 5 December 2026. ${TOY}`,
-    resolutionSource: 'https://en.wikipedia.org/wiki/World_Chess_Championship_2026',
+    description: `Resolves Yes if FIDE's news page (fide.com/news) announces that Javokhir Sindarov won the 2026 World Chess Championship match against the champion, Gukesh Dommaraju, else No: a Gukesh win announced there resolves No. A win on the board (7½ of the 14 classical games, or the tiebreaks after 7–7), a forfeit or a withdrawal all count as FIDE announces them. Only FIDE's own announcement counts, not other sites. If FIDE has announced no winner of the match by 00:00 UTC on 18 December 2026, no outcome is voted and the market is cancelled, refunding every position. After seven games Sindarov led 4½–2½; even 6½–2½ after game 9 is not a decision, so no result is possible before game 10 on 6 December. Trading closes at 12:00 UTC on 5 December 2026. ${TOY}`,
+    resolutionSource: 'https://www.fide.com/news',
     closeTs: utc('2026-12-05T12:00:00Z'),
-    resolutionDeadline: utc('2026-12-16T00:00:00Z'),
+    resolutionDeadline: utc('2026-12-18T00:00:00Z'),
     category: 2,
   },
+
   {
     key: 'swiss-fc-aeschi',
-    question: 'Will Thomas Aeschi be elected to the Swiss Federal Council on 9 December 2026?',
+    question: 'Will the Federal Assembly elect Thomas Aeschi to the Swiss Federal Council on 9 December 2026?',
     outcomeLabels: ['Yes', 'No'],
-    description: `Resolves Yes if Thomas Aeschi (SVP) wins the Federal Assembly's ballot of 9 December 2026 for the Federal Council seat of Guy Parmelin, as shown in the infobox or results of the English Wikipedia article "2026 Swiss Federal Council election"; winning the decisive ballot counts even if he then declines. No if anyone else wins, or no one is elected that day. Trading closes at 23:00 UTC on 8 December 2026. ${TOY}`,
-    resolutionSource: 'https://en.wikipedia.org/wiki/2026_Swiss_Federal_Council_election',
+    description: `Resolves Yes if the Federal Assembly elects Thomas Aeschi (SVP) to the Federal Council seat of Guy Parmelin in any ballot on 9 December 2026, as announced in the Swiss Parliament's news (parlament.ch), else No: anyone else elected that day resolves No. Winning the decisive ballot counts even if he then declines. Only the Parliament's own announcement counts. If the election is postponed past 9 December 2026 or the vacancy is withdrawn, no outcome is voted and the market is cancelled, refunding every position. Trading closes at 23:00 UTC on 8 December 2026, before the ballots. ${TOY}`,
+    resolutionSource: 'https://www.parlament.ch/de/services/news',
     closeTs: utc('2026-12-08T23:00:00Z'),
     resolutionDeadline: utc('2026-12-15T00:00:00Z'),
     category: 1,
   },
+
   {
     key: 'boc-dec9-hold',
-    question: 'Will the Bank of Canada keep its policy rate at 2.50% on 9 December 2026?',
+    question: "Will the Bank of Canada's overnight rate target be 2.50% for 10 December 2026, after its 9 December decision?",
     outcomeLabels: ['Yes', 'No'],
-    description: `Resolves Yes if the Bank of Canada's target for the overnight rate (Valet series V39079) is 2.50 for 10 December 2026, its first value after the announcement due at 14:45 UTC on 9 December 2026, else No (a cut or a raise). The rate has been 2.50% since 29 October 2026. If Valet shows no value dated 10 December 2026 or later by the resolution deadline, the market is cancelled. Trading closes at 13:45 UTC on 9 December 2026. ${TOY}`,
+    description: `Resolves Yes if the Bank of Canada's target for the overnight rate (Valet series V39079) is 2.50 for the date 10 December 2026, else No (a cut or a raise). Only the Valet value dated 2026-12-10 counts, whatever caused a change, including an unscheduled move before the decision announced at 14:45 UTC on 9 December 2026. The rate has been 2.50% since 29 October 2026. If Valet shows no value dated 2026-12-10 by the resolution deadline, no outcome is voted and the market is cancelled. Trading closes at 13:45 UTC on 9 December 2026. ${TOY}`,
     resolutionSource: 'https://www.bankofcanada.ca/valet/observations/V39079/json?start_date=2026-11-15',
     closeTs: utc('2026-12-09T13:45:00Z'),
-    resolutionDeadline: utc('2026-12-14T00:00:00Z'),
+    resolutionDeadline: utc('2026-12-16T00:00:00Z'),
     category: 6,
   },
+
   {
     key: 'fomc-dec9-hold',
-    question: 'Will the Federal Reserve keep the top of its target range at 4.00% on 9 December 2026?',
+    question: 'Will the upper limit of the Fed funds target range (FRED DFEDTARU) be 4.00% for 10 December 2026?',
     outcomeLabels: ['Yes', 'No'],
-    description: `Resolves Yes if the upper limit of the federal funds target range (FRED series DFEDTARU) is 4.00 for 10 December 2026, the day after the FOMC statement due at 19:00 UTC on 9 December 2026, else No (a cut or a hike). It has been 4.00% since 17 September 2026. If FRED shows no value for 10 December 2026 by the resolution deadline, the market is cancelled. Trading closes at 18:00 UTC on 9 December 2026. ${TOY}`,
+    description: `Resolves Yes if the first value FRED publishes for 2026-12-10 in series DFEDTARU (the upper limit of the federal funds target range) is 4.00, else No (a cut or a hike); later revisions are ignored. The FOMC statement is due at 19:00 UTC on 9 December 2026; any change before trading closes, scheduled or not, also counts through the 10 December value. If the meeting moves so that its statement comes before trading closes, no outcome is voted and the market is cancelled. The upper limit has been 4.00% since 17 September 2026. If FRED shows no value for 2026-12-10 by the resolution deadline, the market is cancelled. Trading closes at 18:00 UTC on 9 December 2026. ${TOY}`,
     resolutionSource: 'https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFEDTARU&cosd=2026-11-01',
     closeTs: utc('2026-12-09T18:00:00Z'),
-    resolutionDeadline: utc('2026-12-14T00:00:00Z'),
+    resolutionDeadline: utc('2026-12-16T00:00:00Z'),
     category: 6,
   },
+
 ];
 
 /** The latest BTC/USD price from its Pyth PriceUpdateV2 account (the turbo feed's), in whole dollars. */
