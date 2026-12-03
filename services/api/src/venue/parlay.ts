@@ -9,7 +9,6 @@ import {
   PARLAY, VENUE_PAUSE, VENUE_STATUS, type ParlayGlobalsAccount, type ParlayTicketAccount, type VenueConfigInfo, type VenueMarket,
 } from './program.js';
 
-const U64_MAX = (1n << 64n) - 1n;
 type Reserves = [bigint, bigint, bigint, bigint];
 
 /**
@@ -205,8 +204,6 @@ function priceSlip(g: ParlayGlobalsAccount, legs: readonly SlipLeg[], stake: big
     if (e instanceof parlayMath.ParlayError) return { ok: false, refusal: TWIN_TO_PROGRAM[e.code] ?? 'Overflow', leg: legOf(e.code) };
     throw e;
   }
-  // math.rs `payout_of`: a payout above u64 is `Overflow` (the twin's bigint has no bound; checked before slippage).
-  if (q.potentialPayout > U64_MAX) return { ok: false, refusal: 'Overflow', leg: null };
   return {
     ok: true,
     quote: {

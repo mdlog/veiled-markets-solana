@@ -105,6 +105,18 @@ describe('parlay (NEAR behaviour_tests numbers)', () => {
       .toThrowError(expect.objectContaining({ code: 'DuplicateLeg' }));
   });
 
+  it('a payout above u64 is Overflow, before slippage and max_payout (math.rs payout_of)', () => {
+    // 2^63 at 2x*2x pays 2^65: above u64 and above max_payout. The program refuses with Overflow, in quote.
+    const stake = 1n << 63n;
+    expect(() => quoteParlay({ stake, legs: legs2(reserves), pool, exposure: 0n }))
+      .toThrowError(expect.objectContaining({ code: 'Overflow' }));
+    expect(() => checkParlayBuy({ stake, legs: legs2(reserves), pool, exposure: 0n, minPayout: 1n }))
+      .toThrowError(expect.objectContaining({ code: 'Overflow' }));
+    // Exactly u64::MAX still prices (and is then refused by max_payout).
+    const fits = ((1n << 64n) - 1n) / 4n;
+    expect(quoteParlay({ stake: fits, legs: legs2(reserves), pool, exposure: 0n }).potentialPayout).toBe(fits * 4n);
+  });
+
   it('quote max_stake takes the smallest of pool, payout-cap and leg caps', () => {
     const q = quoteParlay({ stake: 1n, legs: legs2(reserves), pool, exposure: 0n });
     // byPool: (50M*10000) / (40000*11000/10000 - 10000) = 14_705_882; byLeg: 250_000; byCap: huge.
