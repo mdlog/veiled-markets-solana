@@ -85,22 +85,21 @@ The pot keeps, per outcome o, `P_o = Σ max(Δ_i(o), 0)` and `N_o = Σ max(−Δ
 
 When the market resolves with winner w:
 
-    r      = min(1, (B + S·N_w) / (S·P_w))          (r = 1 when P_w = 0)
+    r      = min(1, B / (S·P_w))                    (r = 1 when P_w = 0)
     pay_i  = S · (1 + Δ_i(w))        if Δ_i(w) ≤ 0
     pay_i  = S · (1 + r·Δ_i(w))      if Δ_i(w) > 0
 
 - An item that moved the forecast toward the truth gets its stake back plus up to one stake; one that moved it away
   loses part or all of its stake; a refused or unjudged item gets its stake back.
-- Total paid ≤ the stakes in + B, always (r caps the gains at the subsidy plus the forfeits).
+- Total gains ≤ B, always (r caps them at the subsidy); total paid ≤ the stakes in + B.
 - Hedging: an item pushing p up and another pushing it back give Δ's that cancel, and the gain side is scaled by r ≤ 1,
   so the pair nets ≤ 0. No identity is needed.
 - A cancelled market refunds every stake (Δ = 0) and the subsidy to the funder.
 - Unjudged at `close_ts`: refunded.
 
 Where the money goes (so that no one can profit from a sender's loss):
-- Gains are paid from the subsidy only: `r = min(1, B / (S·P_w))` (all in the same 1e8 scale). The formula above with
-  forfeits in the numerator is replaced by this one. Hedging still nets ≤ 0 (the loss side is whole, the gain side
-  scaled by r ≤ 1).
+- Gains are paid from the subsidy only (that is why `r` has no forfeit term). Hedging still nets ≤ 0: the loss side
+  is whole, the gain side scaled by r ≤ 1.
 - A forfeited part of a stake stays locked in the pot: no instruction moves it.
 - Once the market is final the funder may close the pot and take back `B − G`, with `G = ceil(r·S·P_w)` the gains the
   items can still claim. Item claims never expire.
