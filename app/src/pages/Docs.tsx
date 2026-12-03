@@ -1099,6 +1099,11 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
           <section className="mb-16">
             <SectionHeader id="recipe-read-markets" icon={Terminal} title="Read markets and prices" />
             <P muted>
+              Building an agent? The <Link to="/agents" className="text-brand-400 hover:text-brand-300">For agents</Link> page
+              has a one-command starter for the venue's markets and evidence pots, the skill file to hand the agent, and the
+              limits it will meet.
+            </P>
+            <P muted>
               Every pm-AMM market the index knows, filtered to the live ones Veiled has registered. A listed market is
               open for private buys.
             </P>
