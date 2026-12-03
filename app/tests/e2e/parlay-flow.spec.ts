@@ -20,7 +20,9 @@ const MODEL = 'Will an open-weights model top the LMArena text leaderboard befor
 
 async function openMarket(page: Page, question: string) {
   await nav(page, 'Markets')
-  await page.getByRole('button', { name: new RegExp(question.replace(/[?]/g, '\\?')) }).first().click()
+  // The question in the market list: not the hero carousel above it (a slide can be mid-animation), and not the
+  // row's middle, where the parlay quick-add buttons sit.
+  await page.getByTestId('venue-section').getByRole('heading', { level: 3, name: question }).first().click()
   await expect(page.getByRole('heading', { level: 1, name: question })).toBeVisible()
 }
 

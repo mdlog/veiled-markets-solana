@@ -28,6 +28,10 @@ describe('VenueTags', () => {
   it('renders nothing for a market without a pm-AMM address', () => {
     expect(html(card({ address: undefined }))).toBe('');
   });
+
+  it('renders nothing for a venue market, which has an address (its Market PDA) but is not on pm-AMM', () => {
+    expect(html(card({ venue: true, listed: true }))).toBe('');
+  });
 });
 
 describe('openForPrivateBuy on the store market', () => {
