@@ -1,0 +1,108 @@
+{
+  "comment": "Written by solana/tests/tests/evidence.rs account_layouts_are_the_design (EVIDENCE_VECTORS_OUT=<this file>)",
+  "items": [
+    {
+      "address": "9tVxZuLjk2MHaSFXDL66j7WYnPq8jUK9d4ZZWLLVM4Zv",
+      "bump": 255,
+      "claimed": false,
+      "committedAt": "1900000000",
+      "committedSlot": "473904000",
+      "contentHash": "efe41dab7319a2da1c9c3a3a2389648aa56288b4113e49dddd56b2615ddda36c",
+      "dataHex": "509facc298c3aee365989d34aac5942abc4a6d2c7b1e7c2d00000000efe41dab7319a2da1c9c3a3a2389648aa56288b4113e49dddd56b2615ddda36c80333f1c0000000000b33f7100000000404b4c0000000000010130ff660000000000701d82ffffffffff701d82ffffffffff00000000000000008813b80bd00700007017c409dc0500004345d80b3df7420e06899999e7def658ee8e8cc3e886f3194a37074aa750d8c000ff",
+      "delta": [
+        "6750000",
+        "-8250000",
+        "-8250000",
+        "0"
+      ],
+      "index": 0,
+      "itemId": "3068294580964005989",
+      "judged": true,
+      "marketId": "3277528143194049212",
+      "pAfter": [
+        6000,
+        2500,
+        1500,
+        0
+      ],
+      "pRefresh": [
+        5000,
+        3000,
+        2000,
+        0
+      ],
+      "receiptHash": "4345d80b3df7420e06899999e7def658ee8e8cc3e886f3194a37074aa750d8c0",
+      "stake": "5000000",
+      "verdict": 1
+    },
+    {
+      "address": "HtgByh9FdEc6ggohctsr2QjgfvMVqJ7HPBBCe3vb4AcH",
+      "bump": 255,
+      "claimed": false,
+      "committedAt": "1900000000",
+      "committedSlot": "473904000",
+      "contentHash": "04c7b9871ab40aa9a5f8dc03cc51cd959566b79b024e5cecc246235f07394964",
+      "dataHex": "509facc298c3aee31705dfbfcb8c3269bc4a6d2c7b1e7c2d0100000004c7b9871ab40aa9a5f8dc03cc51cd959566b79b024e5cecc246235f0739496480333f1c0000000000b33f7100000000404b4c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ff",
+      "delta": [
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "index": 1,
+      "itemId": "7580275929543279895",
+      "judged": false,
+      "marketId": "3277528143194049212",
+      "pAfter": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "pRefresh": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "receiptHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "stake": "5000000",
+      "verdict": 0
+    }
+  ],
+  "pot": {
+    "address": "EaDpnmR5acxTyJgumGr2Dp4y6shbqMeQ5vu9vp9xfAYQ",
+    "balance": "60000000",
+    "bump": 254,
+    "claimed": 0,
+    "closed": false,
+    "cutoff": "1900518400",
+    "dataHex": "a60de78cca0b3560bc4a6d2c7b1e7c2dfe03ec61ebcef734283f2b33c3fe0341f97b1daceed2d16bfa1f87dccbade84ab6078d52acde309f1cc2d7e10628b6ce8f75037e54298926377fb781f2897ecc6a66404b4c000000000080f0fa02000000000087930300000000009c47710000000002000000010000007017c409dc05000030ff660000000000000000000000000000000000000000000000000000000000000000000000000090e27d000000000090e27d000000000000000000000000000000000000",
+    "forecast": [
+      6000,
+      2500,
+      1500,
+      0
+    ],
+    "funder": "AWfc2DDDEXKh7kT4ify1Fy3fEe8cN7fhxKgssA7iqVwj",
+    "items": 2,
+    "judge": "GujpUp97od9feu5n99Zk4QPARfrRGDgSVfrSKFC2rBVp",
+    "judged": 1,
+    "marketId": "3277528143194049212",
+    "n": 3,
+    "neg": [
+      "0",
+      "8250000",
+      "8250000",
+      "0"
+    ],
+    "pos": [
+      "6750000",
+      "0",
+      "0",
+      "0"
+    ],
+    "stake": "5000000",
+    "subsidy": "50000000"
+  }
+}

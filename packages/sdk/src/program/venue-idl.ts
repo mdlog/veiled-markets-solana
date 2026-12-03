@@ -613,6 +613,121 @@ export const VENUE_IDL = {
       "args": []
     },
     {
+      "name": "close_evidence_pot",
+      "docs": [
+        "Admin, once the market is final: the unearned subsidy back to the funder; claims keep working."
+      ],
+      "discriminator": [
+        85,
+        182,
+        158,
+        6,
+        41,
+        242,
+        29,
+        228
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The venue PDA: signs the vault transfer."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "docs": [
+            "Settled on use (N-22), so a market past its resolution deadline closes without a crank first."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  118,
+                  105,
+                  100,
+                  101,
+                  110,
+                  99,
+                  101,
+                  95,
+                  112,
+                  111,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "funder_usdc",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "close_market",
       "docs": [
         "Anyone after the close time; before it, the admin or the trading closer: stop trading on a market."
@@ -1677,6 +1792,288 @@ export const VENUE_IDL = {
       "args": []
     },
     {
+      "name": "judge_evidence",
+      "docs": [
+        "The pot's judge, in commit order and before the close time: judge item `index` (forecasts before and after)."
+      ],
+      "discriminator": [
+        113,
+        251,
+        252,
+        86,
+        252,
+        190,
+        251,
+        49
+      ],
+      "accounts": [
+        {
+          "name": "judge",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  118,
+                  105,
+                  100,
+                  101,
+                  110,
+                  99,
+                  101,
+                  95,
+                  112,
+                  111,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "item",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  118,
+                  105,
+                  100,
+                  101,
+                  110,
+                  99,
+                  101,
+                  95,
+                  105,
+                  116,
+                  101,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "item.item_id",
+                "account": "EvidenceItem"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "index",
+          "type": "u32"
+        },
+        {
+          "name": "p_refresh",
+          "type": {
+            "array": [
+              "u16",
+              4
+            ]
+          }
+        },
+        {
+          "name": "p_after",
+          "type": {
+            "array": [
+              "u16",
+              4
+            ]
+          }
+        },
+        {
+          "name": "verdict",
+          "type": "u8"
+        },
+        {
+          "name": "receipt_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_evidence_pot",
+      "docs": [
+        "Admin, once per open market: create its evidence pot `[\"evidence_pot\", market_id]`, the subsidy into the vault."
+      ],
+      "discriminator": [
+        88,
+        52,
+        49,
+        13,
+        168,
+        130,
+        68,
+        55
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  118,
+                  105,
+                  100,
+                  101,
+                  110,
+                  99,
+                  101,
+                  95,
+                  112,
+                  111,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin_usdc",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "stake",
+          "type": "u64"
+        },
+        {
+          "name": "subsidy",
+          "type": "u64"
+        },
+        {
+          "name": "cutoff",
+          "type": "i64"
+        },
+        {
+          "name": "judge",
+          "type": "pubkey"
+        },
+        {
+          "name": "p0",
+          "type": {
+            "array": [
+              "u16",
+              4
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "open_round",
       "docs": [
         "Anyone: open `symbol`'s round at `open_ts`, the baseline read from the feed's Pyth account on chain."
@@ -1861,6 +2258,101 @@ export const VENUE_IDL = {
             "defined": {
               "name": "TimelockedUpdate"
             }
+          }
+        }
+      ]
+    },
+    {
+      "name": "refresh_forecast",
+      "docs": [
+        "The pot's judge, with no item pending and before the close time: move the forecast on public information."
+      ],
+      "discriminator": [
+        248,
+        59,
+        4,
+        68,
+        13,
+        236,
+        100,
+        116
+      ],
+      "accounts": [
+        {
+          "name": "judge",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  118,
+                  105,
+                  100,
+                  101,
+                  110,
+                  99,
+                  101,
+                  95,
+                  112,
+                  111,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "p",
+          "type": {
+            "array": [
+              "u16",
+              4
+            ]
+          }
+        },
+        {
+          "name": "receipt_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
           }
         }
       ]
@@ -3086,6 +3578,32 @@ export const VENUE_IDL = {
       ]
     },
     {
+      "name": "EvidenceItem",
+      "discriminator": [
+        80,
+        159,
+        172,
+        194,
+        152,
+        195,
+        174,
+        227
+      ]
+    },
+    {
+      "name": "EvidencePot",
+      "discriminator": [
+        166,
+        13,
+        231,
+        140,
+        202,
+        11,
+        53,
+        96
+      ]
+    },
+    {
       "name": "Market",
       "discriminator": [
         219,
@@ -3293,6 +3811,84 @@ export const VENUE_IDL = {
         28,
         97,
         244
+      ]
+    },
+    {
+      "name": "EvidenceClaimed",
+      "discriminator": [
+        57,
+        254,
+        129,
+        204,
+        98,
+        104,
+        9,
+        150
+      ]
+    },
+    {
+      "name": "EvidenceCommitted",
+      "discriminator": [
+        173,
+        187,
+        101,
+        39,
+        38,
+        229,
+        18,
+        150
+      ]
+    },
+    {
+      "name": "EvidenceJudged",
+      "discriminator": [
+        96,
+        228,
+        128,
+        76,
+        191,
+        228,
+        60,
+        171
+      ]
+    },
+    {
+      "name": "EvidencePotClosed",
+      "discriminator": [
+        149,
+        20,
+        167,
+        150,
+        133,
+        123,
+        66,
+        24
+      ]
+    },
+    {
+      "name": "EvidencePotOpened",
+      "discriminator": [
+        29,
+        235,
+        132,
+        133,
+        214,
+        233,
+        33,
+        161
+      ]
+    },
+    {
+      "name": "ForecastRefreshed",
+      "discriminator": [
+        66,
+        6,
+        44,
+        17,
+        221,
+        204,
+        183,
+        215
       ]
     },
     {
@@ -4126,6 +4722,86 @@ export const VENUE_IDL = {
       "code": 6113,
       "name": "ParlayTicketOpen",
       "msg": "Parlay: the ticket still owes a claim"
+    },
+    {
+      "code": 6114,
+      "name": "EvidenceBadForecast",
+      "msg": "Evidence: a forecast is n values in basis points summing to 10,000, the rest zero"
+    },
+    {
+      "code": 6115,
+      "name": "EvidenceBadParams",
+      "msg": "Evidence: a pot needs a stake, a subsidy and a judge"
+    },
+    {
+      "code": 6116,
+      "name": "EvidenceBadCutoff",
+      "msg": "Evidence: the cutoff must be after now and no later than the market's close time, on an open market"
+    },
+    {
+      "code": 6117,
+      "name": "EvidenceBadPot",
+      "msg": "Evidence: not this market's evidence pot (accounts: [pot, market])"
+    },
+    {
+      "code": 6118,
+      "name": "EvidenceBadItem",
+      "msg": "Evidence: not the item of this pot (or not the item at this index)"
+    },
+    {
+      "code": 6119,
+      "name": "EvidenceItemExists",
+      "msg": "Evidence: the item already exists"
+    },
+    {
+      "code": 6120,
+      "name": "EvidenceNotJudge",
+      "msg": "Evidence: only the pot's judge may post forecasts"
+    },
+    {
+      "code": 6121,
+      "name": "EvidenceItemPending",
+      "msg": "Evidence: an item waits for its judgement"
+    },
+    {
+      "code": 6122,
+      "name": "EvidenceOutOfOrder",
+      "msg": "Evidence: items are judged once, strictly in commit order"
+    },
+    {
+      "code": 6123,
+      "name": "EvidenceBadVerdict",
+      "msg": "Evidence: a verdict is 1-4, and any verdict but NEW keeps p_after == p_refresh"
+    },
+    {
+      "code": 6124,
+      "name": "EvidenceJudgingOver",
+      "msg": "Evidence: judging ended at the market's close time"
+    },
+    {
+      "code": 6125,
+      "name": "EvidenceCutoffPassed",
+      "msg": "Evidence: commits ended at the pot's cutoff"
+    },
+    {
+      "code": 6126,
+      "name": "EvidenceWrongStake",
+      "msg": "Evidence: the amount must be the pot's stake (a claim spends the whole note)"
+    },
+    {
+      "code": 6127,
+      "name": "EvidenceBadContentHash",
+      "msg": "Evidence: the content hash must not be zero"
+    },
+    {
+      "code": 6128,
+      "name": "EvidenceAlreadyClaimed",
+      "msg": "Evidence: the item was already claimed"
+    },
+    {
+      "code": 6129,
+      "name": "EvidencePotClosed",
+      "msg": "Evidence: the pot is already closed"
     }
   ],
   "types": [
@@ -4469,6 +5145,606 @@ export const VENUE_IDL = {
               "The committee must decide by then, or the market is cancelled."
             ],
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EvidenceClaimed",
+      "docs": [
+        "EVIDENCE_CLAIM paid an item (its stake back on a cancelled market or an unjudged item)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pot",
+            "type": "pubkey"
+          },
+          {
+            "name": "item",
+            "type": "pubkey"
+          },
+          {
+            "name": "item_id",
+            "type": "u64"
+          },
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "winner",
+            "docs": [
+              "The market's winner; 0 when it was cancelled."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "judged",
+            "type": "bool"
+          },
+          {
+            "name": "delta",
+            "docs": [
+              "Δ for the winner (0 when cancelled or unjudged)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "paid",
+            "type": "u64"
+          },
+          {
+            "name": "balance",
+            "docs": [
+              "The pot's balance after the payout."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EvidenceCommitted",
+      "docs": [
+        "EVIDENCE_COMMIT created an item (its content is off chain until the cutoff; the hash binds it)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pot",
+            "type": "pubkey"
+          },
+          {
+            "name": "item",
+            "type": "pubkey"
+          },
+          {
+            "name": "item_id",
+            "type": "u64"
+          },
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "index",
+            "type": "u32"
+          },
+          {
+            "name": "content_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "stake",
+            "type": "u64"
+          },
+          {
+            "name": "committed_at",
+            "type": "i64"
+          },
+          {
+            "name": "committed_slot",
+            "type": "u64"
+          },
+          {
+            "name": "balance",
+            "docs": [
+              "The pot's balance after the stake."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EvidenceItem",
+      "docs": [
+        "One committed item: its content hash (the content itself is off chain until the cutoff), the judge's verdict and",
+        "what it moved. The kind-7 note `(7, item_id, 0, stake)` stands for it in the pool."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "item_id",
+            "docs": [
+              "At byte offset 8 (where `Market.id` sits), so `veiled`'s `market_id_of` reads the note asset unchanged: the",
+              "low 63 bits of `sha256(\"veiled-evidence\" ‖ market_id LE ‖ nf1)` (big-endian bytes 24..32)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "index",
+            "docs": [
+              "Commit order within the pot."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "content_hash",
+            "docs": [
+              "sha256 of the canonical content JSON (`recipient` of the commit, bound by the proof)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "committed_slot",
+            "type": "u64"
+          },
+          {
+            "name": "committed_at",
+            "type": "i64"
+          },
+          {
+            "name": "stake",
+            "type": "u64"
+          },
+          {
+            "name": "verdict",
+            "docs": [
+              "0 until judged, then a `VERDICT_*`."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "judged",
+            "type": "bool"
+          },
+          {
+            "name": "delta",
+            "docs": [
+              "Δ(o) = Q(p_after, o) − Q(p_refresh, o) per outcome (slot o−1), scaled 1e8; zero unless the verdict is NEW."
+            ],
+            "type": {
+              "array": [
+                "i64",
+                4
+              ]
+            }
+          },
+          {
+            "name": "p_refresh",
+            "type": {
+              "array": [
+                "u16",
+                4
+              ]
+            }
+          },
+          {
+            "name": "p_after",
+            "type": {
+              "array": [
+                "u16",
+                4
+              ]
+            }
+          },
+          {
+            "name": "receipt_hash",
+            "docs": [
+              "sha256 of the judge's published reasoning for this item."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "claimed",
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "docs": [
+              "The PDA bump (not in the design's list; appended at the end so every listed field keeps its offset)."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EvidenceJudged",
+      "docs": [
+        "The judge judged item `index`: its verdict, the forecasts around it and what it moved per outcome."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pot",
+            "type": "pubkey"
+          },
+          {
+            "name": "item",
+            "type": "pubkey"
+          },
+          {
+            "name": "item_id",
+            "type": "u64"
+          },
+          {
+            "name": "index",
+            "type": "u32"
+          },
+          {
+            "name": "verdict",
+            "type": "u8"
+          },
+          {
+            "name": "p_refresh",
+            "type": {
+              "array": [
+                "u16",
+                4
+              ]
+            }
+          },
+          {
+            "name": "p_after",
+            "type": {
+              "array": [
+                "u16",
+                4
+              ]
+            }
+          },
+          {
+            "name": "delta",
+            "docs": [
+              "Δ(o) per outcome (slot o−1), scaled 1e8."
+            ],
+            "type": {
+              "array": [
+                "i64",
+                4
+              ]
+            }
+          },
+          {
+            "name": "receipt_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "pos",
+            "docs": [
+              "The pot's running sums after this item."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                4
+              ]
+            }
+          },
+          {
+            "name": "neg",
+            "type": {
+              "array": [
+                "u64",
+                4
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "EvidencePot",
+      "docs": [
+        "One pot per venue market: its terms, the judge's running forecast, and what the judged items moved per outcome.",
+        "`balance` is USDC the vault holds for this pot (the subsidy, plus every stake, less every payout and the funder's",
+        "refund): the venue's solvency rule counts it with the markets' books."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "docs": [
+              "The venue market (also at byte offset 8, like `Market.id`)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "n",
+            "docs": [
+              "The market's outcome count (2-4): the forecasts' length."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "judge",
+            "docs": [
+              "The only key that may post forecasts (`refresh_forecast`, `judge_evidence`)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "funder",
+            "docs": [
+              "Who put the subsidy in, and gets back what the items did not earn (`close_evidence_pot`)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "stake",
+            "docs": [
+              "What one item puts at risk (micro-USDC): every commit is exactly this."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "subsidy",
+            "docs": [
+              "B: the most the pot pays out beyond the stakes."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "balance",
+            "type": "u64"
+          },
+          {
+            "name": "cutoff",
+            "docs": [
+              "Commits are taken while `now < cutoff` (≤ the market's close time)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "items",
+            "docs": [
+              "Items committed; the next commit gets this index."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "judged",
+            "docs": [
+              "Items judged; the judge's next index (strictly in commit order)."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "forecast",
+            "docs": [
+              "The judge's current forecast, bps over the first `n` slots."
+            ],
+            "type": {
+              "array": [
+                "u16",
+                4
+              ]
+            }
+          },
+          {
+            "name": "pos",
+            "docs": [
+              "Per outcome o (slot o−1): Σ max(Δ_i(o), 0) and Σ max(−Δ_i(o), 0) over the judged items, scaled 1e8."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                4
+              ]
+            }
+          },
+          {
+            "name": "neg",
+            "type": {
+              "array": [
+                "u64",
+                4
+              ]
+            }
+          },
+          {
+            "name": "claimed",
+            "docs": [
+              "Items claimed."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "closed",
+            "docs": [
+              "The funder took back the unearned subsidy; claims keep working."
+            ],
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EvidencePotClosed",
+      "docs": [
+        "The funder took back the subsidy the items did not earn: `subsidy − gains_owed`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pot",
+            "type": "pubkey"
+          },
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "winner",
+            "docs": [
+              "The market's winner; 0 when it was cancelled (every stake refunds, the whole subsidy returns)."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "gains_owed",
+            "type": "u64"
+          },
+          {
+            "name": "refunded",
+            "type": "u64"
+          },
+          {
+            "name": "funder",
+            "type": "pubkey"
+          },
+          {
+            "name": "balance",
+            "docs": [
+              "What stays for the claims (and the forfeited parts, which nothing moves)."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EvidencePotOpened",
+      "docs": [
+        "The admin opened a market's evidence pot and moved the subsidy into the vault."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pot",
+            "type": "pubkey"
+          },
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "n",
+            "type": "u8"
+          },
+          {
+            "name": "judge",
+            "type": "pubkey"
+          },
+          {
+            "name": "funder",
+            "type": "pubkey"
+          },
+          {
+            "name": "stake",
+            "type": "u64"
+          },
+          {
+            "name": "subsidy",
+            "type": "u64"
+          },
+          {
+            "name": "cutoff",
+            "type": "i64"
+          },
+          {
+            "name": "forecast",
+            "docs": [
+              "p0, bps."
+            ],
+            "type": {
+              "array": [
+                "u16",
+                4
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ForecastRefreshed",
+      "docs": [
+        "The judge moved the forecast on public information only (the \"house\" move, paid to nobody)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pot",
+            "type": "pubkey"
+          },
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "forecast",
+            "type": {
+              "array": [
+                "u16",
+                4
+              ]
+            }
+          },
+          {
+            "name": "receipt_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "judged",
+            "docs": [
+              "Items judged so far (the refresh sits between item `judged − 1` and item `judged`)."
+            ],
+            "type": "u32"
           }
         ]
       }
@@ -6532,7 +7808,8 @@ export const VENUE_IDL = {
           {
             "name": "extra",
             "docs": [
-              "MKT_CREATE: `n u8 || close_ts i64 LE || resolution_deadline i64 LE || metadata_hash [32]`. Empty otherwise."
+              "MKT_CREATE: `n u8 || close_ts i64 LE || resolution_deadline i64 LE || metadata_hash [32]`; PARLAY_BUY:",
+              "`nf1 [32] || outcome_1 … outcome_n`; EVIDENCE_COMMIT: `nf1 [32] || content_hash [32]`. Empty otherwise."
             ],
             "type": "bytes"
           }

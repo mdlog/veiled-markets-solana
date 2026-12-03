@@ -26,7 +26,8 @@ pub struct VenueCall {
     pub side: u8,
     /// Slippage bound: min shares (BUY), min USDC (SELL, LP_WITHDRAW), min LP (LP_ADD, CREATE).
     pub min_output: u64,
-    /// MKT_CREATE: `n u8 || close_ts i64 LE || resolution_deadline i64 LE || metadata_hash [32]`. Empty otherwise.
+    /// MKT_CREATE: `n u8 || close_ts i64 LE || resolution_deadline i64 LE || metadata_hash [32]`; PARLAY_BUY:
+    /// `nf1 [32] || outcome_1 … outcome_n`; EVIDENCE_COMMIT: `nf1 [32] || content_hash [32]`. Empty otherwise.
     pub extra: Vec<u8>,
 }
 
@@ -135,6 +136,9 @@ pub fn handle_execute(ctx: Context<Execute>, call: VenueCall) -> Result<()> {
         }
         crate::parlay::ACTION_PARLAY_BUY | crate::parlay::ACTION_PARLAY_CLAIM => {
             crate::parlay::execute::execute_parlay(&ctx, cfg, &call, now, slot)?
+        }
+        ACTION_EVIDENCE_COMMIT | ACTION_EVIDENCE_CLAIM => {
+            crate::evidence::execute::execute_evidence(&ctx, cfg, &call, now, slot)?
         }
         _ => return err!(VenueError::BadAction),
     };

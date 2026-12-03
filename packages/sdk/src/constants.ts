@@ -19,7 +19,8 @@ export const DEFAULT_VALID_FOR = 600n;
  */
 export const KEY_MESSAGE = 'Veiled Markets: unlock my private balance on Solana.\nNo transaction. Version 2.';
 
-export const KIND = { USDC: 1, SHARES: 2, LP: 3, TURBO: 4, PARLAY: 5, VENUE_SHARES: 6 } as const;
+/** Note kinds. EVIDENCE (7): an evidence item's stake `(7, item_id, 0)` (docs/solana/EVIDENCE-DESIGN.md §3.4). */
+export const KIND = { USDC: 1, SHARES: 2, LP: 3, TURBO: 4, PARLAY: 5, VENUE_SHARES: 6, EVIDENCE: 7 } as const;
 export type Kind = (typeof KIND)[keyof typeof KIND];
 
 /** Program id of the `veiled_venue` program (NEAR-PORT §2.1/§2.2, invariant V5). */
@@ -34,7 +35,7 @@ export type Side = (typeof SIDE)[keyof typeof SIDE];
 export const ACTION = {
   BUY: 1, SELL: 2, REDEEM: 3, WITHDRAW: 4,
   MKT_BUY: 5, MKT_SELL: 6, MKT_REDEEM: 7, MKT_REFUND: 8, LP_ADD: 9, LP_WITHDRAW: 10, MKT_CREATE: 11,
-  TURBO_BET: 12, TURBO_CLAIM: 13, PARLAY_BUY: 14, PARLAY_CLAIM: 15,
+  TURBO_BET: 12, TURBO_CLAIM: 13, PARLAY_BUY: 14, PARLAY_CLAIM: 15, EVIDENCE_COMMIT: 16, EVIDENCE_CLAIM: 17,
 } as const;
 export type Action = (typeof ACTION)[keyof typeof ACTION];
 

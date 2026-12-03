@@ -1,7 +1,8 @@
 // extDataHash v2 (ARCHITECTURE §6): binds everything about the action that is not already a public input.
 //   sha256("veiled-v2" || program_id(32) || cluster u8 || version u8(=2) || action u8 || side u8 ||
 //          market(32, zero for WITHDRAW) || min_output u64 LE || fee u64 LE || fee_recipient_token_account(32) ||
-//          recipient(32: the wallet for WITHDRAW, the metadata hash for MKT_CREATE, else zero) || valid_until i64 LE ||
+//          recipient(32: the wallet for WITHDRAW, the metadata hash for MKT_CREATE, the outcomes for PARLAY_BUY, the
+//          content hash for EVIDENCE_COMMIT, else zero) || valid_until i64 LE ||
 //          u16 LE len || new_memo || u16 LE len || change_memo)
 //   with the top 3 bits of byte 0 cleared, read big-endian (always < r).
 import { sha256 } from '@noble/hashes/sha256';
@@ -46,11 +47,14 @@ export function encodeExt(f: ExtFields): Uint8Array {
   // PARLAY_BUY binds its outcomes in the recipient field: byte i = the outcome (1..4) of leg i, the rest zero, and
   // side = the leg count (2..4). The program derives the ticket PDA from them, the legs and nf1.
   const parlayBuy = f.action === ACTION.PARLAY_BUY;
+  // EVIDENCE_COMMIT binds the item's content hash (sha256 of its canonical JSON) in the recipient field.
+  const evidenceCommit = f.action === ACTION.EVIDENCE_COMMIT;
   const market = f.market === null ? ZERO32 : pubkeyBytes(f.market);
   const recipient = f.recipient === null ? ZERO32 : pubkeyBytes(f.recipient);
   if (withdraw && market.some((b) => b !== 0)) throw new Error('market must be zero for WITHDRAW');
   if (withdraw && recipient.every((b) => b === 0)) throw new Error('WITHDRAW needs a recipient');
   if (create && recipient.every((b) => b === 0)) throw new Error('MKT_CREATE needs the metadata hash as recipient');
+  if (evidenceCommit && recipient.every((b) => b === 0)) throw new Error('EVIDENCE_COMMIT needs the content hash as recipient');
   if (parlayBuy) {
     const n = f.side;
     if (!Number.isInteger(n) || n < 2 || n > 4) throw new Error('PARLAY_BUY needs side = the leg count (2..4)');
@@ -58,8 +62,8 @@ export function encodeExt(f: ExtFields): Uint8Array {
       throw new Error('PARLAY_BUY needs the outcomes (1..4) of its legs in recipient bytes 0..side, the rest zero');
     }
   }
-  if (!withdraw && !create && !parlayBuy && recipient.some((b) => b !== 0)) {
-    throw new Error('recipient must be zero unless WITHDRAW, MKT_CREATE or PARLAY_BUY');
+  if (!withdraw && !create && !parlayBuy && !evidenceCommit && recipient.some((b) => b !== 0)) {
+    throw new Error('recipient must be zero unless WITHDRAW, MKT_CREATE or PARLAY_BUY (or EVIDENCE_COMMIT)');
   }
   if (!withdraw && market.every((b) => b === 0)) throw new Error(`action ${f.action} needs a market`);
   for (const [name, m] of [['newMemo', f.newMemo], ['changeMemo', f.changeMemo]] as const) {

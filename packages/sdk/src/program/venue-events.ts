@@ -2,7 +2,8 @@
 // markets (Stage 1), the resolution stage (votes, disputes, committee, bonds), turbo rounds and parlays. The venue uses
 // `emit!`, so its events are `Program data:` log lines; they appear in the venue's own transactions (admin, close,
 // resolution, turbo keeper) and inside `veiled` transactions that CPI into it (private actions 5–13). Discriminators
-// come from the venue IDL.
+// come from the venue IDL. Evidence pots (docs/solana/EVIDENCE-DESIGN.md §4.2) add six more: the admin's open and
+// close, the judge's refresh and verdicts, and the private actions 16–17.
 //
 // A `Program data:` line counts only while the venue program is the innermost running program (the same rule as
 // `parseEvents` for `veiled`), so no other program in the transaction can forge a venue event. A line whose
@@ -365,6 +366,91 @@ export interface TicketClosedEvent {
   rentTo: PublicKey;
 }
 
+// ---------------------------------------------------------------------------------------------- evidence pots
+
+/** The admin opened a market's evidence pot and moved the subsidy into the vault. */
+export interface EvidencePotOpenedEvent {
+  name: 'EvidencePotOpened';
+  pot: PublicKey;
+  marketId: bigint;
+  n: number;
+  judge: PublicKey;
+  funder: PublicKey;
+  stake: bigint;
+  subsidy: bigint;
+  cutoff: bigint;
+  /** The opening forecast, bps (slot o−1). */
+  forecast: number[];
+}
+/** The judge moved the forecast on public information only (credited to no item). */
+export interface ForecastRefreshedEvent {
+  name: 'ForecastRefreshed';
+  pot: PublicKey;
+  marketId: bigint;
+  forecast: number[];
+  receiptHash: Uint8Array;
+  /** Items judged so far (all of the committed ones). */
+  judged: number;
+}
+/** EVIDENCE_COMMIT (action 16) created an item; its content stays off chain until the cutoff. */
+export interface EvidenceCommittedEvent {
+  name: 'EvidenceCommitted';
+  pot: PublicKey;
+  item: PublicKey;
+  itemId: bigint;
+  marketId: bigint;
+  index: number;
+  contentHash: Uint8Array;
+  stake: bigint;
+  committedAt: bigint;
+  committedSlot: bigint;
+  /** The pot's balance after the commit. */
+  balance: bigint;
+}
+/** The judge judged item `index`: its verdict, the forecasts around it and what it moved per outcome. */
+export interface EvidenceJudgedEvent {
+  name: 'EvidenceJudged';
+  pot: PublicKey;
+  item: PublicKey;
+  itemId: bigint;
+  index: number;
+  verdict: number;
+  pRefresh: number[];
+  pAfter: number[];
+  /** Δ(o) per outcome (slot o−1), ×1e8. */
+  delta: bigint[];
+  receiptHash: Uint8Array;
+  /** The pot's running Σ max(Δ, 0) and Σ max(−Δ, 0) per outcome after this item. */
+  pos: bigint[];
+  neg: bigint[];
+}
+/** EVIDENCE_CLAIM (action 17) paid an item (its stake back on a cancelled market or an unjudged item). */
+export interface EvidenceClaimedEvent {
+  name: 'EvidenceClaimed';
+  pot: PublicKey;
+  item: PublicKey;
+  itemId: bigint;
+  marketId: bigint;
+  /** The resolved outcome, 0 for a cancelled market. */
+  winner: number;
+  judged: boolean;
+  /** The item's Δ for the winner (0 when unjudged or cancelled). */
+  delta: bigint;
+  paid: bigint;
+  balance: bigint;
+}
+/** The funder took back the subsidy the items did not earn (`subsidy − gainsOwed`). */
+export interface EvidencePotClosedEvent {
+  name: 'EvidencePotClosed';
+  pot: PublicKey;
+  marketId: bigint;
+  winner: number;
+  gainsOwed: bigint;
+  refunded: bigint;
+  funder: PublicKey;
+  balance: bigint;
+}
+
 /**
  * A venue log event this decoder cannot read: a later stage's event (its discriminator is not in this IDL), or a known
  * discriminator whose payload does not decode (`idlName` then names it). `data` is the whole payload.
@@ -380,7 +466,9 @@ export type KnownVenueEvent =
   | TradingClosedEvent | EarlyCloseSetEvent | VotedEvent | VotesCountedEvent | DisputedEvent | EscalatedEvent
   | CommitteeVotedEvent | CommitteeDecidedEvent | CommitteeSetEvent | BondClaimedEvent
   | TurboFeedSetEvent | RoundOpenedEvent | RoundSettledEvent | RoundCancelledEvent | RoundClosedEvent | TurboBetEvent | TurboClaimedEvent
-  | ParlayConfigSetEvent | ParlayLegSetEvent | ParlayPlacedEvent | ParlayPoolChangedEvent | ParlaySettledEvent | TicketClosedEvent;
+  | ParlayConfigSetEvent | ParlayLegSetEvent | ParlayPlacedEvent | ParlayPoolChangedEvent | ParlaySettledEvent | TicketClosedEvent
+  | EvidencePotOpenedEvent | ForecastRefreshedEvent | EvidenceCommittedEvent | EvidenceJudgedEvent | EvidenceClaimedEvent
+  | EvidencePotClosedEvent;
 export type VenueEvent = KnownVenueEvent | UnknownVenueEvent;
 
 /** Names of the venue events this SDK decodes: every event of the venue IDL. */
@@ -390,6 +478,7 @@ export const VENUE_EVENT_NAMES = [
   'CommitteeVoted', 'CommitteeDecided', 'CommitteeSet', 'BondClaimed',
   'TurboFeedSet', 'RoundOpened', 'RoundSettled', 'RoundCancelled', 'RoundClosed', 'TurboBet', 'TurboClaimed',
   'ParlayConfigSet', 'ParlayLegSet', 'ParlayPlaced', 'ParlayPoolChanged', 'ParlaySettled', 'TicketClosed',
+  'EvidencePotOpened', 'ForecastRefreshed', 'EvidenceCommitted', 'EvidenceJudged', 'EvidenceClaimed', 'EvidencePotClosed',
 ] as const satisfies readonly KnownVenueEvent['name'][];
 
 interface Named {
@@ -405,6 +494,9 @@ const MAX_LEGS = 4;
 
 const key = (r: Reader) => new PublicKey(r.fixed(32));
 const reserves = (r: Reader): VenueReserves => [r.u64(), r.u64(), r.u64(), r.u64()];
+/** A `[u16; 4]` forecast, `[i64; 4]` deltas and `[u64; 4]` sums (one slot per outcome). */
+const bps4 = (r: Reader): number[] => [r.u16(), r.u16(), r.u16(), r.u16()];
+const i64x4 = (r: Reader): bigint[] => [r.i64(), r.i64(), r.i64(), r.i64()];
 const i32 = (r: Reader): number => {
   const b = r.fixed(4);
   return new DataView(b.buffer, b.byteOffset, 4).getInt32(0, true);
@@ -524,6 +616,30 @@ function decodeKnown(name: string, r: Reader, end: number): KnownVenueEvent | nu
       };
     case 'TicketClosed':
       return { name, ticket: key(r), assetId: r.u64(), status: r.u8(), rentTo: key(r) };
+    case 'EvidencePotOpened':
+      return {
+        name, pot: key(r), marketId: r.u64(), n: r.u8(), judge: key(r), funder: key(r), stake: r.u64(), subsidy: r.u64(), cutoff: r.i64(),
+        forecast: bps4(r),
+      };
+    case 'ForecastRefreshed':
+      return { name, pot: key(r), marketId: r.u64(), forecast: bps4(r), receiptHash: r.fixed(32), judged: r.u32() };
+    case 'EvidenceCommitted':
+      return {
+        name, pot: key(r), item: key(r), itemId: r.u64(), marketId: r.u64(), index: r.u32(), contentHash: r.fixed(32), stake: r.u64(),
+        committedAt: r.i64(), committedSlot: r.u64(), balance: r.u64(),
+      };
+    case 'EvidenceJudged':
+      return {
+        name, pot: key(r), item: key(r), itemId: r.u64(), index: r.u32(), verdict: r.u8(), pRefresh: bps4(r), pAfter: bps4(r), delta: i64x4(r),
+        receiptHash: r.fixed(32), pos: reserves(r), neg: reserves(r),
+      };
+    case 'EvidenceClaimed':
+      return {
+        name, pot: key(r), item: key(r), itemId: r.u64(), marketId: r.u64(), winner: r.u8(), judged: r.bool(), delta: r.i64(), paid: r.u64(),
+        balance: r.u64(),
+      };
+    case 'EvidencePotClosed':
+      return { name, pot: key(r), marketId: r.u64(), winner: r.u8(), gainsOwed: r.u64(), refunded: r.u64(), funder: key(r), balance: r.u64() };
     default:
       return null;
   }
@@ -547,14 +663,16 @@ export function decodeVenueEvent(data: Uint8Array): VenueEvent | null {
 
 /**
  * The account an event is about: the market (market, resolution and ParlayLegSet events), the round (turbo round
- * events), the feed (TurboFeedSet) or the ticket (ParlayPlaced, ParlaySettled, TicketClosed). Null for venue-wide
- * events (ConfigChanged, CommitteeSet, ParlayConfigSet, ParlayPoolChanged) and unknown ones.
+ * events), the feed (TurboFeedSet), the ticket (ParlayPlaced, ParlaySettled, TicketClosed) or the evidence pot (the
+ * six evidence events). Null for venue-wide events (ConfigChanged, CommitteeSet, ParlayConfigSet, ParlayPoolChanged)
+ * and unknown ones.
  */
 export function venueEventSubject(e: VenueEvent): PublicKey | null {
   if ('market' in e) return e.market;
   if ('round' in e) return e.round;
   if ('feed' in e) return e.feed;
   if ('ticket' in e) return e.ticket;
+  if ('pot' in e) return e.pot;
   return null;
 }
 

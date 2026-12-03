@@ -449,8 +449,19 @@ fn bad_action_side_reveal_recipient_combinations() {
     let n = usdc_note(&env, alice);
     let p = env.prepare(&Spend::new(alice, vec![n], ACTION_BUY, YES, Some(m), 10 * USDC));
     let mut q = p.clone();
-    q.args.action = 16; // 5-15 are the venue actions (12-13 turbo, 14-15 parlays); 16 is not an action
+    // 5-17 are the venue actions (12-13 turbo, 14-15 parlays, 16-17 evidence); 18 is not an action.
+    q.args.action = 18;
     assert_veiled_err(env.submit(&q), VeiledError::BadAction);
+    // Evidence (16, 17) is a venue action now: EVIDENCE_COMMIT needs its content hash in `recipient`, and either
+    // needs its venue accounts, all refused before any proof work.
+    let mut q = p.clone();
+    q.args.action = ACTION_EVIDENCE_COMMIT;
+    q.args.side = 0;
+    assert_veiled_err(env.submit(&q), VeiledError::BadRecipient);
+    let mut q = p.clone();
+    q.args.action = ACTION_EVIDENCE_CLAIM;
+    q.args.side = 0;
+    assert_veiled_err(env.submit(&q), VeiledError::MissingMarketAccounts);
     // Turbo (12, 13) is a venue action now: without its venue accounts it is refused before any proof work.
     for action in [12u8, 13] {
         let mut q = p.clone();

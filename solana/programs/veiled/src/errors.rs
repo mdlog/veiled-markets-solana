@@ -135,4 +135,7 @@ pub enum VeiledError {
     // --- parlays (actions 14-15) ---
     #[msg("The ticket account is not the PDA of these legs, outcomes and nf1")]
     ParlayTicketMismatch,
+    // --- evidence pots (actions 16-17) ---
+    #[msg("The evidence item account is not the PDA of this market id and nf1")]
+    EvidenceItemMismatch,
 }

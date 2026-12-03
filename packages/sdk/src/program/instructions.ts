@@ -10,7 +10,8 @@ import {
   SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, TREE_ACCOUNT_BYTES, TREE_GROWTH_BYTES,
 } from './constants.js';
 import { VENUE_PROGRAM_ID } from '../constants.js';
-import { vaultPda, venueConfigPda } from '../venue/ids.js';
+import { evidencePotAddress } from '../venue/evidence.js';
+import { marketPda as venueMarketPda, vaultPda, venueConfigPda } from '../venue/ids.js';
 import { IDL } from './idl.js';
 import {
   associatedTokenAddress, authorityPda, configPda, depositorPda, eventAuthorityPda, lpPositionPda, marketAccounts,
@@ -388,12 +389,12 @@ export interface TransactMarket {
   creatorUsdc: PublicKeyLike;
 }
 
-/** The venue accounts of a private venue action (5–15, NEAR-PORT §2.2). */
+/** The venue accounts of a private venue action (5–17, NEAR-PORT §2.2, EVIDENCE-DESIGN §4). */
 export interface TransactVenue {
   /**
    * The venue account `veiled` passes as `venue_market`: the Market PDA (`marketPda(id)`) for 5–10, the new market's
    * PDA for MKT_CREATE (11), the TurboRound for 12–13, the Ticket PDA (`parlayTicketPda`) for 14–15 (for 14 it does
-   * not exist yet).
+   * not exist yet), the EvidenceItem (`evidenceItemAddress`) for 16–17 (for 16 it does not exist yet).
    */
   market: PublicKeyLike;
   /** The venue program; defaults to VENUE_PROGRAM_ID (`veiled` CPIs only into that constant, V5). */
@@ -405,6 +406,12 @@ export interface TransactVenue {
    * settled on use), or none when the ticket is already settled (`settle_ticket`).
    */
   legs?: readonly PublicKeyLike[];
+  /**
+   * Evidence only (16–17): the venue market id of the item's pot. Its EvidencePot (writable) and Market PDA follow
+   * `transact`'s accounts: the Market read-only for EVIDENCE_COMMIT (an open market is only read), writable for
+   * EVIDENCE_CLAIM (settled on use).
+   */
+  evidenceMarketId?: bigint;
 }
 
 export interface TransactParams extends WithProgram {
@@ -420,7 +427,7 @@ export interface TransactParams extends WithProgram {
   args: TransactArgs;
   /** Required for BUY / SELL / REDEEM; omitted for WITHDRAW and the venue actions. */
   market?: TransactMarket;
-  /** Required for the venue actions 5–15; omitted otherwise. */
+  /** Required for the venue actions 5–17; omitted otherwise. */
   venue?: TransactVenue;
 }
 
@@ -466,8 +473,9 @@ export function transactAccounts(p: TransactParams): Accounts {
   };
   const noVenue = { venue_market: null, venue_program: null, venue_config: null, venue_vault: null };
   if (p.args.action >= 5) {
-    // Venue actions 5–15: the four venue accounts, no pm-AMM account, no recipient account, no sysvar. The parlay
-    // actions add their remaining accounts (transactRemainingAccounts); every named account is the same for 5–15.
+    // Venue actions 5–17: the four venue accounts, no pm-AMM account, no recipient account, no sysvar. The parlay and
+    // evidence actions add their remaining accounts (transactRemainingAccounts); every named account is the same for
+    // 5–17.
     if (p.args.action > LAST_VENUE_ACTION) throw new Error(`action ${p.args.action} is not a venue action (5..${LAST_VENUE_ACTION})`);
     if (p.market) throw new Error(`venue action ${p.args.action} takes \`venue\`, not a pm-AMM \`market\``);
     if (!p.venue) throw new Error(`venue action ${p.args.action} needs \`venue.market\``);
@@ -515,18 +523,34 @@ export function transactAccounts(p: TransactParams): Accounts {
   };
 }
 
-/** The last private venue action `veiled` knows (PARLAY_CLAIM). */
-const LAST_VENUE_ACTION = 15;
+/** The last private venue action `veiled` knows (EVIDENCE_CLAIM). */
+const LAST_VENUE_ACTION = 17;
 const PARLAY_BUY = 14;
 const PARLAY_CLAIM = 15;
+const EVIDENCE_COMMIT = 16;
+const EVIDENCE_CLAIM = 17;
 
 /**
  * The accounts after `transact`'s named ones (Anchor remaining accounts): `[ParlayGlobals (w), leg 1 … n]` for the
- * parlay actions (veiled `venue::parlay_accounts` / `parlay_binding`, veiled_venue `parlay::execute`), none otherwise.
+ * parlay actions (veiled `venue::parlay_accounts` / `parlay_binding`, veiled_venue `parlay::execute`),
+ * `[EvidencePot (w), Market]` for the evidence actions (veiled `venue::evidence_accounts`, veiled_venue
+ * `evidence::execute`), none otherwise.
  */
 export function transactRemainingAccounts(p: Pick<TransactParams, 'args' | 'venue'>): AccountMeta[] {
   const action = p.args.action;
   const legs = p.venue?.legs;
+  const evidence = action === EVIDENCE_COMMIT || action === EVIDENCE_CLAIM;
+  if (!evidence && p.venue?.evidenceMarketId !== undefined) throw new Error(`action ${action} takes no evidenceMarketId`);
+  if (evidence) {
+    if (legs !== undefined) throw new Error(`action ${action} takes no parlay legs`);
+    const id = p.venue?.evidenceMarketId;
+    if (!p.venue || id === undefined) throw new Error(`evidence action ${action} needs \`venue.market\` (the item) and \`venue.evidenceMarketId\``);
+    const venueProgram = p.venue.programId ?? VENUE_PROGRAM_ID;
+    return [
+      { pubkey: evidencePotAddress(id, venueProgram), isSigner: false, isWritable: true },
+      { pubkey: venueMarketPda(id, venueProgram), isSigner: false, isWritable: action === EVIDENCE_CLAIM },
+    ];
+  }
   if (action !== PARLAY_BUY && action !== PARLAY_CLAIM) {
     if (legs !== undefined) throw new Error(`action ${action} takes no parlay legs`);
     return [];

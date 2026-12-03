@@ -188,7 +188,7 @@ describe('transact for the venue actions 12–15', () => {
     expect(() => transact(params(15, 0, { market: ticket, legs: LEGS.slice(0, 1) }))).toThrow(/2 to 4 leg markets, or none/);
     expect(() => transact(params(5, 1, { market: ticket, legs: LEGS.slice(0, 2) }))).toThrow(/takes no parlay legs/);
     expect(() => transact(params(12, 1, { market: ticket, legs: LEGS.slice(0, 2) }))).toThrow(/takes no parlay legs/);
-    expect(() => transact(params(16, 0, { market: ticket }))).toThrow(/not a venue action \(5\.\.15\)/);
+    expect(() => transact(params(18, 0, { market: ticket }))).toThrow(/not a venue action \(5\.\.17\)/);
   });
 
   it('keeps every earlier layout: a pm-AMM BUY and a WITHDRAW have no remaining accounts', () => {

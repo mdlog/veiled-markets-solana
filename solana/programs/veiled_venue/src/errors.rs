@@ -239,4 +239,37 @@ pub enum VenueError {
     ParlayPoolReserved,
     #[msg("Parlay: the ticket still owes a claim")]
     ParlayTicketOpen,
+    // --- evidence pots (src/evidence; appended after the parlay block, never reordered) ---
+    #[msg("Evidence: a forecast is n values in basis points summing to 10,000, the rest zero")]
+    EvidenceBadForecast,
+    #[msg("Evidence: a pot needs a stake, a subsidy and a judge")]
+    EvidenceBadParams,
+    #[msg("Evidence: the cutoff must be after now and no later than the market's close time, on an open market")]
+    EvidenceBadCutoff,
+    #[msg("Evidence: not this market's evidence pot (accounts: [pot, market])")]
+    EvidenceBadPot,
+    #[msg("Evidence: not the item of this pot (or not the item at this index)")]
+    EvidenceBadItem,
+    #[msg("Evidence: the item already exists")]
+    EvidenceItemExists,
+    #[msg("Evidence: only the pot's judge may post forecasts")]
+    EvidenceNotJudge,
+    #[msg("Evidence: an item waits for its judgement")]
+    EvidenceItemPending,
+    #[msg("Evidence: items are judged once, strictly in commit order")]
+    EvidenceOutOfOrder,
+    #[msg("Evidence: a verdict is 1-4, and any verdict but NEW keeps p_after == p_refresh")]
+    EvidenceBadVerdict,
+    #[msg("Evidence: judging ended at the market's close time")]
+    EvidenceJudgingOver,
+    #[msg("Evidence: commits ended at the pot's cutoff")]
+    EvidenceCutoffPassed,
+    #[msg("Evidence: the amount must be the pot's stake (a claim spends the whole note)")]
+    EvidenceWrongStake,
+    #[msg("Evidence: the content hash must not be zero")]
+    EvidenceBadContentHash,
+    #[msg("Evidence: the item was already claimed")]
+    EvidenceAlreadyClaimed,
+    #[msg("Evidence: the pot is already closed")]
+    EvidencePotClosed,
 }
