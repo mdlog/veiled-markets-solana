@@ -165,6 +165,22 @@ describe('GET /v1/health and /v1/config', () => {
     expect(c).toMatchObject({ active_tree: 0, max_valid_for: 3600 });
     expect(c.pdas.tree).toBe(program.treeAddress(0).toBase58());
     expect(c.caps).toMatchObject({ tvl: '123000000', min_deposit: null, max_buy_bps: null });
+    expect(c.pending_change).toBeNull();
+  });
+
+  it('config: the timelocked change waiting in Config.pending, amounts as strings, unchanged values null (§12 F-04)', async () => {
+    const saved = env.state.config;
+    const signer = Keypair.generate().publicKey.toBase58();
+    env.state.config = { ...saved!, pending: { eta: 1_796_300_000, screeningSigner: signer, attestationMaxTtl: 600, minFee: null, maxFee: 500_000n } };
+    try {
+      expect((await get('/v1/config')).json().pending_change).toEqual({
+        eta: 1_796_300_000, min_fee: null, max_fee: '500000', screening_signer: signer, attestation_max_ttl: 600,
+      });
+      env.state.config = { ...saved!, pending: null };
+      expect((await get('/v1/config')).json().pending_change).toBeNull();
+    } finally {
+      env.state.config = saved;
+    }
   });
 });
 

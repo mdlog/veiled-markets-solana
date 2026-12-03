@@ -71,6 +71,11 @@ export function venueResolution(m: VenueMarket, cfg: VenueConfigInfo | null, idx
     committee_outcome: m.committeeOutcome >= 1 ? m.committeeOutcome : null,
     resolved_by: m.status === VENUE_STATUS.RESOLVED ? (RESOLVED_BY_NAMES[m.resolvedBy] ?? null) : null,
     cancel_reason: m.status === VENUE_STATUS.CANCELLED && idx?.cancelReason ? (CANCEL_REASON_NAMES[idx.cancelReason] ?? null) : null,
+    // The bond bookkeeping as stored: what a bond claim pays from (advance.rs), so a client previews claims exactly.
+    bond_pool: s(m.bondPool),
+    resolver_reward: s(m.resolverReward),
+    win_claimed: s(m.winClaimed),
+    dispute_claimed: m.disputeClaimed,
   };
 }
 
@@ -180,7 +185,7 @@ export function venueSettingsView(
       resolver_reward_bps: cfg.resolverRewardBps,
       winner_claim_priority_sec: cfg.winnerClaimPriority,
     },
-    committee: committee ? { size: committee.members.length, quorum: committee.quorum } : null,
+    committee: committee ? { size: committee.members.length, quorum: committee.quorum, members: committee.members } : null,
     paused: {
       bits: cfg.paused,
       trading: (cfg.paused & VENUE_PAUSE.TRADING) !== 0,

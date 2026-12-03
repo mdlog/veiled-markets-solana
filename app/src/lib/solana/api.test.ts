@@ -18,6 +18,18 @@ describe('adaptConfig', () => {
     expect(cfg.maxFee).toBe(1_000_000);
     expect(cfg.depositsPaused).toBe(true);
     expect(cfg.configTimelockSec).toBe(600);
+    // An API without `pending_change` leaves the scheduled change unknown (not "none").
+    expect(cfg).not.toHaveProperty('scheduledChange');
+  });
+
+  it('maps the timelocked change (`pending_change`) to the values that change, or null when none', () => {
+    const base = { cluster: 'devnet', fees: { min_fee: '10000', max_fee: '200000' }, relayer: { min_fee: '10000', enabled: true, paused: false }, deployed: true };
+    const change = adaptConfig(wire({
+      ...base,
+      pending_change: { eta: 1_796_300_000, min_fee: null, max_fee: '500000', screening_signer: 'FjtjukKPmJeRwwtmiH7qJx7eoz8G4PD6RGT8gst83Ke6', attestation_max_ttl: null },
+    })).scheduledChange;
+    expect(change).toEqual({ eta: 1_796_300_000, maxFee: 500_000, screeningSigner: 'FjtjukKPmJeRwwtmiH7qJx7eoz8G4PD6RGT8gst83Ke6' });
+    expect(adaptConfig(wire({ ...base, pending_change: null })).scheduledChange).toBeNull();
   });
 });
 

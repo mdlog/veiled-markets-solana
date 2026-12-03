@@ -9,7 +9,7 @@ import { Address } from '@/components/solana/Address';
 import { Button, Notice, RecordPanel, SetupBadge, Skeleton, Stat } from '@/components/solana/primitives';
 import { DashboardHeader } from '@/components/DashboardHeader';
 import { Footer } from '@/components/Footer';
-import { API_URL, FEATURES, RPC_URL, SETUP_LEVEL, VEILED_PROGRAM, ZK_WASM_URL } from '@/lib/solana/config';
+import { API_URL, FEATURES, SETUP_LEVEL, VEILED_PROGRAM, ZK_WASM_URL } from '@/lib/solana/config';
 import { mockVenueMarkets, mockVenuePublic } from '@/lib/solana/mock/venue';
 import { mockCancelTurboRound, mockTurbo, mockTurboRound } from '@/lib/solana/mock/turbo';
 import { invalidateTurbo } from '@/lib/solana/turbo';
@@ -119,8 +119,8 @@ function timelockLabel(sec: number | undefined): string {
   return `${Math.round(sec / 60)} min`;
 }
 
-/** The timelocked change waiting out its delay: the demo admin's in demo mode, Config.pending on chain otherwise. */
-function useScheduledChange(configAccount?: string) {
+/** The timelocked change waiting out its delay: the demo admin's in demo mode, Config.pending (from the API) otherwise. */
+function useScheduledChange() {
   const mode = usePrivateMode();
   const cfg = usePrivateConfig();
   const [change, setChange] = useState<ScheduledChange | null>(null);
@@ -135,7 +135,7 @@ function useScheduledChange(configAccount?: string) {
       setFailed(false);
       return;
     }
-    readScheduledChange(RPC_URL, configAccount ?? '').then(
+    readScheduledChange().then(
       (c) => {
         if (!live) return;
         setChange(c);
@@ -148,12 +148,12 @@ function useScheduledChange(configAccount?: string) {
       live = false;
       clearInterval(id);
     };
-  }, [mode, cfg, configAccount, tick]);
+  }, [mode, cfg, tick]);
   return { change, known, failed };
 }
 
 function ScheduledChangeRow({ timelock, minFee, maxFee, configAccount }: { timelock: string; minFee: number; maxFee: number; configAccount?: string }) {
-  const { change, known, failed } = useScheduledChange(configAccount);
+  const { change, known, failed } = useScheduledChange();
   return (
     <div className="mt-6 border-t border-white/10 pt-4 text-sm" data-testid="scheduled-change">
       {change ? (
@@ -165,7 +165,7 @@ function ScheduledChangeRow({ timelock, minFee, maxFee, configAccount }: { timel
           {known ? (
             'No change scheduled.'
           ) : failed ? (
-            <>The RPC did not answer, so scheduled changes could not be read just now{configAccount ? <> (they are in the Config account <Address value={configAccount} copy={false} />)</> : null}.</>
+            <>The API did not answer, so scheduled changes could not be read just now{configAccount ? <> (they are in the Config account <Address value={configAccount} copy={false} />)</> : null}.</>
           ) : (
             'Reading scheduled changes…'
           )}{' '}

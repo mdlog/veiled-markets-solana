@@ -352,6 +352,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
           }
         : null,
       deposits_paused: onchain ? onchain.depositsPaused : null,
+      // §12 F-04: the change waiting out its timelock, public before it can apply (the app's Trust page shows it).
+      pending_change: onchain?.pending
+        ? {
+            eta: onchain.pending.eta,
+            min_fee: onchain.pending.minFee?.toString() ?? null,
+            max_fee: onchain.pending.maxFee?.toString() ?? null,
+            screening_signer: onchain.pending.screeningSigner,
+            attestation_max_ttl: onchain.pending.attestationMaxTtl,
+          }
+        : null,
       max_valid_for: p?.constant('MAX_VALID_FOR') ?? MAX_VALID_FOR,
       relayer: {
         enabled: !!relayer,

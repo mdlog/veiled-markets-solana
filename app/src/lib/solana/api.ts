@@ -19,6 +19,7 @@ import type {
 } from '@veiled/sdk/api/types';
 import { API_URL, USDC_MINT, VEILED_PROGRAM } from './config';
 import { DataError } from './errors';
+import type { ScheduledChange } from './types';
 
 // ------------------------------------------------------------------ domain types the UI reads
 
@@ -49,8 +50,8 @@ export interface ApiConfig {
   clusterCode?: number;
   authority?: string;
   relayer?: string;
-  /** A timelocked change waiting out its delay; null when none. Demo pool only (the real one is read on chain). */
-  scheduledChange?: import('./types').ScheduledChange | null;
+  /** A timelocked change waiting out its delay (/v1/config `pending_change`); null when none, absent from an older API. */
+  scheduledChange?: ScheduledChange | null;
 }
 
 export interface ApiMarket {
@@ -278,6 +279,17 @@ const n = (s: string | number | null | undefined): number => (s == null || s ===
 /** Delay before fee or screening-key changes apply (ARCHITECTURE §12, F-04). */
 const TIMELOCK_SEC: Record<string, number> = { localnet: 0, devnet: 600, mainnet: 72 * 3600, 'mainnet-beta': 72 * 3600 };
 
+/** /v1/config `pending_change` (§12 F-04) as the Trust page reads it: only the values that change. */
+export function scheduledOf(p: NonNullable<ConfigResponse['pending_change']>): ScheduledChange {
+  return {
+    eta: p.eta,
+    ...(p.min_fee !== null ? { minFee: n(p.min_fee) } : {}),
+    ...(p.max_fee !== null ? { maxFee: n(p.max_fee) } : {}),
+    ...(p.screening_signer !== null ? { screeningSigner: p.screening_signer } : {}),
+    ...(p.attestation_max_ttl !== null ? { attestationMaxTtl: p.attestation_max_ttl } : {}),
+  };
+}
+
 export function adaptConfig(c: ConfigResponse): ApiConfig {
   const maxFee = c.fees.max_fee != null ? n(c.fees.max_fee) : 1_000_000;
   return {
@@ -307,6 +319,7 @@ export function adaptConfig(c: ConfigResponse): ApiConfig {
     clusterCode: c.cluster_code,
     authority: c.pdas?.authority,
     ...(c.relayer.fee_payer ? { relayer: c.relayer.fee_payer } : {}),
+    ...(c.pending_change !== undefined ? { scheduledChange: c.pending_change ? scheduledOf(c.pending_change) : null } : {}),
   };
 }
 

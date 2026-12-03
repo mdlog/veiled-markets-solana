@@ -324,7 +324,7 @@ export async function getVenueNearMarket(key: string): Promise<NearMarket | null
   if (!d) return null;
   const rules = await readVenueRules().catch(() => null);
   // The detail carries its resolution (API wave 4); the demo venue reads its account.
-  const account = isMockData() ? await readVenueState(d.market) : stateOfResolution(d, rules?.resolverRewardBps ?? 0);
+  const account = isMockData() ? await readVenueState(d.market) : stateOfResolution(d);
   return venueNearMarket(d, account, rules);
 }
 
@@ -385,7 +385,7 @@ export async function listNearMarkets(): Promise<NearMarket[]> {
   const rows = await Promise.all(
     venue.map(async (v) => {
       if (!rules || (v.status === 'active' && now < v.close_ts && v.phase !== 'closed')) return venueNearMarket(v, null, null, now);
-      const account = isMockData() ? await readVenueState(v.market).catch(() => null) : stateOfResolution(v, rules.resolverRewardBps);
+      const account = isMockData() ? await readVenueState(v.market).catch(() => null) : stateOfResolution(v);
       return venueNearMarket(v, account, rules, now);
     }),
   );

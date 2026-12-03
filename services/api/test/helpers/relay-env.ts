@@ -87,7 +87,7 @@ export async function makeEnv(opts: Partial<RelayerOptions> = {}, provider?: Scr
         admin: pk(), guardian: null, screeningSigner: null, usdcMint: USDC, pmammProgram: null, daoUsdc: pk(), activeTree: 0,
         authority: null, poolUsdc: program.poolUsdcPda.toBase58(), treasuryUsdc: program.treasuryUsdcPda.toBase58(),
         minFee: 10_000n, maxFee: null, maxBuyBps: null, minDeposit: null,
-        maxDeposit: null, walletCap24h: null, tvlCap: null, tvl: null, depositsPaused: false, attestationMaxTtl: 900, cluster: 3, version: 2,
+        maxDeposit: null, walletCap24h: null, tvlCap: null, tvl: null, depositsPaused: false, attestationMaxTtl: 900, cluster: 3, version: 2, pending: null,
       } as VeiledConfig | null,
       roots: (fx.tree.roots as { rootHex: string }[]).map((r) => r.rootHex).reverse(),
       trees: {},

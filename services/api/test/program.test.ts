@@ -139,6 +139,23 @@ describe('VeiledProgram (IDL-driven)', () => {
     expect(() => program.decodeTree(tree.subarray(0, 30_720))).toThrow();
   });
 
+  it('decodes the timelocked change in Config.pending (§12 F-04): null while pending_eta is 0, None as null', async () => {
+    const pk = () => PublicKey.unique();
+    const signer = pk();
+    const base = {
+      version: 2, cluster: 1, bump: 255, authority_bump: 254,
+      admin: pk(), pending_admin: PublicKey.default, guardian: pk(), screening_signer: pk(), usdc_mint: pk(), pmamm_program: pk(),
+      dao_usdc: pk(), authority: pk(), pool_usdc: pk(), treasury_usdc: pk(), active_tree: 0, min_fee: new BN(10_000), max_fee: new BN(200_000),
+      min_deposit: new BN(1_000_000), max_deposit: new BN(1_000_000_000), wallet_cap_24h: new BN(5_000_000_000), tvl_cap: new BN(100_000_000_000),
+      max_buy_bps: 1_000, attestation_max_ttl: new BN(900), deposits_paused: false,
+    };
+    const change = { screening_signer: signer, attestation_max_ttl: null, min_fee: null, max_fee: new BN(500_000) };
+    const pending = program.decodeConfig(await accountData('Config', { ...base, pending_eta: new BN(1_796_300_000), pending: change }));
+    expect(pending.pending).toEqual({ eta: 1_796_300_000, screeningSigner: signer.toBase58(), attestationMaxTtl: null, minFee: null, maxFee: 500_000n });
+    // pending_eta 0 is the program's "nothing pending" (state.rs), whatever `pending` holds.
+    expect(program.decodeConfig(await accountData('Config', { ...base, pending_eta: new BN(0), pending: change })).pending).toBeNull();
+  });
+
   it('tree rollover interface (§12 F-02): one PDA per id, sizes and limits from the IDL', () => {
     expect(program.multiTree).toBe(true);
     const le = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
