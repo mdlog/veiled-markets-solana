@@ -11,6 +11,7 @@
 //   node scripts/devnet/run.mjs venue-demo-markets --events --review  # the real-world event markets: the AI review only
 //   node scripts/devnet/run.mjs venue-demo-markets --events           # create those whose review is ready (all scores ≥ 7)
 //   node scripts/devnet/run.mjs venue-demo-markets --events --open    # move each untraded one to the AI forecast
+//   add --only=<key>,<key> to create or review just those specs
 //
 // --open asks the resolver for the evidence judge's house forecast (POST /internal/judge with no item, the token in
 // $DEVNET_DIR/ai-internal-token read by path; the same prompt as the public POST /forecast) and makes the private buys
@@ -57,6 +58,8 @@ const EVENTS = process.argv.includes('--events');
 const REVIEW = process.argv.includes('--review');
 const FORCE = process.argv.includes('--force');
 const OPEN = process.argv.includes('--open');
+/** --only=key1,key2: limit the run to these specs (saves the review's hourly AI calls). */
+const ONLY = process.argv.find((a) => a.startsWith('--only='))?.slice('--only='.length).split(',').filter(Boolean) ?? null;
 const RESOLVER_URL = (process.env.RESOLVER_URL ?? 'http://127.0.0.1:18791').replace(/\/$/, '');
 const conn = patientConnection(RPC);
 const api = new VeiledApi({ baseUrl: API, timeoutMs: 180_000 });
@@ -571,7 +574,7 @@ async function main() {
   const specs = SHORT
     ? [await shortSpec()]
     : EVENTS
-      ? EVENT_SPECS.filter((s) => !done.some((d) => d.key === s.key))
+      ? EVENT_SPECS.filter((s) => !done.some((d) => d.key === s.key) && (!ONLY || ONLY.includes(s.key)))
       : SPECS.map((s) => (s.key === 'btc-buckets-jan1' ? btcBuckets(s, btc) : s)).filter((s) => !done.some((d) => d.key === s.key));
   console.log(`BTC/USD now ${btc.toFixed(0)}; ${specs.length} market(s) to create`);
   for (const s of specs) console.log(`- ${s.key}: ${s.question} [${s.outcomeLabels.join(' | ')}] closes ${new Date(Number(s.closeTs) * 1000).toISOString()}`);
