@@ -39,10 +39,11 @@ import { getNearMarket, type NearMarket } from '@/lib/solana/chain'
 import { getNearConfig, getNearVote, getVoteEvidence } from '@/lib/solana/near-config'
 import { currentAccountId } from '@/lib/solana/wallet-store'
 import { isMockData } from '@/lib/solana/mode'
-import { PUBLIC_CALL_GAS_MICRO } from '@/lib/solana/config'
+import { FEATURES, PUBLIC_CALL_GAS_MICRO } from '@/lib/solana/config'
 import { formatWindow } from '@/lib/solana/governance'
 import { stepChip, type ResolveStep } from '@/lib/solana/resolve-steps'
 import { VoteOutcomeText } from './VoteOutcomeText'
+import { AiVoteCard } from './AiVoteCard'
 
 interface ResolvePanelProps {
   market: Market
@@ -926,6 +927,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
             </p>
           </div>
         )}
+        {FEATURES.evidence && <AiVoteCard key={market.id} marketId={market.id} label={getOutcomeLabel} />}
         {/* Transaction success */}
         {transactionId ? (
           <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="text-center">

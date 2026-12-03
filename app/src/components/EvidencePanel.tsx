@@ -1,0 +1,491 @@
+// "AI forecast and evidence" on a venue market's page (EVIDENCE-DESIGN §5, App): the AI judge's forecast path next to
+// the market price, the evidence queue with each item's verdict and forecast move, and "Send evidence" while the
+// pot is open. Sending is a private action (EVIDENCE_COMMIT): the stake and the relayer fee come from the private
+// balance, the wallet signs nothing, and the text stays hidden until the pot's cutoff.
+//
+// Colours follow the rest of the app: the market's public price is "day" blue (as on the price chart), the AI's
+// forecast is the brand gold, moves toward an outcome are yes-green and away from it no-red.
+import { useEffect, useMemo, useState } from 'react'
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { ExternalLink, FileSearch, Loader2, Send } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { OUTCOME_STYLE_TOKENS } from '@/lib/market-outcomes'
+import { explorerTx } from '@/lib/solana/explorer'
+import { formatUsdc } from '@/lib/solana/format'
+import { explainError } from '@/lib/solana/errors'
+import { chainPriceHistory, type PricePoint } from '@/lib/solana/history'
+import { usePrivateConfig } from '@/lib/solana/mode'
+import type { PrivateStep } from '@/lib/solana/private'
+import { useVault } from '@/lib/solana/vault'
+import { useOneActionFunding } from '@/lib/solana/funding'
+import {
+  EVIDENCE_LINKS_MAX,
+  EVIDENCE_NOTE_MAX,
+  VERDICT_LABEL,
+  checkEvidenceInput,
+  evidenceOpen,
+  evidenceReceiptUrl,
+  ownEvidence,
+  ownItemIds,
+  readEvidenceFee,
+  sendEvidence,
+  useEvidence,
+  type EvidenceItem,
+  type EvidenceView,
+  type SentEvidence,
+} from '@/lib/solana/evidence'
+import { FundingNotice } from '@/components/solana/FundingNotice'
+import { UnlockGate } from '@/components/solana/UnlockGate'
+
+const AI_COLOR = '#c9a84c'
+const MARKET_COLOR = 'rgb(143, 200, 255)'
+
+const pct = (bps: number) => `${Math.round(bps / 100)}%`
+const nowSec = () => Math.floor(Date.now() / 1000)
+
+function ago(t: number): string {
+  const d = nowSec() - t
+  if (d < 60) return 'just now'
+  if (d < 3_600) return `${Math.floor(d / 60)} min ago`
+  if (d < 86_400) return `${Math.floor(d / 3_600)} h ago`
+  return `${Math.floor(d / 86_400)} d ago`
+}
+
+function until(t: number): string {
+  const d = t - nowSec()
+  if (d <= 0) return 'closed'
+  if (d < 60) return `in ${d} s`
+  if (d < 3_600) return `in ${Math.floor(d / 60)} min ${d % 60} s`
+  if (d < 86_400) return `in ${Math.floor(d / 3_600)} h ${Math.floor((d % 3_600) / 60)} min`
+  return `in ${Math.floor(d / 86_400)} d ${Math.floor((d % 86_400) / 3_600)} h`
+}
+
+const SEND_STEP: Record<PrivateStep, string> = {
+  unlocking: 'Unlocking your notes…',
+  syncing: 'Reading your notes…',
+  merging: 'Merging notes…',
+  proving: 'Proving in this browser…',
+  relaying: 'Relaying (the wallet signs nothing)…',
+  done: 'Sent.',
+}
+
+/** The verdict's colour: new information in gold, refusals quiet, a pending item amber. */
+const VERDICT_TONE: Record<number, string> = {
+  0: 'border-amber-400/25 bg-amber-400/10 text-amber-200',
+  1: 'border-brand-400/30 bg-brand-400/10 text-brand-200',
+  2: 'border-white/[0.08] bg-white/[0.03] text-surface-300',
+  3: 'border-orange-400/25 bg-orange-400/10 text-orange-200',
+  4: 'border-white/[0.08] bg-white/[0.03] text-surface-300',
+}
+
+// ------------------------------------------------------------------ the chart
+
+interface Row {
+  t: number
+  ai?: number
+  market?: number
+}
+
+function chartRows(view: EvidenceView, prices: PricePoint[] | null, outcome: number, end: number): Row[] {
+  const rows: Row[] = []
+  for (const f of view.forecast) if (f.p.length > outcome) rows.push({ t: f.t, ai: (f.p[outcome] ?? 0) / 100 })
+  const from = rows[0]?.t ?? 0
+  for (const p of prices ?? []) {
+    const t = Math.floor(p.t / 1000)
+    if (t >= from - 3_600 && p.p.length > outcome) rows.push({ t, market: (p.p[outcome] ?? 0) * 100 })
+  }
+  rows.sort((a, b) => a.t - b.t)
+  // Each line holds its last value to the right edge (now, or the close once the market closed).
+  const lastAi = [...rows].reverse().find((r) => r.ai !== undefined)?.ai
+  const lastMarket = [...rows].reverse().find((r) => r.market !== undefined)?.market
+  const right = Math.max(end, rows[rows.length - 1]?.t ?? end)
+  if (rows.length) rows.push({ t: right, ...(lastAi !== undefined ? { ai: lastAi } : {}), ...(lastMarket !== undefined ? { market: lastMarket } : {}) })
+  return rows
+}
+
+function ForecastChart({ rows, label }: { rows: Row[]; label: string }) {
+  const span = rows.length ? (rows[rows.length - 1]?.t ?? 0) - (rows[0]?.t ?? 0) : 0
+  const tick = (t: number) => {
+    const d = new Date(t * 1000)
+    return span < 2 * 86_400 ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  }
+  return (
+    <figure className="m-0">
+      <div className="h-[200px] w-full" aria-hidden>
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
+            <CartesianGrid stroke="rgba(255,255,255,0.05)" strokeDasharray="2 4" vertical={false} />
+            <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} scale="time" tickFormatter={tick} tick={{ fill: '#6b7280', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={40} />
+            <YAxis domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tickFormatter={(v: number) => `${v}%`} tick={{ fill: '#6b7280', fontSize: 10 }} axisLine={false} tickLine={false} />
+            <Tooltip
+              contentStyle={{ background: 'rgba(12,14,22,0.95)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, fontSize: 12 }}
+              labelFormatter={(t) => new Date(Number(t) * 1000).toLocaleString()}
+              formatter={(v, name) => [`${Number(v).toFixed(1)}%`, name === 'ai' ? 'AI forecast' : 'Market price']}
+            />
+            <Line type="stepAfter" dataKey="market" stroke={MARKET_COLOR} strokeWidth={1.5} strokeDasharray="4 3" dot={false} connectNulls isAnimationActive={false} />
+            <Line type="stepAfter" dataKey="ai" stroke={AI_COLOR} strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <figcaption className="sr-only">The AI forecast and the market price for {label} over time.</figcaption>
+    </figure>
+  )
+}
+
+// ------------------------------------------------------------------ one item
+
+/** Where the forecast for the chosen outcome was before the item and where the item left it. */
+function MoveBar({ before, after }: { before: number; after: number }) {
+  const lo = Math.min(before, after) / 100
+  const hi = Math.max(before, after) / 100
+  const up = after > before
+  const flat = after === before
+  return (
+    <div className="relative h-1.5 w-24 shrink-0 rounded-full bg-white/[0.06]" aria-hidden>
+      {!flat && <div className={cn('absolute inset-y-0 rounded-full', up ? 'bg-yes-500/70' : 'bg-no-500/70')} style={{ left: `${lo}%`, width: `${Math.max(hi - lo, 1.5)}%` }} />}
+      <div className="absolute top-1/2 h-2.5 w-0.5 -translate-y-1/2 rounded bg-surface-300" style={{ left: `calc(${after / 100}% - 1px)` }} />
+    </div>
+  )
+}
+
+function ItemRow({ item, outcome, label, mine, revealed }: { item: EvidenceItem; outcome: number; label: string; mine: boolean; revealed: boolean }) {
+  const own = mine ? ownEvidence(item.itemId) : null
+  const content = item.content ?? own
+  const before = item.pRefresh?.[outcome]
+  const after = item.pAfter?.[outcome]
+  const moved = before !== undefined && after !== undefined
+  return (
+    <li className="py-3.5" data-testid="evidence-item" data-index={item.index} data-verdict={item.verdict}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="w-8 shrink-0 font-mono text-xs tabular-nums text-surface-500">#{item.index}</span>
+        <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-2xs font-medium', VERDICT_TONE[item.verdict])}>
+          {item.verdict === 0 && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-300" aria-hidden />}
+          {VERDICT_LABEL[item.verdict]}
+        </span>
+        {mine && <span className="rounded-full border border-white/[0.08] px-2 py-0.5 text-2xs text-surface-300">Yours</span>}
+        <span className="ml-auto flex items-center gap-3">
+          {moved ? (
+            <span className="flex items-center gap-2" title={`${label}: ${pct(before)} before, ${pct(after)} after`}>
+              <MoveBar before={before} after={after} />
+              <span className="font-mono text-xs tabular-nums text-surface-300" data-testid="evidence-move">
+                {pct(before)} <span className="text-surface-500">to</span>{' '}
+                <span className={cn(after > before ? 'text-yes-400' : after < before ? 'text-no-400' : 'text-surface-300')}>{pct(after)}</span>
+              </span>
+            </span>
+          ) : (
+            <span className="text-xs text-surface-500">{item.judged ? 'No forecast change' : 'Not read yet'}</span>
+          )}
+        </span>
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 pl-11 text-xs text-surface-500">
+        <span>Sent {ago(item.committedAt)}</span>
+        {item.tx && (
+          <a href={explorerTx(item.tx)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-white">
+            Transaction <ExternalLink aria-hidden className="h-3 w-3" />
+          </a>
+        )}
+        {item.receiptHash && (
+          <a href={evidenceReceiptUrl(item.receiptHash)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-brand-400 hover:text-brand-300" data-testid="evidence-receipt">
+            Judge’s receipt <ExternalLink aria-hidden className="h-3 w-3" />
+          </a>
+        )}
+      </div>
+      {content ? (
+        <div className="mt-2 ml-11 rounded-lg border border-white/[0.04] bg-white/[0.02] px-3 py-2.5" data-testid="evidence-content">
+          {!item.content && <p className="mb-1 text-2xs text-surface-500">Only you see this until the cutoff.</p>}
+          <p className="whitespace-pre-wrap break-words text-sm text-surface-200">{content.note}</p>
+          {content.links.length > 0 && (
+            <ul className="mt-1.5 space-y-0.5">
+              {content.links.map((l) => (
+                <li key={l}>
+                  <a href={l} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 break-all text-xs text-brand-300 hover:text-brand-200">
+                    {l} <ExternalLink aria-hidden className="h-3 w-3 shrink-0" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : (
+        !revealed && <p className="mt-1 pl-11 text-xs text-surface-600">The text is hidden until the cutoff.</p>
+      )}
+    </li>
+  )
+}
+
+// ------------------------------------------------------------------ sending
+
+function SendForm({ marketId, stake, onSent }: { marketId: string; stake: bigint; onSent: (r: SentEvidence) => void }) {
+  const vault = useVault()
+  const cfg = usePrivateConfig()
+  const [note, setNote] = useState('')
+  const [links, setLinks] = useState<string[]>(['', ''])
+  const [fee, setFee] = useState<bigint | null>(null)
+  const [step, setStep] = useState<PrivateStep | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    void readEvidenceFee(marketId, stake).then((f) => live && setFee(f)).catch(() => undefined)
+    return () => { live = false }
+  }, [marketId, stake])
+  const need = fee === null ? 0n : stake + fee
+  const funding = useOneActionFunding(need, vault.snapshot, vault.wallet, BigInt(cfg?.minDeposit ?? 0))
+  const short = funding !== null && funding.status !== 'ok'
+  const filled = links.map((l) => l.trim()).filter(Boolean)
+  const problem = note.trim() ? checkEvidenceInput({ note, links: filled }) : null
+  const ready = vault.status === 'ready'
+
+  const send = async () => {
+    setError(null)
+    setStep('unlocking')
+    try {
+      const r = await sendEvidence({ marketId, note, links: filled, onStep: setStep })
+      setNote('')
+      setLinks(['', ''])
+      void vault.refresh()
+      onSent(r)
+    } catch (e) {
+      const x = explainError(e)
+      setError([x.title, x.next].filter(Boolean).join(' '))
+    } finally {
+      setStep(null)
+    }
+  }
+
+  return (
+    <form
+      className="space-y-4 rounded-xl border border-white/[0.04] bg-white/[0.02] p-4"
+      aria-label="Send evidence"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!problem && note.trim() && !short && step === null) void send()
+      }}
+    >
+      <div>
+        <label htmlFor="evidence-note" className="mb-1.5 block text-sm font-medium text-white">What did you find?</label>
+        <textarea
+          id="evidence-note"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          maxLength={EVIDENCE_NOTE_MAX}
+          rows={4}
+          placeholder="A fact the forecast may not know yet, and where it comes from."
+          className="input-field min-h-[96px] resize-y text-sm"
+          disabled={step !== null}
+        />
+        <p className="mt-1 text-right font-mono text-2xs tabular-nums text-surface-500">{note.length.toLocaleString('en-US')} / {EVIDENCE_NOTE_MAX.toLocaleString('en-US')}</p>
+      </div>
+      <div className="space-y-2">
+        {Array.from({ length: EVIDENCE_LINKS_MAX }, (_, i) => (
+          <div key={i}>
+            <label htmlFor={`evidence-link-${i}`} className="sr-only">Source link {i + 1} (optional)</label>
+            <input
+              id={`evidence-link-${i}`}
+              type="url"
+              inputMode="url"
+              value={links[i] ?? ''}
+              onChange={(e) => setLinks((prev) => prev.map((x, j) => (j === i ? e.target.value : x)))}
+              placeholder={`Source link ${i + 1} (optional, https://…)`}
+              className="input-field text-sm"
+              disabled={step !== null}
+            />
+          </div>
+        ))}
+      </div>
+
+      <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm" data-testid="evidence-cost">
+        <dt className="text-surface-400">Your stake</dt>
+        <dd className="text-right font-mono tabular-nums text-white">{formatUsdc(stake)}</dd>
+        <dt className="text-surface-400">Relayer fee</dt>
+        <dd className="text-right font-mono tabular-nums text-white">{fee === null ? '…' : formatUsdc(fee)}</dd>
+        <dt className="border-t border-white/[0.04] pt-1 text-surface-300">From your private balance</dt>
+        <dd className="border-t border-white/[0.04] pt-1 text-right font-mono tabular-nums text-white">{fee === null ? '…' : formatUsdc(need)}</dd>
+      </dl>
+      <p className="text-xs leading-relaxed text-surface-400">
+        If your evidence moves the forecast toward the outcome that wins, you get your stake back plus a share of the pot. If
+        it moves it the wrong way, you lose part of the stake. Evidence the judge finds already known, off topic or
+        impossible to check gets the stake back.
+      </p>
+
+      {ready ? <FundingNotice funding={funding} what="sending this evidence" /> : <UnlockGate compact />}
+      {problem && <p role="alert" className="text-xs text-no-400">{problem}</p>}
+      {error && <p role="alert" className="text-xs text-no-400">{error}</p>}
+      {ready && (
+        <button
+          type="submit"
+          disabled={!note.trim() || problem !== null || short || fee === null || step !== null}
+          className="btn-primary flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {step ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <Send aria-hidden className="h-4 w-4" />}
+          {step ? SEND_STEP[step] : 'Send evidence'}
+        </button>
+      )}
+    </form>
+  )
+}
+
+// ------------------------------------------------------------------ the panel
+
+export function EvidencePanel({ marketId, labels, prices }: { marketId: string; labels: string[]; prices: number[] }) {
+  const { data: view, isLoading, error, refetch } = useEvidence(marketId)
+  const [history, setHistory] = useState<PricePoint[] | null>(null)
+  const [picked, setPicked] = useState<number | null>(null)
+  const [sending, setSending] = useState(false)
+  const [sent, setSent] = useState<SentEvidence | null>(null)
+  const [, setClock] = useState(0)
+
+  useEffect(() => {
+    let live = true
+    const read = () => void chainPriceHistory(marketId).then((h) => live && setHistory(h)).catch(() => undefined)
+    read()
+    const t = setInterval(read, 30_000)
+    return () => { live = false; clearInterval(t) }
+  }, [marketId])
+  // The cutoff countdown, and the moment the send form must go away.
+  useEffect(() => {
+    const t = setInterval(() => setClock((c) => c + 1), 1_000)
+    return () => clearInterval(t)
+  }, [])
+
+  const pot = view?.pot ?? null
+  const n = pot?.n ?? labels.length
+  const leading = pot ? pot.forecast.indexOf(Math.max(...pot.forecast)) : 0
+  const outcome = picked ?? Math.max(0, leading)
+  const open = evidenceOpen(pot)
+  // The lines run to now, moved on every 15 s so the chart is not redrawn every second.
+  const end = Math.floor(nowSec() / 15) * 15
+  const rows = useMemo(() => (view ? chartRows(view, history, outcome, end) : []), [view, history, outcome, end])
+  const mine = useMemo(() => ownItemIds(marketId), [marketId, view])
+  const revealed = !!pot && nowSec() >= pot.cutoff
+  const label = labels[outcome] ?? `Outcome ${outcome + 1}`
+
+  // Most venue markets have no pot: show nothing until the read says there is one, rather than a placeholder that vanishes.
+  if (isLoading) return null
+  if (error && !view) {
+    return (
+      <section className="glass-card p-5 text-sm text-surface-400" aria-label="AI forecast and evidence">
+        The AI forecast could not be read just now. <button type="button" onClick={refetch} className="text-brand-400 hover:text-brand-300">Try again</button>
+      </section>
+    )
+  }
+  if (!pot || !view) return null
+
+  const items = [...view.items].reverse()
+  return (
+    <section className="glass-card overflow-hidden" aria-labelledby="evidence-title" data-testid="evidence-panel">
+      <div className="p-5 lg:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-xl">
+            <h2 id="evidence-title" className="flex items-center gap-2 text-base font-heading font-semibold text-white">
+              <FileSearch aria-hidden className="h-4 w-4 text-brand-400" />
+              AI forecast and evidence
+            </h2>
+            <p className="mt-1 text-sm text-surface-400">
+              An AI judge reads the evidence people send, in order, and updates its forecast. Evidence that moves it toward
+              the right answer is paid from the pot.
+            </p>
+          </div>
+          <dl className="grid grid-cols-3 gap-x-6 gap-y-0.5 text-right" data-testid="evidence-pot">
+            <dt className="text-2xs text-surface-500">Stake</dt>
+            <dt className="text-2xs text-surface-500">Pot</dt>
+            <dt className="text-2xs text-surface-500">Evidence closes</dt>
+            <dd className="font-heading text-sm tabular-nums text-white">{formatUsdc(pot.stake, { unit: false })}</dd>
+            <dd className="font-heading text-sm tabular-nums text-white">{formatUsdc(pot.subsidy, { unit: false })}</dd>
+            <dd className="font-heading text-sm tabular-nums text-white" data-testid="evidence-cutoff">{open ? until(pot.cutoff) : 'Closed'}</dd>
+          </dl>
+        </div>
+
+        <div className="mt-5 flex flex-wrap gap-2" role="radiogroup" aria-label="Outcome shown">
+          {Array.from({ length: n }, (_, i) => {
+            const on = i === outcome
+            const ai = pot.forecast[i] ?? 0
+            const market = prices[i]
+            return (
+              <button
+                key={i}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => setPicked(i)}
+                className={cn(
+                  'flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors',
+                  on ? 'border-white/[0.12] bg-white/[0.06] text-white' : 'border-white/[0.04] text-surface-400 hover:text-surface-200',
+                )}
+              >
+                <span className={cn('h-2 w-2 rounded-full', OUTCOME_STYLE_TOKENS[i]?.dot ?? 'bg-surface-500')} aria-hidden />
+                <span className="font-medium">{labels[i] ?? `Outcome ${i + 1}`}</span>
+                <span className="font-mono tabular-nums" style={{ color: AI_COLOR }} data-testid={`evidence-ai-${i}`}>AI {pct(ai)}</span>
+                {market !== undefined && <span className="font-mono tabular-nums" style={{ color: MARKET_COLOR }}>market {Math.round(market * 100)}%</span>}
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="mt-4">
+          {rows.length > 1 ? <ForecastChart rows={rows} label={label} /> : <p className="py-8 text-center text-sm text-surface-500">The forecast path starts with the first judged item.</p>}
+          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-surface-400" aria-hidden>
+            <span className="flex items-center gap-2"><span className="h-0.5 w-5 rounded" style={{ background: AI_COLOR }} />AI forecast for {label}</span>
+            <span className="flex items-center gap-2"><span className="h-0 w-5 border-t-[1.5px] border-dashed" style={{ borderColor: MARKET_COLOR }} />Market price for {label}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="border-t border-white/[0.04] p-5 lg:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-sm font-heading font-semibold text-white">
+            Evidence <span className="font-mono text-xs font-normal tabular-nums text-surface-500">{view.items.length}</span>
+          </h3>
+          {open ? (
+            !sending && (
+              <button type="button" onClick={() => { setSending(true); setSent(null) }} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-400/90 px-3 py-1.5 text-xs font-semibold text-surface-950 transition-colors hover:bg-brand-300">
+                <Send aria-hidden className="h-3.5 w-3.5" /> Send evidence
+              </button>
+            )
+          ) : (
+            <p className="text-xs text-surface-500" data-testid="evidence-closed">Evidence closed at the cutoff{revealed ? '; every text is public now.' : '.'}</p>
+          )}
+        </div>
+
+        {sent && (
+          <div role="status" className="mt-3 rounded-lg border border-yes-500/20 bg-yes-500/[0.06] px-3 py-2.5 text-sm text-yes-300" data-testid="evidence-sent">
+            <p>
+              Sent{sent.index >= 0 ? ` as #${sent.index}` : ''}. The AI judge reads evidence in order, usually within minutes. Your
+              stake is a private note in Portfolio.
+            </p>
+            {!sent.contentSent && (
+              <p className="mt-1 text-xs text-amber-200">
+                The text has not reached the judge yet. This browser sends it again when you come back to this market; text
+                that never arrives gets the stake back.
+              </p>
+            )}
+          </div>
+        )}
+
+        {open && sending && (
+          <div className="mt-4">
+            <SendForm
+              marketId={marketId}
+              stake={pot.stake}
+              onSent={(r) => {
+                setSent(r)
+                setSending(false)
+                refetch()
+              }}
+            />
+            <button type="button" onClick={() => setSending(false)} className="mt-2 text-xs text-surface-500 hover:text-surface-300">Cancel</button>
+          </div>
+        )}
+
+        {items.length > 0 ? (
+          <ol className="mt-2 divide-y divide-white/[0.04]" aria-label="Evidence, newest first">
+            {items.map((it) => (
+              <ItemRow key={it.index} item={it} outcome={outcome} label={label} mine={mine.has(it.itemId)} revealed={revealed} />
+            ))}
+          </ol>
+        ) : (
+          <p className="mt-3 text-sm text-surface-400">No evidence yet. {open ? 'Be the first to send some.' : ''}</p>
+        )}
+      </div>
+    </section>
+  )
+}

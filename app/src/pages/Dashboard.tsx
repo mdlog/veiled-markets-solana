@@ -248,7 +248,7 @@ export function Dashboard() {
         return counts
     }, [markets, sortBy, searchQuery])
 
-    const filteredMarkets = markets
+    const sortedMarkets = markets
         .filter(market => {
             if (sortBy === 'needs_resolution') { if (market.timeRemaining !== 'Ended' && market.status === 1) return false }
             else { if (market.status !== 1 || market.timeRemaining === 'Ended') return false }
@@ -272,8 +272,12 @@ export function Dashboard() {
                 default: return 0
             }
         })
+    // Solana: Veiled's own venue markets first, then the pm-AMM markets in their own section (each keeps the sort).
+    const filteredMarkets = [...sortedMarkets.filter(m => m.venue), ...sortedMarkets.filter(m => !m.venue)]
 
     const paginatedMarkets = useMemo(() => filteredMarkets.slice(0, visibleCount), [filteredMarkets, visibleCount])
+    const venuePage = paginatedMarkets.filter(m => m.venue)
+    const ammPage = paginatedMarkets.filter(m => !m.venue)
     const hasMore = filteredMarkets.length > visibleCount
 
     if (!wallet.connected) return null
@@ -605,9 +609,17 @@ export function Dashboard() {
                                 ? { label: 'Clear Filters', onClick: () => { setSearchQuery(''); setSelectedCategory(0); setSortBy('volume') } }
                                 : { label: 'Create Market', onClick: () => navigate('/create') }}
                         />
-                    ) : viewMode === 'grid' ? (
+                    ) : [venuePage, ammPage].map((group, section) => group.length === 0 ? null : (
+                        <section key={section} aria-labelledby={section === 1 ? 'pm-amm-markets' : undefined} className={section === 1 ? 'mt-8' : undefined} data-testid={section === 1 ? 'pm-amm-section' : 'venue-section'}>
+                        {section === 1 && (
+                            <div className="mb-4">
+                                <h2 id="pm-amm-markets" className="text-sm font-semibold text-white">Solana pm-AMM markets: trade privately</h2>
+                                <p className="mt-1 text-xs text-surface-400">Public pm-AMM pools on Solana. You buy and sell their shares from your private balance.</p>
+                            </div>
+                        )}
+                        {viewMode === 'grid' ? (
                         <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-4">
-                            {paginatedMarkets.map((market, index) => (
+                            {group.map((market, i) => ({ market, index: section === 1 ? venuePage.length + i : i })).map(({ market, index }) => (
                                 <MarketCard
                                     key={market.id}
                                     market={market}
@@ -621,7 +633,7 @@ export function Dashboard() {
                         </div>
                     ) : (
                         <div className="space-y-3">
-                            {paginatedMarkets.map((market, index) => (
+                            {group.map((market, i) => ({ market, index: section === 1 ? venuePage.length + i : i })).map(({ market, index }) => (
                                 <MarketRow
                                     key={market.id}
                                     market={market}
@@ -633,7 +645,9 @@ export function Dashboard() {
                                 />
                             ))}
                         </div>
-                    )}
+                        )}
+                        </section>
+                    ))}
 
                     {/* Load More */}
                     {hasMore && (

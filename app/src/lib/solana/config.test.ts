@@ -1,6 +1,6 @@
 // Config and feature flags: Solana devnet addresses, explorer links and the §4.3 flags.
 import { describe, expect, it } from 'vitest';
-import { AI_RESOLVER_URL, API_URL, BUILDABLE_FEATURES, CLUSTER, FEATURES, KIND, PMAMM_PROGRAM, RELAYER_URL, TOKEN, TURBO_ORACLE_URL, USDC_MINT, VEILED_PROGRAM, parseFeatures } from './config';
+import { AI_RESOLVER_URL, AI_VOTER, API_URL, BUILDABLE_FEATURES, CLUSTER, FEATURES, KIND, PMAMM_PROGRAM, RELAYER_URL, TOKEN, TURBO_ORACLE_URL, USDC_MINT, VEILED_PROGRAM, parseFeatures } from './config';
 import { explorerTx, explorerAddress } from './explorer';
 
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -44,7 +44,7 @@ describe('VITE_FEATURES', () => {
   });
 
   it('turns on the listed venue flags, trimming spaces', () => {
-    const f = parseFeatures(' venueMarkets, create ,liquidity,resolution,committee, turbo,parlays, aiResolver');
+    const f = parseFeatures(' venueMarkets, create ,liquidity,resolution,committee, turbo,parlays, aiResolver, evidence');
     for (const flag of BUILDABLE_FEATURES) expect(f[flag], flag).toBe(true);
     expect(f.pmamm).toBe(true);
   });
@@ -71,6 +71,13 @@ describe('VITE_FEATURES', () => {
     expect(f.create).toBe(false);
   });
 
+  it('turns on evidence pots when listed, alone', () => {
+    const f = parseFeatures('evidence');
+    expect(f.evidence).toBe(true);
+    expect(f.venueMarkets).toBe(false);
+    expect(parseFeatures('venueMarkets').evidence).toBe(false);
+  });
+
   it('cannot turn on proposals, and ignores unknown names', () => {
     const f = parseFeatures('proposals,nonsense,VENUEMARKETS');
     expect(f.turbo).toBe(false);
@@ -88,7 +95,14 @@ describe('VITE_FEATURES', () => {
 
   it('numbers venue shares as kind 6 and LP as kind 3', () => {
     expect(KIND.VENUE_SHARE).toBe(6);
+    expect(KIND.EVIDENCE).toBe(7);
     expect(KIND.LP).toBe(3);
+  });
+});
+
+describe('the AI resolver key', () => {
+  it('names no AI voter unless the build sets VITE_AI_VOTER', () => {
+    expect(AI_VOTER).toBe('');
   });
 });
 

@@ -9,17 +9,18 @@
 //  - BUY only in listed markets, and at most max_buy_bps of the market's liquidity (F-05); SELL/REDEEM always;
 //  - one proof spends notes of one tree; a larger order runs as several private actions (F-02);
 //  - on UnknownRoot the proof is rebuilt against the current tree and sent again (F-03).
-import { ACTION, CLUSTER, KIND, SIDE, USDC_ASSET } from '@veiled/sdk/constants';
+import { CLUSTER, SIDE, USDC_ASSET } from '@veiled/sdk/constants';
 import {
-  planTransact,
   prepareDeposit,
-  proveAndSubmit,
   UnknownRootError,
   PlanExpiredError,
   type TransactArgs,
   type TransactPlan,
   type TransactRequest,
 } from '@veiled/sdk/wallet';
+// KIND, ACTION, planTransact and proveAndSubmit with the evidence actions 16–17 and kind 7. SHIM: at merge these four
+// come from @veiled/sdk/constants and @veiled/sdk/wallet again (see evidence-sdk-shim.ts).
+import { ACTION, KIND, evidenceItemAddress, evidencePotAddress, planTransact, proveAndSubmit, type EvidencePlan, type EvidenceRelayRequest } from './evidence-sdk-shim';
 import { IncrementalTree } from '@veiled/sdk/tree';
 import { proof256To128, type SpendCircuitInputs } from '@veiled/sdk/spend';
 import { scanNotes as sdkScanNotes, type OwnedNote as SdkOwnedNote } from '@veiled/sdk/wallet';
@@ -65,7 +66,10 @@ export interface PositionView {
   side: 'yes' | 'no';
   shares: bigint;
   notes: OwnedNote[];
-  /** Note kind: 2 pm-AMM shares (the default), 6 venue outcome shares, 3 venue LP units, 4 a turbo stake, 5 a parlay ticket. */
+  /**
+   * Note kind: 2 pm-AMM shares (the default), 6 venue outcome shares, 3 venue LP units, 4 a turbo stake, 5 a parlay
+   * ticket, 7 an evidence stake (`marketId` = the item id, `market` = the EvidenceItem PDA).
+   */
   kind?: number;
   /** Venue positions: the outcome (1..4); 0 for LP units. */
   outcome?: number;
@@ -73,7 +77,7 @@ export interface PositionView {
 
 export type HistoryKind =
   | 'deposit' | 'buy' | 'sell' | 'redeem' | 'withdraw' | 'refund' | 'lp_add' | 'lp_withdraw' | 'create'
-  | 'turbo_bet' | 'turbo_claim' | 'parlay_buy' | 'parlay_claim';
+  | 'turbo_bet' | 'turbo_claim' | 'parlay_buy' | 'parlay_claim' | 'evidence_commit' | 'evidence_claim';
 
 export interface HistoryEntry {
   id: string;
@@ -91,6 +95,8 @@ export interface HistoryEntry {
   turbo?: boolean;
   /** Parlay entries (kind 5): `marketId` is the ticket's asset id, `market` its Ticket PDA. */
   parlay?: boolean;
+  /** Evidence entries (kind 7): `marketId` is the item id, `market` its EvidenceItem PDA, `shares` the stake. */
+  evidence?: boolean;
   leafIndex: number;
   tree: number;
   signature?: string;
@@ -225,6 +231,32 @@ export interface ParlayResult extends ActionResult {
   payout?: bigint;
 }
 
+/**
+ * A private evidence action (EVIDENCE-DESIGN §4.1). commit (EVIDENCE_COMMIT, 16) spends `stake + fee` of USDC: the
+ * relayer creates the item, whose id the planner derives from (market id, nf1), and the wallet gets a kind-7 note of
+ * the stake. claim (EVIDENCE_CLAIM, 17) spends that whole note: the venue pays the item's payout, less the fee.
+ */
+export interface EvidenceInput {
+  keys: NoteKeys;
+  wallet: string;
+  snapshot: PrivateSnapshot;
+  action: 'commit' | 'claim';
+  /** The venue market the pot is on (decimal id). */
+  marketId: string;
+  /** commit: the pot's stake (micro-USDC) and the content hash the item binds. */
+  stake?: bigint;
+  contentHash?: Uint8Array;
+  /** claim: the item (its id, the kind-7 note's asset). */
+  itemId?: string;
+}
+
+/** What an evidence commit or claim leaves: the item (id and PDA); for a commit, the relayer fee paid on top. */
+export interface EvidenceResult extends ActionResult {
+  itemId: string;
+  item: string;
+  fee: bigint;
+}
+
 /** The program refusals a turbo or parlay action names, in plain words (moved to ./relayer, where refusals are explained). */
 import { VENUE_REFUSAL_TEXT } from './relayer';
 export { VENUE_REFUSAL_TEXT };
@@ -235,18 +267,21 @@ const hex32 = (x: bigint) => x.toString(16).padStart(64, '0');
 const ACTION_KIND: Record<number, HistoryKind> = {
   0: 'deposit', 1: 'buy', 2: 'sell', 3: 'redeem', 4: 'withdraw',
   5: 'buy', 6: 'sell', 7: 'redeem', 8: 'refund', 9: 'lp_add', 10: 'lp_withdraw', 11: 'create',
-  12: 'turbo_bet', 13: 'turbo_claim', 14: 'parlay_buy', 15: 'parlay_claim',
+  12: 'turbo_bet', 13: 'turbo_claim', 14: 'parlay_buy', 15: 'parlay_claim', 16: 'evidence_commit', 17: 'evidence_claim',
 };
 /** Venue note kinds: outcome shares (6) and LP units (3); their asset is the venue market id. */
 const isVenueKind = (kind: number) => kind === KIND.VENUE_SHARES || kind === KIND.LP;
-/** Notes whose leaf names a venue account: the TurboRound of a stake (4) and the Ticket of a parlay (5). */
-const isVenueAccountKind = (kind: number) => kind === KIND.TURBO || kind === KIND.PARLAY;
+/**
+ * Notes whose leaf names a venue account: the TurboRound of a stake (4), the Ticket of a parlay (5) and the
+ * EvidenceItem of an evidence stake (7).
+ */
+const isVenueAccountKind = (kind: number) => kind === KIND.TURBO || kind === KIND.PARLAY || kind === KIND.EVIDENCE;
 /** Actions that spend USDC notes for something else: their USDC is what the notes lost. */
-const SPENDS_USDC: readonly HistoryKind[] = ['buy', 'withdraw', 'lp_add', 'create', 'turbo_bet', 'parlay_buy'];
+const SPENDS_USDC: readonly HistoryKind[] = ['buy', 'withdraw', 'lp_add', 'create', 'turbo_bet', 'parlay_buy', 'evidence_commit'];
 /** Actions that pay USDC for shares or LP units: their USDC is the note they minted. */
-const PAYS_USDC: readonly HistoryKind[] = ['sell', 'redeem', 'refund', 'lp_withdraw', 'turbo_claim', 'parlay_claim'];
+const PAYS_USDC: readonly HistoryKind[] = ['sell', 'redeem', 'refund', 'lp_withdraw', 'turbo_claim', 'parlay_claim', 'evidence_claim'];
 /** Actions that mint the position note (the right leaf): its amount is the shares, stake or ticket payout. */
-const MINTS_POSITION: readonly HistoryKind[] = ['buy', 'lp_add', 'create', 'turbo_bet', 'parlay_buy'];
+const MINTS_POSITION: readonly HistoryKind[] = ['buy', 'lp_add', 'create', 'turbo_bet', 'parlay_buy', 'evidence_commit'];
 
 // ------------------------------------------------------------------ scanning
 
@@ -354,7 +389,8 @@ export function scanNotes(
         if (shareNote.kind === KIND.TURBO) {
           entry.turbo = true;
           entry.outcome = shareNote.sub;
-        } else entry.parlay = true;
+        } else if (shareNote.kind === KIND.EVIDENCE) entry.evidence = true;
+        else entry.parlay = true;
         entry.marketId = shareNote.asset.toString();
         entry.market = shareNote.market;
       }
@@ -487,6 +523,26 @@ export function toRelayArgs(a: TransactArgs): WireRelayRequest['args'] {
     recipient: encodeBase58(a.recipient),
     new_memo: toHex(a.newMemo),
     change_memo: toHex(a.changeMemo),
+  };
+}
+
+/**
+ * The relay request of EVIDENCE_COMMIT (16) or EVIDENCE_CLAIM (17): the item PDA is the venue account, the extra
+ * accounts [pot, market] ride in `legs` (the remaining-accounts list PARLAY_BUY uses), and `evidence_market_id` names
+ * the venue market, which the relayer cannot derive from the item address.
+ */
+export function evidenceRelayRequest(
+  plan: { nf1: Uint8Array; nf2: Uint8Array },
+  args: TransactArgs,
+  ev: Pick<NonNullable<EvidencePlan['evidence']>, 'item' | 'remaining' | 'marketId'>,
+): EvidenceRelayRequest {
+  return {
+    nf1: toHex(plan.nf1),
+    nf2: toHex(plan.nf2),
+    args: toRelayArgs(args),
+    market: ev.item.toBase58(),
+    legs: ev.remaining.map((k) => k.toBase58()),
+    evidence_market_id: ev.marketId.toString(),
   };
 }
 
@@ -1107,6 +1163,132 @@ export class SdkEngine {
     const relayer = cfg.relayer ?? 'the Veiled relayer';
     return { ...this.result([{ ...r, relayer, fee }], parlayFootprint('claim', relayer, total, 0)), ticket: t.address, assetId: t.assetId };
   }
+
+  /**
+   * EVIDENCE_COMMIT (16) or EVIDENCE_CLAIM (17), in PARLAY_BUY / PARLAY_CLAIM's order: quote, plan with `evidence`
+   * (the planner derives the item from the market id and nf1 and binds the content hash in `recipient`), prove, then
+   * relay with `market` = the item PDA and the pot and the market as the extra accounts. One private action each.
+   */
+  async evidence(a: EvidenceInput, on: OnStep): Promise<EvidenceResult> {
+    const cfg = await readConfig();
+    const feeRecipient = cfg.relayerFeeAccount;
+    if (!feeRecipient) throw new DataError('relayer-down', 'The relayer has no fee account configured.', 'Nothing was spent. Try again later.');
+    const maxFee = BigInt(Math.min(cfg.maxFee || 1_000_000, 1_000_000));
+    const now = BigInt(Math.floor(Date.now() / 1000));
+    const marketId = BigInt(a.marketId);
+    on({ step: 'select' });
+    const commit = a.action === 'commit';
+    let plan: EvidencePlan;
+    let fee: bigint;
+    let amount: bigint;
+    if (commit) {
+      const stake = a.stake ?? 0n;
+      if (stake <= 0n || !a.contentHash) throw new DataError('unknown', 'No stake or content to commit.');
+      const q = await this.api.quote({ action: 'evidence_commit' as 'parlay_buy', amount: stake, market: evidencePotAddress(marketId).toBase58() }).catch((e: unknown) => {
+        throw toDataError(e, '/v1/quote');
+      });
+      if (q.fee_recipient && q.fee_recipient !== feeRecipient) {
+        throw new DataError('relayer-refused', 'The relayer quoted a different fee account than its config.', 'Nothing was spent. Reload and try again.');
+      }
+      fee = feeFor(BigInt(q.relayer_fee), 0n, q.max_fee != null ? { maxFee: Number(q.max_fee) } : cfg);
+      amount = stake;
+      const parts = partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, stake + fee);
+      if (parts.length > 1) {
+        throw new DataError('note-fragmented', 'Sending evidence is one private action, and your balance is split over more notes than one action can combine.', 'Make a small trade first to combine notes.');
+      }
+      const part = parts[0] as Part<OwnedNote>;
+      try {
+        plan = planTransact({
+          keys: a.keys,
+          tree: await this.latestTree(part.tree),
+          notes: part.notes,
+          action: ACTION.EVIDENCE_COMMIT,
+          side: 0,
+          market: null,
+          marketId: null,
+          outAmount: stake + fee,
+          fee,
+          minOutput: 0n,
+          recipient: null,
+          programId: cfg.programId,
+          cluster: cfg.clusterCode ?? CLUSTER[cfg.cluster],
+          feeRecipient,
+          validUntil: validUntilFor(q.valid_until_suggested, cfg),
+          maxFee,
+          now,
+          evidence: { marketId, contentHash: a.contentHash, stake },
+        });
+      } catch (e) {
+        planError(e);
+      }
+    } else {
+      if (!a.itemId) throw new DataError('unknown', 'No evidence item to claim.');
+      const itemId = BigInt(a.itemId);
+      const notes = a.snapshot.notes.filter((n) => n.kind === KIND.EVIDENCE && n.asset === itemId && n.status !== 'spent' && n.amount > 0n);
+      const total = notes.reduce((s, n) => s + n.amount, 0n);
+      if (!notes.length) throw new DataError('insufficient-balance', 'The private stake for this evidence is not in this wallet, or it was already claimed.');
+      const parts = partsFor(a.snapshot.notes, KIND.EVIDENCE, itemId, 0, total);
+      if (parts.length > 1) throw new DataError('note-fragmented', 'This stake is split over notes in different trees.', 'A claim spends the whole stake in one action.');
+      const part = parts[0] as Part<OwnedNote>;
+      const item = evidenceItemAddress(itemId).toBase58();
+      const q = await this.api.quote({ action: 'evidence_claim' as 'parlay_claim', amount: total, market: item }).catch((e: unknown) => {
+        throw toDataError(e, '/v1/quote');
+      });
+      if (q.fee_recipient && q.fee_recipient !== feeRecipient) {
+        throw new DataError('relayer-refused', 'The relayer quoted a different fee account than its config.', 'Nothing was spent. Reload and try again.');
+      }
+      fee = feeFor(BigInt(q.relayer_fee), 0n, q.max_fee != null ? { maxFee: Number(q.max_fee) } : cfg);
+      amount = total;
+      try {
+        plan = planTransact({
+          keys: a.keys,
+          tree: await this.latestTree(part.tree),
+          notes: part.notes,
+          action: ACTION.EVIDENCE_CLAIM,
+          side: 0,
+          market: item,
+          marketId: itemId,
+          outAmount: total,
+          fee,
+          minOutput: 0n,
+          recipient: null,
+          programId: cfg.programId,
+          cluster: cfg.clusterCode ?? CLUSTER[cfg.cluster],
+          feeRecipient,
+          validUntil: validUntilFor(q.valid_until_suggested, cfg),
+          maxFee,
+          now,
+          evidence: { marketId },
+        });
+      } catch (e) {
+        planError(e);
+      }
+    }
+    const planned = plan.evidence;
+    if (!planned) throw new DataError('unknown', 'The planner did not derive the evidence item.');
+    const r = await this.proveRelay(
+      plan,
+      (args, current) => evidenceRelayRequest(current, args, (current as EvidencePlan).evidence ?? planned),
+      on,
+    );
+    const relayer = cfg.relayer ?? 'the Veiled relayer';
+    return {
+      ...this.result([{ ...r, relayer, fee }], evidenceFootprint(a.action, relayer, amount)),
+      itemId: planned.itemId.toString(),
+      item: planned.item.toBase58(),
+      fee,
+    };
+  }
+}
+
+/** The footprint of an evidence commit or claim: the relayer signs; the item and its hash are public, the wallet is not. */
+export function evidenceFootprint(action: 'commit' | 'claim', relayer: string, amount: bigint): FootprintLine[] {
+  return [
+    { label: 'Transaction', value: action === 'commit' ? `Veiled pool staked ${usdc(Number(amount))} on a piece of evidence` : 'Veiled pool claimed an evidence stake' },
+    { label: 'Visible to anyone', value: action === 'commit' ? 'The hash of your evidence and the stake. The text stays hidden until the cutoff.' : 'The evidence item and its payout' },
+    { label: 'Signed and paid by', value: `${relayer.length > 20 ? short(relayer) : relayer} (Veiled relayer)`, mono: true },
+    { label: 'Your wallet', value: 'Not in this transaction' },
+  ];
 }
 
 /** The footprint of a turbo bet or claim: the relayer signs; the round and the side are public, the wallet is not. */

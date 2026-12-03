@@ -5,7 +5,9 @@
 //
 // It is stored inside the demo chain (mock/chain.ts), so "Reset demo pool" clears it and a second tab sees it.
 // Seeded markets cover each stage: trading, voting open, a counted vote in its dispute window, a dispute with the
-// committee, resolved and cancelled. Times are relative to when the page loaded.
+// committee, resolved and cancelled. Times are relative to when the page loaded. With the `evidence` flag on, a short
+// demo market (it closes a few minutes after the page loads) joins them, so one sitting sees evidence judged, the AI
+// resolver vote and the claim (mock/evidence.ts holds the pots).
 import type {
   VenueActivity,
   VenueBondState,
@@ -45,9 +47,10 @@ import {
 } from '../venue-advance';
 import type { VenueParams, VenueVote, VenueCommittee } from '../venue-accounts';
 import { venueIds, venueMath } from '../venue-sdk';
-import { USDC_MINT } from '../config';
+import { FEATURES, USDC_MINT } from '../config';
 import { mockChain } from './chain';
 import { mulberry32, seededAddress, seededSignature } from './fixtures';
+import { AI_RECEIPT_BASE, FED_AI_RECEIPT_HASH, MOCK_AI_VOTER } from './ai-voter';
 
 const NOW = Math.floor(Date.now() / 1000);
 const HOUR = 3_600;
@@ -190,10 +193,20 @@ function seedTrades(v: MockVenueMarket, seed: number, count: number) {
   }
 }
 
+/** The evidence demo market: it closes this long after the page loads (seconds). */
+export const MOCK_EVIDENCE_DEMO_CLOSE = 180;
+export const MOCK_EVIDENCE_DEMO: VenueMetadata = {
+  question: 'Will SOL/USD be above $120 when this demo market closes?',
+  outcomeLabels: ['Yes', 'No'],
+  description: 'A short demo market for the evidence pot. It closes three minutes after you open the app: send evidence before then, watch the AI judge score it, and see the AI resolver vote once it closes. Resolves on the Pyth SOL/USD price at the close.',
+  category: 3,
+  resolutionSource: 'https://pyth.network/price-feeds/crypto-sol-usd',
+};
+
 function seeds(): Record<string, MockVenueMarket> {
   const out: MockVenueMarket[] = [];
-  const add = (meta: VenueMetadata, liquidity: number, close: number, deadline: number, seed: number, trades: number, then?: (v: MockVenueMarket) => void) => {
-    const v = created(meta, BigInt(liquidity * 1_000_000), close, deadline, Math.min(NOW - 3 * DAY, close - 2 * DAY));
+  const add = (meta: VenueMetadata, liquidity: number, close: number, deadline: number, seed: number, trades: number, then?: (v: MockVenueMarket) => void, at?: number) => {
+    const v = created(meta, BigInt(liquidity * 1_000_000), close, deadline, at ?? Math.min(NOW - 3 * DAY, close - 2 * DAY));
     seedTrades(v, seed, trades);
     then?.(v);
     out.push(v);
@@ -275,10 +288,27 @@ function seeds(): Record<string, MockVenueMarket> {
       v.m = { ...v.m, status: VENUE_STATUS.RESOLVED, winner: 2, bonds: [0n, 2n * bond, 0n, 0n], totalVoters: 2, totalBonded: 2n * bond, bondPool: 2n * bond, tallyFinalized: true, votedOutcome: 2, votingDeadline: NOW - 7 * DAY, disputeDeadline: NOW - 6 * DAY, resolvedAt: NOW - 6 * DAY + 1, resolvedBy: RESOLVED_BY.VOTES };
     },
   );
+  if (FEATURES.evidence) add(MOCK_EVIDENCE_DEMO, 40, NOW + MOCK_EVIDENCE_DEMO_CLOSE, NOW + 2 * DAY, 77, 3, undefined, NOW - 20 * 60);
   return Object.fromEntries(out.map((v) => [v.id, v]));
 }
 
 const SEEDS = seeds();
+
+/**
+ * Votes on the seeded markets, by `${pda}:${voter}`. With the `evidence` flag on, the resolved Fed market's two votes
+ * are on record, one of them the AI resolver's with its receipt link (the resolve panel's AI vote card shows it).
+ */
+function seedVotes(): Record<string, VenueVote> {
+  if (!FEATURES.evidence) return {};
+  const fed = Object.values(SEEDS).find((v) => v.metadata.question.startsWith('Will the Fed cut rates'));
+  if (!fed) return {};
+  const at = fed.m.votingDeadline - 600;
+  return {
+    [`${fed.pda}:${MOCK_AI_VOTER}`]: { voter: MOCK_AI_VOTER, outcome: 2, first: true, bond: 1_000_000n, votedAt: at, evidence: `${AI_RECEIPT_BASE}${FED_AI_RECEIPT_HASH}` },
+    [`${fed.pda}:${seededAddress(4301)}`]: { voter: seededAddress(4301), outcome: 2, first: false, bond: 1_000_000n, votedAt: at + 120, evidence: 'https://www.federalreserve.gov/newsevents/pressreleases.htm' },
+  };
+}
+
 
 // ------------------------------------------------------------------ storage (inside the demo chain)
 
@@ -294,7 +324,7 @@ export function mockVenue(): MockVenueState {
   return {
     // A copy of the seeds: an action that fails must leave them as they were.
     markets: { ...structuredClone(SEEDS), ...(stored?.markets ?? {}) },
-    votes: stored?.votes ?? {},
+    votes: stored?.votes ?? seedVotes(),
     cvotes: stored?.cvotes ?? {},
     posted: stored?.posted ?? {},
   };

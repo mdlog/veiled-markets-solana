@@ -93,6 +93,7 @@ const nearIdOrSelf = (id: string) => {
 import { PrivateStepText } from '@/components/PrivateStepText'
 import { FundingNotice } from '@/components/solana/FundingNotice'
 import { VenueTrades } from '@/components/solana/VenueTrades'
+import { EvidencePanel } from '@/components/EvidencePanel'
 import { checkFunding, FundingShortError, useFunding, type Funding } from '@/lib/solana/funding'
 import { useVault } from '@/lib/solana/vault'
 import { usePrivateConfig } from '@/lib/solana/mode'
@@ -1177,8 +1178,9 @@ export function MarketDetail() {
                   <HeroDescription text={market.description} />
                 )}
 
-                {/* Crypto Live Price Chart */}
+                {/* Crypto Live Price Chart (keyed: it calls hooks after an early return, so a market-to-market move must remount it) */}
                 <CryptoPriceChart
+                  key={market.id}
                   question={market.question}
                   category={market.category}
                   className="mb-6"
@@ -1267,6 +1269,11 @@ export function MarketDetail() {
                   </button>
                 </div>
               </motion.div>
+
+              {/* Solana: the venue market's evidence pot, the AI forecast next to the price (EVIDENCE-DESIGN §5) */}
+              {FEATURES.evidence && market.venue && (
+                <EvidencePanel key={market.id} marketId={market.id} labels={outcomeLabels} prices={prices} />
+              )}
 
               {/* ═══ CONTENT TABS: Price Chart | Activity | Discussion | Rules | Liquidity | Resolve | Creator Fees ═══ */}
               <motion.div

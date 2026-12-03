@@ -82,9 +82,10 @@ export const TOKEN = { USDCX: 3 } as const;
 export type TokenId = (typeof TOKEN)[keyof typeof TOKEN];
 /**
  * Note kinds (ARCHITECTURE §3 and NEAR-PORT §2.2): 1 USDC, 2 pm-AMM shares, 3 venue LP (asset = venue market id),
- * 4 turbo, 5 parlay, 6 venue outcome shares (asset = venue market id, sub = outcome 1..4).
+ * 4 turbo, 5 parlay, 6 venue outcome shares (asset = venue market id, sub = outcome 1..4), 7 evidence stake (asset =
+ * the evidence item id, sub 0; EVIDENCE-DESIGN §4.1).
  */
-export const KIND = { BALANCE: 1, SHARE: 2, LP: 3, TURBO: 4, PARLAY: 5, VENUE_SHARE: 6 } as const;
+export const KIND = { BALANCE: 1, SHARE: 2, LP: 3, TURBO: 4, PARLAY: 5, VENUE_SHARE: 6, EVIDENCE: 7 } as const;
 
 export const TOKEN_SYMBOL: Record<number, string> = { 3: 'USDC' };
 /** Internal key of an on-chain token slot: the app's own name for the USDC slot. */
@@ -129,6 +130,11 @@ const DEFAULT_FEATURES = {
   parlays: false,
   proposals: false,
   aiResolver: false,
+  /**
+   * Evidence pots on venue markets (EVIDENCE-DESIGN): the AI forecast and evidence panel, private EVIDENCE_COMMIT /
+   * EVIDENCE_CLAIM (actions 16–17, kind-7 notes), and the AI resolver's vote card on the resolve panel.
+   */
+  evidence: false,
 };
 export type FeatureFlag = keyof typeof DEFAULT_FEATURES;
 
@@ -139,7 +145,7 @@ export type FeatureFlag = keyof typeof DEFAULT_FEATURES;
  * the source check works without a model key; "Describe it to AI" and the AI review show only when its /health
  * reports a key (drafting not off).
  */
-export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['venueMarkets', 'create', 'liquidity', 'resolution', 'committee', 'turbo', 'parlays', 'aiResolver'];
+export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['venueMarkets', 'create', 'liquidity', 'resolution', 'committee', 'turbo', 'parlays', 'aiResolver', 'evidence'];
 
 /** The flags for a VITE_FEATURES value: the defaults, with each listed buildable flag turned on. Unknown names are ignored. */
 export function parseFeatures(list: string | undefined | null): Readonly<Record<FeatureFlag, boolean>> {
@@ -159,3 +165,8 @@ export const FEATURES = parseFeatures(env.VITE_FEATURES);
  */
 export const TURBO_ORACLE_URL = '';
 export const AI_RESOLVER_URL = FEATURES.aiResolver ? (env.VITE_AI_RESOLVER_URL || '').replace(/\/$/, '') : '';
+/**
+ * The AI resolver's voting key (services/resolver signs its venue votes with it). The resolve panel shows that voter's
+ * vote as the AI's, with a link to the receipt its evidence string names. Empty when the build does not set it.
+ */
+export const AI_VOTER = (env.VITE_AI_VOTER || '').trim();

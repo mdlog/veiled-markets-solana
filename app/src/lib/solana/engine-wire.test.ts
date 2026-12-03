@@ -67,3 +67,80 @@ describe('toRelayArgs writes the recipient the SDK planned', () => {
     expect(toRelayArgs(args({})).recipient).toBe('11111111111111111111111111111111');
   });
 });
+
+// ------------------------------------------------------------------ evidence notes (kind 7, actions 16–17)
+
+import { encryptMemo } from '@veiled/sdk/memo';
+import { commitment as noteCommitment, nullifier as noteNullifier, ownerBlindFor } from '@veiled/sdk/notes';
+import { randomField } from '@veiled/sdk/bytes';
+import { USDC_ASSET } from '@veiled/sdk/constants';
+import { KIND } from './evidence-sdk-shim';
+
+/** One leaf pair of a private action: the change note left, the minted note right (amount from the Leaves event). */
+function actionPair(index: number, action: number, market: string | null, spent: bigint[], change: { kind: number; asset: bigint; amount: bigint }, minted: { kind: number; asset: bigint; amount: bigint }): { leaves: ApiTreeLeaf[]; mintedCommitment: bigint } {
+  const cb = randomField();
+  const mb = randomField();
+  const cc = noteCommitment({ ...change, sub: 0, ownerBlind: ownerBlindFor(keys.pk, cb, keys.origin) });
+  const mc = noteCommitment({ ...minted, sub: 0, ownerBlind: ownerBlindFor(keys.pk, mb, keys.origin) });
+  const base = { tree: 0, action, market, side: 0, slot: 2, t: 1_700_000_000 + index };
+  return {
+    mintedCommitment: mc,
+    leaves: [
+      { ...base, index, commitment: hex64(cc), memo: toHex(encryptMemo(keys.memoKey, { ...change, sub: 0, blinding: cb })), mintedAmount: 0, nullifiers: spent.map(hex64), signature: `sig${index}` },
+      { ...base, index: index + 1, commitment: hex64(mc), memo: toHex(encryptMemo(keys.memoKey, { ...minted, sub: 0, amount: 0n, blinding: mb })), mintedAmount: Number(minted.amount) },
+    ],
+  };
+}
+const hex64 = (x: bigint) => x.toString(16).padStart(64, '0');
+
+describe('scanNotes reads evidence notes (kind 7)', () => {
+  const ITEM_ID = 4698460035404779765n;
+  const ITEM_PDA = 'Fg6PaFpoGXkYsidMpWTK6W2BeZ7FEfcYkg476zPFsLnS';
+  const deposit = depositLeaves(20_000_000n);
+  const depositNf = () => {
+    const snap = scanNotes(keys, deposit, new Set());
+    return noteNullifier(keys.sk, snap.notes[0]!.commitment);
+  };
+
+  it('shows a committed stake as a kind-7 position on its item, and the commit in the history', () => {
+    const commit = actionPair(2, 16, ITEM_PDA, [depositNf()], { kind: KIND.USDC, asset: USDC_ASSET, amount: 14_950_000n }, { kind: KIND.EVIDENCE, asset: ITEM_ID, amount: 5_000_000n });
+    const snap = scanNotes(keys, [...deposit, ...commit.leaves], new Set([hex64(depositNf())]));
+    expect(snap.balance).toBe(14_950_000n);
+    const pos = snap.positions.find((p) => p.kind === KIND.EVIDENCE);
+    expect(pos).toMatchObject({ marketId: ITEM_ID.toString(), market: ITEM_PDA, shares: 5_000_000n, kind: 7 });
+    const h = snap.history.find((e) => e.kind === 'evidence_commit');
+    expect(h).toMatchObject({ evidence: true, usdc: 5_050_000n, shares: 5_000_000n, marketId: ITEM_ID.toString(), market: ITEM_PDA, signature: 'sig2' });
+  });
+
+  it('records a claim as USDC paid for the stake, and the position is gone', () => {
+    const commit = actionPair(2, 16, ITEM_PDA, [depositNf()], { kind: KIND.USDC, asset: USDC_ASSET, amount: 14_950_000n }, { kind: KIND.EVIDENCE, asset: ITEM_ID, amount: 5_000_000n });
+    const evNf = noteNullifier(keys.sk, commit.mintedCommitment);
+    const claim = actionPair(4, 17, ITEM_PDA, [evNf], { kind: KIND.EVIDENCE, asset: ITEM_ID, amount: 0n }, { kind: KIND.USDC, asset: USDC_ASSET, amount: 5_750_000n });
+    const snap = scanNotes(keys, [...deposit, ...commit.leaves, ...claim.leaves], new Set([hex64(depositNf()), hex64(evNf)]));
+    expect(snap.positions.filter((p) => p.kind === KIND.EVIDENCE)).toHaveLength(0);
+    expect(snap.balance).toBe(14_950_000n + 5_750_000n);
+    const h = snap.history.find((e) => e.kind === 'evidence_claim');
+    expect(h).toMatchObject({ evidence: true, usdc: 5_750_000n, shares: 5_000_000n, marketId: ITEM_ID.toString(), market: ITEM_PDA });
+  });
+});
+
+describe('the relay request of an evidence action', () => {
+  it('names the item as the venue account, the pot and market as extra accounts, and the venue market id', async () => {
+    const { evidenceRelayRequest } = await import('./engine');
+    const { evidenceItemAddress, evidencePotAddress } = await import('./evidence-sdk-shim');
+    const { venueIds } = await import('./venue-sdk');
+    const marketId = 6900538206191021275n;
+    const itemId = 4698460035404779765n;
+    const ev = { marketId, itemId, item: evidenceItemAddress(itemId), pot: evidencePotAddress(marketId), remaining: [evidencePotAddress(marketId), venueIds.marketPda(marketId)] };
+    const plan = { nf1: new Uint8Array(32).fill(1), nf2: new Uint8Array(32).fill(2) };
+    const wire = evidenceRelayRequest(plan, args({ action: 16 }), ev);
+    expect(wire).toMatchObject({
+      nf1: '01'.repeat(32),
+      nf2: '02'.repeat(32),
+      market: evidenceItemAddress(itemId).toBase58(),
+      legs: [evidencePotAddress(marketId).toBase58(), venueIds.marketPda(marketId).toBase58()],
+      evidence_market_id: '6900538206191021275',
+    });
+    expect(wire.args.action).toBe(16);
+  });
+});
