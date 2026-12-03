@@ -6,6 +6,8 @@
 //   source scripts/devnet/env.sh
 //   node scripts/devnet/run.mjs venue-demo-markets --dry   # print the plan
 //   node scripts/devnet/run.mjs venue-demo-markets         # create the ones not created yet
+//   node scripts/devnet/run.mjs venue-demo-markets --short # one SOL market closing ~75 min from now, for a full
+//                                                          # evidence + vote + claim cycle before the event deadline
 //
 // Created markets are recorded in $DEVNET_DIR/venue-demo-markets.json and skipped on a rerun. A deposit runs first
 // only when the private USDC balance is too small (that step is public by design). Keys are read by path, never printed.
@@ -35,6 +37,7 @@ const DIR = need('DEVNET_DIR');
 const API = need('DEVNET_API');
 const REPO = need('REPO');
 const DRY = process.argv.includes('--dry');
+const SHORT = process.argv.includes('--short');
 const conn = patientConnection(RPC);
 const api = new VeiledApi({ baseUrl: API, timeoutMs: 180_000 });
 const MUSDC = new PublicKey(PM_AMM_USDC.devnet);
@@ -102,8 +105,13 @@ const SPECS: Spec[] = [
 
 /** The latest BTC/USD price from its Pyth PriceUpdateV2 account (the turbo feed's), in whole dollars. */
 async function btcUsd(): Promise<number> {
-  const info = await conn.getAccountInfo(new PublicKey('4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo'), 'confirmed');
-  if (!info) throw new Error('the BTC/USD Pyth account is missing');
+  return pythUsd('4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo', 'BTC/USD');
+}
+
+/** The latest price of a Pyth PriceUpdateV2 account. */
+async function pythUsd(account: string, name: string): Promise<number> {
+  const info = await conn.getAccountInfo(new PublicKey(account), 'confirmed');
+  if (!info) throw new Error(`the ${name} Pyth account is missing`);
   const d = info.data;
   let off = 8 + 32;
   off += d[off] === 0 ? 2 : 1; // VerificationLevel: Partial { num_signatures } or Full
@@ -112,8 +120,34 @@ async function btcUsd(): Promise<number> {
   const expo = d.readInt32LE(off + 16);
   const publish = Number(d.readBigInt64LE(off + 20));
   const age = Math.floor(Date.now() / 1000) - publish;
-  if (age > 3_600) throw new Error(`the BTC/USD price is ${age} s old`);
+  if (age > 3_600) throw new Error(`the ${name} price is ${age} s old`);
   return Number(price) * 10 ** expo;
+}
+
+/**
+ * A short SOL market for a full cycle on devnet: trading closes ~75 min from now (the venue needs ≥ 1 h), the price is
+ * read 10 min after the close from Coinbase's 1-minute candles (a source the AI resolver can read), and votes run until
+ * 4 h after that (the vote and dispute windows need ≥ 90 min). The line is today's price rounded to the dollar, so the
+ * question is open.
+ */
+async function shortSpec(): Promise<Spec> {
+  const sol = await pythUsd('7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE', 'SOL/USD');
+  const line = Math.round(sol);
+  const close = BigInt(Math.ceil((Date.now() / 1000 + 75 * 60) / 300) * 300);
+  const at = close + 600n;
+  const when = new Date(Number(at) * 1000);
+  const hhmm = when.toISOString().slice(11, 16);
+  const day = `${when.getUTCDate()} ${when.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' })} ${when.getUTCFullYear()}`;
+  const closeAt = new Date(Number(close) * 1000).toISOString().slice(11, 16);
+  return {
+    key: `sol-short-${when.toISOString().slice(0, 16).replace(/[-:T]/g, '')}`,
+    question: `Will SOL be above $${line} at ${hhmm} UTC on ${day}?`,
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if the open of the Coinbase SOL-USD 1-minute candle starting at ${hhmm} UTC on ${day} is above $${line}.00, else No. Trading closes at ${closeAt} UTC. Devnet demo market with toy collateral (mUSDC), made to show a full evidence, vote and claim cycle.`,
+    resolutionSource: `https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=60&start=${at}&end=${at + 600n}`,
+    closeTs: close,
+    resolutionDeadline: at + 4n * 3_600n,
+  };
 }
 
 /** Three buckets around the live price, at round $5,000 marks: the middle one is $10,000 wide and centred near today's price. */
@@ -224,7 +258,9 @@ async function create(spec: Spec) {
 async function main() {
   const done: { key: string }[] = existsSync(OUT) ? (JSON.parse(readFileSync(OUT, 'utf8')) as { markets: { key: string }[] }).markets : [];
   const btc = await btcUsd();
-  const specs = SPECS.map((s) => (s.key === 'btc-buckets-jan1' ? btcBuckets(s, btc) : s)).filter((s) => !done.some((d) => d.key === s.key));
+  const specs = SHORT
+    ? [await shortSpec()]
+    : SPECS.map((s) => (s.key === 'btc-buckets-jan1' ? btcBuckets(s, btc) : s)).filter((s) => !done.some((d) => d.key === s.key));
   console.log(`BTC/USD now ${btc.toFixed(0)}; ${specs.length} market(s) to create`);
   for (const s of specs) console.log(`- ${s.key}: ${s.question} [${s.outcomeLabels.join(' | ')}] closes ${new Date(Number(s.closeTs) * 1000).toISOString()}`);
   if (DRY) return;
