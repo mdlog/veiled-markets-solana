@@ -14,7 +14,7 @@ import {
 export const PACKET_DATA_SIZE = 1232;
 
 /**
- * Compute-unit limits per private action. The venue actions (5–15) run `veiled` plus one CPI into `veiled_venue`
+ * Compute-unit limits per private action. The venue actions (5–17) run `veiled` plus one CPI into `veiled_venue`
  * with deterministic cost (no pm-AMM accrual): measured on LiteSVM (solana/tests perf.rs, `veiled` plus CPIs)
  * MKT_CREATE 223,887, MKT_BUY 224,582, MKT_SELL 237,761 and LP_ADD 222,844 CU; REDEEM, REFUND and LP_WITHDRAW do less
  * work (no bisection, no account creation); turbo and 4-leg parlays below. 300k leaves ≥ 24% headroom over the dearest
@@ -34,6 +34,8 @@ export const VENUE_CU_LIMITS: Readonly<Record<number, number>> = {
   13: 300_000, // TURBO_CLAIM (measured 214,001, same test)
   14: 300_000, // PARLAY_BUY, 4 legs (measured 241,776 in the LiteSVM test, veiled_venue REPORT "Parlays")
   15: 300_000, // PARLAY_CLAIM, 4 legs settled on use (measured 240,774; 2 legs 228,022)
+  16: 300_000, // EVIDENCE_COMMIT (creates the item; solana/tests evidence.rs perf rows, asserted ≤ the relayer limit)
+  17: 300_000, // EVIDENCE_CLAIM (settles the market on use; same test)
 };
 
 /** The CU limit to request for `action`: the venue table, else the operator's default. */

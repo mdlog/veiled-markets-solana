@@ -43,6 +43,9 @@ curl -s "http://127.0.0.1:18791/check-source?url=https://api.coinbase.com/v2/pri
 | `MARKET_AI_API_KEY` | (none) | Owner's model key. Unset → `/draft` and `/review` answer 503 |
 | `MARKET_AI_MODEL` | `claude-opus-5-5` | Model name sent to the API |
 | `MARKET_AI_BASE_URL` | SDK default (`https://api.anthropic.com`) | Point at an Anthropic-compatible endpoint (e.g. `https://api.meta.ai` with a `muse-*` model) |
+| `AI_INTERNAL_TOKEN_FILE` | (none) | File holding the `x-internal-token` of `POST /internal/judge` and `POST /internal/vote-decision` (the keeper's AI judge and voter, `src/evidence-ai.ts`). Unset → they answer 503 |
+| `AI_INTERNAL_PER_HOUR` | `60` | `/internal/*` requests per hour, all callers together |
+| `AI_INTERNAL_DAILY_CAP` | `400` | `/internal/*` requests per UTC day, all callers together |
 
 Source checks stay at the NEAR limits: 30 per client per minute, at most 4 in flight (2 per client), 60 s cache
 for passes and 5 s for failures.

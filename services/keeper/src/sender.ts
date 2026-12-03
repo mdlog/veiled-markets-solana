@@ -10,7 +10,8 @@ import {
 } from '@solana/web3.js';
 import type { Fields, Logger } from './log.js';
 
-export type Action = 'open' | 'settle' | 'cancel' | 'close';
+/** 'judge' and 'vote' are the AI agent's (evidence-judge.ts, ai-voter.ts), sent with the AI key. */
+export type Action = 'open' | 'settle' | 'cancel' | 'close' | 'judge' | 'vote';
 
 export interface SendRequest {
   action: Action;

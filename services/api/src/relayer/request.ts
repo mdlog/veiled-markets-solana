@@ -1,5 +1,5 @@
 // Parses POST /v1/relay bodies into typed values. Shape checks only; every semantic check is in relayer.ts (and
-// relayer/venue.ts for the venue actions 5–15).
+// relayer/venue.ts for the venue actions 5–17).
 import { PublicKey } from '@solana/web3.js';
 import { decodeBytes, decodeInt, decodePubkey, decodeU64, InputError } from '../util/bytes.js';
 
@@ -16,6 +16,12 @@ export interface RelayInput {
    * the ticket (`market`) must be the PDA of the legs' ids, the outcomes and nf1.
    */
   legs: PublicKey[] | null;
+  /**
+   * EVIDENCE_COMMIT / EVIDENCE_CLAIM only (16–17): the venue market id of the item's pot (decimal string in the body,
+   * `evidence_market_id`). Its EvidencePot (writable) and Market follow `transact`'s accounts; for a commit the item
+   * (`market`) must be the PDA of `evidenceItemId(evidence_market_id, nf1)`.
+   */
+  evidenceMarketId: bigint | null;
   args: {
     proof: Uint8Array;
     root: Uint8Array;
@@ -52,15 +58,16 @@ export function parseRelayBody(body: unknown, opts: { proofBytes?: number } = {}
     nf2: f32('nf2', b.nf2),
     market: b.market === undefined || b.market === null || b.market === '' ? null : decodePubkey('market', b.market),
     legs: parseLegs(b.legs),
+    evidenceMarketId: parseMarketIdField('evidence_market_id', b.evidence_market_id),
     args: {
       proof: decodeBytes('args.proof', a.proof, { size: opts.proofBytes ?? 128 }),
       root: f32('args.root', a.root),
       treeId: a.tree_id === undefined || a.tree_id === null ? 0 : decodeInt('args.tree_id', a.tree_id, 0, 0xffff_ffff),
       changeCommitment: f32('args.change_commitment', a.change_commitment),
       outAmount: decodeU64('args.out_amount', a.out_amount),
-      // 1–4 pm-AMM and withdraw; 5–15 the venue (NEAR-PORT §2.2). Side: an outcome 1..4, n = 2..4 for MKT_CREATE and
-      // PARLAY_BUY, or 0.
-      action: decodeInt('args.action', a.action, 1, 15),
+      // 1–4 pm-AMM and withdraw; 5–17 the venue (NEAR-PORT §2.2, 16–17 evidence pots). Side: an outcome 1..4, n =
+      // 2..4 for MKT_CREATE and PARLAY_BUY, or 0.
+      action: decodeInt('args.action', a.action, 1, 17),
       side: decodeInt('args.side', a.side, 0, 4),
       minOutput: decodeU64('args.min_output', a.min_output),
       fee: decodeU64('args.fee', a.fee),
@@ -80,4 +87,13 @@ function parseLegs(v: unknown): PublicKey[] | null {
   if (v === undefined || v === null) return null;
   if (!Array.isArray(v) || v.length > 4) throw new InputError('legs', 'must be a list of at most 4 venue market addresses');
   return v.map((k, i) => decodePubkey(`legs[${i}]`, k));
+}
+
+/** A venue market id: absent, or a decimal u63 string (the venue's ids are the low 63 bits of a hash). */
+function parseMarketIdField(name: string, v: unknown): bigint | null {
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v !== 'string' || !/^\d{1,19}$/.test(v)) throw new InputError(name, 'must be a decimal venue market id (a string)');
+  const id = BigInt(v);
+  if (id > (1n << 63n) - 1n) throw new InputError(name, 'is at most 2^63 − 1');
+  return id;
 }

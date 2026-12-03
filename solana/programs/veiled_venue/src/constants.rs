@@ -16,6 +16,8 @@ pub const KIND_VENUE_LP: u64 = 3;
 pub const KIND_TURBO: u64 = 4;
 pub const KIND_PARLAY: u64 = 5;
 pub const KIND_VENUE_SHARES: u64 = 6;
+/// An evidence item's stake (design §3.4): `(7, item_id, 0)`, amount = the pot's stake.
+pub const KIND_EVIDENCE: u64 = 7;
 /// USDC is asset 1, sub 0.
 pub const USDC_ASSET: u64 = 1;
 
@@ -166,6 +168,26 @@ pub fn market_address(id: u64) -> Pubkey {
 pub fn derive_market_id(metadata_hash: &[u8; 32]) -> u64 {
     u64::from_be_bytes(metadata_hash[24..32].try_into().unwrap_or([0; 8])) & ((1u64 << 63) - 1)
 }
+
+// ------------------------------------------------------------------ evidence pots (src/evidence, design §4.2)
+
+/// Private actions (design §4.1): USDC → a kind-7 evidence note `(7, item_id, 0)` of the pot's stake, and back.
+pub const ACTION_EVIDENCE_COMMIT: u8 = 16;
+pub const ACTION_EVIDENCE_CLAIM: u8 = 17;
+/// Seeds: `["evidence_pot", market_id u64 LE]` and `["evidence_item", item_id u64 LE]`.
+pub const EVIDENCE_POT_SEED: &[u8] = b"evidence_pot";
+pub const EVIDENCE_ITEM_SEED: &[u8] = b"evidence_item";
+/// Domain of the item id: `sha256("veiled-evidence" ‖ market_id u64 LE ‖ nf1)`, low 63 bits of bytes 24..32.
+pub const EVIDENCE_ITEM_DOMAIN: &[u8] = b"veiled-evidence";
+/// Scores and deltas are `i64` scaled by this (1e8 = a score of 1).
+pub const SCORE_ONE: i64 = 100_000_000;
+/// A forecast's first `n` slots (basis points) sum to this.
+pub const FORECAST_TOTAL: u16 = 10_000;
+/// Verdicts. Any verdict but NEW leaves the forecast where the judge's refresh put it (`p_after == p_refresh`).
+pub const VERDICT_NEW: u8 = 1;
+pub const VERDICT_DUPLICATE: u8 = 2;
+pub const VERDICT_UNVERIFIABLE: u8 = 3;
+pub const VERDICT_IRRELEVANT: u8 = 4;
 
 /// MKT_CREATE bounds on `close_ts`, relative to the creation time (seconds).
 pub const CREATE_CLOSE_MIN_DELAY: i64 = 3_600;

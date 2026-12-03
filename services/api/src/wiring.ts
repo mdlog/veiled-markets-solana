@@ -24,6 +24,7 @@ import { VeiledProgram } from './veiled/program.js';
 import { VeiledState } from './veiled/state.js';
 import { VenueProgram } from './venue/program.js';
 import { VenueState } from './venue/state.js';
+import { EvidenceService, EvidenceState } from './venue/evidence.js';
 
 export const VERSION = '0.1.0';
 const DEFAULT_VK = fileURLToPath(new URL('../../../circuits/build/verification_key.json', import.meta.url));
@@ -45,6 +46,8 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
   const venueProgram = cfg.venueProgramId ? new VenueProgram(new PublicKey(cfg.venueProgramId)) : undefined;
   const venueState = venueProgram ? new VenueState(venueProgram, conn, { marketsMs: cfg.venue.refreshSec * 1000, accountMs: cfg.venue.accountCacheMs }) : undefined;
   const venue = venueProgram && venueState ? { program: venueProgram, state: venueState } : undefined;
+  // Evidence pots (EVIDENCE-DESIGN §5) live on the venue program: on with it.
+  const evidence = venueProgram ? new EvidenceService({ state: new EvidenceState(venueProgram.programId, conn), repo }) : undefined;
 
   const signer = cfg.screening.secretKey ? new ScreeningSigner(cfg.screening.secretKey) : undefined;
   const provider = cfg.screening.range ? new RangeProvider(cfg.screening.range) : new DenylistProvider(cfg.screening.denylist);
@@ -202,6 +205,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
     indexer,
     venue,
     venueIndexer,
+    evidence,
     rpcStatus: () => rpcStatus(conn),
     // The cluster's USDC (mUSDC on devnet): the Veiled Config's mint once deployed equals cfg.usdcMint.
     balances: new WalletBalances(conn, new PublicKey(cfg.usdcMint), { ttlMs: 10_000 }),

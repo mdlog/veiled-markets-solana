@@ -1712,6 +1712,11 @@ export const IDL = {
       "code": 6062,
       "name": "ParlayTicketMismatch",
       "msg": "The ticket account is not the PDA of these legs, outcomes and nf1"
+    },
+    {
+      "code": 6063,
+      "name": "EvidenceItemMismatch",
+      "msg": "The evidence item account is not the PDA of this market id and nf1"
     }
   ],
   "types": [

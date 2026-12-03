@@ -1,0 +1,263 @@
+// What the AI judge (evidence-judge.ts) and the AI voter (ai-voter.ts) share (EVIDENCE-DESIGN §5): the chain reads
+// they need beyond the turbo keeper's (accounts by memcmp), the API (content, receipts, market metadata, the evidence
+// view) and the resolver's decisions (POST /internal/judge, /internal/vote-decision), each behind an interface so the
+// loops run against fakes in tests; the HTTP clients; the venue Market fields they read; and receipts.
+//
+// A receipt is the exact UTF-8 JSON whose sha256 goes on chain (judge_evidence's receipt_hash; the vote's evidence
+// link). It is posted to the API before the transaction that carries its hash, so the hash always resolves.
+import { createHash } from 'node:crypto';
+import type { PublicKey } from '@solana/web3.js';
+import type { AccountData } from './chain.js';
+import type { Venue } from './venue.js';
+
+// ---------------------------------------------------------------- chain
+
+export interface EvidenceChain {
+  /** Accounts in the order asked; null for a missing account. */
+  getAccounts(keys: PublicKey[]): Promise<(AccountData | null)[]>;
+  /** Accounts of `programId` whose data holds `bytes` at `offset`, for every filter. */
+  findAccounts(programId: PublicKey, filters: Array<{ offset: number; bytes: Uint8Array }>): Promise<Array<{ pubkey: PublicKey; account: AccountData }>>;
+}
+
+/** The venue Market fields the agent reads (Market account, venue IDL). */
+export interface MarketBrief {
+  id: bigint;
+  n: number;
+  status: number;
+  closeTs: number;
+  resolutionDeadline: number;
+  votingDeadline: number;
+  metadataHash: string;
+}
+
+/** Market status (constants.rs STATUS_*). */
+export const MARKET_STATUS = { ACTIVE: 1, CLOSED: 2, RESOLVED: 3, CANCELLED: 4, PENDING_RESOLUTION: 5, PENDING_FINALIZATION: 6, DISPUTED: 7 } as const;
+
+type Raw = Record<string, unknown>;
+const num = (v: unknown): number => (typeof v === 'number' ? v : Number((v as { toString(): string }).toString()));
+
+export function decodeMarket(venue: Venue, data: Uint8Array): MarketBrief {
+  const raw = venue.coder.accounts.decode<Raw>('Market', Buffer.from(data));
+  return {
+    id: BigInt((raw.id as { toString(): string }).toString()),
+    n: num(raw.n),
+    status: num(raw.status),
+    closeTs: num(raw.close_ts),
+    resolutionDeadline: num(raw.resolution_deadline),
+    votingDeadline: num(raw.voting_deadline),
+    metadataHash: Buffer.from(raw.metadata_hash as number[]).toString('hex'),
+  };
+}
+
+// ---------------------------------------------------------------- API
+
+export interface ApiContent {
+  note: string;
+  links: string[];
+  salt: string;
+}
+
+/** The market body behind `Market.metadata_hash` (GET /v1/venue/metadata/:hash). */
+export interface MarketMetadata {
+  question: string;
+  outcomeLabels: string[];
+  description?: string;
+  resolutionSource?: string;
+}
+
+/** The part of GET /v1/evidence/:marketId the voter reads (content appears once the cutoff passed). */
+export interface ApiEvidenceView {
+  pot: { cutoff: number } | null;
+  items: Array<{ index: number; verdict: number; judged: boolean; content?: ApiContent }>;
+}
+
+export interface ReceiptPost {
+  hash: string;
+  kind: 'evidence' | 'vote';
+  marketId: string;
+  revealAt: number;
+  body: string;
+}
+
+export interface EvidenceApi {
+  /** GET /internal/evidence/:marketId/content/:hash; null when none was posted. */
+  content(marketId: string, hash: string): Promise<ApiContent | null>;
+  /** POST /internal/receipts; throws unless stored (created or already there). */
+  postReceipt(r: ReceiptPost): Promise<void>;
+  evidence(marketId: string): Promise<ApiEvidenceView>;
+  /** null when no metadata was posted under this hash. */
+  metadata(hash: string): Promise<MarketMetadata | null>;
+}
+
+// ---------------------------------------------------------------- AI (services/resolver/src/evidence-ai.ts)
+
+export interface AiMarket {
+  id: string;
+  question: string;
+  outcomes: string[];
+  rules: string;
+  source: string | null;
+  closeTs: number;
+  resolutionDeadline?: number;
+}
+export interface AiNote {
+  index: number;
+  note: string;
+  links: string[];
+}
+export interface JudgeInput {
+  market: AiMarket;
+  earlier: AiNote[];
+  item: AiNote | null;
+  now: string;
+}
+export interface SourceRead {
+  url: string;
+  sha256: string | null;
+  fetchedAt: string;
+  error?: string;
+}
+export interface JudgeDecision {
+  model: string;
+  pRefresh: number[];
+  pAfter: number[];
+  verdict: number;
+  duplicateOf: number | null;
+  refresh: { reasoning: string };
+  item: { reasoning: string } | null;
+  promptSha256: string[];
+  sources: SourceRead[];
+}
+export interface VoteInput {
+  market: AiMarket;
+  evidence: Array<AiNote & { verdict: number }>;
+  now: string;
+}
+export interface VoteDecision {
+  model: string;
+  outcome: number;
+  confidence: number;
+  reasoning: string;
+  promptSha256: string[];
+  sources: SourceRead[];
+}
+
+export interface EvidenceAi {
+  judge(input: JudgeInput): Promise<JudgeDecision>;
+  voteDecision(input: VoteInput): Promise<VoteDecision>;
+}
+
+export function aiMarket(m: MarketBrief, meta: MarketMetadata): AiMarket {
+  return {
+    id: m.id.toString(),
+    question: meta.question,
+    outcomes: meta.outcomeLabels.slice(0, m.n),
+    rules: meta.description ?? '',
+    source: meta.resolutionSource?.trim() || null,
+    closeTs: m.closeTs,
+    resolutionDeadline: m.resolutionDeadline,
+  };
+}
+
+// ---------------------------------------------------------------- receipts
+
+/** The receipt body (keys in this order) and its hash: sha256 over the UTF-8 JSON. */
+export function receipt(body: Record<string, unknown>): { body: string; hash: string; bytes: Uint8Array } {
+  const text = JSON.stringify(body);
+  const bytes = new Uint8Array(createHash('sha256').update(text, 'utf8').digest());
+  return { body: text, hash: Buffer.from(bytes).toString('hex'), bytes };
+}
+
+// ---------------------------------------------------------------- HTTP clients
+
+const TIMEOUT_MS = 15_000;
+/** The judge's two model calls and its link reads can take a while. */
+const AI_TIMEOUT_MS = 180_000;
+
+export class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+    this.name = 'HttpError';
+  }
+}
+
+type Fetch = typeof fetch;
+
+async function call(f: Fetch, url: string, init: RequestInit, timeoutMs: number): Promise<{ status: number; body: unknown }> {
+  const res = await f(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  const text = await res.text();
+  let body: unknown = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = null;
+  }
+  return { status: res.status, body };
+}
+
+/** Error text from a JSON error body (`{error}` or `{message}`), never the request. */
+const why = (status: number, body: unknown) => {
+  const b = body as { error?: unknown; message?: unknown } | null;
+  const msg = typeof b?.message === 'string' ? b.message : typeof b?.error === 'string' ? b.error : '';
+  return `HTTP ${status}${msg ? `: ${msg.slice(0, 200)}` : ''}`;
+};
+
+/** The Veiled API (VEILED_API_URL): the internal routes carry `x-evidence-token`. */
+export class HttpEvidenceApi implements EvidenceApi {
+  private readonly base: string;
+  constructor(baseUrl: string, private readonly token: string, private readonly f: Fetch = fetch) {
+    this.base = baseUrl.replace(/\/+$/, '');
+  }
+
+  async content(marketId: string, hash: string): Promise<ApiContent | null> {
+    const r = await call(this.f, `${this.base}/internal/evidence/${marketId}/content/${hash}`, { headers: { 'x-evidence-token': this.token } }, TIMEOUT_MS);
+    if (r.status === 404) return null;
+    if (r.status !== 200) throw new HttpError(r.status, why(r.status, r.body));
+    const b = r.body as ApiContent;
+    return { note: b.note, links: b.links, salt: b.salt };
+  }
+
+  async postReceipt(rec: ReceiptPost): Promise<void> {
+    const r = await call(this.f, `${this.base}/internal/receipts`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-evidence-token': this.token }, body: JSON.stringify(rec),
+    }, TIMEOUT_MS);
+    if (r.status !== 200 && r.status !== 201) throw new HttpError(r.status, why(r.status, r.body));
+  }
+
+  async evidence(marketId: string): Promise<ApiEvidenceView> {
+    const r = await call(this.f, `${this.base}/v1/evidence/${marketId}`, {}, TIMEOUT_MS);
+    if (r.status !== 200) throw new HttpError(r.status, why(r.status, r.body));
+    return r.body as ApiEvidenceView;
+  }
+
+  async metadata(hash: string): Promise<MarketMetadata | null> {
+    const r = await call(this.f, `${this.base}/v1/venue/metadata/${hash}`, {}, TIMEOUT_MS);
+    if (r.status === 404) return null;
+    if (r.status !== 200) throw new HttpError(r.status, why(r.status, r.body));
+    return (r.body as { metadata: MarketMetadata }).metadata;
+  }
+}
+
+/** The resolver (AI_RESOLVER_URL): its internal routes carry `x-internal-token`. */
+export class HttpEvidenceAi implements EvidenceAi {
+  private readonly base: string;
+  constructor(baseUrl: string, private readonly token: string, private readonly f: Fetch = fetch) {
+    this.base = baseUrl.replace(/\/+$/, '');
+  }
+
+  private async post<T>(path: string, body: unknown): Promise<T> {
+    const r = await call(this.f, `${this.base}${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-internal-token': this.token }, body: JSON.stringify(body),
+    }, AI_TIMEOUT_MS);
+    if (r.status !== 200) throw new HttpError(r.status, why(r.status, r.body));
+    return r.body as T;
+  }
+
+  judge(input: JudgeInput): Promise<JudgeDecision> {
+    return this.post('/internal/judge', input);
+  }
+
+  voteDecision(input: VoteInput): Promise<VoteDecision> {
+    return this.post('/internal/vote-decision', input);
+  }
+}

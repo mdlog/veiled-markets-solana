@@ -1,0 +1,294 @@
+// The AI judge (EVIDENCE-DESIGN §3.3 and §5): for each open pot this key judges, the next unjudged item, strictly at
+// `pot.judged` (the program refuses any other index). One item per call:
+//
+// 1. The item's content from the API (internal route), checked against the committed hash. Missing or not matching:
+//    wait until CONTENT_GRACE_SEC after its commit, then judge it without content (verdict 3, p_after == p_refresh).
+// 2. The resolver's decision (POST /internal/judge): p_refresh from the market and the earlier accepted items, then
+//    p_after and a verdict once item i is read. Anything but "new" keeps p_after == p_refresh.
+// 3. The receipt (the exact JSON) is stored in the API, then the pot is read again (still at this index?), then
+//    judge_evidence carries the receipt's sha256.
+//
+// Bounds: at most MAX_PER_POT_PER_HOUR model calls per pot per rolling hour; a failure (model, API, refused
+// simulation) puts the pot on a cooldown that doubles up to an hour, so a broken pot never costs a model call per
+// tick; a send whose outcome is unknown (confirmation timed out) leaves that item alone for PENDING_SEC, after which
+// the chain says whether it landed. A restart starts from `pot.judged` on chain, so it never posts an item twice. A
+// pending item at close_ts is left alone (the program refunds it).
+import type { PublicKey } from '@solana/web3.js';
+import {
+  type ApiContent, type EvidenceAi, type EvidenceApi, type EvidenceChain, type MarketBrief, type MarketMetadata, aiMarket, decodeMarket,
+  receipt,
+} from './evidence-agent.js';
+import type { Logger } from './log.js';
+import {
+  type EvidenceItem, type EvidencePot, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceContentHash, judgeEvidenceIx,
+  marketPda,
+} from './sdk.js';
+import type { Sender } from './sender.js';
+import { Venue } from './venue.js';
+
+export const MAX_PER_POT_PER_HOUR = 6;
+export const CONTENT_GRACE_SEC = 180;
+export const PENDING_SEC = 90;
+export const COOLDOWN_SEC = 300;
+export const MAX_COOLDOWN_SEC = 3_600;
+const HOUR = 3_600;
+const BPS = 10_000;
+/** EvidencePot: the judge key after the discriminator, market_id u64, bump u8 and n u8. */
+export const POT_JUDGE_OFFSET = 8 + 8 + 1 + 1;
+/** EvidenceItem: market_id after the discriminator and item_id u64. */
+const ITEM_MARKET_OFFSET = 8 + 8;
+export const POT_DISCRIMINATOR = evidenceAccountDiscriminator('EvidencePot');
+const ITEM_DISCRIMINATOR = evidenceAccountDiscriminator('EvidenceItem');
+const VERDICT_NEW = 1;
+const VERDICT_UNVERIFIABLE = 3;
+
+export type JudgeResult = 'judged' | 'idle' | 'skipped';
+type ContentStatus = 'ok' | 'missing' | 'mismatch';
+
+/** In-memory bookkeeping of one judge process (the chain is the source of truth; this only bounds cost and retries). */
+export class JudgeState {
+  /** Pot → times of model calls (unix s) in the last hour. */
+  readonly attempts = new Map<string, number[]>();
+  /** `${pot}:${index}` → when its transaction was sent with an unknown outcome. */
+  readonly pending = new Map<string, number>();
+  /** `${pot}:${index}` judged in a dry run (nothing changed on chain): not asked again. */
+  readonly done = new Set<string>();
+  /** Pot → { until, failures }. */
+  readonly cooldown = new Map<string, { until: number; failures: number }>();
+  /** Content hash (hex) → content checked against it. */
+  readonly contents = new Map<string, ApiContent>();
+  /** Metadata hash (hex) → market metadata. */
+  readonly metadata = new Map<string, MarketMetadata>();
+  readonly counts = { judged: 0, failed: 0 };
+  venue: Venue | undefined;
+
+  recentAttempts(pot: string, now: number): number {
+    const list = (this.attempts.get(pot) ?? []).filter((t) => now - t < HOUR);
+    this.attempts.set(pot, list);
+    return list.length;
+  }
+}
+
+export interface JudgeDeps {
+  chain: EvidenceChain;
+  /** Signs judge_evidence: its payer is the judge key the pots name. */
+  sender: Sender;
+  programId: PublicKey;
+  api: EvidenceApi;
+  ai: EvidenceAi;
+  log: Logger;
+  state: JudgeState;
+  /** Unix seconds. */
+  now?: () => number;
+}
+
+const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
+const u64le = (v: bigint) => {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64LE(v);
+  return b;
+};
+
+/** A forecast from the resolver: n whole bps summing to 10,000. */
+function forecastOk(p: unknown, n: number): p is number[] {
+  return Array.isArray(p) && p.length === n && p.every((x) => Number.isInteger(x) && x >= 0 && x <= BPS) && p.reduce((a: number, b: number) => a + b, 0) === BPS;
+}
+
+function fail(d: JudgeDeps, pot: string, now: number, msg: string, fields: Record<string, unknown>): JudgeResult {
+  const prev = d.state.cooldown.get(pot);
+  const failures = (prev?.failures ?? 0) + 1;
+  const wait = Math.min(MAX_COOLDOWN_SEC, COOLDOWN_SEC * 2 ** (failures - 1));
+  d.state.cooldown.set(pot, { until: now + wait, failures });
+  d.state.counts.failed++;
+  d.log.warn(msg, { ...fields, retryInSec: wait });
+  return 'skipped';
+}
+
+/** The content of `item` if the API has it and it matches the committed hash. */
+async function contentOf(d: JudgeDeps, marketId: bigint, item: EvidenceItem): Promise<{ status: ContentStatus; content: ApiContent | null }> {
+  const h = hex(item.contentHash);
+  const cached = d.state.contents.get(h);
+  if (cached) return { status: 'ok', content: cached };
+  const c = await d.api.content(marketId.toString(), h);
+  if (!c) return { status: 'missing', content: null };
+  const ok = Array.isArray(c.links) && typeof c.note === 'string' && typeof c.salt === 'string'
+    && hex(evidenceContentHash({ market: marketId.toString(), note: c.note, links: c.links, salt: c.salt })) === h;
+  if (!ok) return { status: 'mismatch', content: null };
+  d.state.contents.set(h, c);
+  return { status: 'ok', content: c };
+}
+
+/** Judges at most one item across this key's pots. */
+export async function judgeNext(d: JudgeDeps): Promise<JudgeResult> {
+  const now = d.now ? d.now() : Math.floor(Date.now() / 1000);
+  const judge = d.sender.payer;
+  const venue = (d.state.venue ??= new Venue(d.programId));
+  const found = await d.chain.findAccounts(d.programId, [
+    { offset: 0, bytes: POT_DISCRIMINATOR },
+    { offset: POT_JUDGE_OFFSET, bytes: judge.toBytes() },
+  ]);
+  const pots: Array<{ address: PublicKey; pot: EvidencePot }> = [];
+  for (const { pubkey, account } of found) {
+    try {
+      const pot = decodeEvidencePot(account.data);
+      if (pot.judge.equals(judge) && !pot.closed && pot.judged < pot.items) pots.push({ address: pubkey, pot });
+    } catch {
+      // Not this layout.
+    }
+  }
+  if (!pots.length) return 'idle';
+  pots.sort((a, b) => (a.pot.marketId < b.pot.marketId ? -1 : a.pot.marketId > b.pot.marketId ? 1 : 0));
+  const marketAccounts = await d.chain.getAccounts(pots.map((p) => marketPda(p.pot.marketId, d.programId)));
+
+  let waiting = false;
+  for (const [i, { address, pot }] of pots.entries()) {
+    const acc = marketAccounts[i];
+    if (!acc) continue;
+    let market: MarketBrief;
+    try {
+      market = decodeMarket(venue, acc.data);
+    } catch {
+      continue;
+    }
+    if (now >= market.closeTs) continue; // past close_ts the program refuses judgements; the item is refunded
+    const potKey = address.toBase58();
+    const itemKey = `${potKey}:${pot.judged}`;
+    if (d.state.done.has(itemKey)) continue;
+    const sent = d.state.pending.get(itemKey);
+    const cool = d.state.cooldown.get(potKey);
+    if ((sent !== undefined && now - sent < PENDING_SEC) || (cool && now < cool.until) || d.state.recentAttempts(potKey, now) >= MAX_PER_POT_PER_HOUR) {
+      waiting = true;
+      continue;
+    }
+    const r = await judgePot(d, { address, pot, market, now, potKey, itemKey });
+    if (r === 'judged') return r;
+    waiting = true;
+  }
+  return waiting ? 'skipped' : 'idle';
+}
+
+async function judgePot(
+  d: JudgeDeps,
+  p: { address: PublicKey; pot: EvidencePot; market: MarketBrief; now: number; potKey: string; itemKey: string },
+): Promise<JudgeResult> {
+  const { pot, market, now, potKey, itemKey } = p;
+  const index = pot.judged;
+  const marketId = pot.marketId.toString();
+  const ctx = { market: marketId, index };
+  try {
+    const found = await d.chain.findAccounts(d.programId, [
+      { offset: 0, bytes: ITEM_DISCRIMINATOR },
+      { offset: ITEM_MARKET_OFFSET, bytes: u64le(pot.marketId) },
+    ]);
+    const items = new Map<number, { address: PublicKey; item: EvidenceItem }>();
+    for (const { pubkey, account } of found) {
+      try {
+        const item = decodeEvidenceItem(account.data);
+        if (item.marketId === pot.marketId) items.set(item.index, { address: pubkey, item });
+      } catch {
+        // Not this layout.
+      }
+    }
+    const target = items.get(index);
+    if (!target) {
+      d.log.debug('evidence item not visible yet', ctx);
+      return 'skipped';
+    }
+
+    const { status, content } = await contentOf(d, pot.marketId, target.item);
+    if (status !== 'ok' && now - Number(target.item.committedAt) < CONTENT_GRACE_SEC) {
+      d.log.debug('waiting for the content of an evidence item', { ...ctx, status });
+      return 'skipped';
+    }
+
+    let meta = d.state.metadata.get(market.metadataHash);
+    if (!meta) {
+      const m = await d.api.metadata(market.metadataHash);
+      if (!m) return fail(d, potKey, now, 'no metadata for the market of an evidence pot', ctx);
+      d.state.metadata.set(market.metadataHash, m);
+      meta = m;
+    }
+
+    const earlier = [];
+    for (const [k, { item }] of [...items.entries()].sort((a, b) => a[0] - b[0])) {
+      if (k >= index || !item.judged || item.verdict !== VERDICT_NEW) continue;
+      const c = await contentOf(d, pot.marketId, item);
+      if (c.content) earlier.push({ index: k, note: c.content.note, links: c.content.links });
+    }
+
+    d.state.attempts.get(potKey)!.push(now);
+    let decision;
+    try {
+      decision = await d.ai.judge({
+        market: aiMarket(market, meta),
+        earlier,
+        item: content ? { index, note: content.note, links: content.links } : null,
+        now: new Date(now * 1000).toISOString(),
+      });
+    } catch (e) {
+      return fail(d, potKey, now, 'the AI judge failed', { ...ctx, error: (e as Error).message });
+    }
+    const n = pot.n;
+    if (!forecastOk(decision.pRefresh, n) || !forecastOk(decision.pAfter, n)) {
+      return fail(d, potKey, now, 'the AI judge answered a forecast that is not n bps summing to 10,000', ctx);
+    }
+    const verdict = content ? decision.verdict : VERDICT_UNVERIFIABLE;
+    if (!Number.isInteger(verdict) || verdict < 1 || verdict > 4) return fail(d, potKey, now, 'the AI judge answered no valid verdict', ctx);
+    const pRefresh = decision.pRefresh;
+    const pAfter = verdict === VERDICT_NEW ? decision.pAfter : pRefresh;
+    const duplicateOf = verdict === 2 ? decision.duplicateOf : null;
+
+    const rec = receipt({
+      v: 1,
+      kind: 'evidence',
+      market: marketId,
+      index,
+      model: decision.model,
+      promptSha256: decision.promptSha256,
+      sources: decision.sources,
+      answer: {
+        verdict, pRefresh, pAfter, duplicateOf, contentStatus: status, refresh: decision.refresh, item: content ? decision.item : null,
+      },
+      revealAt: Number(pot.cutoff),
+    });
+    try {
+      await d.api.postReceipt({ hash: rec.hash, kind: 'evidence', marketId, revealAt: Number(pot.cutoff), body: rec.body });
+    } catch (e) {
+      return fail(d, potKey, now, 'could not store the judge receipt; not sending', { ...ctx, error: (e as Error).message });
+    }
+
+    // Another process (or a send that landed late) may have judged it meanwhile.
+    const [again] = await d.chain.getAccounts([p.address]);
+    if (!again || decodeEvidencePot(again.data).judged !== index) {
+      d.log.info('the pot moved on before sending; not sent', ctx);
+      return 'skipped';
+    }
+
+    d.state.pending.set(itemKey, now);
+    const res = await d.sender.send({
+      action: 'judge',
+      ix: judgeEvidenceIx({ judge: d.sender.payer, marketId: pot.marketId, item: target.address, index, pRefresh, pAfter, verdict, receiptHash: rec.bytes, programId: d.programId }),
+      deadline: market.closeTs,
+      context: { ...ctx, verdict, receipt: rec.hash },
+    });
+    if (res.ok) {
+      d.state.cooldown.delete(potKey);
+      d.state.counts.judged++;
+      if (res.dryRun) d.state.done.add(itemKey);
+      else d.state.pending.delete(itemKey);
+      d.log.info(res.dryRun ? 'dry run: evidence judged, not sent' : 'evidence judged', {
+        ...ctx, verdict, pRefresh, pAfter, receipt: rec.hash, ...(res.dryRun ? {} : { signature: res.signature }),
+      });
+      return 'judged';
+    }
+    if (res.stage === 'confirm') {
+      // It may have landed: the pending guard holds for PENDING_SEC, then the chain decides.
+      d.log.warn('judge_evidence not confirmed in time', { ...ctx, error: res.error, signature: res.signature });
+      return 'skipped';
+    }
+    d.state.pending.delete(itemKey);
+    return fail(d, potKey, now, 'judge_evidence failed', { ...ctx, stage: res.stage, error: res.error, code: res.code });
+  } catch (e) {
+    return fail(d, potKey, now, 'judging an evidence item failed', { ...ctx, error: (e as Error).message });
+  }
+}

@@ -1475,7 +1475,8 @@ impl Env {
             Some(s.recipient.unwrap_or(w.key()))
         } else if s.action == ACTION_MKT_CREATE {
             s.create_hash.map(Pubkey::new_from_array)
-        } else if s.action == ACTION_PARLAY_BUY {
+        } else if s.action == ACTION_PARLAY_BUY || s.action == ACTION_EVIDENCE_COMMIT {
+            // PARLAY_BUY: the outcomes; EVIDENCE_COMMIT: the content hash.
             s.recipient
         } else {
             None
@@ -1643,7 +1644,10 @@ impl Env {
 
     /// The spent class of a venue action, as `veiled` derives it (V1/V2): from the action and the venue market's id.
     pub fn venue_spend_class(&self, action: u8, side: u8, venue_market: Pubkey) -> (u64, u64, u64) {
-        if matches!(action, ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET | ACTION_PARLAY_BUY) {
+        if matches!(
+            action,
+            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET | ACTION_PARLAY_BUY | ACTION_EVIDENCE_COMMIT
+        ) {
             return (KIND_BALANCE, USDC_ASSET, 0);
         }
         let id = self.venue_market_id(venue_market);
@@ -1651,13 +1655,17 @@ impl Env {
             ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => (KIND_VENUE_SHARES, id, side as u64),
             ACTION_TURBO_CLAIM => (KIND_TURBO, id, side as u64),
             ACTION_PARLAY_CLAIM => (KIND_PARLAY, id, 0),
+            ACTION_EVIDENCE_CLAIM => (KIND_EVIDENCE, id, 0),
             _ => (KIND_VENUE_LP, id, 0),
         }
     }
 
     /// The minted class the program books (V2), for the harness's note ledger.
     pub fn venue_out_class(&self, action: u8, side: u8, venue_market: Pubkey) -> (u64, u64, u64) {
-        if !matches!(action, ACTION_MKT_BUY | ACTION_TURBO_BET | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_PARLAY_BUY) {
+        if !matches!(
+            action,
+            ACTION_MKT_BUY | ACTION_TURBO_BET | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_PARLAY_BUY | ACTION_EVIDENCE_COMMIT
+        ) {
             return (KIND_BALANCE, USDC_ASSET, 0);
         }
         let id = self.venue_market_id(venue_market);
@@ -1665,6 +1673,7 @@ impl Env {
             ACTION_MKT_BUY => (KIND_VENUE_SHARES, id, side as u64),
             ACTION_TURBO_BET => (KIND_TURBO, id, side as u64),
             ACTION_PARLAY_BUY => (KIND_PARLAY, id, 0),
+            ACTION_EVIDENCE_COMMIT => (KIND_EVIDENCE, id, 0),
             _ => (KIND_VENUE_LP, id, 0),
         }
     }
@@ -1686,18 +1695,20 @@ impl Env {
         // The market of a MKT_CREATE does not exist yet: its id is the one its metadata hash derives (the venue
         // checks that the account is that PDA).
         // A PARLAY_BUY's ticket does not exist yet either (its class is USDC, so no id is read).
+        // An EVIDENCE_COMMIT's item does not exist yet either (USDC class too).
         let id = match (s.action, &s.create_hash) {
             (ACTION_MKT_CREATE, Some(h)) => venue_id(h),
-            (ACTION_PARLAY_BUY, _) => 0,
+            (ACTION_PARLAY_BUY, _) | (ACTION_EVIDENCE_COMMIT, _) => 0,
             _ => self.venue_market_id(venue_market.unwrap()),
         };
         let class = match s.action {
-            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET | ACTION_PARLAY_BUY => {
+            ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET | ACTION_PARLAY_BUY | ACTION_EVIDENCE_COMMIT => {
                 (KIND_BALANCE, USDC_ASSET, 0)
             }
             ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => (KIND_VENUE_SHARES, id, s.side as u64),
             ACTION_TURBO_CLAIM => (KIND_TURBO, id, s.side as u64),
             ACTION_PARLAY_CLAIM => (KIND_PARLAY, id, 0),
+            ACTION_EVIDENCE_CLAIM => (KIND_EVIDENCE, id, 0),
             _ => (KIND_VENUE_LP, id, 0),
         };
         // The ext binds the venue account: the one account `transact` passes to the venue as `market`.
@@ -2343,5 +2354,74 @@ impl Env {
     pub fn ticket(&self, key: &Pubkey) -> venue::parlay::Ticket {
         let a = self.svm.get_account(key).unwrap_or_else(|| panic!("ticket {key}"));
         venue::parlay::Ticket::try_deserialize(&mut a.data.as_slice()).unwrap()
+    }
+}
+
+// ------------------------------------------------------------------ evidence pots (actions 16-17)
+
+/// `["evidence_pot", market_id u64 LE]` of the venue (literal seed: a seed change in the program fails here).
+pub fn evidence_pot_pda(market_id: u64) -> Pubkey {
+    pda(&[b"evidence_pot", &market_id.to_le_bytes()], &VENUE)
+}
+
+/// `["evidence_item", item_id u64 LE]` of the venue.
+pub fn evidence_item_pda(item_id: u64) -> Pubkey {
+    pda(&[b"evidence_item", &item_id.to_le_bytes()], &VENUE)
+}
+
+/// The item id, computed here independently of both programs: the low 63 bits of the big-endian bytes 24..32 of
+/// `sha256("veiled-evidence" ‖ market_id LE ‖ nf1)`.
+pub fn evidence_item_id(market_id: u64, nf1: &[u8; 32]) -> u64 {
+    let mut h = Sha256::new();
+    h.update(b"veiled-evidence");
+    h.update(market_id.to_le_bytes());
+    h.update(nf1);
+    let d: [u8; 32] = h.finalize().into();
+    u64::from_be_bytes(d[24..32].try_into().unwrap()) & ((1u64 << 63) - 1)
+}
+
+/// The evidence remaining accounts: `[pot (writable), market]`; the market is writable for a claim (settled on use).
+pub fn evidence_remaining(market_id: u64, market_writable: bool) -> Vec<AccountMeta> {
+    let m = venue_market_pda(market_id);
+    vec![
+        AccountMeta::new(evidence_pot_pda(market_id), false),
+        if market_writable { AccountMeta::new(m, false) } else { AccountMeta::new_readonly(m, false) },
+    ]
+}
+
+impl Env {
+    pub fn evidence_pot(&self, market_id: u64) -> venue::evidence::EvidencePot {
+        let a = self.svm.get_account(&evidence_pot_pda(market_id)).unwrap_or_else(|| panic!("evidence pot of {market_id}"));
+        venue::evidence::EvidencePot::try_deserialize(&mut a.data.as_slice()).unwrap()
+    }
+
+    pub fn evidence_item(&self, key: &Pubkey) -> venue::evidence::EvidenceItem {
+        let a = self.svm.get_account(key).unwrap_or_else(|| panic!("evidence item {key}"));
+        venue::evidence::EvidenceItem::try_deserialize(&mut a.data.as_slice()).unwrap()
+    }
+
+    /// EVIDENCE_COMMIT from USDC note `n`: `out_amount` (the stake plus the relayer fee), `content_hash` in
+    /// `recipient`. The item PDA comes from the market id and the note's nullifier; the minted class is the item's
+    /// kind-7 note.
+    pub fn prepare_evidence_commit(&self, n: usize, market_id: u64, content_hash: [u8; 32], out_amount: u64) -> Prepared {
+        let nf1 = self.note_nullifier(n);
+        let item_id = evidence_item_id(market_id, &nf1);
+        let item = evidence_item_pda(item_id);
+        let mut s = Spend::new(self.notes[n].wallet, vec![n], ACTION_EVIDENCE_COMMIT, 0, None, out_amount);
+        s.recipient = Some(Pubkey::new_from_array(content_hash));
+        let mut p = self.prepare_venue_spend(&s, Some(item), Some(VENUE), Some(VENUE_CONFIG), Some(VENUE_VAULT));
+        assert_eq!(p.nf1, nf1, "nf1 is P(sk, commitment) of the first input");
+        p.out_class = Some((KIND_EVIDENCE, item_id, 0));
+        p.remaining = evidence_remaining(market_id, false);
+        p
+    }
+
+    /// EVIDENCE_CLAIM of kind-7 note `n` (all of it) on `item`, passing `[pot, market (writable)]`.
+    pub fn prepare_evidence_claim(&self, n: usize, item: Pubkey, market_id: u64) -> Prepared {
+        let s = Spend::new(self.notes[n].wallet, vec![n], ACTION_EVIDENCE_CLAIM, 0, None, self.notes[n].amount);
+        let mut p = self.prepare_venue_spend(&s, Some(item), Some(VENUE), Some(VENUE_CONFIG), Some(VENUE_VAULT));
+        p.out_class = Some((KIND_BALANCE, USDC_ASSET, 0));
+        p.remaining = evidence_remaining(market_id, true);
+        p
     }
 }

@@ -1,5 +1,6 @@
 // Instruction builders for veiled_venue's public, wallet-signed instructions (NEAR-PORT §2.5 N-18 to N-23): closing a
-// market, the bonded vote, the dispute, the committee and the bond claims. On NEAR these were account calls; on
+// market, the bonded vote, the dispute, the committee and the bond claims; and the evidence pot's admin and judge
+// instructions (docs/solana/EVIDENCE-DESIGN.md §4.2). On NEAR these were account calls; on
 // Solana each is one instruction signed by the wallet that acts, so the voter, disputer or member is public (their
 // private positions are not: those live in notes and move only through `veiled`'s relayed `transact`).
 //
@@ -16,6 +17,7 @@ import { Writer } from '../program/borsh.js';
 import { SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../program/constants.js';
 import { associatedTokenAddress } from '../program/pda.js';
 import { VENUE_IDL } from '../program/venue-idl.js';
+import { VERDICT, evidenceItemAddress, evidencePotAddress, isValidForecast } from './evidence.js';
 import { committeePda, committeeVotePda, marketPda, vaultPda, venueConfigPda, votePda } from './ids.js';
 
 /** NEAR `MAX_EVIDENCE` (program `constants.rs`): a vote's evidence is at most 300 bytes of UTF-8. */
@@ -38,6 +40,10 @@ export const VENUE_PUBLIC_INSTRUCTIONS = [
   'committee_vote_resolve',
   'finalize_committee_vote',
   'close_committee_vote',
+  'open_evidence_pot',
+  'refresh_forecast',
+  'judge_evidence',
+  'close_evidence_pot',
 ] as const;
 export type VenuePublicInstruction = (typeof VENUE_PUBLIC_INSTRUCTIONS)[number];
 
@@ -316,4 +322,130 @@ export function closeCommitteeVote(p: Base & { member: PublicKeyLike }): Transac
   const programId = p.programId ?? VENUE_PROGRAM_ID;
   const market = marketAddress(p.market, programId);
   return build('close_committee_vote', { member: p.member, market, cvote: committeeVotePda(market, p.member, programId) }, NO_ARGS, programId);
+}
+
+// ---------------------------------------------------------------- evidence pots (EVIDENCE-DESIGN.md §4.2)
+// Pot ["evidence_pot", market_id u64 LE], item ["evidence_item", item_id u64 LE]. The pot's seeds need the market's
+// id, so these take `marketId` (not a Market PDA). Forecasts are bps over the market's n outcomes, `[u16; 4]` with
+// the slots past n zero; the program checks them against the market's n, these only check the shape.
+
+interface EvidenceBase {
+  /** The venue market's id. */
+  marketId: bigint;
+  /** Defaults to the deployed venue program. */
+  programId?: PublicKeyLike;
+}
+
+/** A forecast as `[u16; 4]`: 2-4 bps values summing to 10,000, padded with zeros. */
+function forecastArg(p: readonly number[], what: string): number[] {
+  const f = [...p, 0, 0, 0, 0].slice(0, 4);
+  if (p.length < 2 || p.length > 4 || !isValidForecast(f, 4)) throw new RangeError(`${what}: a forecast is 2-4 bps values summing to 10000`);
+  return f;
+}
+
+function hash32(h: Uint8Array, what: string): Uint8Array {
+  if (h.length !== 32) throw new RangeError(`${what} must be 32 bytes`);
+  return h;
+}
+
+export interface OpenEvidencePotParams extends EvidenceBase {
+  /** The venue admin: signs, pays the pot's rent and the subsidy, and is the funder. */
+  admin: PublicKeyLike;
+  /** What every commit stakes (micro-USDC, > 0). */
+  stake: bigint;
+  /** B (micro-USDC, > 0), moved from the admin's USDC into the vault. */
+  subsidy: bigint;
+  /** Commits are taken while now < cutoff (Unix seconds, ≤ the market's close time). */
+  cutoff: bigint;
+  /** The only key that may post forecasts. */
+  judge: PublicKeyLike;
+  /** The opening forecast. */
+  p0: readonly number[];
+  /** The admin's USDC token account; defaults to its associated token account for `usdcMint`. */
+  adminUsdc?: PublicKeyLike;
+  usdcMint?: PublicKeyLike;
+}
+
+/** `open_evidence_pot(stake, subsidy, cutoff, judge, p0)`: the admin, once per market, while it is open. */
+export function openEvidencePotIx(p: OpenEvidencePotParams): TransactionInstruction {
+  const programId = p.programId ?? VENUE_PROGRAM_ID;
+  const p0 = forecastArg(p.p0, 'p0');
+  const adminUsdc = usdcAccount(p.admin, p.adminUsdc, p.usdcMint, 'open_evidence_pot');
+  const args = new Writer().u64(p.stake).u64(p.subsidy).i64(p.cutoff).raw(pubkeyBytes(p.judge));
+  for (const x of p0) args.u16(x);
+  return build(
+    'open_evidence_pot',
+    { admin: p.admin, market: marketPda(p.marketId, programId), pot: evidencePotAddress(p.marketId, programId), admin_usdc: adminUsdc },
+    args.done(),
+    programId,
+  );
+}
+
+/** `refresh_forecast(p, receipt_hash)`: the pot's judge, with every committed item judged, before the close time. */
+export function refreshForecastIx(p: EvidenceBase & { judge: PublicKeyLike; p: readonly number[]; receiptHash: Uint8Array }): TransactionInstruction {
+  const programId = p.programId ?? VENUE_PROGRAM_ID;
+  const args = new Writer();
+  for (const x of forecastArg(p.p, 'p')) args.u16(x);
+  args.raw(hash32(p.receiptHash, 'receiptHash'));
+  return build(
+    'refresh_forecast',
+    { judge: p.judge, market: marketPda(p.marketId, programId), pot: evidencePotAddress(p.marketId, programId) },
+    args.done(),
+    programId,
+  );
+}
+
+export interface JudgeEvidenceParams extends EvidenceBase {
+  judge: PublicKeyLike;
+  /** The item: its id, or its EvidenceItem address. */
+  itemId?: bigint;
+  item?: PublicKeyLike;
+  /** The item's commit index; must be the pot's `judged` (strict commit order). */
+  index: number;
+  /** The forecast from public information as of now, and the forecast once the item is read. */
+  pRefresh: readonly number[];
+  pAfter: readonly number[];
+  /** A VERDICT; any but NEW must keep pAfter == pRefresh. */
+  verdict: number;
+  /** sha256 of the judge's published reasoning. */
+  receiptHash: Uint8Array;
+}
+
+/** `judge_evidence(index, p_refresh, p_after, verdict, receipt_hash)`: the pot's judge, in commit order. */
+export function judgeEvidenceIx(p: JudgeEvidenceParams): TransactionInstruction {
+  const programId = p.programId ?? VENUE_PROGRAM_ID;
+  if (!Number.isInteger(p.index) || p.index < 0 || p.index > 0xffff_ffff) throw new RangeError('index must be a u32');
+  if (!Number.isInteger(p.verdict) || p.verdict < VERDICT.NEW || p.verdict > VERDICT.IRRELEVANT) throw new RangeError('verdict must be 1..4');
+  const pRefresh = forecastArg(p.pRefresh, 'pRefresh');
+  const pAfter = forecastArg(p.pAfter, 'pAfter');
+  if (p.verdict !== VERDICT.NEW && pAfter.some((x, k) => x !== pRefresh[k])) {
+    throw new RangeError('a verdict other than NEW needs p_after == p_refresh');
+  }
+  const item = p.item ?? (p.itemId === undefined ? undefined : evidenceItemAddress(p.itemId, programId));
+  if (!item) throw new Error('judge_evidence: pass the item id or the item address');
+  const args = new Writer().u32(p.index);
+  for (const x of [...pRefresh, ...pAfter]) args.u16(x);
+  args.u8(p.verdict).raw(hash32(p.receiptHash, 'receiptHash'));
+  return build(
+    'judge_evidence',
+    { judge: p.judge, market: marketPda(p.marketId, programId), pot: evidencePotAddress(p.marketId, programId), item },
+    args.done(),
+    programId,
+  );
+}
+
+/**
+ * `close_evidence_pot()`: the admin, once the market is final (settled on use): pays the funder the subsidy less the
+ * gains the items can still claim. `funderUsdc` is a USDC account of the pot's funder (its associated token account
+ * for `usdcMint` by default; pass `funder` when the admin is no longer the funder).
+ */
+export function closeEvidencePotIx(p: EvidenceBase & { admin: PublicKeyLike; funder?: PublicKeyLike; funderUsdc?: PublicKeyLike; usdcMint?: PublicKeyLike }): TransactionInstruction {
+  const programId = p.programId ?? VENUE_PROGRAM_ID;
+  const funderUsdc = usdcAccount(p.funder ?? p.admin, p.funderUsdc, p.usdcMint, 'close_evidence_pot');
+  return build(
+    'close_evidence_pot',
+    { admin: p.admin, market: marketPda(p.marketId, programId), pot: evidencePotAddress(p.marketId, programId), funder_usdc: funderUsdc },
+    NO_ARGS,
+    programId,
+  );
 }

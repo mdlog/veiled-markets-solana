@@ -195,3 +195,96 @@ pub struct BondClaimed {
     /// USDC sent: bond + slash share + reward (0 when the bond was slashed).
     pub paid: u64,
 }
+
+// ------------------------------------------------------------------ evidence pots (src/evidence, design §4.2)
+
+/// The admin opened a market's evidence pot and moved the subsidy into the vault.
+#[event]
+pub struct EvidencePotOpened {
+    pub pot: Pubkey,
+    pub market_id: u64,
+    pub n: u8,
+    pub judge: Pubkey,
+    pub funder: Pubkey,
+    pub stake: u64,
+    pub subsidy: u64,
+    pub cutoff: i64,
+    /// p0, bps.
+    pub forecast: [u16; 4],
+}
+
+/// The judge moved the forecast on public information only (the "house" move, paid to nobody).
+#[event]
+pub struct ForecastRefreshed {
+    pub pot: Pubkey,
+    pub market_id: u64,
+    pub forecast: [u16; 4],
+    pub receipt_hash: [u8; 32],
+    /// Items judged so far (the refresh sits between item `judged − 1` and item `judged`).
+    pub judged: u32,
+}
+
+/// EVIDENCE_COMMIT created an item (its content is off chain until the cutoff; the hash binds it).
+#[event]
+pub struct EvidenceCommitted {
+    pub pot: Pubkey,
+    pub item: Pubkey,
+    pub item_id: u64,
+    pub market_id: u64,
+    pub index: u32,
+    pub content_hash: [u8; 32],
+    pub stake: u64,
+    pub committed_at: i64,
+    pub committed_slot: u64,
+    /// The pot's balance after the stake.
+    pub balance: u64,
+}
+
+/// The judge judged item `index`: its verdict, the forecasts around it and what it moved per outcome.
+#[event]
+pub struct EvidenceJudged {
+    pub pot: Pubkey,
+    pub item: Pubkey,
+    pub item_id: u64,
+    pub index: u32,
+    pub verdict: u8,
+    pub p_refresh: [u16; 4],
+    pub p_after: [u16; 4],
+    /// Δ(o) per outcome (slot o−1), scaled 1e8.
+    pub delta: [i64; 4],
+    pub receipt_hash: [u8; 32],
+    /// The pot's running sums after this item.
+    pub pos: [u64; 4],
+    pub neg: [u64; 4],
+}
+
+/// EVIDENCE_CLAIM paid an item (its stake back on a cancelled market or an unjudged item).
+#[event]
+pub struct EvidenceClaimed {
+    pub pot: Pubkey,
+    pub item: Pubkey,
+    pub item_id: u64,
+    pub market_id: u64,
+    /// The market's winner; 0 when it was cancelled.
+    pub winner: u8,
+    pub judged: bool,
+    /// Δ for the winner (0 when cancelled or unjudged).
+    pub delta: i64,
+    pub paid: u64,
+    /// The pot's balance after the payout.
+    pub balance: u64,
+}
+
+/// The funder took back the subsidy the items did not earn: `subsidy − gains_owed`.
+#[event]
+pub struct EvidencePotClosed {
+    pub pot: Pubkey,
+    pub market_id: u64,
+    /// The market's winner; 0 when it was cancelled (every stake refunds, the whole subsidy returns).
+    pub winner: u8,
+    pub gains_owed: u64,
+    pub refunded: u64,
+    pub funder: Pubkey,
+    /// What stays for the claims (and the forfeited parts, which nothing moves).
+    pub balance: u64,
+}

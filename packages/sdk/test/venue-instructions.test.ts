@@ -14,7 +14,7 @@ import {
   MAX_EVIDENCE_BYTES, VENUE_PUBLIC_INSTRUCTIONS, cancelMarket, claimDisputeBond, claimVoterBond, closeCommitteeVote,
   closeMarket, committeeVoteResolve, confirmResolution, disputeResolution, finalizeCommitteeVote, finalizeVotes,
   initiateEscalation, marketAddress, settleMarket, venueAccountMetas, venueDiscriminator, voteOutcome,
-  type VenuePublicInstruction,
+  openEvidencePotIx, refreshForecastIx, judgeEvidenceIx, closeEvidencePotIx, type VenuePublicInstruction,
 } from '../src/venue/instructions.js';
 
 const program = new PublicKey(VENUE_PROGRAM_ID);
@@ -65,6 +65,9 @@ describe('the program seeds', () => {
     expect(idlSeeds('committee_vote_resolve', 'committee')).toEqual(['"committee"']);
     expect(idlSeeds('committee_vote_resolve', 'cvote')).toEqual(['"cvote"', 'market', 'member']);
     expect(idlSeeds('close_committee_vote', 'cvote')).toEqual(['"cvote"', 'market', 'member']);
+    expect(idlSeeds('open_evidence_pot', 'pot')).toEqual(['"evidence_pot"', 'market.id']);
+    expect(idlSeeds('close_evidence_pot', 'pot')).toEqual(['"evidence_pot"', 'market.id']);
+    expect(idlSeeds('judge_evidence', 'item')).toEqual(['"evidence_item"', 'item.item_id']);
   });
 
   it('give the deployed devnet VenueConfig and vault (as /v1/config reports them)', () => {
@@ -95,6 +98,12 @@ describe('every builder follows the IDL', () => {
     committee_vote_resolve: () => committeeVoteResolve({ market: id, member, outcome: 1 }),
     finalize_committee_vote: () => finalizeCommitteeVote({ market: id, caller: voter, members: [] }),
     close_committee_vote: () => closeCommitteeVote({ market: id, member }),
+    open_evidence_pot: () =>
+      openEvidencePotIx({ admin: voter, marketId: id, stake: 5_000_000n, subsidy: 50_000_000n, cutoff: 1_900_000_000n, judge: member, p0: [5000, 5000], usdcMint: MUSDC }),
+    refresh_forecast: () => refreshForecastIx({ judge: member, marketId: id, p: [4000, 6000], receiptHash: new Uint8Array(32) }),
+    judge_evidence: () =>
+      judgeEvidenceIx({ judge: member, marketId: id, itemId: 7n, index: 0, pRefresh: [5000, 5000], pAfter: [6000, 4000], verdict: 1, receiptHash: new Uint8Array(32) }),
+    close_evidence_pot: () => closeEvidencePotIx({ admin: voter, marketId: id, usdcMint: MUSDC }),
   };
 
   for (const name of VENUE_PUBLIC_INSTRUCTIONS) {
@@ -118,6 +127,9 @@ describe('every builder follows the IDL', () => {
         if (a.name === 'vote') expect(k.equals(find([enc('vote'), market.toBytes(), voter.toBytes()]))).toBe(true);
         if (a.name === 'cvote') expect(k.equals(find([enc('cvote'), market.toBytes(), member.toBytes()]))).toBe(true);
         if (a.name === 'voter_usdc' || a.name === 'disputer_usdc') expect(k.equals(ata(voter))).toBe(true);
+        if (a.name === 'admin_usdc' || a.name === 'funder_usdc') expect(k.equals(ata(voter))).toBe(true);
+        if (a.name === 'pot') expect(k.equals(find([enc('evidence_pot'), u64ToLeBytes(id)]))).toBe(true);
+        if (a.name === 'item') expect(k.equals(find([enc('evidence_item'), u64ToLeBytes(7n)]))).toBe(true);
       }
     });
   }

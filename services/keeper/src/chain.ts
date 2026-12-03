@@ -1,6 +1,7 @@
 // The keeper's read side of the chain, behind an interface so the scheduler runs against a fake in tests. RpcChain
 // is the web3.js implementation: batched account reads (getMultipleAccounts, 100 per request), discriminator-filtered
-// getProgramAccounts, the balance, and onAccountChange subscriptions.
+// getProgramAccounts, the balance, and onAccountChange subscriptions; findAccounts (memcmp filters at any offset) is
+// the AI agent's (evidence-agent.ts EvidenceChain): evidence pots by judge, items by market id.
 import { Connection, PublicKey } from '@solana/web3.js';
 
 export interface AccountData {
@@ -37,6 +38,17 @@ export class RpcChain implements Chain {
     const res = await this.conn.getProgramAccounts(programId, {
       commitment: 'confirmed',
       filters: [{ memcmp: { offset: 0, encoding: 'base64', bytes: Buffer.from(discriminator).toString('base64') } }, { dataSize }],
+    });
+    return res.map(({ pubkey, account }) => ({
+      pubkey,
+      account: { owner: account.owner, data: Uint8Array.from(account.data), lamports: account.lamports },
+    }));
+  }
+
+  async findAccounts(programId: PublicKey, filters: Array<{ offset: number; bytes: Uint8Array }>) {
+    const res = await this.conn.getProgramAccounts(programId, {
+      commitment: 'confirmed',
+      filters: filters.map((f) => ({ memcmp: { offset: f.offset, encoding: 'base64' as const, bytes: Buffer.from(f.bytes).toString('base64') } })),
     });
     return res.map(({ pubkey, account }) => ({
       pubkey,

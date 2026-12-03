@@ -3,6 +3,8 @@
 # with the indexer and the relayer on. Keys come from $DEVNET_KEYS by path; the operator token for the admin endpoints
 # is generated once into $DEVNET_DIR/admin-token (mode 600) and never printed. The SQLite DB in $DEVNET_DIR is kept
 # across restarts (indexer position, lookup tables). Logs: $DEVNET_DIR/api.log. Stop with stop.sh.
+# Evidence pots: the token of the internal routes the AI judge and voter use (x-evidence-token) is generated once into
+# $DEVNET_DIR/ai-internal-token (mode 600, shared with run-resolver.sh and run-keeper.sh) and never printed.
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 API="$REPO/services/api"
@@ -11,6 +13,7 @@ for k in devnet-relayer devnet-screening; do
 done
 (cd "$API" && node build.mjs >/dev/null 2>&1)
 [ -s "$DEVNET_DIR/admin-token" ] || (umask 077 && head -c 32 /dev/urandom | base64 | tr -d '/+=\n' >"$DEVNET_DIR/admin-token")
+[ -s "$DEVNET_DIR/ai-internal-token" ] || (umask 077 && head -c 32 /dev/urandom | base64 | tr -d '/+=\n' >"$DEVNET_DIR/ai-internal-token")
 
 if [ -f "$DEVNET_DIR/api.pid" ] && kill -0 "$(cat "$DEVNET_DIR/api.pid")" 2>/dev/null; then
   kill "$(cat "$DEVNET_DIR/api.pid")"; sleep 2
@@ -29,6 +32,7 @@ fi
   export SCREENING_KEYPAIR_PATH="$DEVNET_KEYS/devnet-screening.json"
   ADMIN_TOKEN="$(cat "$DEVNET_DIR/admin-token")"
   export ADMIN_TOKEN
+  export EVIDENCE_INTERNAL_TOKEN_FILE="$DEVNET_DIR/ai-internal-token"
   cd "$API"
   setsid nohup node --enable-source-maps --disable-warning=ExperimentalWarning dist/server.js >>"$DEVNET_DIR/api.log" 2>&1 </dev/null &
   echo $! >"$DEVNET_DIR/api.pid"

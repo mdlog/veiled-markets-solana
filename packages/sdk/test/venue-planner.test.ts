@@ -284,9 +284,9 @@ describe('venue planner (actions 5-15)', () => {
     expect(() => claim({ notes: [other.note] })).toThrow(/is not a 5:/);
   });
 
-  it('every action 1-15 is planned now; an unknown one is refused', () => {
+  it('every action 1-17 is planned now; an unknown one is refused', () => {
     const inputs = usdcNotes.filter((n) => n.kind === 1).slice(0, 1);
-    expect(() => plan(16, 1, inputs, usdcTree)).toThrow(/unknown action 16/);
+    expect(() => plan(18, 1, inputs, usdcTree)).toThrow(/unknown action 18/);
     expect(() => plan(99, 1, inputs, usdcTree)).toThrow(/unknown action 99/);
   });
 });

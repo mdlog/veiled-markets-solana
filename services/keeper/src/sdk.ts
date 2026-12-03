@@ -3,9 +3,16 @@
 // services/keeper/node_modules at runtime (one copy of @solana/web3.js); vitest.config.ts aliases them to the same
 // copy.
 export {
-  assetIdFromHash, roundId, turboFeedPda, turboRoundPda, vaultPda, venueConfigPda,
+  assetIdFromHash, marketPda, roundId, turboFeedPda, turboRoundPda, vaultPda, venueConfigPda, votePda,
 } from '../../../packages/sdk/src/venue/ids.js';
+export { MAX_EVIDENCE_BYTES, voteOutcome } from '../../../packages/sdk/src/venue/instructions.js';
 export {
   TURBO_ACTIVE, TURBO_CANCELLED, TURBO_DOWN, TURBO_RESOLVED, TURBO_UP, bettingDeadline,
 } from '../../../packages/sdk/src/venue/turbo.js';
 export { VENUE_PROGRAM_ID } from '../../../packages/sdk/src/constants.js';
+// Evidence pots (the AI judge and voter): PDAs, decoders, the content hash and the judge's instruction.
+export {
+  decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceContentHash, evidenceItemAddress, evidencePotAddress,
+  type EvidenceItem, type EvidencePot,
+} from '../../../packages/sdk/src/venue/evidence.js';
+export { judgeEvidenceIx } from '../../../packages/sdk/src/venue/instructions.js';

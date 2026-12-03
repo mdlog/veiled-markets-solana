@@ -15,6 +15,18 @@ export const DEFAULT_PRIORITY_FEE = 10_000;
 export const MAX_PRIORITY_FEE = 1_000_000;
 /** RPC requests per 10 s this keeper allows itself (the public devnet endpoint allows 100 per IP, shared). */
 export const DEFAULT_RPC_BUDGET = 40;
+/** The AI agent's defaults: the API (services/api PORT) and the resolver (services/resolver PORT) on this host. */
+export const DEFAULT_API_URL = 'http://127.0.0.1:8787';
+export const DEFAULT_RESOLVER_URL = 'http://127.0.0.1:18791';
+
+/**
+ * The AI judge and voter (EVIDENCE-DESIGN §5), behind AI_AGENT=1. The key (AI_JUDGE_KEYPAIR, the judge the pots name
+ * and the voter, one key) and the token file (AI_INTERNAL_TOKEN_FILE: x-evidence-token for the API's internal routes
+ * and x-internal-token for the resolver's) are read by path, never printed.
+ */
+export type AiAgentConfig =
+  | { enabled: false }
+  | { enabled: true; judgeKeypairPath: string; tokenFile: string; apiUrl: string; resolverUrl: string };
 
 export interface KeeperConfig {
   rpcUrl: string;
@@ -29,6 +41,7 @@ export interface KeeperConfig {
   priorityFeeMicroLamports: number;
   rpcRequestsPer10s: number;
   logLevel: Level;
+  ai: AiAgentConfig;
 }
 
 export class ConfigError extends Error {
@@ -86,6 +99,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     if (bad.length) throw new ConfigError(`KEEPER_SYMBOLS has invalid symbols: ${bad.map((s) => JSON.stringify(s)).join(', ')}`);
     if (!symbols.length) symbols = null;
   }
+  let ai: AiAgentConfig = { enabled: false };
+  if (flag(env, 'AI_AGENT')) {
+    const judgeKeypairPath = env.AI_JUDGE_KEYPAIR?.trim();
+    if (!judgeKeypairPath) throw new ConfigError('AI_JUDGE_KEYPAIR is required with AI_AGENT=1');
+    const tokenFile = env.AI_INTERNAL_TOKEN_FILE?.trim();
+    if (!tokenFile) throw new ConfigError('AI_INTERNAL_TOKEN_FILE is required with AI_AGENT=1');
+    ai = {
+      enabled: true,
+      judgeKeypairPath,
+      tokenFile,
+      apiUrl: url(env, 'VEILED_API_URL', ['https:', 'http:']) ?? DEFAULT_API_URL,
+      resolverUrl: url(env, 'AI_RESOLVER_URL', ['https:', 'http:']) ?? DEFAULT_RESOLVER_URL,
+    };
+  }
   return {
     rpcUrl: url(env, 'RPC_URL', ['https:', 'http:']) ?? DEFAULT_RPC_URL,
     wsUrl: url(env, 'RPC_WS_URL', ['wss:', 'ws:']),
@@ -98,37 +125,51 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     priorityFeeMicroLamports: intIn(env, 'KEEPER_PRIORITY_FEE', DEFAULT_PRIORITY_FEE, 0, MAX_PRIORITY_FEE),
     rpcRequestsPer10s: intIn(env, 'KEEPER_RPC_PER_10S', DEFAULT_RPC_BUDGET, 5, 100),
     logLevel: parseLevel(env.LOG_LEVEL),
+    ai,
   };
 }
 
+/** A token from a file: trimmed, at least 16 characters, no whitespace. Errors name the variable, never the token. */
+export function readTokenFile(path: string, name: string): string {
+  let raw: string;
+  try {
+    raw = readFileSync(path, 'utf8');
+  } catch {
+    throw new ConfigError(`${name}: file not found or not readable`);
+  }
+  const token = raw.trim();
+  if (token.length < 16 || /\s/.test(token)) throw new ConfigError(`${name}: the file must hold one token of at least 16 characters`);
+  return token;
+}
+
 /**
- * Reads a Solana CLI keypair file (a JSON array of 64 bytes). Errors name the variable, never the content.
+ * Reads a Solana CLI keypair file (a JSON array of 64 bytes). Errors name the variable (`name`), never the content.
  * `warn` receives a note when the file is readable by group or others.
  */
-export function readKeypair(path: string, warn: (msg: string) => void = () => {}): Keypair {
+export function readKeypair(path: string, warn: (msg: string) => void = () => {}, name = 'KEEPER_KEYPAIR_PATH'): Keypair {
   let st;
   try {
     st = statSync(path);
   } catch {
-    throw new ConfigError('KEEPER_KEYPAIR_PATH: file not found or not readable');
+    throw new ConfigError(`${name}: file not found or not readable`);
   }
-  if (!st.isFile()) throw new ConfigError('KEEPER_KEYPAIR_PATH: not a regular file');
-  if (st.size > 4_096) throw new ConfigError('KEEPER_KEYPAIR_PATH: file is too large for a keypair');
-  if ((st.mode & 0o077) !== 0) warn('KEEPER_KEYPAIR_PATH is readable by group or others (chmod 600 it)');
+  if (!st.isFile()) throw new ConfigError(`${name}: not a regular file`);
+  if (st.size > 4_096) throw new ConfigError(`${name}: file is too large for a keypair`);
+  if ((st.mode & 0o077) !== 0) warn(`${name} is readable by group or others (chmod 600 it)`);
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(path, 'utf8'));
   } catch {
-    throw new ConfigError('KEEPER_KEYPAIR_PATH: not a JSON keypair file');
+    throw new ConfigError(`${name}: not a JSON keypair file`);
   }
   if (!Array.isArray(parsed) || parsed.length !== 64 || !parsed.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) {
-    throw new ConfigError('KEEPER_KEYPAIR_PATH: expected a JSON array of 64 bytes');
+    throw new ConfigError(`${name}: expected a JSON array of 64 bytes`);
   }
   const secret = Uint8Array.from(parsed as number[]);
   try {
     return Keypair.fromSecretKey(secret);
   } catch {
-    throw new ConfigError('KEEPER_KEYPAIR_PATH: the secret key does not match its public half');
+    throw new ConfigError(`${name}: the secret key does not match its public half`);
   } finally {
     parsed.fill(0);
   }

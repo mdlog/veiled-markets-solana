@@ -5,3 +5,4 @@ export * as ids from './ids.js';
 export * as turbo from './turbo.js';
 export * as parlay from './parlay.js';
 export * as instructions from './instructions.js';
+export * as evidence from './evidence.js';
