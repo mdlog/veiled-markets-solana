@@ -39,14 +39,18 @@ export function FinalCta({ app }: { app: LaunchApp }) {
                   {app.connecting ? 'Connecting…' : 'Launch app'}
                   <ArrowRight className="h-4 w-4" aria-hidden />
                 </button>
-                {/* Turbo is a venue feature (FEATURES.turbo); without it the second way in is Radar, no wallet needed. */}
+                {/* The second way in needs no wallet: Turbo (FEATURES.turbo), else Radar (pmamm), else the agents' page. */}
                 {FEATURES.turbo ? (
                 <Link to="/turbo" className={cn(btnSecondary, btnLg)}>
                   Try Turbo first
                 </Link>
-                ) : (
+                ) : FEATURES.pmamm ? (
                 <Link to="/radar" className={cn(btnSecondary, btnLg)}>
                   Look at Radar first
+                </Link>
+                ) : (
+                <Link to="/agents" className={cn(btnSecondary, btnLg)}>
+                  Start an agent
                 </Link>
                 )}
               </div>

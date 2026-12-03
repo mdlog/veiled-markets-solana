@@ -728,8 +728,13 @@ export function PublicFootprint({ wallet, history }: { wallet: string; history: 
         </ul>
       )}
       <p className="mt-3 text-xs text-surface-500">
-        Your positions are not on this list: on chain they belong to the Veiled pool.{' '}
-        <Link to={`/radar?wallet=${wallet}`} className="text-brand-400 hover:text-brand-300">See your Radar dossier</Link>
+        Your positions are not on this list: on chain they belong to the Veiled pool.
+        {FEATURES.pmamm && (
+          <>
+            {' '}
+            <Link to={`/radar?wallet=${wallet}`} className="text-brand-400 hover:text-brand-300">See your Radar dossier</Link>
+          </>
+        )}
       </p>
     </Card>
   )

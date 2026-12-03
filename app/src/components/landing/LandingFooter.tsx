@@ -11,7 +11,7 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
     title: 'Product',
     links: [
       { label: 'Live markets', href: '#markets' },
-      { label: 'Radar', to: '/radar' },
+      ...(FEATURES.pmamm ? [{ label: 'Radar', to: '/radar' }] : []),
       { label: 'Trust & Safety', to: '/trust' },
       // Venue features: listed only while their FEATURES flag is on (NEAR-PORT §4.3).
       ...(FEATURES.turbo ? [{ label: 'Turbo', to: '/turbo' }] : []),

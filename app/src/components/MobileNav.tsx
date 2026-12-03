@@ -7,7 +7,7 @@ import { FEATURES } from '@/lib/solana/config'
 // Each entry names the feature flag that shows it (NEAR-PORT §4.3).
 const allItems = [
   { href: '/dashboard', icon: LayoutDashboard, label: 'Markets', adminOnly: false, flag: null },
-  { href: '/radar', icon: Activity, label: 'Radar', adminOnly: false, flag: null },
+  { href: '/radar', icon: Activity, label: 'Radar', adminOnly: false, flag: 'pmamm' },
   { href: '/portfolio', icon: TrendingUp, label: 'Portfolio', adminOnly: false, flag: null },
   { href: '/my-parlays', icon: Ticket, label: 'Parlays', adminOnly: false, flag: 'parlays' },
   { href: '/create', icon: Plus, label: 'Create', adminOnly: false, flag: 'create' },
