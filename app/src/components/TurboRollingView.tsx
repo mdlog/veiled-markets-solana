@@ -11,17 +11,20 @@
 // resolving the previous one, using closing_price as the next baseline.
 // This component polls `/chain/symbol?symbol=BTC` every 5s to detect
 // when the market transitions.
+//
+// NEAR-origin. On Solana the keeper opens a round every `duration` seconds
+// from the Pyth account (the baseline is read on chain), and anyone settles
+// it from the same account. The view polls the symbol's newest round from
+// /v1/venue/rounds (lib/solana/turbo.ts currentTurboRound) every 5 s.
 // ============================================================================
 
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { TurboMarketPanel, type TurboSymbol } from './TurboMarketPanel'
 import { cn } from '@/lib/utils'
-import { TURBO_ORACLE_URL } from '@/lib/solana/config'
+import { currentTurboRound } from '@/lib/solana/turbo'
 import { TrendingUp, TrendingDown, Loader2, Radio } from 'lucide-react'
 
-const ORACLE_URL = TURBO_ORACLE_URL
-const SECS_PER_BLOCK = Number((import.meta as any).env?.VITE_ALEO_SECONDS_PER_BLOCK || 4)
 const RESULT_DISPLAY_MS = 2000 // show result screen briefly before rotating to next round
 
 interface ChainedMarket {
@@ -33,7 +36,9 @@ interface ChainedMarket {
    *  creation time and both sides use it — no block-time drift between
    *  backend's precise-freeze setTimeout and the frontend countdown. */
   deadline_ms?: number
-  status: 'active' | 'resolving' | 'resolved'
+  status: 'active' | 'resolving' | 'resolved' | 'cancelled'
+  /** The settled winner (a tie goes DOWN); null until settled. */
+  winner?: 'UP' | 'DOWN' | null
   closing_price?: number
   frozen_price?: number  // price at deadline (what users saw when chart froze)
   frozen_conf?: number
@@ -84,9 +89,10 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
   // Poll backend for current chain state
   const fetchChain = useCallback(async () => {
     try {
-      const res = await fetch(`${ORACLE_URL}/chain/symbol?symbol=${symbol}`)
-      if (!res.ok) return null
-      return (await res.json()) as ChainedMarket
+      const r = await currentTurboRound(symbol)
+      if (!r) return null
+      const winner = r.round.winner === 'up' ? 'UP' : r.round.winner === 'down' ? 'DOWN' : null
+      return { ...r, symbol: r.symbol as TurboSymbol, winner } as ChainedMarket
     } catch {
       return null
     }
@@ -121,7 +127,7 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
           setPrevResult({
             baseline: market.baseline_price,
             closing: market.closing_price,
-            direction: market.closing_price > market.baseline_price ? 'UP' : 'DOWN',
+            direction: market.winner ?? (market.closing_price > market.baseline_price ? 'UP' : 'DOWN'),
           })
           setPhase('result')
           // After RESULT_DISPLAY_MS, transition to the new market
@@ -170,18 +176,8 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
     if (typeof m.deadline_ms === 'number' && m.deadline_ms > 0) {
       return m.deadline_ms
     }
-    const deadlineBlock = Number(m.deadline)
-    // Fetch current block height so we only multiply the DIFFERENCE
-    try {
-      const ALEO_RPC = (import.meta as any).env?.VITE_ALEO_RPC_URL || 'https://api.explorer.provable.com/v1/testnet'
-      const rpc = ALEO_RPC.replace(/\/(testnet|mainnet|canary)\/?$/, '') + '/testnet'
-      const hRes = await fetch(`${rpc}/latest/height`)
-      if (hRes.ok) {
-        const currentBlock = Number(await hRes.text())
-        const blocksAhead = Math.max(0, deadlineBlock - currentBlock)
-        return Date.now() + blocksAhead * SECS_PER_BLOCK * 1000
-      }
-    } catch {}
+    // A Solana round always carries its close (unix seconds): `deadline`.
+    if (Number(m.deadline) > 0) return Number(m.deadline) * 1000
     // Fallback: assume ~5 min from now
     return Date.now() + 5 * 60 * 1000
   }
@@ -278,12 +274,12 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
         symbol={market.symbol}
         baselinePrice={market.baseline_price}
         deadlineMs={deadlineMs}
-        status={market.status === 'resolved' ? 'resolved' : 'active'}
+        status={market.status === 'resolved' ? 'resolved' : market.status === 'cancelled' ? 'cancelled' : 'active'}
         closingPrice={displayClosing}
         winningOutcome={
-          displayClosing != null
+          market.winner ?? (displayClosing != null
             ? displayClosing > market.baseline_price ? 'UP' : 'DOWN'
-            : undefined
+            : undefined)
         }
         hideChart={hideChart}
         hideBetUI={hideBetUI}

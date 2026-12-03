@@ -272,6 +272,20 @@ export function ClaimWinningsModal({
       let txFunction: string
       let txInputs: string[]
 
+      // Solana: a turbo claim or refund is a private action (TURBO_CLAIM 13): every stake note of this side of the
+      // round, proved here and relayed; the wallet signs nothing. The program's own rules (settled or cancelled,
+      // winning side) are checked by claimTurbo before anything is proved.
+      if (isTurboBet) {
+        const side = inspectedRecord.outcome === 2 ? 'DOWN' : 'UP'
+        const { claimTurbo } = await import('@/lib/solana/turbo')
+        const claimed = await claimTurbo({ round: bet.marketId, side })
+        setTxId(claimed.txHash)
+        markBetClaimed(bet.id)
+        onClaimSuccess?.()
+        setTxPhase('confirmed')
+        return
+      }
+
       if (isTurboBet) {
         // Turbo claim: claim_winnings(market_id, share_record, declared_payout)
         // or claim_refund(market_id, share_record, expected_amount)

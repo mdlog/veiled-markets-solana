@@ -29,7 +29,7 @@ export function ParlayClaimModal({ parlay, isOpen, onClose }: ParlayClaimModalPr
 
   const locateTicket = async (currentParlay: ParlayRecord) => {
     setTicketLookupState('locating')
-    setTicketMessage('Looking for the private ticket note in your wallet...')
+    setTicketMessage('Looking for the private ticket note in your private balance...')
     setTicketRecord(null)
 
     try {
@@ -277,7 +277,7 @@ export function ParlayClaimModal({ parlay, isOpen, onClose }: ParlayClaimModalPr
                     +{payoutDisplay} {tokenLabel(parlay.tokenType)} claimed
                   </p>
                   <p className="text-sm text-surface-400">
-                    Your private payout record is on its way back to the wallet.
+                    The payout is a private USDC note in your balance: the wallet signed nothing.
                   </p>
                 </div>
                 {txId && <TransactionLink transactionId={txId} />}

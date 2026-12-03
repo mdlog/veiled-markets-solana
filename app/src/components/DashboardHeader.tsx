@@ -37,7 +37,7 @@ const baseNavItems = [
   { name: 'Markets', href: '/dashboard', icon: LayoutDashboard, adminOnly: false, flag: null },
   { name: 'Radar', href: '/radar', icon: Activity, adminOnly: false, flag: null },
   { name: 'Portfolio', href: '/portfolio', icon: TrendingUp, adminOnly: false, flag: null },
-  { name: 'Parlays', href: '/my-parlays', icon: Ticket, adminOnly: true, flag: 'parlays' },
+  { name: 'Parlays', href: '/my-parlays', icon: Ticket, adminOnly: false, flag: 'parlays' },
   { name: 'Create', href: '/create', icon: Plus, adminOnly: false, flag: 'create' },
   { name: 'Govern', href: '/governance', icon: Vote, adminOnly: false, flag: 'committee' },
   { name: 'Trust', href: '/trust', icon: ShieldCheck, adminOnly: false, flag: null },

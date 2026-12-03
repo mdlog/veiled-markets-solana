@@ -282,7 +282,7 @@ export async function getParlayCreateReadiness(params: {
     reason = `Potential payout of ${formatParlayAmount(params.grossPayout)} ${label} exceeds the max single payout of ${formatParlayAmount(maxPayout)} ${label}.`
   } else if (capacity < needed) {
     reason = pool === 0n
-      ? `The ${label} parlay pool is not funded yet, so it cannot back a payout. Try NEAR, or a smaller stake later.`
+      ? `The ${label} parlay pool is not funded yet, so it cannot back a payout. Try again later.`
       : `The ${label} parlay pool cannot back this payout right now (it keeps 110% of open payouts). Try a smaller stake.`
   }
 
@@ -327,7 +327,7 @@ export async function getParlayStakeLimits(
 export function parlayStakeLimitError(stake: bigint, limits: ParlayStakeLimits, tokenType: ParlayTokenType): string | null {
   const label = tokenLabel(tokenType)
   if (limits.pool === 0n) {
-    return `The ${label} parlay pool is not funded yet, so it cannot back a payout.${tokenType === 'NEAR' ? '' : ' Stake NEAR instead.'}`
+    return `The ${label} parlay pool is not funded yet, so it cannot back a payout.`
   }
   const most = `${formatParlayAmount(floorToCents(limits.maxStake))} ${label}`
   if (limits.maxStake < limits.minStake) {

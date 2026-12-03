@@ -2,7 +2,7 @@
 //
 // NEAR-origin: web/src/components/FundsDialogs.tsx, re-skinned in this app's design system. The funds checks, the
 // devnet faucet and the simulation are the same (lib/solana/deposit-tx.ts); the vault is this app's.
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { KIND, USDC_ASSET } from '@veiled/sdk/constants';
 import { ACTION_RENT_LAMPORTS, formatSol } from '@/lib/solana/fees';
@@ -11,8 +11,12 @@ import { selectInputs } from '@/lib/solana/selection';
 import { explainError, type Explained } from '@/lib/solana/errors';
 import { formatUsdc, fromMicro, parseAmount } from '@/lib/solana/format';
 import type { ActionResult } from '@/lib/solana/engine';
-import { usePrivateConfig, usePrivateMode } from '@/lib/solana/mode';
+import { usePrivateConfig } from '@/lib/solana/mode';
 import { useVault } from '@/lib/solana/vault';
+import { RPC_URL } from '@/lib/solana/config';
+import { confirmSignature, requestTestUsdc, usdcName } from '@/lib/solana/deposit-tx';
+import { closeDeposit, useDepositPrompt } from '@/lib/solana/deposit-prompt';
+import { invalidatePublicBalances, readPublicBalances, type PublicBalances } from '@/lib/solana/wallet';
 import { Address } from './Address';
 import { Dialog } from './Dialog';
 import { Button, Notice } from './primitives';
@@ -57,12 +61,59 @@ function TwoSides({ chain, mine }: { chain: React.ReactNode; mine: React.ReactNo
   );
 }
 
-export function DepositDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+/**
+ * The end of a deposit or a withdrawal: the private balance as the vault rescans for the new note (it keeps rescanning
+ * in the background until the notes change), then one clear way out. `before` is the balance when the action started.
+ */
+export function FundsDone({ before, label = 'Done', onDone }: { before: bigint | null; label?: string; onDone: () => void }) {
+  const vault = useVault();
+  const now = vault.snapshot?.balance ?? null;
+  const updated = now !== null && now !== before;
+  return (
+    <div className="space-y-3">
+      <p role="status" data-testid="balance-update" data-updated={updated ? 'true' : 'false'} className="rounded-xl border border-yes-400/25 bg-yes-400/[0.06] px-3 py-2.5 text-sm text-surface-200">
+        {now === null ? (
+          'Your private balance is locked: unlock it to see the new total.'
+        ) : updated ? (
+          <>
+            Private balance: <span className="font-mono text-white">{formatUsdc(now)}</span>
+          </>
+        ) : (
+          'Updating your private balance…'
+        )}
+      </p>
+      <Button variant="primary" size="lg" className="w-full" onClick={onDone}>
+        {label}
+      </Button>
+    </div>
+  );
+}
+
+/** SOL a deposit needs: the network fee, plus the one-time rent of the Depositor record (25 bytes) on a first deposit. */
+export const DEPOSIT_SOL_LAMPORTS = 1_100_000n;
+
+export function DepositDialog({
+  open,
+  onOpenChange,
+  initialAmount = null,
+  reason = null,
+  raised = false,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  /** Prefill (micro-USDC): "Deposit X USDC privately first" from a trade ticket. */
+  initialAmount?: bigint | null;
+  /** What the deposit is for ("for this trade"); the dialog then offers to go back to it. */
+  reason?: string | null;
+  /** Over the app's own overlays (a ticket in a modal, such as the parlay checkout). */
+  raised?: boolean;
+}) {
   const vault = useVault();
   const cfg = usePrivateConfig();
   const [input, setInput] = useState('');
   const [error, setError] = useState<Explained | null>(null);
   const [result, setResult] = useState<ActionResult | null>(null);
+  const [before, setBefore] = useState<bigint | null>(null);
   const run = useRun();
   const id = 'deposit-amount';
   const amount = parseAmount(input);
@@ -70,43 +121,107 @@ export function DepositDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const under = cfg && amount !== null && amount > 0 && amount < cfg.minDeposit;
   const busy = run.state.status === 'running';
   const cluster = cfg?.cluster ?? 'devnet';
-  const token = cluster === 'devnet' || cluster === 'localnet' ? 'mUSDC' : 'USDC';
-  const live = usePrivateMode() === 'sdk';
+  const token = usdcName(cluster);
+  const devnet = cluster === 'devnet';
+  const wallet = vault.wallet;
+  // The wallet's public mUSDC and SOL, read before anything is signed (GET /v1/wallet/:address/balances).
+  const [funds, setFunds] = useState<PublicBalances | null>(null);
+  const [fundsError, setFundsError] = useState(false);
+  const [faucet, setFaucet] = useState<'idle' | 'busy' | 'done' | 'blocked' | string>('idle');
+  const readFunds = useCallback(
+    async (fresh = false) => {
+      if (!wallet) return;
+      if (fresh) invalidatePublicBalances(wallet);
+      try {
+        setFunds(await readPublicBalances(wallet));
+        setFundsError(false);
+      } catch {
+        setFundsError(true);
+      }
+    },
+    [wallet],
+  );
+  useEffect(() => {
+    if (!open) return;
+    void readFunds(true);
+    if (initialAmount !== null && initialAmount > 0n) setInput(String(fromMicro(initialAmount)));
+  }, [open, initialAmount, readFunds]);
+
+  const lowUsdc = funds !== null && amount !== null && amount > 0 && BigInt(amount) > funds.usdc;
+  const lowSol = funds !== null && funds.lamports < DEPOSIT_SOL_LAMPORTS;
+  const getTestUsdc = async () => {
+    if (!wallet) return;
+    setFaucet('busy');
+    try {
+      const r = await requestTestUsdc(wallet);
+      await confirmSignature(RPC_URL, r.signature);
+      setFaucet('done');
+      await readFunds(true);
+    } catch (e) {
+      setFaucet(e instanceof TypeError ? 'blocked' : explainError(e).title);
+    }
+  };
 
   const submit = async () => {
     if (!amount) return;
     setError(null);
     setResult(null);
+    setBefore(vault.snapshot?.balance ?? null);
     run.start(DEPOSIT_STEPS);
     try {
       const r = await vault.deposit(BigInt(amount), run.on);
       run.finish(true);
       setResult(r);
       setInput('');
+      if (wallet) invalidatePublicBalances(wallet);
     } catch (e) {
       run.finish(false);
       setError(explainError(e));
     }
   };
 
+  const handleOpenChange = (o: boolean) => {
+    if (busy) return;
+    onOpenChange(o);
+    if (!o) {
+      run.reset();
+      setResult(null);
+      setError(null);
+      setInput('');
+      setFaucet('idle');
+    }
+  };
+
   return (
     <Dialog
       open={open}
-      onOpenChange={(o) => {
-        if (busy) return;
-        onOpenChange(o);
-        if (!o) {
-          run.reset();
-          setResult(null);
-          setError(null);
-        }
-      }}
+      onOpenChange={handleOpenChange}
       locked={busy}
+      raised={raised}
       title="Deposit USDC"
       description="Move USDC from your wallet into your private balance."
     >
       <div className="space-y-4">
         {cfg?.depositsPaused && <Notice tone="warn" title="Deposits are paused.">Trades and withdrawals still work. Try again later.</Notice>}
+        {reason && (
+          <Notice tone="info" title={`Deposit ${initialAmount ? formatUsdc(initialAmount) : 'USDC'} privately first`}>
+            {reason} A deposit is public and separate: it is signed by your wallet, then the trade spends only private notes.
+          </Notice>
+        )}
+        {wallet && (
+          <div className="rounded-xl border border-white/10 bg-surface-950/50 px-3 py-2.5 text-sm">
+            <p data-testid="wallet-usdc" className="text-surface-200">
+              Your wallet holds{' '}
+              <span className="font-mono text-white">{funds ? `${formatUsdc(funds.usdc, { unit: false })} ${token}` : fundsError ? `unknown ${token}` : `… ${token}`}</span>{' '}
+              (public).
+              {faucet === 'done' && <span className="ml-1 text-yes-400">The pm-AMM devnet faucet sent test {token} to this wallet.</span>}
+            </p>
+            <p data-testid="wallet-sol" className="mt-1 text-xs text-surface-400">
+              SOL for the network fee: <span className="font-mono">{funds ? formatSol(Number(funds.lamports)) : '…'}</span>
+              {' · '}Private balance: <span className="font-mono" data-testid="deposit-private-balance">{vault.snapshot ? formatUsdc(vault.snapshot.balance) : 'locked'}</span>
+            </p>
+          </div>
+        )}
         <AmountField
           id={id}
           value={input}
@@ -116,10 +231,30 @@ export function DepositDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         />
         {over && <p className="text-xs text-no-400">One deposit can be at most {formatUsdc(cfg.maxDeposit)}.</p>}
         {under && <p className="text-xs text-no-400">One deposit must be at least {formatUsdc(cfg.minDeposit)}.</p>}
-        {live && vault.wallet && (
-          <p className="text-xs text-surface-400">
-            From your wallet: {formatUsdc(vault.snapshot?.balance ?? 0n)} private, paid with the wallet&apos;s {token}. Deposits are checked against your wallet&apos;s {token} and SOL before anything is signed.
+        {lowUsdc && funds && (
+          <p className="text-xs text-no-400" data-testid="deposit-reason">
+            Your wallet holds {formatUsdc(funds.usdc, { unit: false })} {token}, less than this deposit.
           </p>
+        )}
+        {lowSol && (
+          <p className="text-xs text-no-400" data-testid="deposit-reason-sol">
+            Your wallet needs a little {devnet ? 'devnet ' : ''}SOL for the network fee. About {formatSol(Number(DEPOSIT_SOL_LAMPORTS))} covers the fee and the one-time rent of your deposit record.
+          </p>
+        )}
+        {devnet && wallet && funds && (lowUsdc || funds.usdc === 0n) && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-surface-400">
+            <span>No test {token}?</span>
+            <button
+              type="button"
+              onClick={() => void getTestUsdc()}
+              disabled={faucet === 'busy'}
+              className="rounded-lg bg-white/[0.05] px-2.5 py-1 text-surface-200 transition-colors hover:bg-white/[0.08] disabled:opacity-50"
+            >
+              {faucet === 'busy' ? 'Asking the faucet…' : 'Get test mUSDC'}
+            </button>
+            {faucet === 'blocked' && <span>This browser could not reach the faucet; use the pm-AMM devnet app.</span>}
+            {faucet !== 'idle' && faucet !== 'busy' && faucet !== 'done' && faucet !== 'blocked' && <span className="text-no-400">{faucet}</span>}
+          </div>
         )}
         <TwoSides
           chain={<>Your wallet deposited {amount ? formatUsdc(amount) : 'this amount'} into the Veiled pool. Deposits are public.</>}
@@ -128,9 +263,19 @@ export function DepositDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         <p className="text-xs text-surface-400">
           Your wallet is screened first, then signs one deposit transaction. Only this wallet can ever withdraw this money.
         </p>
-        <Button variant="primary" size="lg" className="w-full" disabled={!amount || !!over || !!under || busy || cfg?.depositsPaused} onClick={() => void submit()}>
-          {busy ? 'Working…' : 'Deposit'}
-        </Button>
+        {result ? (
+          <FundsDone before={before} label={reason ? 'Back to your trade' : 'Done'} onDone={() => handleOpenChange(false)} />
+        ) : (
+          <Button
+            variant="primary"
+            size="lg"
+            className="w-full"
+            disabled={!amount || !!over || !!under || lowUsdc || lowSol || busy || cfg?.depositsPaused}
+            onClick={() => void submit()}
+          >
+            {busy ? 'Working…' : 'Deposit'}
+          </Button>
+        )}
         {run.state.status !== 'idle' && <ProofProgress steps={DEPOSIT_STEPS} state={run.state} />}
         {error && <Notice tone="error" title={error.title} detail={error.detail}>{error.next}</Notice>}
         {result && <Receipt result={result} mine={[{ label: 'Added to your private balance', value: 'Deposit confirmed' }]} />}
@@ -139,12 +284,19 @@ export function DepositDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   );
 }
 
+/** The one Deposit dialog a trade ticket opens ("Deposit X USDC privately first"), mounted once in App. */
+export function DepositPromptHost() {
+  const prompt = useDepositPrompt();
+  return <DepositDialog open={prompt.open} onOpenChange={(o) => !o && closeDeposit()} initialAmount={prompt.amount} reason={prompt.reason} raised />;
+}
+
 export function WithdrawDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const vault = useVault();
   const cfg = usePrivateConfig();
   const [input, setInput] = useState('');
   const [error, setError] = useState<Explained | null>(null);
   const [result, setResult] = useState<ActionResult | null>(null);
+  const [before, setBefore] = useState<bigint | null>(null);
   const run = useRun();
   const id = 'withdraw-amount';
   const amount = parseAmount(input);
@@ -166,6 +318,7 @@ export function WithdrawDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     if (!amount) return;
     setError(null);
     setResult(null);
+    setBefore(vault.snapshot?.balance ?? null);
     run.start(WITHDRAW_STEPS);
     try {
       const r = await vault.withdraw({ amount: BigInt(amount), fee: BigInt(fee) }, run.on);
@@ -178,18 +331,20 @@ export function WithdrawDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     }
   };
 
+  const handleOpenChange = (o: boolean) => {
+    if (busy) return;
+    onOpenChange(o);
+    if (!o) {
+      run.reset();
+      setResult(null);
+      setError(null);
+    }
+  };
+
   return (
     <Dialog
       open={open}
-      onOpenChange={(o) => {
-        if (busy) return;
-        onOpenChange(o);
-        if (!o) {
-          run.reset();
-          setResult(null);
-          setError(null);
-        }
-      }}
+      onOpenChange={handleOpenChange}
       locked={busy}
       title="Withdraw to your wallet"
       description="Money leaves the pool only to the wallet it came from."
@@ -234,9 +389,13 @@ export function WithdrawDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           chain={<>The Veiled pool paid {amount && amount > fees ? formatUsdc(amount - fees) : 'an amount'} to your wallet. Withdrawals are public.</>}
           mine={<>Which trades this money came from. Nobody else can tell.</>}
         />
-        <Button variant="primary" size="lg" className="w-full" disabled={!amount || tooMuch || belowFee || busy} onClick={() => void submit()}>
-          {busy ? 'Working…' : 'Withdraw'}
-        </Button>
+        {result ? (
+          <FundsDone before={before} onDone={() => handleOpenChange(false)} />
+        ) : (
+          <Button variant="primary" size="lg" className="w-full" disabled={!amount || tooMuch || belowFee || busy} onClick={() => void submit()}>
+            {busy ? 'Working…' : 'Withdraw'}
+          </Button>
+        )}
         {run.state.status !== 'idle' && <ProofProgress steps={WITHDRAW_STEPS} state={run.state} />}
         {error && <Notice tone="error" title={error.title} detail={error.detail}>{error.next}</Notice>}
         {result && <Receipt result={result} mine={[{ label: 'Left your private balance', value: 'Withdrawal confirmed' }]} />}

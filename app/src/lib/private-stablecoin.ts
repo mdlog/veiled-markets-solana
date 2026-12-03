@@ -92,8 +92,10 @@ export function buildPrivateDepositInputs(
 }
 
 /**
- * A spendable stablecoin balance record for private betting: the account's private notes of the token plus its
- * NEP-141 wallet balance (the executor shields the shortfall in the same flow).
+ * A spendable stablecoin balance record for private betting: the account's private USDC notes only, or null when they
+ * do not cover `minAmount`. The wallet's public mUSDC is not counted and nothing is shielded in the trade's flow: a
+ * short balance is topped up by a separate, public deposit first (lib/solana/funding.ts, "Deposit X USDC privately
+ * first").
  */
 export async function findTokenRecord(
   tokenType: 'USDCX' | 'USAD',

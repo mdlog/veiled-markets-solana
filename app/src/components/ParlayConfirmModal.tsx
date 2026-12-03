@@ -19,6 +19,10 @@ import {
   getParlayFundingRoute,
 } from '@/lib/parlay-helpers'
 import { placeParlay, quoteParlay } from '@/lib/solana/parlay'
+import { FundingNotice } from './solana/FundingNotice'
+import { useFunding } from '@/lib/solana/funding'
+import { usePrivateConfig } from '@/lib/solana/mode'
+import { useVault } from '@/lib/solana/vault'
 import { tokenOfType } from '@/lib/solana/programs'
 import { tokenLabel } from '@/lib/solana/config'
 import { TransactionLink } from './TransactionLink'
@@ -78,6 +82,13 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
     () => getParlayFundingRoute(wallet.balance, slipTokenType, slipStake),
     [wallet.balance, slipTokenType, slipStake],
   )
+  // The buy spends the stake plus the relayer fee from private notes only (one private action). Short of them, the
+  // checkout offers a separate, public deposit first; nothing is deposited inside the buy.
+  const vault = useVault()
+  const privateCfg = usePrivateConfig()
+  const relayerFee = BigInt(privateCfg?.minFee ?? 0)
+  const funding = useFunding(slipStake > 0n ? slipStake + relayerFee : 0n, vault.snapshot?.balance ?? null, wallet.address ?? null, BigInt(privateCfg?.minDeposit ?? 0))
+  const short = funding != null && funding.status !== 'ok'
 
   useEffect(() => {
     isModalOpenRef.current = isOpen
@@ -123,10 +134,10 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
       if (currentValidationError) {
         throw new Error(currentValidationError)
       }
-      if (fundingRoute.privateBalance + fundingRoute.publicBalance < slipStake) {
+      if (short) {
         throw new Error(
-          `Not enough ${tokenLabel(slipTokenType)}: ${formatParlayAmount(fundingRoute.privateBalance)} private + `
-          + `${formatParlayAmount(fundingRoute.publicBalance)} in the wallet.`,
+          `Not enough private ${tokenLabel(slipTokenType)} for this parlay: it needs ${formatParlayAmount(slipStake + relayerFee)} `
+          + `(stake and relayer fee). Deposit first, then place it.`,
         )
       }
 
@@ -219,7 +230,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                     : 'Review your parlay'}
                 </h2>
                 <p className="text-sm text-surface-400">
-                  {slipLegs.length}-leg slip · {describeParlayFundingSource(fundingSourceUsed ?? fundingRoute.recommendedSource ?? undefined)}
+                  {savedParlay?.numLegs ?? slipLegs.length}-leg slip · {describeParlayFundingSource(fundingSourceUsed ?? fundingRoute.recommendedSource ?? undefined)}
                 </p>
               </div>
               <button
@@ -266,8 +277,8 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                     <div>
                       <p className="text-sm font-medium text-white">Funding route</p>
                       <p className="text-xs text-surface-400">
-                        The stake comes from your private balance. If it is short, your wallet first deposits the
-                        difference; the bet itself is proven in this browser and sent by the relayer.
+                        The stake and the relayer fee come from your private balance only. If it is short, deposit
+                        first (a separate, public step); the bet itself is proven in this browser and sent by the relayer.
                       </p>
                       {quoteError && (
                         <p className="mt-2 text-xs text-amber-300">{quoteError}</p>
@@ -365,7 +376,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                     <div className="space-y-1">
                       <p className="font-medium text-brand-100">Private ticket receipt</p>
                       <p className="text-xs leading-relaxed text-brand-200/85">
-                        The placement creates a private ParlayTicket record. It can take a short moment for Shield or the record scanner to surface it after confirmation.
+                        The buy mints a private ticket note (its amount is the payout), readable only with your keys. The ticket account on chain names the legs, never your wallet. My Parlays finds the note once the indexer has it.
                       </p>
                     </div>
                   </div>
@@ -377,9 +388,11 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                   </div>
                 )}
 
+                <FundingNotice funding={funding} what="this parlay" />
+
                 <button
                   onClick={handleConfirm}
-                  disabled={step === 'submitting'}
+                  disabled={step === 'submitting' || short}
                   className={cn(
                     'w-full rounded-2xl py-3.5 text-sm font-semibold transition-colors',
                     step === 'submitting'
@@ -419,7 +432,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                   </p>
                   <p className="mt-2 text-sm text-surface-400">
                     {confirmationStatus === 'confirmed'
-                      ? `${savedParlay.numLegs} legs · ${formatParlayAmount(savedParlay.stake)} ${savedParlay.tokenType} · ${describeParlayFundingSource(savedParlay.fundingSource)}`
+                      ? `${savedParlay.numLegs} legs · ${formatParlayAmount(savedParlay.stake)} ${tokenLabel(savedParlay.tokenType)} · ${describeParlayFundingSource(savedParlay.fundingSource)}`
                       : 'Waiting for the transaction to be accepted on-chain. This may take a few moments.'}
                   </p>
                   {confirmationStatus === 'pending' && (
@@ -434,7 +447,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                   <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
                     <p className="text-xs uppercase tracking-[0.18em] text-surface-500">Potential payout</p>
                     <p className="mt-2 text-xl font-semibold text-emerald-300">
-                      {formatParlayAmount(savedParlay.potentialPayout)} {savedParlay.tokenType}
+                      {formatParlayAmount(savedParlay.potentialPayout)} {tokenLabel(savedParlay.tokenType)}
                     </p>
                   </div>
                   <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
@@ -449,7 +462,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
 
                 {!txId && (
                   <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-sm text-surface-300">
-                    Explorer link belum tersedia. Wallet mengembalikan submission ID sementara, dan tx on-chain akan muncul setelah resolve ke format `at1...`.
+                    No explorer link yet: the relayer has not returned the transaction's signature. The ticket is in My Parlays.
                   </div>
                 )}
 

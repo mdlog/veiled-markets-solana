@@ -35,6 +35,12 @@ import {
   splitLine,
   type TradeInput,
   type VenueInput,
+  type TurboInput,
+  type ParlayInput,
+  type ParlayResult,
+  turboFootprint,
+  parlayFootprint,
+  VENUE_REFUSAL_TEXT,
   VENUE_ACTION,
   VENUE_BOUNDED,
   venueFootprint,
@@ -42,6 +48,8 @@ import {
   venueWhat,
 } from './engine'
 import { mockVenueExecute, mockVenueQuote } from './mock/venue'
+import { mockTurboBet, mockTurboClaim } from './mock/turbo'
+import { mockParlayBuy, mockParlayClaim, mockParlayQuote } from './mock/parlay'
 import type { NoteKeys } from './private'
 
 export interface PrivateEngine {
@@ -53,6 +61,10 @@ export interface PrivateEngine {
   withdraw(a: { keys: NoteKeys; wallet: string; amount: bigint; fee: bigint; snapshot: PrivateSnapshot }, on: OnStep): Promise<ActionResult>;
   /** A private venue action (actions 5–11, NEAR-PORT §4.1): same steps and result as a trade. */
   venue(a: VenueInput, on: OnStep): Promise<ActionResult>;
+  /** A private turbo bet or claim (actions 12–13). */
+  turbo(a: TurboInput, on: OnStep): Promise<ActionResult>;
+  /** A private parlay buy or claim (actions 14–15). */
+  parlay(a: ParlayInput, on: OnStep): Promise<ParlayResult>;
 }
 import { proveSpend, type Prover } from './prover'
 import { buildTree, proveAndRelay } from './sdk-compat'
@@ -609,5 +621,154 @@ export class MockEngine implements PrivateEngine {
       await pause(150)
     })
     return this.result({ ms, count: parts.length, signatures }, relayer, venueFootprint(a, relayer, venueWhat(a, fees)))
+  }
+
+  /** Plan, prove and relay one demo action, then book its effect and insert the leaf pair it makes. */
+  private async demoAction(
+    keys: NoteKeys,
+    part: { tree: number; notes: OwnedNote[] },
+    req: Omit<TransactRequest, 'keys' | 'tree' | 'notes' | 'programId' | 'cluster' | 'feeRecipient' | 'validUntil' | 'maxFee' | 'now'>,
+    onPart: OnStep,
+    book: (plan: TransactPlan) => bigint,
+    leafMarket: (plan: TransactPlan) => string,
+  ): Promise<{ ms: number; signature: string; plan: TransactPlan; minted: bigint }> {
+    const cfg = this.config()
+    let plan: TransactPlan
+    try {
+      plan = planTransact({
+        ...req,
+        keys,
+        tree: treeOf(mockChain.get(), part.tree),
+        notes: part.notes,
+        programId: cfg.programId,
+        cluster: CLUSTER[cfg.cluster],
+        feeRecipient: cfg.relayerFeeAccount,
+        validUntil: BigInt(now() + 600),
+        maxFee: BigInt(cfg.maxFee),
+        now: BigInt(now()),
+      })
+    } catch (e) {
+      planError(e)
+    }
+    const sent = await proveAndRelay(plan, {
+      prove: (inputs) => this.prove(inputs, { onProgress: (e) => onPart({ step: e.stage, pct: e.pct }) }),
+      submit: async (args, current): Promise<Omit<Done, 'ms'>> => {
+        onPart({ step: 'relay' })
+        await pause(350)
+        const nfs = this.relay(current, args, part.tree, null, false)
+        return { plan: current, args, nfs, tree: part.tree }
+      },
+      latestTree: async (id) => treeOf(mockChain.get(), id),
+      retryDelayMs: 600,
+      onRefresh: (reproved) =>
+        onPart({ step: 'refresh', detail: reproved ? 'The pool moved on while your proof was built. Nothing was spent.' : 'Waiting for the pool to catch up. Nothing was spent.' }),
+    })
+    const current = sent.result.plan
+    const got = book(current)
+    if (got <= 0n) throw new DataError('unknown', 'This would pay less than the relayer fee, so nothing was sent.')
+    const mint = current.mint
+    if (!mint) throw new Error('every venue action mints a note')
+    const minted = commitment({ kind: mint.kind, asset: mint.asset, sub: mint.sub, amount: got, ownerBlind: mint.ownerBlind })
+    mockChain.update((s) => {
+      s.nullifiers.push(...sent.result.nfs)
+      insertPair(
+        s,
+        { commitment: current.change.commitment, memo: sent.result.args.changeMemo },
+        { commitment: minted, memo: sent.result.args.newMemo, mintedAmount: Number(got) },
+        { action: Number(req.action), market: leafMarket(current), side: Number(sent.result.args.side), nullifiers: sent.result.nfs },
+      )
+    })
+    onPart({ step: 'confirm' })
+    await pause(150)
+    return { ms: sent.ms, signature: randomSignature(), plan: current, minted: got }
+  }
+
+  /**
+   * A turbo bet or claim on the demo rounds (mock/turbo.ts): the real selection, plan (with the round check) and
+   * Groth16 proof, then the program's turbo rules. A bet stakes `out_amount − fee`, less the 0.5 % venue fee; a claim
+   * pays the pari-mutuel share (or the stake back), less the relayer fee.
+   */
+  async turbo(a: TurboInput, on: OnStep): Promise<ActionResult> {
+    const fee = BigInt(this.config().minFee)
+    const bet = a.action === 'bet'
+    on({ step: 'select' })
+    const assetId = BigInt(a.round.assetId)
+    const parts = bet ? partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, a.amount, fee) : partsFor(a.snapshot.notes, KIND.TURBO, assetId, a.side, a.amount)
+    let ms = 0
+    let fees = 0n
+    const signatures: string[] = []
+    await runParts(parts, on, async (part, index, onPart) => {
+      if (index > 0) onPart({ step: 'select' })
+      // The relayer simulates first: a refusal costs nothing and no proof.
+      if (bet) mockTurboBet({ round: a.round.address, side: a.side, amount: part.amount - fee, dryRun: true })
+      else mockTurboClaim({ round: a.round.address, side: a.side, stake: part.amount, dryRun: true })
+      const r = await this.demoAction(
+        a.keys,
+        part,
+        { action: bet ? ACTION.TURBO_BET : ACTION.TURBO_CLAIM, side: a.side, market: a.round.address, marketId: assetId, outAmount: part.amount, fee, minOutput: 0n, recipient: null, round: { symbol: a.round.symbol, openTs: BigInt(a.round.openTs) } },
+        onPart,
+        () => (bet ? mockTurboBet({ round: a.round.address, side: a.side, amount: part.amount - fee }) : mockTurboClaim({ round: a.round.address, side: a.side, stake: part.amount }) - fee),
+        () => a.round.address,
+      )
+      ms += r.ms
+      fees += fee
+      signatures.push(r.signature)
+    })
+    const relayer = this.relayer()
+    return this.result({ ms, count: parts.length, signatures }, relayer, turboFootprint(a, relayer, fees))
+  }
+
+  /** A parlay buy or claim on the demo pool (mock/parlay.ts), in parlay-smoke's order: quote, plan, prove, relay. */
+  async parlay(a: ParlayInput, on: OnStep): Promise<ParlayResult> {
+    const fee = BigInt(this.config().minFee)
+    const relayer = this.relayer()
+    on({ step: 'select' })
+    if (a.action === 'buy') {
+      const legs = (a.legs ?? []).map((l) => ({ marketId: BigInt(l.marketId), outcome: l.outcome }))
+      const stake = a.stake ?? 0n
+      const q = mockParlayQuote({ legs, stake, slippageBps: a.slippageBps ?? 200 })
+      if (!q.ok || !q.out_amount || !q.min_payout || !q.payout) {
+        throw new DataError('relayer-refused', VENUE_REFUSAL_TEXT[q.refusal ?? ''] ?? 'The venue would refuse this parlay now.', `${q.refusal}. Nothing was spent.`)
+      }
+      const parts = partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, BigInt(q.out_amount), fee)
+      if (parts.length > 1) {
+        throw new DataError('note-fragmented', 'A parlay is one private action, and your balance is split over more notes than one action can combine.', 'Make a smaller trade first to combine notes, or lower the stake.')
+      }
+      const r = await this.demoAction(
+        a.keys,
+        parts[0] as { tree: number; notes: OwnedNote[] },
+        { action: ACTION.PARLAY_BUY, side: legs.length, market: null, marketId: null, outAmount: BigInt(q.out_amount), fee, minOutput: BigInt(q.min_payout), recipient: null, parlay: { legs } },
+        on,
+        (plan) => {
+          const t = plan.parlay
+          if (!t) throw new Error('PARLAY_BUY plans a ticket')
+          return mockParlayBuy({ ticket: t.ticket.toBase58(), ticketId: toHex(t.ticketId), assetId: t.assetId.toString(), legs, stake, minPayout: BigInt(q.min_payout ?? '0') })
+        },
+        (plan) => plan.parlay?.ticket.toBase58() ?? '',
+      )
+      const t = r.plan.parlay!
+      return {
+        ...this.result({ ms: r.ms, count: 1, signatures: [r.signature] }, relayer, parlayFootprint('buy', relayer, stake, legs.length)),
+        ticket: t.ticket.toBase58(),
+        assetId: t.assetId.toString(),
+        payout: r.minted,
+      }
+    }
+    const t = a.ticket
+    if (!t) throw new DataError('unknown', 'No ticket to claim.')
+    const assetId = BigInt(t.assetId)
+    const total = a.snapshot.notes.filter((n) => n.kind === KIND.PARLAY && n.asset === assetId && n.status !== 'spent').reduce((s, n) => s + n.amount, 0n)
+    if (total === 0n) throw new DataError('insufficient-balance', 'The private ticket for this parlay is not in this wallet, or it was already claimed.')
+    const parts = partsFor(a.snapshot.notes, KIND.PARLAY, assetId, 0, total)
+    mockParlayClaim({ ticket: t.address, amount: total, dryRun: true })
+    const r = await this.demoAction(
+      a.keys,
+      parts[0] as { tree: number; notes: OwnedNote[] },
+      { action: ACTION.PARLAY_CLAIM, side: 0, market: t.address, marketId: assetId, outAmount: total, fee, minOutput: 0n, recipient: null },
+      on,
+      () => mockParlayClaim({ ticket: t.address, amount: total }) - fee,
+      () => t.address,
+    )
+    return { ...this.result({ ms: r.ms, count: 1, signatures: [r.signature] }, relayer, parlayFootprint('claim', relayer, total, 0)), ticket: t.address, assetId: t.assetId }
   }
 }

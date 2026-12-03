@@ -54,9 +54,11 @@ export function chainPositions(
 ): Bet[] {
   const groups = new Map<string, Note[]>();
   for (const n of notes) {
-    if ((n.kind !== KIND.SHARE && n.kind !== KIND.VENUE_SHARE) || n.status !== 'unspent' || n.amount === 0n) continue;
-    // Venue shares (kind 6) name their venue market by its decimal id, which is also its UI id.
-    const key = n.kind === KIND.VENUE_SHARE ? `venue:${n.asset}:${n.sub}` : `${n.asset}:${n.sub}`;
+    if ((n.kind !== KIND.SHARE && n.kind !== KIND.VENUE_SHARE && n.kind !== KIND.TURBO) || n.status !== 'unspent' || n.amount === 0n) continue;
+    // Venue shares (kind 6) name their venue market by its decimal id, which is also its UI id. Turbo stakes (kind 4)
+    // name their round by the round's asset id; the UI id is the round account, which the note's leaf names.
+    const key =
+      n.kind === KIND.VENUE_SHARE ? `venue:${n.asset}:${n.sub}` : n.kind === KIND.TURBO ? `turbo:${n.asset}:${n.sub}` : `${n.asset}:${n.sub}`;
     groups.set(key, [...(groups.get(key) ?? []), n]);
   }
   const local = bets.filter((b) => !b.recovered);
@@ -66,8 +68,10 @@ export function chainPositions(
   for (const all of groups.values()) {
     const { asset, sub, kind } = all[0];
     const venue = kind === KIND.VENUE_SHARE;
-    const marketId = venue ? asset.toString() : (idOf(asset) ?? aleoId(asset));
-    const outcome = outcomeKey(sub);
+    const turbo = kind === KIND.TURBO;
+    const marketId = turbo ? (all[0].market ?? asset.toString()) : venue ? asset.toString() : (idOf(asset) ?? aleoId(asset));
+    // A turbo stake is UP (1) or DOWN (2), as the turbo pages record their bets.
+    const outcome = turbo ? (sub === 2 ? 'down' : 'up') : outcomeKey(sub);
     const here = local.filter((b) => b.marketId === marketId && b.outcome === outcome);
     const group = unaccounted(
       all,
@@ -77,7 +81,7 @@ export function chainPositions(
     if (!group.length) continue;
     const shares = group.reduce((s, n) => s + n.amount, 0n);
     // Solana notes carry no cost in their memo: the cost basis comes from this browser's bet records.
-    const id = venue ? `chain:venue:${asset}:${sub}` : `chain:${asset}:${sub}`;
+    const id = turbo ? `chain:turbo:${asset}:${sub}` : venue ? `chain:venue:${asset}:${sub}` : `chain:${asset}:${sub}`;
     const bet: Bet = {
       id,
       marketId,
@@ -89,9 +93,11 @@ export function chainPositions(
       placedAt: Date.now(),
       status: 'active',
       type: 'buy',
-      tokenType: venue ? 'USDCX' : tokenOf(asset),
+      tokenType: venue || turbo ? 'USDCX' : tokenOf(asset),
       recovered: true,
       costUnknown: true,
+      // The turbo pages and My Bets' settle sync know a turbo bet by this question.
+      ...(turbo ? { marketQuestion: 'Turbo round Up or Down' } : {}),
     };
     const prev = previous.get(id);
     if (prev && prev.sharesReceived === shares) {

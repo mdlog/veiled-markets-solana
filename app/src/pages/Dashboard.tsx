@@ -22,7 +22,8 @@ import { cn, formatCredits, getCategoryEmoji, getTokenSymbol } from '@/lib/utils
 import { getLeadingOutcome, getMarketOutcomeLabels } from '@/lib/market-outcomes'
 import { resolvePendingMarkets, hasPendingMarkets, getPendingMarketsInfo, clearPendingMarkets, type PendingMarketInfo } from '@/lib/solana/pending-markets'
 import { devWarn } from '../lib/logger'
-import { ENABLED_TOKEN_KEYS, FEATURES, TURBO_ORACLE_URL, tokenLabel } from '@/lib/solana/config'
+import { ENABLED_TOKEN_KEYS, FEATURES, tokenLabel } from '@/lib/solana/config'
+import { currentTurboRound } from '@/lib/solana/turbo'
 
 // ── localStorage helpers ──
 const BOOKMARKS_KEY = 'veiled_bookmarks'
@@ -88,9 +89,10 @@ export function Dashboard() {
     const [activityFeed, setActivityFeed] = useState<ActivityItem[]>([])
     const [showFilters, setShowFilters] = useState(() => new URLSearchParams(window.location.search).has('token'))
     const [parlayMode, setParlayMode] = useState(false)
-    const HERO_SYMBOLS = ['BTC', 'ETH', 'SOL'] as const
+    // The turbo feeds devnet runs (the keeper opens SOL and BTC rounds).
+    const HERO_SYMBOLS = ['SOL', 'BTC'] as const
     const [turboMarkets, setTurboMarkets] = useState<Record<string, TurboHeroMarket>>({})
-    const [activeHeroSymbol, setActiveHeroSymbol] = useState<string>('BTC')
+    const [activeHeroSymbol, setActiveHeroSymbol] = useState<string>('SOL')
 
     // Derived: current turbo market for hero display
     const turboMarket = turboMarkets[activeHeroSymbol] ?? null
@@ -99,37 +101,19 @@ export function Dashboard() {
     useEffect(() => {
         if (!FEATURES.turbo) return
         let cancelled = false
-        const ORACLE_URL = TURBO_ORACLE_URL
-        const SECS_PER_BLOCK = Number((import.meta as any).env?.VITE_ALEO_SECONDS_PER_BLOCK || 4)
 
         async function fetchTurbo() {
             const results: Record<string, TurboHeroMarket> = {}
             await Promise.all(HERO_SYMBOLS.map(async (symbol) => {
                 try {
-                    const res = await fetch(`${ORACLE_URL}/chain/symbol?symbol=${symbol}`)
-                    if (!res.ok) return
-                    const m = await res.json()
-                    if (!m || !m.market_id || m.status === 'resolved') return
+                    // The symbol's newest round from /v1/venue/rounds (lib/solana/turbo.ts).
+                    const m = await currentTurboRound(symbol)
+                    if (!m || !m.market_id || m.status === 'resolved' || m.status === 'cancelled') return
 
-                    let deadlineMs: number
-                    if (typeof m.deadline_ms === 'number' && m.deadline_ms > 0) {
-                        deadlineMs = m.deadline_ms
-                    } else {
-                        deadlineMs = Date.now() + 5 * 60 * 1000
-                        try {
-                            const ALEO_RPC = (import.meta as any).env?.VITE_ALEO_RPC_URL || 'https://api.explorer.provable.com/v1/testnet'
-                            const rpc = ALEO_RPC.replace(/\/(testnet|mainnet|canary)\/?$/, '') + '/testnet'
-                            const hRes = await fetch(`${rpc}/latest/height`)
-                            if (hRes.ok) {
-                                const curBlock = Number(await hRes.text())
-                                const blocksAhead = Math.max(0, Number(m.deadline) - curBlock)
-                                deadlineMs = Date.now() + blocksAhead * SECS_PER_BLOCK * 1000
-                            }
-                        } catch {}
-                    }
+                    const deadlineMs = m.deadline_ms
                     results[symbol] = {
                         marketId: m.market_id,
-                        symbol: m.symbol || symbol,
+                        symbol: (m.symbol || symbol) as typeof symbol,
                         baselinePrice: m.baseline_price,
                         deadlineMs,
                     }

@@ -222,7 +222,8 @@ export const useParlayStore = create<ParlayState>()(
       // State
       slipLegs: [],
       slipStake: 0n,
-      slipTokenType: 'NEAR' as ParlayTokenType,
+      // Solana: one collateral, the pool's USDC (the USDCX slot of the NEAR balances).
+      slipTokenType: 'USDCX' as ParlayTokenType,
       slipOpen: false,
       parlays: [],
 
@@ -409,7 +410,7 @@ export const useParlayStore = create<ParlayState>()(
               tokenType,
               status,
               claimed,
-              createdAt: Number(p.created_at) * 4000, // virtual height: one tick per 4 s of block time
+              createdAt: Number(p.created_at) * 1000, // Solana: the ticket's created_ts (unix seconds)
               fundingSource: 'private',
             })
           }
@@ -455,6 +456,9 @@ export const useParlayStore = create<ParlayState>()(
     }),
     {
       name: 'veiled-parlay-store',
+      // v1: a slip saved by an older build kept the NEAR token slot; on Solana every stake is USDC.
+      version: 1,
+      migrate: (persisted) => ({ ...(persisted as object), slipTokenType: 'USDCX' as ParlayTokenType }) as unknown as ParlayState,
       partialize: (state) => ({
         slipLegs: state.slipLegs,
         slipStake: state.slipStake,

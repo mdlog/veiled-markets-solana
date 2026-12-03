@@ -4,6 +4,7 @@
 // Bare-bones smoke-test surface for the Turbo MVP. Lists active turbo
 // markets pulled from the Supabase audit log (cron-create writes a row per
 // market) and renders one TurboMarketPanel per active market.
+// On Solana: the keeper's active rounds from /v1/venue/rounds, one panel each.
 //
 // For early testing you can also add ?market_id=<id>&symbol=BTC&baseline=70000&deadline=<unix-ms>
 // to the URL to render a single panel without any backend dependency. Useful
@@ -14,7 +15,8 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import { TurboMarketPanel, type TurboSymbol } from '@/components/TurboMarketPanel'
-import { TURBO_ORACLE_URL } from '@/lib/solana/config'
+import { DashboardHeader } from '@/components/DashboardHeader'
+import { listTurboRounds, pythNumber } from '@/lib/solana/turbo'
 import { useTurboPriceSource } from '@/hooks/useTurboPriceSource'
 
 interface TurboMarketRow {
@@ -24,60 +26,26 @@ interface TurboMarketRow {
   deadline_ms: number
 }
 
-// NEAR: the turbo oracle serves the audit trail at the same PostgREST path Supabase did.
-const SUPABASE_URL = TURBO_ORACLE_URL
-const SUPABASE_KEY = 'public'
-// Mainnet 15s/block; testnet 4s/block. Used to convert deadline_block → epoch ms.
-const SECONDS_PER_BLOCK = Number(
-  (import.meta as any).env?.VITE_ALEO_SECONDS_PER_BLOCK || 4,
-)
-const ALEO_RPC =
-  (import.meta as any).env?.VITE_ALEO_RPC_URL ||
-  'https://api.explorer.provable.com/v1/testnet'
-
 async function fetchActiveTurboMarkets(): Promise<TurboMarketRow[]> {
-  if (!SUPABASE_URL || !SUPABASE_KEY) return []
-  const sinceIso = new Date(Date.now() - 30 * 60 * 1000).toISOString()
-  const headers = { apikey: SUPABASE_KEY, authorization: `Bearer ${SUPABASE_KEY}` }
+  // NEAR-origin: the oracle's audit trail (create / resolve rows). On Solana the keeper's live rounds come from
+  // /v1/venue/rounds (newest first); the baseline is the RoundOpened price read on chain from the Pyth account.
+  const rounds = await listTurboRounds({ status: 'active', limit: 20 })
+  const creates = rounds.map((r) => ({ ...r, market_id: r.round, symbol: r.symbol as TurboSymbol }))
 
-  const [createsRes, doneRes] = await Promise.all([
-    fetch(
-      `${SUPABASE_URL}/rest/v1/turbo_oracle_audit?event=eq.create&created_at=gte.${sinceIso}&order=created_at.desc`,
-      { headers },
-    ),
-    fetch(
-      `${SUPABASE_URL}/rest/v1/turbo_oracle_audit?event=in.(resolve,cancel)&created_at=gte.${sinceIso}`,
-      { headers },
-    ),
-  ])
-  if (!createsRes.ok) return []
-  const creates = (await createsRes.json()) as any[]
-  const done = doneRes.ok ? ((await doneRes.json()) as any[]) : []
-  const doneIds = new Set(done.map((d) => d.market_id))
-
-  // Fetch current Aleo block once so we can convert deadline_block → ms
-  let currentBlock = 0n
+  // A round past its close reads active until someone settles it; it takes no bets, so it is done here.
+  // eslint-disable-next-line prefer-const
   let nowMs = Date.now()
-  try {
-    const heightRes = await fetch(`${ALEO_RPC}/latest/height`)
-    if (heightRes.ok) {
-      currentBlock = BigInt((await heightRes.text()).trim())
-      nowMs = Date.now()
-    }
-  } catch {
-    /* ignore — fall back to zero, panel will show 00:00 immediately */
-  }
+  const done = creates.filter((r) => r.close_ts * 1000 <= nowMs)
+  const doneIds = new Set(done.map((d) => d.market_id))
 
   const out: TurboMarketRow[] = []
   for (const row of creates) {
     if (doneIds.has(row.market_id)) continue
-    const deadlineBlock = BigInt(row.metadata?.deadline ?? '0')
-    const blocksAhead = deadlineBlock > currentBlock ? deadlineBlock - currentBlock : 0n
-    const deadline_ms = nowMs + Number(blocksAhead) * SECONDS_PER_BLOCK * 1000
+    const deadline_ms = row.close_ts * 1000
     out.push({
       market_id: row.market_id,
       symbol: row.symbol,
-      baseline_price: Number(row.pyth_price),
+      baseline_price: pythNumber(row.open_price),
       deadline_ms,
     })
   }
@@ -133,19 +101,27 @@ export function Turbo() {
 
   if (markets === null && !error) {
     return (
+      <>
+      <DashboardHeader />
+      <div className="h-20" aria-hidden />
       <div className="max-w-3xl mx-auto py-20 flex items-center justify-center text-surface-400 gap-2">
         <Loader2 className="w-4 h-4 animate-spin" /> Loading active turbo markets…
       </div>
+      </>
     )
   }
 
   return (
+    <>
+    {/* The app's nav, as on the other pages (the NEAR page was a bare test surface without it). */}
+    <DashboardHeader />
+    <div className="h-20" aria-hidden />
     <div className="max-w-5xl mx-auto py-8 px-4 space-y-6">
       <Header subtitle={error ? `Error: ${error}` : `${markets?.length || 0} active`} />
 
       {markets && markets.length === 0 && (
         <div className="bg-surface-900/40 border border-surface-700/30 rounded-xl p-8 text-center text-sm text-surface-400">
-          No active turbo markets right now. The operator backend creates a fresh BTC/ETH/SOL
+          No active turbo markets right now. The keeper opens a fresh SOL and BTC
           5-minute market every 5 minutes.
           <div className="mt-3 text-xs text-surface-500">
             For manual testing, append URL params:{' '}
@@ -169,6 +145,7 @@ export function Turbo() {
         ))}
       </div>
     </div>
+    </>
   )
 }
 

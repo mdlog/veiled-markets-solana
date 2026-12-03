@@ -25,6 +25,7 @@ import {
   type ResolutionStage,
 } from '@/lib/solana/governance'
 import { useMarketPath } from '@/lib/solana/market-tx'
+import { MyVenueVotes } from './MyVenueVotes'
 import { cn } from '@/lib/utils'
 
 const card = 'rounded-2xl border border-white/[0.06] bg-surface-900/40'
@@ -169,6 +170,13 @@ export function NearGovernance() {
           Markets in resolution
         </h2>
         <ResolutionList chain={chain} config={config} />
+      </section>
+
+      <section aria-labelledby="gov-mine">
+        <h2 id="gov-mine" className={sectionTitle}>
+          Your votes and bonds
+        </h2>
+        <MyVenueVotes />
       </section>
 
       {FEATURES.committee && (

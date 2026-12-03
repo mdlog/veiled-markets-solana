@@ -14,7 +14,7 @@ import type { HistoryEntry, OwnedNote, PositionView } from '@/lib/solana/engine'
 import { useMarkets, useRadarWallet } from '@/lib/solana/market-hooks'
 import type { Market } from '@/lib/solana/types'
 import { useVault } from '@/lib/solana/vault'
-import { FEATURES } from '@/lib/solana/config'
+import { FEATURES, KIND } from '@/lib/solana/config'
 import { listVenueMarkets, venueDisplay } from '@/lib/solana/venue'
 import { Dialog } from './Dialog'
 import { SideText } from './market-bits'
@@ -100,6 +100,23 @@ function Positions({ positions, byId, venues }: { positions: PositionView[]; byI
         </thead>
         <tbody>
           {positions.map((p) => {
+            if (p.kind === KIND.TURBO || p.kind === KIND.PARLAY) {
+              const turbo = p.kind === KIND.TURBO
+              return (
+                <tr key={`${p.kind}:${p.marketId}:${p.outcome}`} className="border-b border-white/[0.04] align-top">
+                  <th scope="row" className="py-3 pr-3 font-normal">
+                    <Link to={turbo ? `/verify/turbo/${p.market ?? ''}` : '/my-parlays'} className="text-sm text-white hover:text-brand-300">
+                      {turbo ? `Turbo round ${(p.market ?? '').slice(0, 6)}…` : `Parlay ticket ${(p.market ?? '').slice(0, 6)}…`}
+                    </Link>
+                    <p className="mt-1 text-xs text-surface-500">{turbo ? 'Claim or refund it from My Bets once the round settles.' : 'Claim it from My Parlays once every leg is final.'}</p>
+                  </th>
+                  <td className="py-3 pr-3 text-sm text-surface-200">{turbo ? turboSide(p.outcome) : 'Ticket'}</td>
+                  <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-white">{formatUsdc(p.shares)}</td>
+                  <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-surface-300">n/a</td>
+                  <td className="py-3 text-right font-mono text-sm tabular-nums text-surface-300">n/a</td>
+                </tr>
+              )
+            }
             if (p.kind) {
               const v = venues.get(p.marketId)
               const price = p.outcome ? (v?.prices[p.outcome - 1] ?? null) : null
@@ -149,10 +166,12 @@ function Positions({ positions, byId, venues }: { positions: PositionView[]; byI
 const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
   deposit: 'Deposit', buy: 'Bought', sell: 'Sold', redeem: 'Redeemed', withdraw: 'Withdrew',
   refund: 'Refunded', lp_add: 'Added liquidity', lp_withdraw: 'Withdrew liquidity', create: 'Created market',
+  turbo_bet: 'Turbo bet', turbo_claim: 'Turbo claim', parlay_buy: 'Parlay ticket', parlay_claim: 'Parlay claim',
 }
 /** Entries that moved USDC into or out of a position: the amount is shown on the right. */
-const TRADE_KINDS: readonly HistoryEntry['kind'][] = ['buy', 'sell', 'redeem', 'refund', 'lp_add', 'lp_withdraw', 'create']
-const PAID_IN: readonly HistoryEntry['kind'][] = ['buy', 'lp_add', 'create']
+const TRADE_KINDS: readonly HistoryEntry['kind'][] = ['buy', 'sell', 'redeem', 'refund', 'lp_add', 'lp_withdraw', 'create', 'turbo_bet', 'turbo_claim', 'parlay_buy', 'parlay_claim']
+const PAID_IN: readonly HistoryEntry['kind'][] = ['buy', 'lp_add', 'create', 'turbo_bet', 'parlay_buy']
+const turboSide = (outcome: number | undefined) => (outcome === 2 ? 'DOWN' : 'UP')
 
 function History({ history, byId, multiTree, venues }: { history: HistoryEntry[]; byId: Map<string, Market>; multiTree: boolean; venues: Map<string, VenueName> }) {
   if (history.length === 0) return <p className="text-sm text-surface-400">Nothing yet. Your deposits and trades will be listed here, read from your own notes.</p>
@@ -174,10 +193,16 @@ function History({ history, byId, multiTree, venues }: { history: HistoryEntry[]
                 {h.venue && h.shares > 0n && (
                   <>{formatShares(h.shares)} {venueSide(v, h.outcome)}</>
                 )}
+                {h.turbo && <>{turboSide(h.outcome)}{h.kind === 'turbo_bet' && h.shares > 0n && <>, stake {formatUsdc(h.shares)}</>}</>}
+                {h.parlay && h.kind === 'parlay_buy' && h.shares > 0n && <>paying {formatUsdc(h.shares)} if every leg wins</>}
                 {(h.kind === 'deposit' || h.kind === 'withdraw') && formatUsdc(h.usdc)}
               </p>
               {m && <p className="truncate text-xs text-surface-500">{m.name}</p>}
               {h.venue && <p className="truncate text-xs text-surface-500">{v?.name ?? `Venue market #${h.marketId}`}</p>}
+              {h.turbo && h.market && (
+                <Link to={`/verify/turbo/${h.market}`} className="truncate text-xs text-surface-500 hover:text-brand-300">Turbo round {h.market.slice(0, 6)}…</Link>
+              )}
+              {h.parlay && <Link to="/my-parlays" className="truncate text-xs text-surface-500 hover:text-brand-300">My Parlays</Link>}
             </div>
             <div className="text-right">
               {TRADE_KINDS.includes(h.kind) && h.usdc > 0n && (

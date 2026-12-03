@@ -1,6 +1,11 @@
 // ============================================================================
 // TurboMarketPanel — 5-Minute Pyth-Backed UP/DOWN Market UI
 // ============================================================================
+// NEAR-origin. On Solana the live price is the Pyth account the keeper and the
+// settler read (GET /v1/venue/turbo/feeds, polled), the round (baseline, pools,
+// betting deadline, status) comes from /v1/venue/rounds/:id, and a bet or a
+// claim is a private action through the relayer (TURBO_BET 12, TURBO_CLAIM 13:
+// lib/solana/turbo.ts): the wallet signs nothing and is in no transaction.
 // Reuses Pyth Hermes streaming directly in the browser (no backend trust for
 // chart display). Backend operator only needed for tx broadcast.
 //
@@ -23,8 +28,6 @@ import { useNavigate } from 'react-router-dom'
 import { TrendingUp, TrendingDown, Loader2, CheckCircle2, ShoppingCart } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
-  buildClaimRefundInputs,
-  buildClaimWinningsInputs,
   fetchMarketCredits,
   fetchTurboPool,
   fetchTurboShareRecords,
@@ -34,16 +37,19 @@ import {
   type TurboPoolView,
   type TurboSide,
 } from '@/lib/turbo-client'
-import { useAleoTransaction } from '@/hooks/useAleoTransaction'
-import { useBetsStore } from '@/lib/store'
-import { isChainTxId, SECONDS_PER_TICK, TURBO_ORACLE_URL } from '@/lib/solana/config'
-import { getNearTurbo } from '@/lib/solana/near-config'
-import { VenueUnavailableError } from '@/lib/solana/errors'
+import { useBetsStore, useWalletStore } from '@/lib/store'
+import { isChainTxId } from '@/lib/solana/config'
+import { betTurbo, claimTurbo, readTurboPrice, readTurboRound, turboNetStake } from '@/lib/solana/turbo'
+import { explainError } from '@/lib/solana/errors'
 import { drawPriceAxis } from '@/lib/turbo-chart'
+import { FundingNotice } from '@/components/solana/FundingNotice'
+import { useFunding } from '@/lib/solana/funding'
+import { usePrivateConfig } from '@/lib/solana/mode'
+import { useVault } from '@/lib/solana/vault'
 
-// Note: price data now streams from the BACKEND operator (/stream endpoint),
-// not directly from Pyth Hermes. This ensures all users see identical prices
-// (backend is single source of truth) and can freeze in sync during resolve.
+// Note: price data comes from the Pyth price account (the API reads it on
+// chain, cached a few seconds), the same account the round is settled from, so
+// every user sees the price the program will read.
 
 const SYMBOL_LOGOS: Record<string, string> = {
   BTC: 'https://assets.coingecko.com/coins/images/1/small/bitcoin.png',
@@ -330,7 +336,9 @@ export function TurboMarketPanel({
   hideBetUI = false,
   showGrid = true,
 }: TurboMarketPanelProps) {
-  const { executeTransaction } = useAleoTransaction()
+  const vault = useVault()
+  const privateCfg = usePrivateConfig()
+  const { wallet } = useWalletStore()
   const [pool, setPool] = useState<TurboPoolView | null>(null)
   const [marketCredits, setMarketCredits] = useState<bigint | null>(null)
   /** Wall-clock time at which the contract stops taking bets on this round (null until it is known). */
@@ -359,7 +367,7 @@ export function TurboMarketPanel({
     Math.max(0, Math.floor((deadlineMs - Date.now()) / 1000)),
   )
   const [chartType, setChartType] = useState<'line' | 'candle'>('line')
-  const [betAmount, setBetAmount] = useState('0.1')
+  const [betAmount, setBetAmount] = useState('1')
   const [busy, setBusy] = useState<null | 'UP' | 'DOWN'>(null)
   /**
    * Sidebar FAMM-style layout uses a 2-step flow: user picks UP/DOWN first
@@ -466,14 +474,12 @@ export function TurboMarketPanel({
     // so all charts freeze simultaneously.
     if (frozen || status === 'resolved' || status === 'cancelled') return
 
-    const oracleUrl = TURBO_ORACLE_URL
-    const url = `${oracleUrl}/stream?symbol=${symbol}`
-    const es = new EventSource(url)
-
-    es.onmessage = (ev) => {
+    // The Pyth account's price, polled (the API serves the on-chain account, cached a few seconds).
+    let stopped = false
+    const poll = async () => {
       try {
-        const q = JSON.parse(ev.data) as { symbol: string; price: number; conf: number; publishTime: number }
-        if (!q || typeof q.price !== 'number') return
+        const q = await readTurboPrice(symbol)
+        if (stopped || !q || typeof q.price !== 'number') return
         setCurrentPrice(q.price)
         setTicks((prev) => {
           const next = [...prev, { t: Date.now(), price: q.price }]
@@ -485,24 +491,26 @@ export function TurboMarketPanel({
           return capped
         })
       } catch {
-        /* ignore parse errors */
+        /* the next poll tries again */
       }
     }
-    return () => es.close()
+    void poll()
+    const id = setInterval(poll, 3000)
+    return () => {
+      stopped = true
+      clearInterval(id)
+    }
   }, [symbol, marketId, frozen, status])
 
   // ── Betting cutoff: the contract takes bets only during the first four fifths of a round ──
   useEffect(() => {
     if (marketId.startsWith('pending_')) return
     let cancelled = false
-    getNearTurbo(marketId)
+    readTurboRound(marketId)
       .then((t) => {
         if (cancelled || !t) return
-        const deadline = Number(t.deadline)
-        const closeTick = t.betting_deadline != null
-          ? Number(t.betting_deadline)
-          : deadline - Math.floor((deadline - Number(t.created_at)) / 5)
-        setBetCloseMs(closeTick * SECONDS_PER_TICK * 1000)
+        // The program refuses bets from close − duration / 5 (the round's betting_deadline, unix seconds).
+        setBetCloseMs(t.betting_deadline * 1000)
       })
       .catch(() => undefined)
     return () => { cancelled = true }
@@ -789,6 +797,10 @@ export function TurboMarketPanel({
     ctx.fill()
   }, [ticks, baselinePrice, chartType, showGrid])
 
+  // ── Private funding: the bet spends private notes; short of them, deposit first (a separate public step) ──
+  const betMicro = BigInt(Math.max(0, Math.round((parseFloat(betAmount) || 0) * 1_000_000)))
+  const funding = useFunding(betMicro, vault.snapshot?.balance ?? null, wallet.address ?? null, BigInt(privateCfg?.minDeposit ?? 0))
+
   // ── Helpers ──
   const mins = Math.floor(secondsLeft / 60)
   const secs = secondsLeft % 60
@@ -808,9 +820,8 @@ export function TurboMarketPanel({
     setClaimBusy(true)
     setErrorMsg(null)
     try {
-      let tx: { programId: string; functionName: string; inputs: string[] }
       if (status === 'cancelled') {
-        tx = buildClaimRefundInputs(marketId, share.plaintext, share.refundAmount)
+        // A cancelled round refunds the stake.
       } else if (status === 'resolved' && winningOutcome === share.side) {
         // Refresh pool + payouts state right before claim to ensure exact match
         const [freshPool, freshCredits] = await Promise.all([
@@ -824,27 +835,15 @@ export function TurboMarketPanel({
           winningOutcome === 'UP' ? freshPool.totalUpShares : freshPool.totalDownShares
         const payout = quotePayout(freshCredits, totalWinning, share.claimUnits)
         if (payout === 0n) throw new Error('Computed payout is zero')
-        tx = buildClaimWinningsInputs(marketId, share.plaintext, payout)
       } else {
         throw new Error('Share is not eligible for claim')
       }
 
-      console.log('[turbo] claim tx:', JSON.stringify({
-        program: tx.programId,
-        function: tx.functionName,
-        inputs: tx.inputs,
-        fee: 1.5,
-      }, (_, v) => typeof v === 'bigint' ? v.toString() : v))
-
-      const result = await executeTransaction({
-        program: tx.programId,
-        function: tx.functionName,
-        inputs: tx.inputs,
-        fee: 1.5,
-        recordIndices: [1],
-      } as any)
-      const claimTxId = (result as any)?.transactionId || null
+      // TURBO_CLAIM: every stake note on this side, spent privately; the relayer submits (the wallet signs nothing).
+      const result = await claimTurbo({ round: marketId, side: share.side })
+      const claimTxId = result.txHash || null
       setLastTxId(claimTxId)
+      setShares((prev) => (prev ?? []).filter((x) => x.side !== share.side))
 
       // Mark bet as claimed in portfolio store so it moves out of Unredeemed tab
       const bets = useBetsStore.getState().userBets.filter(b => b.marketId === marketId && !b.claimed)
@@ -853,8 +852,7 @@ export function TurboMarketPanel({
       }
     } catch (err: any) {
       console.error('[turbo] claim failed:', err)
-      console.error('[turbo] share plaintext was:', share.plaintext)
-      setErrorMsg(err?.message || String(err))
+      setErrorMsg(explainError(err).title || err?.message || String(err))
     } finally {
       setClaimBusy(false)
     }
@@ -924,12 +922,31 @@ export function TurboMarketPanel({
         await onBuy(side, amountMicro)
         return
       }
-      // Turbo rounds are a venue feature (veiled_venue): this deployment does not serve them yet.
-      // The panel keeps its pages and controls behind FEATURES.turbo, and nothing is faked here.
-      throw new VenueUnavailableError('Turbo betting');
+      // TURBO_BET from the private balance: a short balance is offered a separate deposit first (FundingNotice).
+      if (funding && funding.status !== 'ok') throw new Error('Not enough private USDC for this bet. Deposit first, then bet.')
+      setTxPhase('submitting')
+      const result = await betTurbo({ round: marketId, side, amount: amountMicro })
+      setLastTxId(result.txHash)
+      setTxPhase('confirmed')
+      useBetsStore.getState().addPendingBet({
+        id: result.txHash,
+        marketId,
+        amount: amountMicro,
+        outcome: side === 'UP' ? 'up' : 'down',
+        placedAt: Date.now(),
+        status: 'active',
+        marketQuestion: `${SYMBOL_NAMES[symbol] || symbol} Up or Down`,
+        tokenType: 'USDCX',
+        // The stake note holds the net stake (after the relayer fee and the 0.5 % venue fee): its claim units.
+        sharesReceived: turboNetStake(amountMicro, BigInt(privateCfg?.minFee ?? 0)),
+      })
+      // betTurbo returns once the relayed transaction is confirmed: the bet is open, not pending.
+      useBetsStore.getState().confirmPendingBet(result.txHash, result.txHash)
+      void fetchTurboPool(marketId).then((p) => p && setPool(p))
     } catch (err: any) {
       console.error('[turbo] bet failed:', err)
-      setErrorMsg(err?.message || String(err))
+      const e = explainError(err)
+      setErrorMsg(e.detail ? `${e.title} ${e.detail}` : e.title || err?.message || String(err))
       setTxPhase('failed')
     } finally {
       setBusy(null)
@@ -1111,8 +1128,10 @@ export function TurboMarketPanel({
       {!hideBetUI && bettingOpen && (() => {
         const amountAleo = parseFloat(betAmount) || 0
         const amountMicro = Math.round(amountAleo * 1_000_000)
-        const fee = Math.floor(amountMicro * 50 / 10000)
-        const toPool = amountMicro - fee
+        // The relayer fee comes off first, then the venue's 0.5 % (turbo_bet mints amount − fee as the stake).
+        const relayerFee = Math.min(privateCfg?.minFee ?? 0, amountMicro)
+        const fee = Math.floor((amountMicro - relayerFee) * 50 / 10000)
+        const toPool = amountMicro - relayerFee - fee
 
         // Pool state for odds calculation
         const upTotal = Number(pool?.reserveUp ?? 0n) // total_up_amount in turbo pool
@@ -1149,10 +1168,10 @@ export function TurboMarketPanel({
                   <div className="text-center space-y-1">
                     <p className="text-base font-bold text-white">Transaction Pending</p>
                     <p className="text-sm text-surface-400">
-                      Your {txSide} bet of {parseFloat(betAmount || '0').toFixed(2)} NEAR has been submitted.
+                      Your {txSide} bet of {parseFloat(betAmount || '0').toFixed(2)} USDC has been submitted privately.
                     </p>
                     <p className="text-xs text-surface-500">
-                      Waiting for on-chain confirmation. This may take 30s - 3min.
+                      Proving in this browser, then the relayer submits it. This takes a few seconds.
                     </p>
                   </div>
                   {isChainTxId(lastTxId) && (
@@ -1191,7 +1210,7 @@ export function TurboMarketPanel({
                   {txPhase === 'failed' && <span className="text-sm flex-shrink-0">✕</span>}
                   <span className="flex-1 min-w-0">
                     {txPhase === 'building' && `Preparing ${txSide} bet…`}
-                    {txPhase === 'submitting' && `Signing ${txSide} bet…`}
+                    {txPhase === 'submitting' && `Proving ${txSide} bet privately…`}
                     {txPhase === 'pending' && `Waiting for on-chain confirmation…`}
                     {txPhase === 'confirmed' && `${txSide} bet confirmed ✓`}
                     {txPhase === 'failed' && (errorMsg || 'Transaction failed')}
@@ -1276,11 +1295,12 @@ export function TurboMarketPanel({
               {/* Amount input */}
               {selectedSide && (
                 <div>
-                  <label className="text-sm text-surface-400 mb-2 block">Amount (NEAR)</label>
+                  <label htmlFor="turbo-amount" className="text-sm text-surface-400 mb-2 block">Amount (USDC)</label>
                   <div className="relative">
                     <input
+                      id="turbo-amount"
                       type="number"
-                      min="0.001"
+                      min="0.01"
                       step="0.01"
                       value={betAmount}
                       onChange={(e) => setBetAmount(e.target.value)}
@@ -1288,13 +1308,13 @@ export function TurboMarketPanel({
                       className="w-full px-4 py-3 pr-14 rounded-lg bg-surface-800/40 border border-surface-700/30 text-white text-base font-semibold tabular-nums focus:outline-none focus:border-brand-400/50"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-surface-400 font-medium">
-                      NEAR
+                      USDC
                     </span>
                   </div>
 
                   {/* Quick amount buttons */}
                   <div className="flex flex-wrap gap-2 mt-3">
-                    {[0.01, 0.05, 0.1, 0.25, 0.5, 1].map(v => (
+                    {[1, 2, 5, 10, 25, 50].map(v => (
                       <button
                         key={v}
                         onClick={() => setBetAmount(String(v))}
@@ -1313,12 +1333,16 @@ export function TurboMarketPanel({
                   {/* Info stack */}
                   <div className="mt-3 space-y-1 text-[11px] text-surface-500">
                     <div className="flex items-center justify-between">
+                      <span>Relayer fee</span>
+                      <span className="tabular-nums text-surface-400">{(relayerFee / 1_000_000).toFixed(4)} USDC</span>
+                    </div>
+                    <div className="flex items-center justify-between">
                       <span>Protocol Fee (0.5%)</span>
-                      <span className="tabular-nums text-surface-400">{(fee / 1_000_000).toFixed(4)} NEAR</span>
+                      <span className="tabular-nums text-surface-400">{(fee / 1_000_000).toFixed(4)} USDC</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span>Minimum trade</span>
-                      <span className="tabular-nums text-surface-400">0.001 NEAR</span>
+                      <span className="tabular-nums text-surface-400">{((relayerFee + 1000) / 1_000_000).toFixed(4)} USDC</span>
                     </div>
                     {amountAleo > 0 && selectedPayout > 0 && (
                       <div className="flex items-center justify-between pt-1 border-t border-surface-700/30">
@@ -1329,7 +1353,7 @@ export function TurboMarketPanel({
                             activeSide === 'UP' ? 'text-emerald-400' : 'text-rose-400',
                           )}
                         >
-                          {selectedPayout.toFixed(3)} NEAR
+                          {selectedPayout.toFixed(3)} USDC
                         </span>
                       </div>
                     )}
@@ -1337,10 +1361,13 @@ export function TurboMarketPanel({
                 </div>
               )}
 
+              {/* Short of private USDC: deposit first (a separate public step), or both balances in words */}
+              {selectedSide && <FundingNotice funding={funding} what="this bet" />}
+
               {/* Main submit button */}
               <button
                 onClick={() => selectedSide && handleBet(selectedSide)}
-                disabled={!selectedSide || busy != null || amountAleo <= 0}
+                disabled={!selectedSide || busy != null || amountAleo <= 0 || (funding != null && funding.status !== 'ok')}
                 className={cn(
                   'w-full py-3.5 rounded-xl font-bold text-base transition-all flex items-center justify-center gap-2',
                   selectedSide && amountAleo > 0 && busy == null
@@ -1362,14 +1389,14 @@ export function TurboMarketPanel({
                 ) : (
                   <>
                     <ShoppingCart className="w-4 h-4" />
-                    Buy {selectedSide} Shares
+                    Bet {selectedSide} privately
                   </>
                 )}
               </button>
 
               {/* Privacy notice */}
               <p className="text-[11px] text-surface-500 text-center leading-relaxed">
-                Your trade is encrypted with zero-knowledge proofs. Only you can see your position.
+                Your bet is proved in this browser and relayed: the chain shows the round and the side's pool, never your wallet.
               </p>
 
               {/* Error / tx display */}
@@ -1401,7 +1428,7 @@ export function TurboMarketPanel({
           {/* Total pool tiny indicator */}
           {totalPool > 0 && (
             <div className="text-[10px] text-surface-500 text-center tabular-nums">
-              Pool: {(totalPool / 1_000_000).toFixed(2)} NEAR
+              Pool: {(totalPool / 1_000_000).toFixed(2)} USDC
             </div>
           )}
 
@@ -1519,16 +1546,16 @@ export function TurboMarketPanel({
             <div className="bg-surface-800/40 border border-surface-700/30 rounded-lg px-1.5 py-1 flex flex-col items-center justify-center gap-0.5 min-w-[78px]">
               <input
                 type="number"
-                min="0.001"
+                min="0.01"
                 step="0.01"
                 value={betAmount}
                 onChange={(e) => setBetAmount(e.target.value)}
                 className="w-12 bg-transparent text-xs text-white font-bold tabular-nums text-center focus:outline-none leading-tight"
-                placeholder="0.1"
+                placeholder="1"
               />
-              <span className="text-[8px] text-surface-400 leading-none">NEAR</span>
+              <span className="text-[8px] text-surface-400 leading-none">USDC</span>
               <div className="flex gap-0.5">
-                {[0.01, 0.1, 0.5].map(v => (
+                {[1, 5, 10].map(v => (
                   <button
                     key={v}
                     onClick={() => setBetAmount(String(v))}
@@ -1567,6 +1594,7 @@ export function TurboMarketPanel({
             </div>
           </div>
 
+          <FundingNotice funding={funding} what="this bet" />
           {errorMsg && (
             <div className="text-[11px] text-rose-400 bg-rose-500/10 rounded px-2 py-1">
               {errorMsg}
@@ -1640,18 +1668,12 @@ export function TurboMarketPanel({
           </div>
           {shares == null && (
             <div className="text-[11px] text-surface-500 flex items-center gap-1">
-              <Loader2 className="w-3 h-3 animate-spin" /> Loading records…
+              <Loader2 className="w-3 h-3 animate-spin" /> Reading your private notes…
             </div>
           )}
           {shares != null && shares.length === 0 && !pasteMode && (
             <div className="text-[11px] text-surface-500">
-              No share records found in your wallet.{' '}
-              <button
-                onClick={() => setPasteMode(true)}
-                className="text-blue-400 hover:underline"
-              >
-                Paste record manually
-              </button>
+              No private stake on this round in your notes. Unlock your private balance (Portfolio) to read them.
             </div>
           )}
           {pasteMode && (
@@ -1711,7 +1733,7 @@ export function TurboMarketPanel({
                   </span>
                   {eligible && (
                     <span className="text-emerald-300 ml-2">
-                      → {(Number(payout) / 1_000_000).toFixed(3)} NEAR
+                      → {(Number(payout) / 1_000_000).toFixed(3)} USDC
                     </span>
                   )}
                 </div>

@@ -51,7 +51,12 @@ test('unlock, deposit, buy privately, see the veil on Radar, withdraw, disclose'
   // F3: deposit (public by design).
   const dialog = await deposit(page, '100')
   await expect(dialog.getByRole('region', { name: 'What the chain shows' }).getByText('Deposit 100.00 USDC into the Veiled pool')).toBeVisible()
-  await dialog.getByRole('button', { name: 'Close', exact: true }).first().click()
+  // Finished: every step green (the last, "Recorded in the demo pool", included), the new balance, and Done.
+  await expect(dialog.locator('[data-step="confirm"]')).toHaveAttribute('data-reached', 'true')
+  await expect(dialog.getByTestId('balance-update')).toHaveText('Private balance: 100.00 USDC')
+  await expect(dialog.getByRole('button', { name: 'Deposit', exact: true })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(dialog).toBeHidden()
   await expect(page.getByTestId('private-balance')).toHaveText('100.00 USDC')
   await expect(page.getByText('Deposited 100.00 USDC').first()).toBeVisible()
 
@@ -116,7 +121,9 @@ test('unlock, deposit, buy privately, see the veil on Radar, withdraw, disclose'
   // The relayer fee covers two nullifier accounts' rent (~0.0019 SOL) and the transaction fee, charged in USDC.
   await expect(wd.getByText('Network rent: 2 nullifier accounts, paid by the relayer')).toBeVisible()
   await expect(wd.getByRole('region', { name: 'What the chain shows' }).getByText('Veiled pool paid 9.65 USDC to your wallet')).toBeVisible({ timeout: 60_000 })
-  await wd.getByRole('button', { name: 'Close', exact: true }).first().click()
+  await expect(wd.locator('[data-step="confirm"]')).toHaveAttribute('data-reached', 'true')
+  await expect(wd.getByTestId('balance-update')).toHaveText('Private balance: 65.00 USDC')
+  await wd.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(page.getByTestId('private-balance')).toHaveText('65.00 USDC')
 
   await page.getByRole('contentinfo').getByRole('link', { name: 'Verify a disclosure' }).click()

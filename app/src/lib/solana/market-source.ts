@@ -107,6 +107,7 @@ export function venueRowOf(
   v: VenueMarketSummary,
   nowSec = Math.floor(Date.now() / 1000),
   live?: { state: VenueMarketState; rules: VenueParams } | null,
+  parlayLeg = false,
 ): Row {
   const md = v.metadata;
   const question = md?.question || `Venue market #${v.market_id}`;
@@ -141,7 +142,8 @@ export function venueRowOf(
     status: nm.status,
     created_at: BigInt(nm.created_at),
     token_type: 3,
-    parlay_leg: false,
+    // Listed by /v1/venue/parlay/legs: approved for parlays, active and open (FEATURES.parlays).
+    parlay_leg: parlayLeg,
   };
   const extra = market as MarketData & Record<string, unknown>;
   extra.address = v.market;
@@ -176,8 +178,15 @@ export function venueRowOf(
 async function venueRows(): Promise<Row[]> {
   if (!FEATURES.venueMarkets) return [];
   const { listVenueMarkets } = await import('./venue');
-  const list = await listVenueMarkets().catch(() => []);
-  return list.map((v) => venueRowOf(v));
+  const [list, legs] = await Promise.all([listVenueMarkets().catch(() => []), parlayLegIds()]);
+  return list.map((v) => venueRowOf(v, undefined, undefined, legs.has(v.market_id)));
+}
+
+/** The venue market ids a parlay slip may use now (empty while FEATURES.parlays is off or the pool is unreadable). */
+async function parlayLegIds(): Promise<Set<string>> {
+  if (!FEATURES.parlays) return new Set();
+  const { listParlayLegs } = await import('./parlay');
+  return new Set((await listParlayLegs().catch(() => [])).map((l) => l.market_id));
 }
 
 /** Every pm-AMM market the API lists, then the venue's, in the store's row shape. */
@@ -210,6 +219,6 @@ async function venueRowById(key: string): Promise<Row | null> {
   const { readVenueMarket, readVenueState, readVenueRules } = await import('./venue');
   const v = await readVenueMarket(key).catch(() => null);
   if (!v) return null;
-  const [state, rules] = await Promise.all([readVenueState(v.market).catch(() => null), readVenueRules().catch(() => null)]);
-  return venueRowOf(v, undefined, state && rules ? { state, rules } : null);
+  const [state, rules, legs] = await Promise.all([readVenueState(v.market).catch(() => null), readVenueRules().catch(() => null), parlayLegIds()]);
+  return venueRowOf(v, undefined, state && rules ? { state, rules } : null, legs.has(v.market_id));
 }

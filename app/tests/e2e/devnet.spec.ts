@@ -196,12 +196,18 @@ test('live devnet: unlock, deposit, private buy, sell, withdraw to origin', asyn
   await page.getByRole('button', { name: 'Deposit', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Deposit USDC' })
   const amount = process.env.DEVNET_DEPOSIT ?? '5'
-  // The wallet's public mUSDC is shown before anything is signed.
+  // The wallet's public mUSDC (GET /v1/wallet/:address/balances), its SOL and the private balance are shown before
+  // anything is signed.
   await expect(dialog.getByTestId('wallet-usdc')).toContainText(/[1-9][\d,]*\.\d\d mUSDC/, { timeout: 60_000 })
+  await expect(dialog.getByTestId('wallet-usdc')).toContainText('(public)')
+  await expect(dialog.getByTestId('wallet-sol')).toContainText('Private balance:')
   await dialog.getByLabel('Amount').fill(amount)
   await dialog.getByRole('button', { name: 'Deposit', exact: true }).click()
   await expect(dialog.getByRole('region', { name: 'What the chain shows' }).getByText(`Deposit ${Number(amount).toFixed(2)} USDC into the Veiled pool`)).toBeVisible({ timeout: 120_000 })
-  await dialog.getByRole('button', { name: 'Close', exact: true }).first().click()
+  // Finished: every step green (Confirming included), the new balance once the indexer has the leaf, and Done.
+  await expect(dialog.locator('[data-step="confirm"]')).toHaveAttribute('data-reached', 'true')
+  await expect(dialog.getByTestId('balance-update')).toContainText('Private balance:', { timeout: 120_000 })
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(page.getByTestId('private-balance')).not.toHaveText(before, { timeout: 120_000 })
   if (process.env.DEVNET_DEPOSIT_ONLY) return
 
@@ -253,7 +259,9 @@ test('live devnet: unlock, deposit, private buy, sell, withdraw to origin', asyn
   await wd.getByLabel('Amount').fill('3')
   await wd.getByRole('button', { name: 'Withdraw', exact: true }).click()
   await expect(wd.getByRole('region', { name: 'What the chain shows' }).getByText(/Veiled pool paid .* to your wallet/)).toBeVisible({ timeout: 300_000 })
-  await wd.getByRole('button', { name: 'Close', exact: true }).first().click()
+  await expect(wd.locator('[data-step="confirm"]')).toHaveAttribute('data-reached', 'true')
+  await expect(wd.getByTestId('balance-update')).toContainText('Private balance:', { timeout: 120_000 })
+  await wd.getByRole('button', { name: 'Done', exact: true }).click()
   const wdSig = sigs.filter((s) => s.step === 'relay').at(-1)?.signature ?? ''
   // The withdrawal pays the origin wallet's mUSDC account (its ATA), the only place this wallet appears again.
   const [ata] = PublicKey.findProgramAddressSync(
@@ -348,18 +356,21 @@ test('live devnet: a wallet with no mUSDC is stopped before it signs, then gets 
   const dialog = page.getByRole('dialog', { name: 'Deposit USDC' })
   const funds = dialog.getByTestId('wallet-usdc')
   await expect(funds).toContainText('0.00 mUSDC', { timeout: 60_000 })
-  await expect(funds).toContainText('Your wallet holds 0 mUSDC on devnet.')
+  await expect(funds).toContainText('Your wallet holds 0.00 mUSDC (public).')
   await dialog.getByLabel('Amount').fill('5')
+  // Port: the dialog disables Deposit with the reason in words, instead of a check after the click.
   await expect(dialog.getByRole('button', { name: 'Deposit', exact: true })).toBeDisabled()
+  await expect(dialog.getByTestId('deposit-reason')).toContainText('less than this deposit')
   await shot(page, 'deposit-no-musdc')
 
   await dialog.getByRole('button', { name: 'Get test mUSDC' }).click()
   await expect(funds).toContainText('1,000.00 mUSDC', { timeout: 120_000 })
   await expect(funds).toContainText('The pm-AMM devnet faucet sent test mUSDC')
 
-  // Still no SOL: the pre-sign check names it, and the wallet is never asked to sign.
-  await dialog.getByRole('button', { name: 'Deposit', exact: true }).click()
-  await expect(dialog.getByText('Your wallet needs a little devnet SOL for the network fee.')).toBeVisible({ timeout: 60_000 })
+  // Still no SOL: the dialog names it before anything is signed (Deposit stays disabled), and the wallet is never
+  // asked to sign.
+  await expect(dialog.getByTestId('deposit-reason-sol')).toContainText('Your wallet needs a little devnet SOL for the network fee.', { timeout: 60_000 })
+  await expect(dialog.getByRole('button', { name: 'Deposit', exact: true })).toBeDisabled()
   await expect(dialog.getByText(/reverted/i)).toHaveCount(0)
   await shot(page, 'deposit-needs-sol')
   expect(await page.evaluate(() => (window as unknown as { __txCount: number }).__txCount)).toBe(0)

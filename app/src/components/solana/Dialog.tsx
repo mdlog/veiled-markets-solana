@@ -12,6 +12,7 @@ export function Dialog({
   className,
   trigger,
   locked,
+  raised,
 }: {
   open?: boolean
   onOpenChange?: (o: boolean) => void
@@ -22,16 +23,21 @@ export function Dialog({
   trigger?: ReactNode
   /** While a private action runs the dialog stays open, so its progress and receipt are not lost. */
   locked?: boolean
+  /** Above the app's own overlays (the parlay checkout): the deposit a trade ticket asks for opens over it. */
+  raised?: boolean
 }) {
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       {trigger && <D.Trigger asChild>{trigger}</D.Trigger>}
       <D.Portal>
-        <D.Overlay className="fixed inset-0 z-50 bg-ink-0/75 backdrop-blur-[2px] data-[state=open]:animate-[enter_200ms_ease-out]" />
+        <D.Overlay
+          className={cn('fixed inset-0 z-50 bg-ink-0/75 backdrop-blur-[2px] data-[state=open]:animate-[enter_200ms_ease-out]', raised && '!z-[80]')}
+        />
         <D.Content
           onEscapeKeyDown={(e) => locked && e.preventDefault()}
           onPointerDownOutside={(e) => locked && e.preventDefault()}
           className={cn(
+            raised && '!z-[80]',
             'fixed inset-x-0 bottom-0 z-50 max-h-[92dvh] overflow-y-auto rounded-t-panel border border-line-strong bg-ink-1 p-5 shadow-dialog focus:outline-none sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-[min(560px,calc(100vw-2rem))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-panel sm:p-6',
             className,
           )}

@@ -1,6 +1,11 @@
 // ============================================================================
 // Turbo Client — Helpers for veiled_turbo_v9.aleo frontend integration
 // ============================================================================
+// NEAR-origin. On Solana the reads below (pool, market, payout pool, stake notes, symbol) come from the services API
+// through lib/solana/turbo.ts (/v1/venue/rounds, /rounds/:id), and bets and claims are private actions (TURBO_BET 12,
+// TURBO_CLAIM 13: betTurbo / claimTurbo there). A "market id" is the TurboRound PDA; a "share" is the wallet's kind-4
+// stake notes on one side of a round (claim units = the net stake: payout = stake × (up + down) / winning side).
+// The input builders are kept for the NEAR pages' shapes; nothing on Solana sends them.
 // Builds inputs for the 5 user-callable transitions:
 //   1. buy_up_down(market_id, side, amount_in, expected_shares, share_nonce)
 //   2. claim_winnings(market_id, share, declared_payout)
@@ -19,7 +24,8 @@
 // ============================================================================
 
 export const TURBO_PROGRAM_ID =
-  (import.meta as any).env?.VITE_TURBO_PROGRAM_ID || 'veiled_turbo_v9.aleo'
+  (import.meta as any).env?.VITE_VENUE_PROGRAM_ID || '8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos'
+/** A Solana stake note's amount is its claim units (no v9 doubling: the venue's program id gives 1). */
 export const TURBO_CLAIM_UNIT_SCALE = TURBO_PROGRAM_ID.includes('veiled_turbo_v9') ? 2n : 1n
 
 export const TURBO_OUTCOME = {
@@ -216,9 +222,7 @@ export function buildWithdrawLiquidityInputs(
 // Read pool state from Aleo RPC
 // ----------------------------------------------------------------------------
 
-const ALEO_RPC =
-  (import.meta as any).env?.VITE_ALEO_RPC_URL ||
-  'https://api.explorer.provable.com/v1/testnet'
+// The rounds come from the services API (lib/solana/turbo.ts): no chain RPC here.
 
 // ----------------------------------------------------------------------------
 // TurboShare record fetching + parsing
@@ -273,72 +277,30 @@ export async function fetchTurboShareRecords(
   marketId?: string,
 ): Promise<ParsedTurboShare[]> {
   const collected: ParsedTurboShare[] = []
-  const seen = new Set<string>()
-  const looksLikeTurboShare = (value: string) =>
-    value.includes('side:') && (
-      (value.includes('claim_units:') && value.includes('refund_amount:')) ||
-      value.includes('quantity:')
-    )
+  const { readTurboRound, turboStakes } = await import('./solana/turbo')
+  const round = marketId ? await readTurboRound(marketId).catch(() => null) : null
+  if (marketId && !round) return collected
 
-  const collect = (records: any[]) => {
-    for (const r of records) {
-      if (!r) continue
-      if (r.spent === true || r.is_spent === true || r.status === 'spent') continue
-
-      const candidates: string[] = []
-      if (typeof r === 'string') candidates.push(r)
-      else if (typeof r === 'object') {
-        for (const key of ['plaintext', 'data', 'content']) {
-          if (r[key] != null) candidates.push(String(r[key]))
-        }
-        for (const key of Object.keys(r)) {
-          const v = r[key]
-          if (typeof v === 'string' && looksLikeTurboShare(v)) {
-            candidates.push(v)
-          }
-        }
-      }
-
-      for (const text of candidates) {
-        if (!looksLikeTurboShare(text)) continue
-        const parsed = parseTurboShare(text)
-        if (!parsed) continue
-        if (parsed.refundAmount === 0n || parsed.claimUnits === 0n) continue
-        if (marketId && parsed.marketId !== marketId) continue
-        if (seen.has(parsed.plaintext)) continue
-        seen.add(parsed.plaintext)
-        collected.push(parsed)
-      }
-    }
+  // One share per (round, side): a claim spends every stake note of that side at once.
+  const notes = await turboStakes(round).catch(() => [])
+  const bySide = new Map<string, ParsedTurboShare>()
+  for (const n of notes) {
+    const side: TurboSide = n.sub === TURBO_OUTCOME.DOWN ? 'DOWN' : 'UP'
+    const id = round?.round ?? n.market ?? n.asset.toString()
+    const prev = bySide.get(`${id}:${side}`)
+    const quantity = (prev?.quantity ?? 0n) + n.amount
+    bySide.set(`${id}:${side}`, {
+      plaintext: `turbo:${id}:${side}`,
+      marketId: id,
+      side,
+      quantity,
+      claimUnits: quantity * TURBO_CLAIM_UNIT_SCALE,
+      refundAmount: quantity,
+      owner: null,
+    })
   }
 
-  // Strategy 1: adapter requestRecords
-  const adapterRecords = (window as any).__aleoRequestRecords
-  if (typeof adapterRecords === 'function') {
-    try {
-      const r = await adapterRecords(TURBO_PROGRAM_ID, true)
-      collect(Array.isArray(r) ? r : (r?.records || []))
-    } catch {}
-  }
-
-  // Strategy 2: native wallets
-  if (collected.length === 0) {
-    const wallets = [
-      (window as any).shield,
-      (window as any).shieldWallet,
-      (window as any).leoWallet,
-      (window as any).leo,
-      (window as any).puzzle,
-    ].filter(Boolean)
-    for (const w of wallets) {
-      if (typeof w.requestRecords !== 'function') continue
-      try {
-        const r = await w.requestRecords(TURBO_PROGRAM_ID)
-        collect(r?.records || (Array.isArray(r) ? r : []))
-      } catch {}
-      if (collected.length > 0) break
-    }
-  }
+  collected.push(...bySide.values())
 
   return collected
 }
@@ -348,23 +310,19 @@ export async function fetchTurboShareRecords(
  * Returns null if the market doesn't exist yet.
  */
 export async function fetchTurboPool(marketId: string): Promise<TurboPoolView | null> {
-  const url = `${ALEO_RPC}/program/${TURBO_PROGRAM_ID}/mapping/turbo_pools/${marketId}`
-  const res = await fetch(url)
-  if (!res.ok) return null
-  const text = (await res.text()).replace(/^"|"$/g, '')
-  if (!text || text === 'null') return null
+  const { readTurboRound } = await import('./solana/turbo')
+  const r = await readTurboRound(marketId).catch(() => null)
+  if (!r) return null
 
-  // Parse Leo struct literal — supports both v6 (reserve_up/down) and v7 (total_up/down_amount)
-  const upMatch = text.match(/(?:reserve_up|total_up_amount):\s*(\d+)u128/)
-  const dnMatch = text.match(/(?:reserve_down|total_down_amount):\s*(\d+)u128/)
-  const totUpMatch = text.match(/total_up_claim_units:\s*(\d+)u128/) || text.match(/total_up_shares:\s*(\d+)u128/)
-  const totDnMatch = text.match(/total_down_claim_units:\s*(\d+)u128/) || text.match(/total_down_shares:\s*(\d+)u128/)
+  // Pari-mutuel pools (integer micro-USDC strings): the claim units of a side are its net stakes.
+  const upMatch = /^(\d+)$/.exec(r.pools.up)
+  const dnMatch = /^(\d+)$/.exec(r.pools.down)
   if (!upMatch || !dnMatch) return null
   return {
     reserveUp: BigInt(upMatch[1]),
     reserveDown: BigInt(dnMatch[1]),
-    totalUpShares: totUpMatch ? BigInt(totUpMatch[1]) : 0n,
-    totalDownShares: totDnMatch ? BigInt(totDnMatch[1]) : 0n,
+    totalUpShares: BigInt(upMatch[1]),
+    totalDownShares: BigInt(dnMatch[1]),
   }
 }
 
@@ -376,27 +334,26 @@ export interface TurboMarketView {
 }
 
 export async function fetchTurboMarket(marketId: string): Promise<TurboMarketView | null> {
-  const url = `${ALEO_RPC}/program/${TURBO_PROGRAM_ID}/mapping/turbo_markets/${marketId}`
-  const res = await fetch(url)
-  if (!res.ok) return null
-  const text = (await res.text()).replace(/^"|"$/g, '')
-  if (!text || text === 'null') return null
+  const { readTurboRound } = await import('./solana/turbo')
 
-  const statusMatch = text.match(/status:\s*(\d+)u8/)
-  const baseMatch = text.match(/baseline_price:\s*(\d+)u128/)
-  const closeMatch = text.match(/closing_price:\s*(\d+)u128/)
-  const winnerMatch = text.match(/winning_outcome:\s*(\d+)u8/)
+  const r = await readTurboRound(marketId).catch(() => null)
+  if (!r) return null
 
+  // The program's round statuses: 1 active, 2 resolved, 3 cancelled; winner 1 UP, 2 DOWN (a tie goes DOWN).
   let status: TurboMarketView['status'] = 'unknown'
-  switch (Number(statusMatch?.[1] || 0)) {
+  switch (r.status === 'active' ? 1 : r.status === 'resolved' ? 2 : r.status === 'cancelled' ? 3 : 0) {
     case 1: status = 'active'; break
     case 2: status = 'resolved'; break
     case 3: status = 'cancelled'; break
   }
-  const winnerNum = Number(winnerMatch?.[1] || 0)
+
+  const winnerNum = r.winner === 'up' ? 1 : r.winner === 'down' ? 2 : 0
   const winningOutcome: TurboSide | null =
     winnerNum === TURBO_OUTCOME.UP ? 'UP' : winnerNum === TURBO_OUTCOME.DOWN ? 'DOWN' : null
 
+  // Pyth prices as integers (price × 10^expo); a malformed one reads as 0 instead of throwing.
+  const baseMatch = /^(-?\d+)$/.exec(r.open_price.price)
+  const closeMatch = /^(-?\d+)$/.exec(r.close_price?.price ?? '')
   return {
     status,
     baselinePrice: BigInt(baseMatch?.[1] || '0'),
@@ -411,30 +368,11 @@ export async function fetchTurboMarket(marketId: string): Promise<TurboMarketVie
  * v6 used `market_credits` — this function checks both for backward compat.
  */
 export async function fetchMarketCredits(marketId: string): Promise<bigint | null> {
-  // v7: market_payouts (set at resolve, = total_up_amount + total_down_amount)
-  const payoutsUrl = `${ALEO_RPC}/program/${TURBO_PROGRAM_ID}/mapping/market_payouts/${marketId}`
+  // The payout pool is the two sides' net stakes (up + down).
   try {
-    const res = await fetch(payoutsUrl)
-    if (res.ok) {
-      const text = (await res.text()).replace(/^"|"$/g, '')
-      if (text && text !== 'null') {
-        const m = text.match(/(\d+)u128/)
-        if (m) return BigInt(m[1])
-      }
-    }
-  } catch {}
-
-  // Fallback: v6 market_credits mapping
-  const creditsUrl = `${ALEO_RPC}/program/${TURBO_PROGRAM_ID}/mapping/market_credits/${marketId}`
-  try {
-    const res = await fetch(creditsUrl)
-    if (res.ok) {
-      const text = (await res.text()).replace(/^"|"$/g, '')
-      if (text && text !== 'null') {
-        const m = text.match(/(\d+)u128/)
-        if (m) return BigInt(m[1])
-      }
-    }
+    const { readTurboRound } = await import('./solana/turbo')
+    const r = await readTurboRound(marketId)
+    if (r) return BigInt(r.pools.up) + BigInt(r.pools.down)
   } catch {}
 
   return null
@@ -475,11 +413,7 @@ export async function syncTurboBetStatus(
  */
 export async function isTurboMarket(marketId: string): Promise<boolean> {
   try {
-    const url = `${ALEO_RPC}/program/${TURBO_PROGRAM_ID}/mapping/turbo_markets/${marketId}`
-    const res = await fetch(url)
-    if (!res.ok) return false
-    const text = (await res.text()).replace(/^"|"$/g, '')
-    return !!text && text !== 'null' && text.includes('symbol_id')
+    return (await getTurboSymbolFromMarketId(marketId)) !== null
   } catch {
     return false
   }
@@ -511,16 +445,16 @@ const TURBO_SYMBOL_BY_ID: Record<number, string> = {
 
 export async function getTurboSymbolFromMarketId(marketId: string): Promise<string | null> {
   try {
-    const url = `${ALEO_RPC}/program/${TURBO_PROGRAM_ID}/mapping/turbo_markets/${marketId}`
-    const res = await fetch(url)
-    if (!res.ok) return null
-    const text = (await res.text()).replace(/^"|"$/g, '')
-    if (!text || text === 'null') return null
-    const match = text.match(/symbol_id:\s*(\d+)u8/)
+    const { turboSymbolOf } = await import('./solana/turbo')
+    const match = await turboSymbolOf(marketId)
     if (!match) return null
-    const id = Number(match[1])
-    return TURBO_SYMBOL_BY_ID[id] ?? null
+    return match
   } catch {
     return null
   }
+}
+
+/** The NEAR contract's symbol ids (1 BTC … 10 DOT), for the pages that still name a symbol by number. */
+export function turboSymbolById(id: number): string | null {
+  return TURBO_SYMBOL_BY_ID[id] ?? null
 }

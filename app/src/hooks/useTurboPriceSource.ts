@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { TURBO_ORACLE_URL } from '@/lib/solana/config'
 
 /** The turbo oracle prices rounds with Pyth Hermes when it has an API key, otherwise with CoinGecko. */
 export type TurboPriceSource = 'pyth' | 'coingecko'
@@ -45,12 +44,10 @@ export const TURBO_SOURCES: Record<TurboPriceSource, TurboSourceInfo> = {
 
 let pending: Promise<TurboPriceSource | null> | null = null
 
+// NEAR-origin: the oracle's /health named its source. On Solana every round opens and settles from a Pyth price
+// account read on chain (veiled_venue open_round / settle_round), so the source is always Pyth.
 function fetchSource(): Promise<TurboPriceSource | null> {
-  if (!TURBO_ORACLE_URL) return Promise.resolve(null)
-  pending ??= fetch(`${TURBO_ORACLE_URL}/health`)
-    .then((r) => (r.ok ? r.json() : null))
-    .then((h) => (h?.price_source === 'pyth' || h?.price_source === 'coingecko' ? h.price_source : null))
-    .catch(() => null)
+  pending ??= Promise.resolve<TurboPriceSource>('pyth')
   return pending
 }
 

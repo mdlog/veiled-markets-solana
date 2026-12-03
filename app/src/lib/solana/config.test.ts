@@ -44,7 +44,7 @@ describe('VITE_FEATURES', () => {
   });
 
   it('turns on the listed venue flags, trimming spaces', () => {
-    const f = parseFeatures(' venueMarkets, create ,liquidity,resolution,committee');
+    const f = parseFeatures(' venueMarkets, create ,liquidity,resolution,committee, turbo,parlays');
     for (const flag of BUILDABLE_FEATURES) expect(f[flag], flag).toBe(true);
     expect(f.pmamm).toBe(true);
   });
@@ -58,8 +58,15 @@ describe('VITE_FEATURES', () => {
     expect(f.committee).toBe(false);
   });
 
-  it('cannot turn on turbo, parlays, proposals or the AI resolver, and ignores unknown names', () => {
-    const f = parseFeatures('turbo,parlays,proposals,aiResolver,nonsense,VENUEMARKETS');
+  it('turns on turbo and parlays when listed', () => {
+    const f = parseFeatures('turbo,parlays');
+    expect(f.turbo).toBe(true);
+    expect(f.parlays).toBe(true);
+    expect(f.venueMarkets).toBe(false);
+  });
+
+  it('cannot turn on proposals or the AI resolver, and ignores unknown names', () => {
+    const f = parseFeatures('proposals,aiResolver,nonsense,VENUEMARKETS');
     expect(f.turbo).toBe(false);
     expect(f.parlays).toBe(false);
     expect(f.proposals).toBe(false);
@@ -81,8 +88,7 @@ describe('VITE_FEATURES', () => {
 });
 
 describe('venue services behind their flags', () => {
-  it('has no Turbo oracle or AI resolver URL while those features are off, so no page calls them', () => {
-    expect(FEATURES.turbo).toBe(false);
+  it('has no Turbo oracle (turbo reads the API) and no AI resolver URL while that feature is off', () => {
     expect(TURBO_ORACLE_URL).toBe('');
     expect(FEATURES.aiResolver).toBe(false);
     expect(AI_RESOLVER_URL).toBe('');

@@ -91,6 +91,11 @@ const nearIdOrSelf = (id: string) => {
   try { return nearId(id) } catch { return id }
 }
 import { PrivateStepText } from '@/components/PrivateStepText'
+import { FundingNotice } from '@/components/solana/FundingNotice'
+import { VenueTrades } from '@/components/solana/VenueTrades'
+import { checkFunding, FundingShortError, useFunding, type Funding } from '@/lib/solana/funding'
+import { useVault } from '@/lib/solana/vault'
+import { usePrivateConfig } from '@/lib/solana/mode'
 
 const categoryNames: Record<number, string> = {
   1: 'Politics',
@@ -528,6 +533,14 @@ export function MarketDetail() {
     return BigInt(Math.floor(num * 1_000_000))
   }, [buyAmount])
   const buyMeetsMinTrade = buyAmountMicro >= governanceConfig.minTradeAmount
+  // A private buy spends private notes only. Short of them, the ticket offers a separate public deposit first.
+  const vault = useVault()
+  const privateCfg = usePrivateConfig()
+  const minDeposit = BigInt(privateCfg?.minDeposit ?? 0)
+  const liveFunding = useFunding(buyAmountMicro, vault.snapshot?.balance ?? null, wallet.address ?? null, minDeposit)
+  const [shortFunding, setShortFunding] = useState<Funding | null>(null)
+  useEffect(() => setShortFunding(null), [buyAmountMicro])
+  const funding = liveFunding ?? shortFunding
 
   const tradePreview = useMemo(() => {
     if (!reserves || !selectedOutcome || buyAmountMicro <= 0n) {
@@ -891,11 +904,12 @@ export function MarketDetail() {
       // Pre-flight: no public gas check. Private trades are relayed, and the relayer pays the gas.
 
       if (isStablecoin) {
-        const totalStablecoin = tokenType === 'USDCX'
-          ? wallet.balance.usdcxPublic + wallet.balance.usdcxPrivate
-          : wallet.balance.usadPublic + wallet.balance.usadPrivate
-        if (buyAmountMicro > totalStablecoin) {
-          throw new Error(`Insufficient ${getTokenSymbol(tokenType)} balance. You need ${buyAmount} ${getTokenSymbol(tokenType)} but only have ${(Number(totalStablecoin) / 1_000_000).toFixed(2)} ${getTokenSymbol(tokenType)}.`)
+        // The buy spends private notes only (the wallet's public mUSDC is never touched): check the private balance,
+        // and when it is short, name both balances and offer the deposit as its own step.
+        const { privateUsdcBalance } = await import('@/lib/solana/wallet-records')
+        const held = await privateUsdcBalance()
+        if (held !== null && buyAmountMicro > held) {
+          throw new FundingShortError(await checkFunding(buyAmountMicro, held, wallet.address, minDeposit))
         }
       }
 
@@ -931,10 +945,8 @@ export function MarketDetail() {
             inputs.push(await buildMerkleProofsForAddress(wallet.address))
             devWarn('[Trade] USDCX PRIVATE buy — Token record + MerkleProof appended')
           } else {
-            throw new Error(
-              `Not enough USDC for this trade (need ${Number(buyAmountMicro) / 1_000_000} USDC). ` +
-              `Add USDC to your wallet or private balance (Portfolio) first.`
-            )
+            const { privateUsdcBalance } = await import('@/lib/solana/wallet-records')
+            throw new FundingShortError(await checkFunding(buyAmountMicro, (await privateUsdcBalance()) ?? 0n, wallet.address, minDeposit))
           }
         }
 
@@ -1030,6 +1042,12 @@ export function MarketDetail() {
       }
     } catch (err: unknown) {
       releaseSelectedRecord?.()
+      if (err instanceof FundingShortError) {
+        // Nothing was proved or sent: back to the ticket, which offers the deposit (or names both balances).
+        setShortFunding(err.funding)
+        setStep('select')
+        return
+      }
       console.error('Trade failed:', err)
       setError(err instanceof Error ? err.message : 'Failed to buy shares')
       setStep('error')
@@ -1380,6 +1398,11 @@ export function MarketDetail() {
                                   )
                                 })}
                               </>
+                            )}
+
+                            {/* Solana: a venue market's public (relayed) trades, from /v1/venue/markets/:id/trades */}
+                            {FEATURES.venueMarkets && /^\d+$/.test(market.id) && (
+                              <VenueTrades marketId={market.id} labels={outcomeLabels} />
                             )}
 
                             {/* Other traders info */}
@@ -1820,6 +1843,9 @@ export function MarketDetail() {
                         )}
                       </motion.div>
                     )}
+
+                    {/* Short of private USDC: deposit first (a separate public step), or both balances in words */}
+                    {isStablecoin && <FundingNotice funding={funding} className="mb-3" />}
 
                     {/* Buy Shares Button */}
                     <button

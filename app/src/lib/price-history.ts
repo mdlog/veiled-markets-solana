@@ -5,6 +5,7 @@
  */
 
 import { upsertPriceSnapshot, fetchPriceSnapshots, isSupabaseAvailable } from './supabase'
+import { chainPriceHistory } from './solana/history'
 
 export interface PriceSnapshot {
   t: number    // timestamp (ms)
@@ -82,6 +83,9 @@ export async function fetchPriceHistoryAsync(
   marketId: string,
   since?: number
 ): Promise<PriceSnapshot[]> {
+  // Solana: the indexer has every trade, so the API's price history comes first (no RPC read).
+  const fromChain = await chainPriceHistory(marketId, since).catch(() => null)
+  if (fromChain && fromChain.length > 0) return fromChain
   if (!isSupabaseAvailable()) {
     return getPriceHistory(marketId)
   }

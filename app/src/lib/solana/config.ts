@@ -123,7 +123,9 @@ const DEFAULT_FEATURES = {
   resolution: false,
   /** The resolution committee's escalation and votes (public, wallet-signed). */
   committee: false,
+  /** Turbo rounds (veiled_venue, the keeper's SOL and BTC rounds on Pyth): private TURBO_BET / TURBO_CLAIM (kind-4 notes). */
   turbo: false,
+  /** Parlays (veiled_venue's house pool): private PARLAY_BUY / PARLAY_CLAIM on approved venue legs (kind-5 notes). */
   parlays: false,
   proposals: false,
   aiResolver: false,
@@ -131,10 +133,11 @@ const DEFAULT_FEATURES = {
 export type FeatureFlag = keyof typeof DEFAULT_FEATURES;
 
 /**
- * The flags a build may turn on. Turbo, parlays, proposals and the AI resolver wait for their programs and services
- * (the keeper, the parlay program), so VITE_FEATURES cannot turn them on yet.
+ * The flags a build may turn on. Proposals and the AI resolver wait for their programs and services, so
+ * VITE_FEATURES cannot turn them on yet. Turbo and parlays read the venue routes (/v1/venue/rounds, /turbo/feeds,
+ * /parlay/*) and go through the engine (actions 12–15).
  */
-export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['venueMarkets', 'create', 'liquidity', 'resolution', 'committee'];
+export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['venueMarkets', 'create', 'liquidity', 'resolution', 'committee', 'turbo', 'parlays'];
 
 /** The flags for a VITE_FEATURES value: the defaults, with each listed buildable flag turned on. Unknown names are ignored. */
 export function parseFeatures(list: string | undefined | null): Readonly<Record<FeatureFlag, boolean>> {
@@ -148,8 +151,9 @@ export function parseFeatures(list: string | undefined | null): Readonly<Record<
 export const FEATURES = parseFeatures(env.VITE_FEATURES);
 
 /**
- * Turbo rounds and the AI resolver are venue features that Solana does not serve yet (§4.3). Their service URLs stay
- * empty while the flag is off, so no page calls the NEAR deployment's turbo oracle or resolver.
+ * The NEAR deployment's turbo oracle (its /chain, /stream and /audit endpoints). On Solana turbo is read from the
+ * services API (lib/solana/turbo.ts): no page calls an oracle, so this stays empty whatever the flags say. The AI
+ * resolver is a venue feature Solana does not serve yet (§4.3); its URL stays empty while its flag is off.
  */
-export const TURBO_ORACLE_URL = FEATURES.turbo ? (env.VITE_TURBO_ORACLE_URL || '').replace(/\/$/, '') : '';
+export const TURBO_ORACLE_URL = '';
 export const AI_RESOLVER_URL = FEATURES.aiResolver ? (env.VITE_AI_RESOLVER_URL || '').replace(/\/$/, '') : '';

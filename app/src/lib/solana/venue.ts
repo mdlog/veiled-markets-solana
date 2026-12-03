@@ -1,26 +1,31 @@
 // Venue markets (veiled_venue) as the NEAR pages read them: the list and detail from /v1/venue/*, the resolution state
-// from the Market account on chain (the API does not serve votes, disputes or the committee yet), and the venue's
-// quotes. In demo mode (?source=mock) the same reads come from the demo venue (mock/venue.ts).
+// from the same responses (`resolution`, `phase`) and /v1/venue/markets/:id/votes, the venue's settings from
+// /v1/config `venue`, and the venue's quotes. Nothing here reads the RPC. In demo mode (?source=mock) the same reads
+// come from the demo venue (mock/venue.ts).
 //
 // NEAR-origin: the venue reads of src/lib/near/chain.ts (get_market, list_markets, get_config, get_vote,
 // get_committee) and the quote helpers of src/lib/near/amm.ts. A venue market is addressed by its decimal market id
 // (the asset of its notes) or by its Market PDA; the UI id is the decimal id.
-import type { VenueMarketDetailResponse, VenueMarketSummary, VenueMetadata, VenueMetadataPostResponse, VenueQuoteAction, VenueQuoteResponse } from '@veiled/sdk/api/types';
+import type {
+  VenueActivity,
+  VenueMarketDetailResponse,
+  VenueMarketSummary,
+  VenueMetadata,
+  VenueMetadataPostResponse,
+  VenuePhase,
+  VenueQuoteAction,
+  VenueQuoteResponse,
+  VenueTradesResponse,
+  VenueVoterResponse,
+  VenueVotesResponse,
+} from '@veiled/sdk/api/types';
 import { createApi, toDataError } from './api';
 import { DataError } from './errors';
 import { isMockData } from './mode';
 import { cachedView, invalidateViews } from './rpc';
 import { advance, VENUE_STATUS, type VenueMarketState } from './venue-advance';
-import {
-  readCommitteeAccount,
-  readCommitteeVoteAccount,
-  readMarketAccount,
-  readVenueParams,
-  readVoteAccount,
-  type VenueCommittee,
-  type VenueParams,
-  type VenueVote,
-} from './venue-accounts';
+import type { VenueCommittee, VenueParams, VenueVote } from './venue-accounts';
+import { committeeOfVotes, stateOfResolution, venueParamsOf, voteOfApi } from './venue-resolution';
 import {
   MOCK_VENUE_PARAMS,
   mockPostMetadata,
@@ -30,11 +35,14 @@ import {
   mockVenueMarket,
   mockVenueMarkets,
   mockVenueQuote,
+  mockVenueTrades,
   mockVenueVote,
+  mockVenueVoter,
+  mockVenueVotes,
 } from './mock/venue';
 import { walletStore } from './wallet-store';
 
-export type { VenueMarketDetailResponse, VenueMarketSummary, VenueMetadata, VenueParams, VenueVote, VenueCommittee };
+export type { VenueActivity, VenueMarketDetailResponse, VenueMarketSummary, VenueMetadata, VenueParams, VenuePhase, VenueVote, VenueCommittee, VenueVoterResponse, VenueVotesResponse };
 
 const api = createApi();
 
@@ -60,14 +68,14 @@ export const VENUE_STATUS_NUMBER: Record<string, number> = {
 /** A decimal venue market id ("4009151831334233383"). */
 export const isVenueId = (key: string): boolean => /^\d+$/.test(key);
 
-/** Every venue market the API lists (all statuses), newest first. */
-export function listVenueMarkets(): Promise<VenueMarketSummary[]> {
-  if (isMockData()) return Promise.resolve(mockVenueMarkets());
-  return cachedView('venue:list', 5000, async () => {
+/** Every venue market the API lists (all statuses, or one phase), newest first. */
+export function listVenueMarkets(f: { phase?: VenuePhase } = {}): Promise<VenueMarketSummary[]> {
+  if (isMockData()) return Promise.resolve(mockVenueMarkets().filter((m) => !f.phase || m.phase === f.phase));
+  return cachedView(`venue:list:${f.phase ?? ''}`, 5000, async () => {
     const out: VenueMarketSummary[] = [];
     const limit = 200;
     for (let offset = 0; offset < 2000; offset += limit) {
-      const page = await call('/v1/venue/markets', () => api.venueMarkets({ offset, limit }));
+      const page = await call('/v1/venue/markets', () => api.venueMarkets({ offset, limit, ...(f.phase ? { phase: f.phase } : {}) }));
       out.push(...page.markets);
       if (out.length >= page.count || page.markets.length < limit) break;
     }
@@ -88,16 +96,57 @@ export function readVenueMarket(key: string): Promise<VenueMarketDetailResponse 
   });
 }
 
-/** The venue's parameters (fees, minimums, resolution windows and bonds), or null before the venue exists. */
+/**
+ * The venue's parameters (fees, minimums, resolution windows, bond floor and committee quorum) from /v1/config
+ * `venue`, or null before the venue exists.
+ */
 export function readVenueRules(): Promise<VenueParams | null> {
   if (isMockData()) return Promise.resolve(MOCK_VENUE_PARAMS);
-  return readVenueParams();
+  return cachedView('venue:rules', 30_000, async () => {
+    const c = await call('/v1/config', () => api.config());
+    return c.venue ? venueParamsOf(c.venue, c) : null;
+  });
 }
 
-/** The Market account's resolution state, as stored (null when unreadable). */
-export function readVenueState(pda: string): Promise<(VenueMarketState & { id: bigint }) | null> {
-  if (isMockData()) return Promise.resolve(mockVenueAccount(pda));
-  return readMarketAccount(pda).catch(() => null);
+/** The committee's size and quorum as /v1/config `venue` serves them (null before one is set). */
+export function readVenueCommitteeSize(): Promise<{ size: number; quorum: number } | null> {
+  if (isMockData()) return Promise.resolve({ size: mockVenueCommittee(walletStore.get().publicKey).members.length, quorum: MOCK_VENUE_PARAMS.committeeQuorum });
+  return cachedView('venue:committee-size', 30_000, async () => (await call('/v1/config', () => api.config())).venue?.committee ?? null);
+}
+
+/** The Market account's resolution state, as stored, from the API's `resolution` (null when unreadable). */
+export async function readVenueState(pda: string): Promise<(VenueMarketState & { id: bigint }) | null> {
+  if (isMockData()) return mockVenueAccount(pda);
+  const [d, rules] = await Promise.all([readVenueMarket(pda).catch(() => null), readVenueRules().catch(() => null)]);
+  return d ? stateOfResolution(d, rules?.resolverRewardBps ?? 0) : null;
+}
+
+/** A market's votes, dispute, committee votes and the bonds a vote or a dispute costs now (public data). */
+export function readVenueVotes(key: string): Promise<VenueVotesResponse | null> {
+  if (isMockData()) return Promise.resolve(mockVenueVotes(key));
+  return cachedView(`venue:votes:${key}`, 4000, async () => {
+    try {
+      return await call(`/v1/venue/markets/${key}/votes`, () => api.venueVotes(key));
+    } catch (e) {
+      if (e instanceof DataError && (e.code === 'not-found' || /bad_input|not_a_venue_market|market_not_found/i.test(e.detail ?? ''))) return null;
+      throw e;
+    }
+  });
+}
+
+/** A market's trades and LP changes, newest first (`before` is the previous page's `next`). Relayed: no wallet. */
+export function readVenueTrades(key: string, f: { limit?: number; before?: string } = {}): Promise<VenueTradesResponse> {
+  if (isMockData()) return Promise.resolve(mockVenueTrades(key, f));
+  return cachedView(`venue:trades:${key}:${f.limit ?? ''}:${f.before ?? ''}`, 4000, () => call(`/v1/venue/markets/${key}/trades`, () => api.venueTrades(key, f)));
+}
+
+/**
+ * A wallet's votes, disputes and committee votes, each bond with what it can do now. Votes are public and signed by
+ * the wallet, so this is the one venue read that names it.
+ */
+export function readVenueVoter(voter: string): Promise<VenueVoterResponse> {
+  if (isMockData()) return Promise.resolve(mockVenueVoter(voter));
+  return cachedView(`venue:voter:${voter}`, 5000, () => call('/v1/venue/votes', () => api.venueVoter(voter, { limit: 100 })));
 }
 
 /** The resolution state with the clock applied: what the next instruction will see (the program settles on use). */
@@ -107,22 +156,33 @@ export async function readVenueLive(pda: string): Promise<{ state: VenueMarketSt
   return { state: advance(state, rules, Math.floor(Date.now() / 1000)), rules };
 }
 
-/** A wallet's vote on a market, or null. */
-export function readVenueVote(pda: string, voter: string): Promise<VenueVote | null> {
-  if (isMockData()) return Promise.resolve(mockVenueVote(pda, voter));
-  return readVoteAccount(pda, voter).catch(() => null);
+/** A wallet's vote on a market (from the market's public /votes), or null. */
+export async function readVenueVote(pda: string, voter: string): Promise<VenueVote | null> {
+  if (isMockData()) return mockVenueVote(pda, voter);
+  const v = await readVenueVotes(pda).catch(() => null);
+  const mine = v?.votes.find((x) => x.voter === voter);
+  return mine ? voteOfApi(mine) : null;
 }
 
-/** The resolution committee, or null before the admin sets one. A failed read throws (it is not "no committee"). */
-export function readVenueCommittee(): Promise<VenueCommittee | null> {
-  if (isMockData()) return Promise.resolve(mockVenueCommittee(walletStore.get().publicKey));
-  return readCommitteeAccount();
+/**
+ * The resolution committee, or null before the admin sets one. A failed read throws (it is not "no committee").
+ * /v1/config serves its size and quorum; its members come with any market's /votes (the Committee account, else the
+ * last indexed CommitteeSet), so they are read from the newest venue market's.
+ */
+export async function readVenueCommittee(): Promise<VenueCommittee | null> {
+  if (isMockData()) return mockVenueCommittee(walletStore.get().publicKey);
+  const size = await readVenueCommitteeSize();
+  if (!size) return null;
+  const [first] = await listVenueMarkets();
+  const v = first ? await readVenueVotes(first.market) : null;
+  return (v && committeeOfVotes(v)) ?? { members: [], quorum: size.quorum };
 }
 
 /** A committee member's vote on a market (its outcome), or null. */
-export function readVenueCommitteeVote(pda: string, member: string): Promise<number | null> {
-  if (isMockData()) return Promise.resolve(mockVenueCommitteeVote(pda, member));
-  return readCommitteeVoteAccount(pda, member).catch(() => null);
+export async function readVenueCommitteeVote(pda: string, member: string): Promise<number | null> {
+  if (isMockData()) return mockVenueCommitteeVote(pda, member);
+  const v = await readVenueVotes(pda).catch(() => null);
+  return v?.committee.votes.find((x) => x.member === member)?.outcome ?? null;
 }
 
 /** The venue's own quote (no relayer fee): shares for a buy, USDC for a sell, LP units for an add. */

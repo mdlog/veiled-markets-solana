@@ -25,6 +25,10 @@ import { cn, getTokenSymbol } from '@/lib/utils'
 import { ENABLED_TOKEN_KEYS } from '@/lib/solana/config'
 import { ContractRefusal } from '@/lib/solana/relayer'
 import { ParlayConfirmModal } from './ParlayConfirmModal'
+import { FundingNotice } from './solana/FundingNotice'
+import { fundingText, useFunding } from '@/lib/solana/funding'
+import { usePrivateConfig } from '@/lib/solana/mode'
+import { useVault } from '@/lib/solana/vault'
 
 const TOKEN_OPTIONS: ParlayTokenType[] = [...ENABLED_TOKEN_KEYS]
 
@@ -150,15 +154,22 @@ export function ParlaySlip() {
     setStakeInput(formatParlayAmount(amount, amount % 1_000_000n === 0n ? 0 : 2))
   }
 
+  // A parlay buy spends the stake plus the relayer fee from private notes only. Short of them, the slip offers a
+  // separate, public deposit first ("Deposit X USDC privately first"); when the wallet is short too, it says how much
+  // of each the user holds. Nothing is deposited inside the buy.
+  const vault = useVault()
+  const privateCfg = usePrivateConfig()
+  const funding = useFunding(
+    slipStake > 0n ? slipStake + BigInt(privateCfg?.minFee ?? 0) : 0n,
+    vault.snapshot?.balance ?? null,
+    wallet.address ?? null,
+    BigInt(privateCfg?.minDeposit ?? 0),
+  )
   const balanceError = useMemo(() => {
     if (slipStake <= 0n) return null
-    if (fundingRoute.recommendedSource) return null
-
-    const sym = getTokenSymbol(slipTokenType)
-    return `Not enough ${sym} for this stake: ${formatParlayAmount(fundingRoute.privateBalance)} ${sym} private `
-      + `and ${formatParlayAmount(fundingRoute.publicBalance)} ${sym} in your wallet. Placing tops up the private `
-      + `balance from the wallet when needed.`
-  }, [fundingRoute, slipStake, slipTokenType])
+    if (!funding || funding.status !== 'short') return null
+    return fundingText(funding, getTokenSymbol(slipTokenType) === 'USDC' ? 'mUSDC' : getTokenSymbol(slipTokenType))
+  }, [funding, slipStake, slipTokenType])
 
   const validationMessage = validationError()
   const legMessage = blockedLegCount === 0
@@ -168,11 +179,12 @@ export function ParlaySlip() {
       : `Remove the ${blockedLegCount} legs marked above: their markets cannot be in a parlay now.`
   const limitMessage = limitsError ?? (limits ? parlayStakeLimitError(slipStake, limits, slipTokenType) : null)
   const error = legMessage ?? limitMessage ?? balanceError ?? validationMessage
-  const canContinue = wallet.connected && !error
+  const canContinue = wallet.connected && !error && !(funding && funding.status !== 'ok')
 
-  if (slipLegs.length === 0 && !slipOpen) return null
+  if (slipLegs.length === 0 && !slipOpen && !showConfirm) return null
 
   return (
+    <>
     <AnimatePresence>
       {slipLegs.length > 0 && (
         <>
@@ -472,6 +484,9 @@ export function ParlaySlip() {
 
                 {slipLegs.length >= 2 && (
                   <div className="border-t border-white/[0.08] px-5 py-5">
+                    {funding?.status === 'deposit-first' && !legMessage && !limitMessage && (
+                      <FundingNotice funding={funding} what="this parlay" className="mb-4" />
+                    )}
                     {error && (
                       <div className="mb-4 flex items-start gap-3 rounded-2xl border border-red-500/15 bg-red-500/10 px-4 py-3 text-sm text-red-200">
                         <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -506,12 +521,14 @@ export function ParlaySlip() {
             </>
           )}
 
-          <ParlayConfirmModal
-            isOpen={showConfirm}
-            onClose={() => setShowConfirm(false)}
-          />
         </>
       )}
     </AnimatePresence>
+    {/* Outside the slip's tree: a placed ticket empties the slip, and the receipt must stay until the user closes it. */}
+    <ParlayConfirmModal
+      isOpen={showConfirm}
+      onClose={() => setShowConfirm(false)}
+    />
+    </>
   )
 }

@@ -17,6 +17,7 @@ import { initializeMarketIds } from './lib/solana/market-registry-client'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { MobileNav } from './components/MobileNav'
 import { ParlaySlip } from './components/ParlaySlip'
+import { DepositPromptHost } from './components/solana/FundsDialogs'
 import { FEATURES } from './lib/solana/config'
 
 // Protected Route Component
@@ -205,6 +206,9 @@ function App() {
 
       {/* Parlay Slip — floating overlay */}
       {FEATURES.parlays && <ParlaySlip />}
+
+      {/* "Deposit X USDC privately first": the Deposit dialog a trade ticket opens, prefilled */}
+      <DepositPromptHost />
 
       {/* Mobile bottom navigation — hidden on md+ */}
       <MobileNav />

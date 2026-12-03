@@ -11,16 +11,28 @@
 // The point: anyone can independently verify that the price the operator
 // committed on-chain matches what Pyth was actually publishing at that
 // instant. If they don't match → operator misbehavior → bug bounty.
+//
+// NEAR-origin. On Solana there is no operator price: veiled_venue reads both
+// prices on chain from the round's Pyth account (open_round: the baseline,
+// RoundOpened; settle_round: the close, RoundSettled), and no instruction
+// takes a price argument. The page shows the two prices the API serves for
+// the round (/v1/venue/rounds/:id), links the round and the Pyth account, and
+// checks each against Pyth Hermes at its publish time. A settler may submit
+// any Full update published within [close_ts, close_ts + close_window], so the
+// close is one of those updates, not necessarily the first.
 // ============================================================================
 
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { CheckCircle2, XCircle, ExternalLink, Loader2, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { getTransactionUrl } from '@/lib/config'
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
-import { TURBO_ORACLE_URL } from '@/lib/solana/config'
+import { explorerAddress } from '@/lib/solana/explorer'
+import { pythNumber, readTurboRound, type TurboPrice } from '@/lib/solana/turbo'
+
+/** Explorer link for an account on this cluster (the Pyth price account, the round). */
+const getTransactionUrl = (address: string) => explorerAddress(address)
 
 const PYTH_FEED_IDS: Record<string, string> = {
   BTC: '0xe62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43',
@@ -51,9 +63,6 @@ interface PythHistorical {
   publishTime: number
 }
 
-// NEAR: the turbo oracle serves the audit trail at the same PostgREST path Supabase did.
-const SUPABASE_URL = TURBO_ORACLE_URL
-const SUPABASE_KEY = 'public'
 
 // Hermes answers only with an API key since Pyth's 2026 Core upgrade. The verifier brings their own key (free at
 // app.pyth.com); it stays in this browser and goes only to Hermes, so the check never passes through the operator.
@@ -77,14 +86,38 @@ function savePythKey(key: string): void {
   }
 }
 
+/**
+ * The round's two on-chain prices as the page's entries: RoundOpened (the baseline) and, once settled, RoundSettled
+ * (the close); a cancelled round has a cancel entry with no close. `aleo_tx_id` carries the Pyth price account (the
+ * only account either price can come from) and `operator_address` the round account.
+ */
 async function fetchAuditEntries(marketId: string): Promise<AuditEntry[]> {
-  const url = `${SUPABASE_URL}/rest/v1/turbo_oracle_audit?market_id=eq.${marketId}&order=created_at.asc`
-  const res = await fetch(url, {
-    headers: { apikey: SUPABASE_KEY, authorization: `Bearer ${SUPABASE_KEY}` },
+  const r = await readTurboRound(marketId)
+  if (!r) return []
+  const row = (id: number, event: AuditEntry['event'], p: TurboPrice, at: number): AuditEntry => ({
+    id,
+    event,
+    market_id: r.round,
+    symbol: r.symbol,
+    pyth_price: pythNumber(p),
+    pyth_conf: Number(p.conf) * 10 ** p.expo,
+    pyth_publish_time: new Date(p.publish_time * 1000).toISOString(),
+    aleo_block: '',
+    aleo_tx_id: r.price_account,
+    operator_address: r.round,
+    metadata: { feed_id: r.feed_id, open_ts: r.open_ts, close_ts: r.close_ts, close_window: r.close_window, winner: r.winner },
+    created_at: new Date(at * 1000).toISOString(),
+    price_source: 'pyth',
   })
-  if (!res.ok) throw new Error(`supabase ${res.status}`)
-  return res.json()
+  const out = [row(1, 'create', r.open_price, r.open_ts)]
+  if (r.close_price) out.push(row(2, 'resolve', r.close_price, r.close_ts))
+  else if (r.status === 'cancelled') out.push({ ...row(2, 'cancel', r.open_price, r.close_ts), pyth_price: 0, pyth_conf: 0 })
+  FEED_OF[r.symbol] = r.feed_id.startsWith('0x') ? r.feed_id : `0x${r.feed_id}`
+  return out
 }
+
+/** Feed ids as the rounds name them (the round copies its feed's id at open). */
+const FEED_OF: Record<string, string> = {}
 
 /**
  * Deterministic Pyth Hermes historical URL for a given symbol + publish
@@ -93,7 +126,7 @@ async function fetchAuditEntries(marketId: string): Promise<AuditEntry[]> {
  * Returns null when we don't have a feed id for the symbol (non-BTC/ETH/SOL).
  */
 function buildPythHermesUrl(symbol: string, publishTimeIso: string): string | null {
-  const feedId = PYTH_FEED_IDS[symbol]
+  const feedId = FEED_OF[symbol] ?? PYTH_FEED_IDS[symbol]
   if (!feedId) return null
   const ts = Math.floor(new Date(publishTimeIso).getTime() / 1000)
   if (!Number.isFinite(ts) || ts <= 0) return null
@@ -220,8 +253,8 @@ export function VerifyTurbo() {
       <Shell>
         <div className="max-w-3xl mx-auto py-20 text-center">
           <XCircle className="w-12 h-12 text-rose-400 mx-auto mb-4" />
-          <div className="text-lg text-white font-semibold">No audit data found</div>
-          <div className="text-sm text-surface-400 mt-2">{error || 'Market id not in audit log'}</div>
+          <div className="text-lg text-white font-semibold">No round found</div>
+          <div className="text-sm text-surface-400 mt-2">{error || 'This id is not a turbo round on this cluster'}</div>
         </div>
       </Shell>
     )
@@ -264,9 +297,11 @@ export function VerifyTurbo() {
 
       <div className="bg-surface-900/40 rounded-xl border border-surface-700/30 p-4">
         <div className="text-sm text-surface-300 leading-relaxed">
-          Below is the full on-chain attestation history for this market, cross-checked against
-          Pyth Hermes historical data. If any row shows a mismatch between the operator's
-          on-chain claim and Pyth's authoritative price, please file a report at{' '}
+          Below are the two prices the program read on chain for this round, from its Pyth price
+          account (the baseline at open_round, the close at settle_round), cross-checked against
+          Pyth Hermes historical data. A settler may submit any update published within the
+          round's close window, so the close is one of those updates. If any row shows a mismatch
+          between the recorded price and Pyth's, please file a report at{' '}
           <a href="/bug-bounty" className="text-blue-400 hover:underline">/bug-bounty</a>.
         </div>
       </div>
@@ -314,13 +349,13 @@ export function VerifyTurbo() {
                   </span>
                 </div>
                 <span className="text-[11px] text-surface-500 tabular-nums">
-                  Block {e.aleo_block} · {new Date(e.created_at).toLocaleString()}
+                  {e.event === 'create' ? 'RoundOpened' : e.event === 'resolve' ? 'RoundSettled' : 'Cancelled'} · {new Date(e.created_at).toLocaleString()}
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-4 text-xs">
                 <div>
-                  <div className="text-surface-400 mb-1">Operator on-chain claim</div>
+                  <div className="text-surface-400 mb-1">Read on chain by the program</div>
                   <div className="font-mono text-white tabular-nums">
                     ${e.pyth_price.toFixed(2)} ±${e.pyth_conf.toFixed(2)}
                   </div>
@@ -362,11 +397,20 @@ export function VerifyTurbo() {
                   rel="noopener noreferrer"
                   className="text-blue-400 hover:text-blue-300 flex items-center gap-1"
                 >
-                  <ExternalLink className="w-3 h-3" /> NEAR explorer
+                  <ExternalLink className="w-3 h-3" /> Pyth price account
+                </a>
+                <span className="text-surface-600">·</span>
+                <a
+                  href={getTransactionUrl(e.operator_address || fallbackOperator)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-400 hover:text-blue-300 flex items-center gap-1"
+                >
+                  <ExternalLink className="w-3 h-3" /> Round account
                 </a>
                 <span className="text-surface-600">·</span>
                 <span className="text-surface-500">
-                  Operator:{' '}
+                  Round:{' '}
                   <span className="font-mono">
                     {/* Prefer this row's own operator_address; fall back
                         to the market-level fallback (computed from the
@@ -413,11 +457,9 @@ export function VerifyTurbo() {
           </span>
         </form>
         <pre className="bg-black/40 rounded p-3 text-[11px] overflow-x-auto">
-{`# 1. Read the price the operator submitted on NEAR
-TX=<transaction hash from above>
-curl -s https://test.rpc.fastnear.com -H 'content-type: application/json' \\
-  -d '{"jsonrpc":"2.0","id":1,"method":"tx","params":{"tx_hash":"'$TX'","sender_account_id":"WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd"}}' \\
-  | jq -r '.result.transaction.actions[0].FunctionCall.args | @base64d'
+{`# 1. Read the round the program wrote (prices read on chain from the Pyth account)
+ROUND=<round account from above>
+curl -s "$VEILED_API/v1/venue/rounds/$ROUND" | jq '{open_price, close_price, price_account, feed_id}'
 
 # 2. Ask Pyth Hermes for the price at the same moment (needs your own API key)
 TS=<pyth_publish_time as unix seconds>
@@ -425,8 +467,8 @@ FEED=0xe62df6c8...  # BTC/USD (see PYTH_FEED_IDS)
 curl -H "Authorization: Bearer $PYTH_API_KEY" \\
   "https://hermes.pyth.network/v2/updates/price/$TS?ids[]=$FEED&parsed=true"
 
-# 3. Compare: the contract stores price × 10^6, Pyth reports price × 10^expo.
-#    If they differ → operator misbehavior.`}
+# 3. Compare: the round stores Pyth's own price, conf and expo (price × 10^expo).
+#    The close may be any Full update published in [close_ts, close_ts + close_window].`}
         </pre>
       </div>
       </div>

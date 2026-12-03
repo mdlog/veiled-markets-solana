@@ -1,5 +1,6 @@
-// The veiled_venue accounts read straight from chain: Market (the resolution state the API does not serve yet),
-// VenueConfig (the resolution parameters), Vote, Committee and CommitteeVote.
+// The veiled_venue accounts' shapes: Market, VenueConfig, Vote, Committee and CommitteeVote, and a decoder for their
+// bytes. The app no longer reads them from the RPC: since API wave 4 their state comes from /v1/venue/* and
+// /v1/config `venue` (venue-resolution.ts); the decoder stays to check the API against the account bytes (tests).
 //
 // NEAR-origin: the contract views of src/lib/near/chain.ts (get_market, get_config, get_vote, get_committee). On
 // Solana they are Anchor accounts: this module decodes them from the program's own IDL (packages/sdk VENUE_IDL), so a
@@ -7,11 +8,7 @@
 import { VENUE_IDL } from '@veiled/sdk/program/venue-idl';
 import { Reader } from '@veiled/sdk/program/borsh';
 import { encodeBase58 } from './base58';
-import { RPC_URL } from './config';
-import { rpc } from './deposit-tx';
-import { cachedView } from './rpc';
 import type { VenueMarketState, VenueRules } from './venue-advance';
-import { venueIds } from './venue-sdk';
 
 type IdlType = string | { array: [IdlType, number] } | { vec: IdlType } | { option: IdlType } | { defined: { name: string } };
 interface IdlField { name: string; type: IdlType }
@@ -182,51 +179,3 @@ export interface VenueCommittee {
 }
 
 export const committeeOf = (d: Decoded): VenueCommittee => ({ quorum: num(d.quorum), members: (d.members as unknown[]).map(String) });
-
-// ------------------------------------------------------------------ RPC reads
-
-const fromBase64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-
-/** One account's data, or null when it does not exist. */
-export async function accountData(address: string, rpcUrl = RPC_URL): Promise<Uint8Array | null> {
-  const r = await rpc<{ value: { data: [string, string] } | null }>({ url: rpcUrl, retries: 2 }, 'getAccountInfo', [
-    address,
-    { encoding: 'base64', commitment: 'confirmed' },
-  ]);
-  return r.value ? fromBase64(r.value.data[0]) : null;
-}
-
-/** The Market account of a venue market (by its PDA), decoded, or null. */
-export const readMarketAccount = (pda: string) =>
-  cachedView(`venue-acct:market:${pda}`, 4000, async () => {
-    const data = await accountData(pda);
-    return data ? marketState(decodeVenueAccount('Market', data)) : null;
-  });
-
-/** VenueConfig (`["venue"]`), decoded, or null before the venue is initialised. */
-export const readVenueParams = () =>
-  cachedView('venue-acct:config', 30_000, async () => {
-    const data = await accountData(venueIds.venueConfigPda().toBase58());
-    return data ? venueParams(decodeVenueAccount('VenueConfig', data)) : null;
-  });
-
-/** A wallet's Vote on a market, or null when it has not voted (or claimed, which closes the account). */
-export const readVoteAccount = (marketPda: string, voter: string) =>
-  cachedView(`venue-acct:vote:${marketPda}:${voter}`, 4000, async () => {
-    const data = await accountData(venueIds.votePda(marketPda, voter).toBase58());
-    return data ? voteOf(decodeVenueAccount('Vote', data)) : null;
-  });
-
-/** The resolution committee (`["committee"]`), or null before the admin sets one. */
-export const readCommitteeAccount = () =>
-  cachedView('venue-acct:committee', 30_000, async () => {
-    const data = await accountData(venueIds.committeePda().toBase58());
-    return data ? committeeOf(decodeVenueAccount('Committee', data)) : null;
-  });
-
-/** A committee member's vote on a market (outcome), or null. */
-export const readCommitteeVoteAccount = (marketPda: string, member: string) =>
-  cachedView(`venue-acct:cvote:${marketPda}:${member}`, 4000, async () => {
-    const data = await accountData(venueIds.committeeVotePda(marketPda, member).toBase58());
-    return data ? num(decodeVenueAccount('CommitteeVote', data).outcome) : null;
-  });

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { ArrowLeft, AlertTriangle } from 'lucide-react'
 import { Footer } from '../components/Footer'
 import { VEILED_PROGRAM } from '@/lib/solana/config'
+import { VENUE_PROGRAM_ID } from '@veiled/sdk/constants'
 
 export function RiskDisclosure() {
   return (
@@ -44,14 +45,14 @@ export function RiskDisclosure() {
           <section>
             <h2 className="text-lg font-semibold text-white mb-4">2. Smart Contract Risk</h2>
             <p className="mb-3">
-              The Protocol runs on one program on Solana devnet, <span className="font-mono break-all">{VEILED_PROGRAM}</span>. It holds the private
-              note pool and routes private trades to pm-AMM&apos;s prediction markets. This carries inherent risks:
+              The Protocol runs on two programs on Solana devnet, veiled (<span className="font-mono break-all">{VEILED_PROGRAM}</span>) and veiled_venue (<span className="font-mono break-all">{VENUE_PROGRAM_ID}</span>). Together they hold the private
+              note pool, the prediction markets, market resolution, turbo rounds and parlays. This carries inherent risks:
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li><strong className="text-surface-300">Code Vulnerabilities:</strong> Despite testing and review, the programs are unaudited and may contain undiscovered bugs that could result in loss of funds.</li>
-              <li><strong className="text-surface-300">Shared Programs:</strong> Every private balance is held by one program (the note pool), and every venue market, turbo round and parlay pool by one vault of the venue program, so a flaw in one part could affect funds held for the others.</li>
-              <li><strong className="text-surface-300">Zero-Knowledge Circuit:</strong> Private actions are verified with a Groth16 proof. A flaw in the circuit or in its trusted setup, which on devnet comes from a phase-2 ceremony run by one party (the project owner), could allow invalid spends.</li>
-              <li><strong className="text-surface-300">Upgrades and Redeployment:</strong> The team holds the program&apos;s upgrade authority and can deploy new code or a new program version. A new version may not carry over devnet balances or markets.</li>
+              <li><strong className="text-surface-300">Code Vulnerabilities:</strong> Despite testing and review, the contract may contain undiscovered bugs that could result in loss of funds.</li>
+              <li><strong className="text-surface-300">Shared Programs:</strong> Every private balance is held by one program (the note pool), and every venue market, turbo round and parlay pool by one vault of the venue program, so a flaw in one part could affect funds held for the others. Neither program has been audited.</li>
+              <li><strong className="text-surface-300">Zero-Knowledge Circuit:</strong> Private actions are verified with a Groth16 proof. A flaw in the circuit or in its trusted setup, which on testnet comes from a single phase-2 contribution, could allow invalid spends.</li>
+              <li><strong className="text-surface-300">Upgrades and Redeployment:</strong> The team holds the upgrade authority of both programs, veiled and veiled_venue (one key on devnet), and can deploy new code or a new program version. A new version may not carry over devnet balances or markets.</li>
               <li><strong className="text-surface-300">Owner Controls:</strong> The owner account can pause trading, change fees and minimum amounts, withdraw protocol fees and forfeited bonds from the treasury, withdraw parlay pool funds that open parlays do not need, and change the parlay limits.</li>
             </ul>
           </section>
@@ -62,13 +63,13 @@ export function RiskDisclosure() {
               Turbo rounds are 5-minute UP/DOWN markets on BTC, ETH and SOL. They carry risks beyond the prediction markets:
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li><strong className="text-surface-300">Operator Trust:</strong> Rounds are created and resolved only by the oracle operator&apos;s Solana account, which reads prices from Pyth Network, or from CoinGecko when it has no Pyth API key. If the operator is offline, compromised or malicious, rounds may fail to resolve or resolve to the wrong outcome. The contract checks the operator&apos;s identity, the price range, a confidence interval of at most 0.5% of the price, and that the closing price is within 50% of the baseline, but it cannot verify the price itself.</li>
-              <li><strong className="text-surface-300">Oracle Dependency:</strong> A Pyth outage or mispricing affects every round in that window. CoinGecko prices refresh only about once a minute.</li>
+              <li><strong className="text-surface-300">Keeper and Settlement:</strong> No one types in a price. A keeper opens a round every 5 minutes with the baseline read on chain from the round&apos;s Pyth price account, and anyone can settle it from the same account (a full update, confidence within 0.5% of the price, the close within 50% of the baseline). Pyth updates can be posted by anyone, so whoever settles first may choose among the real prices published inside the close window: 60 seconds after the close for SOL, 150 seconds for BTC. The keeper settles on the first update to keep that choice small. On devnet only SOL and BTC rounds run.</li>
+              <li><strong className="text-surface-300">Oracle Dependency:</strong> A Pyth outage, a stale price account or a mispricing affects every round in that window. A round whose closing price cannot be read inside its close window cannot be settled; it can only be cancelled, and every stake is refunded.</li>
               <li><strong className="text-surface-300">No Dispute Window:</strong> Turbo rounds have no voting and no dispute period. Once the operator resolves a round, the outcome is final. Your recourse for suspected misbehavior is the public audit trail at /verify/turbo/:marketId and the bug bounty program.</li>
               <li><strong className="text-surface-300">Pool-Based Payouts:</strong> Winners split the stakes of both sides in proportion to their own stake, so your payout depends on how much others bet. If nobody bet on the winning side, the round is cancelled and every bet is refunded.</li>
               <li><strong className="text-surface-300">Late Resolution:</strong> The operator must resolve a round within 20 minutes of its deadline. If it does not, the operator can cancel the round, and after about 5.5 more hours anyone can. Every bet is then refundable, but your stake is locked until that happens.</li>
               <li><strong className="text-surface-300">Price Snapshot Divergence:</strong> The chart shows live prices streamed by the operator service. There can be a small gap between the closing price committed on chain and the last price you saw. The value stored in the contract is authoritative, not the dot on your chart.</li>
-              <li><strong className="text-surface-300">Operator Runway:</strong> The operator pays Solana fees for every create and resolve. If its account runs out of SOL, new rounds stop.</li>
+              <li><strong className="text-surface-300">Keeper Runway:</strong> The keeper pays the SOL fees and the rent of every new round (the rent comes back when the round is closed). If its account runs out of SOL, new rounds stop; an open round can still be settled or cancelled by anyone.</li>
             </ul>
           </section>
 
@@ -100,8 +101,8 @@ export function RiskDisclosure() {
             <ul className="list-disc list-inside space-y-2 text-surface-400">
               <li><strong className="text-surface-300">Price Volatility:</strong> Share prices are set by the FPMM (Fixed Product Market Maker) and can change rapidly with trading activity.</li>
               <li><strong className="text-surface-300">Liquidity Risk:</strong> In markets with low liquidity, large trades suffer high slippage, so you may receive significantly less than expected.</li>
-              <li><strong className="text-surface-300">Resolution Risk:</strong> Markets are resolved by bonded voting, not by an automated oracle. After the deadline anyone can vote on the outcome by posting a bond. On devnet one voter is enough, and the voting and dispute windows last 5 minutes each, so a single account can decide a market if nobody disputes in time. A dispute requires 3 times the total voter bonds and moves the decision to a 5-member committee; if the committee does not decide within 1 hour on testnet, the market can be cancelled and refunded. The process is human-driven and may produce errors.</li>
-              <li><strong className="text-surface-300">Voter Bond Risk:</strong> If you vote and your outcome does not win, your bond is forfeited to the treasury. A disputer whose outcome the committee rejects forfeits the dispute bond.</li>
+              <li><strong className="text-surface-300">Resolution Risk:</strong> Markets are resolved by bonded voting, not by an automated oracle. After trading closes anyone can vote on the outcome by posting a bond of 1 USDC, or 1% of the market&apos;s collateral if that is more. On devnet a vote is counted once at least 3 accounts have voted and the 30-minute vote window has passed, and the counted outcome can then be disputed for 30 minutes. A dispute bonds 3 times the vote&apos;s total bonds and sends the market to the resolution committee (within 24 hours at the latest). On devnet the committee is 3 keys held by the operator, any 2 of which decide; if it has not decided 24 hours after the market reached it, the market is cancelled and refunded. These values are read from the venue&apos;s config and change only through its timelock. The process is human-driven and may produce errors.</li>
+              <li><strong className="text-surface-300">Voter Bond Risk:</strong> If you vote or dispute and your outcome does not win, your bond is lost: the losing bonds are shared among the winning side&apos;s voters and disputer in proportion to their bonds, and go to the treasury only when nobody bonded the winning outcome. The first voter on the winning outcome also receives the resolver reward (on devnet, half of the market&apos;s protocol fees).</li>
               <li><strong className="text-surface-300">Impermanent Loss:</strong> Liquidity providers face impermanent loss when prices move away from where they provided liquidity. LP value can fall as an outcome becomes more certain; on a 2-outcome market the pool can lose up to half of its liquidity.</li>
               <li><strong className="text-surface-300">Late Liquidity:</strong> Liquidity added to a lopsided market is spread in proportion to the pool&apos;s reserves, so most of it backs the outcomes traders expect to lose. If the favoured outcome wins, a late LP can get back far less than they deposited, and earlier LPs gain the difference.</li>
               <li><strong className="text-surface-300">LP Withdrawal Timing:</strong> Liquidity can only be withdrawn after the market resolves (after a short priority window for winners) or is cancelled.</li>
@@ -118,7 +119,7 @@ export function RiskDisclosure() {
               <li><strong className="text-surface-300">Parlays:</strong> 2% of the payout of a winning parlay, to the treasury.</li>
             </ul>
             <p className="mt-3 text-surface-400">
-              The contract owner can change the market fee rates and the parlay fee at any time, without a vote.
+              Market fee rates, minimum amounts and the resolution settings change only through a timelocked proposal (propose_config, then apply_config at least 10 minutes later on devnet, 72 hours on mainnet). The owner sets the parlay fee directly, but each ticket keeps the fee it was bought with; the turbo fee is fixed in the program.
             </p>
           </section>
 
@@ -127,8 +128,8 @@ export function RiskDisclosure() {
             <ul className="list-disc list-inside space-y-2 text-surface-400">
               <li><strong className="text-surface-300">USDC on Testnet:</strong> The Protocol supports USDC. USDC here is pm-AMM&apos;s devnet test token (mUSDC), obtained from pm-AMM&apos;s devnet faucet; it has no monetary value, and its mint is operated by pm-AMM, not by Veiled Markets.</li>
               <li><strong className="text-surface-300">De-peg and Issuer Risk:</strong> Stablecoins can lose their peg or be frozen by their issuer.</li>
-              <li><strong className="text-surface-300">Account Registration:</strong> USDC payments out of the contract require the receiving account to be registered with the USDC contract. If a withdrawal to an unregistered account fails, the amount returns to your private balance. If another USDC payout fails, such as creator fees to an unregistered account, the amount is booked into the protocol treasury.</li>
-              <li><strong className="text-surface-300">Two-Step Trades:</strong> If your private balance is too small, the app first asks your wallet for a deposit and then submits the trade. If the trade fails after the deposit, the deposit stays in your private balance until you use or withdraw it.</li>
+              <li><strong className="text-surface-300">Withdrawals Go to Your Wallet:</strong> Solana has no account registration. A deposit is screened before your wallet signs it, and a withdrawal pays only the wallet the notes were deposited from (its USDC token account); the program refuses any other recipient.</li>
+              <li><strong className="text-surface-300">Deposit First:</strong> A trade, bet or parlay spends only your private balance. If it is short, the app offers a separate deposit first, a public step your wallet signs; nothing is deposited inside the trade, which is sent only after you return to it. A deposit stays in your private balance until you use or withdraw it.</li>
             </ul>
           </section>
 
@@ -136,7 +137,7 @@ export function RiskDisclosure() {
             <h2 className="text-lg font-semibold text-white mb-4">7. Privacy &amp; Security Risk</h2>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
               <li><strong className="text-surface-300">Note Key:</strong> Your private balance and positions can only be spent with your note key, which is derived from a message your wallet signs. If you lose access to your Solana wallet, you lose access to your notes. If your wallet cannot sign messages, or signs the same message differently each time, your private balance cannot be unlocked with it.</li>
-              <li><strong className="text-surface-300">Key Stored in the Browser:</strong> The note key is cached in your browser&apos;s local storage. Anyone who can read that storage, such as malware, a malicious extension or another user of the same browser profile, can spend your notes without your wallet.</li>
+              <li><strong className="text-surface-300">Key in Memory Only:</strong> The note key is held in the page&apos;s memory while your balance is unlocked and is never written to storage; locking, disconnecting or switching wallets wipes it, and a reload asks your wallet to sign again. Malware or a malicious extension that can read the page while it is unlocked could still take it.</li>
               <li><strong className="text-surface-300">Wallet Security:</strong> The security of your funds depends on the security of your wallet software and the device you use.</li>
               <li><strong className="text-surface-300">Privacy Limitations:</strong> The note pool hides which account holds which position, not the timing or size of transactions. A deposit followed shortly by a trade of the same amount can be linked. Deposits, withdrawals, votes and market creation are public. The relayer and RPC providers can see the IP address your requests come from.</li>
               <li><strong className="text-surface-300">Phishing:</strong> Always verify you are using the official Veiled Markets website. Phishing sites may try to obtain your wallet signature, which would reveal your note key.</li>

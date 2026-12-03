@@ -1,5 +1,5 @@
-// Live data for the landing page: the pm-AMM markets from the services API, Turbo rounds and prices from the oracle
-// (FEATURES.turbo), and a few protocol facts read from chain. Every number shown on the landing page comes from here or is a fixed protocol fact.
+// Live data for the landing page: the pm-AMM markets from the services API, Turbo rounds and Pyth prices from the
+// services API (/v1/venue/rounds, /v1/venue/turbo/feeds; FEATURES.turbo), and a few protocol facts read from chain. Every number shown on the landing page comes from here or is a fixed protocol fact.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useWallet } from '@/lib/solana/wallet-react'
@@ -8,7 +8,8 @@ import { useWalletStore, type Market } from '@/lib/store'
 import { useRealMarketsStore } from '@/lib/market-store'
 import { dataSource } from '@/lib/solana'
 import { treeRoot } from '@/lib/solana/tree-root'
-import { accountUrl, RELAYER_ACCOUNT, SWAP_FEE_BPS, TURBO_ORACLE_URL, VEILED_CONTRACT } from '@/lib/solana/config'
+import { accountUrl, RELAYER_ACCOUNT, SWAP_FEE_BPS, VEILED_CONTRACT } from '@/lib/solana/config'
+import { currentTurboRound, readTurboPrice } from '@/lib/solana/turbo'
 
 export const ORACLE_ACCOUNT = RELAYER_ACCOUNT
 export const GITHUB_URL = 'https://github.com/mdlog/veiled-markets-solana'
@@ -16,7 +17,8 @@ export const LINKS = {
   contract: accountUrl(VEILED_CONTRACT),
   relayer: accountUrl(RELAYER_ACCOUNT),
   oracle: accountUrl(ORACLE_ACCOUNT),
-  auditLog: `${TURBO_ORACLE_URL}/audit`,
+  /** Turbo has no operator audit log on Solana: each round's two prices are on /verify/turbo/:round. */
+  auditLog: '/turbo',
   github: GITHUB_URL,
 }
 
@@ -74,7 +76,8 @@ export function useLiveMarkets() {
   }
 }
 
-export const TURBO_SYMBOLS = ['BTC', 'ETH', 'SOL'] as const
+/** The symbols devnet's keeper runs rounds for (veiled_venue TurboFeed: SOL/USD and BTC/USD). */
+export const TURBO_SYMBOLS = ['SOL', 'BTC'] as const
 export type TurboSymbol = (typeof TURBO_SYMBOLS)[number]
 
 interface ChainRound {
@@ -87,7 +90,7 @@ interface ChainRound {
 
 export interface TurboRow {
   symbol: TurboSymbol
-  /** Latest oracle price, or null before the first quote arrives. */
+  /** Latest Pyth price (the round's price account), or null before the first read. */
   price: number | null
   /** The open round's "price to beat". */
   baseline: number | null
@@ -97,7 +100,7 @@ export interface TurboRow {
 
 const isTurboSymbol = (s: string): s is TurboSymbol => (TURBO_SYMBOLS as readonly string[]).includes(s)
 
-/** Open Turbo rounds (every 15 s) and live prices (every 4 s) from the oracle. Polling pauses in background tabs. */
+/** Open Turbo rounds (every 15 s) and live Pyth prices (every 4 s) from the API. Polling pauses in background tabs. */
 export function useTurboBoard(): { rows: TurboRow[]; offline: boolean } {
   const [rounds, setRounds] = useState<Partial<Record<TurboSymbol, ChainRound>>>({})
   const [prices, setPrices] = useState<Partial<Record<TurboSymbol, number>>>({})
@@ -105,19 +108,13 @@ export function useTurboBoard(): { rows: TurboRow[]; offline: boolean } {
 
   useEffect(() => {
     let alive = true
-    const ctrl = new AbortController()
-    const get = async (path: string) => {
-      const res = await fetch(`${TURBO_ORACLE_URL}${path}`, { signal: ctrl.signal })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      return res.json()
-    }
 
     const loadRounds = () =>
-      get('/chain')
-        .then((rows: unknown) => {
-          if (!alive || !Array.isArray(rows)) return
+      Promise.all(TURBO_SYMBOLS.map((s) => currentTurboRound(s)))
+        .then((rows) => {
+          if (!alive) return
           const next: Partial<Record<TurboSymbol, ChainRound>> = {}
-          for (const r of rows as ChainRound[]) if (isTurboSymbol(r.symbol)) next[r.symbol] = r
+          for (const r of rows) if (r && isTurboSymbol(r.symbol)) next[r.symbol] = r
           setRounds(next)
           setRoundsFailed(false)
         })
@@ -128,8 +125,8 @@ export function useTurboBoard(): { rows: TurboRow[]; offline: boolean } {
     const loadPrices = () =>
       Promise.all(
         TURBO_SYMBOLS.map((s) =>
-          get(`/quote?symbol=${s}`)
-            .then((q: { price?: unknown }) => [s, typeof q?.price === 'number' ? q.price : null] as const)
+          readTurboPrice(s)
+            .then((q) => [s, q ? q.price : null] as const)
             .catch(() => [s, null] as const),
         ),
       ).then((entries) => {
@@ -150,7 +147,6 @@ export function useTurboBoard(): { rows: TurboRow[]; offline: boolean } {
     const priceTimer = window.setInterval(whenVisible(loadPrices), 4_000)
     return () => {
       alive = false
-      ctrl.abort()
       window.clearInterval(roundTimer)
       window.clearInterval(priceTimer)
     }

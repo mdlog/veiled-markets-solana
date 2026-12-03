@@ -9,6 +9,7 @@ import type { MarketDetail } from './types';
 import type { VenueMarketDetailResponse, VenueMarketSummary } from '@veiled/sdk/api/types';
 import { FEATURES } from './config';
 import { advance, VENUE_STATUS, voteLeader, type VenueMarketState } from './venue-advance';
+import { phaseStatus, stateOfResolution } from './venue-resolution';
 import type { VenueParams } from './venue-accounts';
 import { marketSummary, marketDetail, type ApiMarket, type ApiMarketDetail } from './api';
 import { DataError } from './errors';
@@ -233,8 +234,9 @@ export function nearMarketOf(m: ApiMarket): NearMarket {
 }
 
 /**
- * A venue market as the UI's NearMarket: the API's summary or detail, with the resolution state of its Market account
- * (votes, dispute, committee) at the stage the clock has reached when the account and the venue's rules are given.
+ * A venue market as the UI's NearMarket: the API's summary or detail, with its resolution state (votes, dispute,
+ * committee; the API's `resolution`) at the stage the clock has reached. The status is the API's `phase` when it sent
+ * one (the stored status moved with the clock on the server); otherwise the browser applies the rules twin.
  */
 export function venueNearMarket(
   d: VenueMarketSummary & Partial<VenueMarketDetailResponse>,
@@ -243,7 +245,8 @@ export function venueNearMarket(
   nowSec = Math.floor(Date.now() / 1000),
 ): NearMarket {
   const live = account && rules ? advance(account, rules, nowSec) : (account ?? null);
-  const status = live?.status ?? ({ active: 1, closed: 2, resolved: 3, cancelled: 4, pending_resolution: 5, pending_finalization: 6, disputed: 7 } as Record<string, number>)[d.status] ?? 1;
+  const byPhase = phaseStatus(d);
+  const status = byPhase ?? live?.status ?? ({ active: 1, closed: 2, resolved: 3, cancelled: 4, pending_resolution: 5, pending_finalization: 6, disputed: 7 } as Record<string, number>)[d.status] ?? 1;
   const n = d.n;
   const md = d.metadata;
   const labels = md?.outcomeLabels?.length === n ? md.outcomeLabels : undefined;
@@ -305,7 +308,7 @@ export function venueNearMarket(
     // The creator's fees accrue to the LPs (LP_WITHDRAW pays them); there is no separate creator claim.
     creator_fees_claimed: true,
     trades: d.trades,
-    escalation_tier: live?.escalationTier ?? 0,
+    escalation_tier: d.phase === 'committee' ? Math.max(2, live?.escalationTier ?? 0) : (live?.escalationTier ?? 0),
     committee_votes: 0,
     committee_outcome: live?.committeeOutcome ?? 0,
     committee_finalized: ((live?.flags ?? 0) & 4) !== 0,
@@ -319,7 +322,9 @@ export async function getVenueNearMarket(key: string): Promise<NearMarket | null
   const { readVenueMarket, readVenueState, readVenueRules } = await import('./venue');
   const d = await readVenueMarket(key);
   if (!d) return null;
-  const [account, rules] = await Promise.all([readVenueState(d.market), readVenueRules().catch(() => null)]);
+  const rules = await readVenueRules().catch(() => null);
+  // The detail carries its resolution (API wave 4); the demo venue reads its account.
+  const account = isMockData() ? await readVenueState(d.market) : stateOfResolution(d, rules?.resolverRewardBps ?? 0);
   return venueNearMarket(d, account, rules);
 }
 
@@ -374,12 +379,14 @@ export async function listNearMarkets(): Promise<NearMarket[]> {
   // A failed venue list throws: an empty list would read as "no market is being resolved".
   const venue = await listVenueMarkets();
   const now = Math.floor(Date.now() / 1000);
-  // A market that has left trading is read with its Market account, so its votes, dispute and committee show.
+  // A market that has left trading shows its votes, dispute and committee: the list's own `resolution` (API wave 4;
+  // one request for every market), or the demo venue's account.
   const rules = venue.some((v) => v.status !== 'active' || now >= v.close_ts) ? await readVenueRules().catch(() => null) : null;
   const rows = await Promise.all(
     venue.map(async (v) => {
-      if (!rules || (v.status === 'active' && now < v.close_ts)) return venueNearMarket(v, null, null, now);
-      return venueNearMarket(v, await readVenueState(v.market).catch(() => null), rules, now);
+      if (!rules || (v.status === 'active' && now < v.close_ts && v.phase !== 'closed')) return venueNearMarket(v, null, null, now);
+      const account = isMockData() ? await readVenueState(v.market).catch(() => null) : stateOfResolution(v, rules.resolverRewardBps);
+      return venueNearMarket(v, account, rules, now);
     }),
   );
   return [...out, ...rows];

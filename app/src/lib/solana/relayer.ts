@@ -62,7 +62,37 @@ export const ERROR_TEXT: Record<string, string> = {
   market_not_registered: 'This market is not registered with Veiled yet. Try again: the relayer registers it first.',
 };
 
-export const explain = (code: string) => ERROR_TEXT[code] ?? code;
+/** The program refusals a turbo or parlay quote names, in plain words (VENUE-REPORT, services/api venue/parlay.ts). */
+export const VENUE_REFUSAL_TEXT: Record<string, string> = {
+  Paused: 'The venue has paused this for now.',
+  ParlayDisabled: 'The parlay pool is not taking tickets right now.',
+  ParlayMinStake: 'The stake is below the pool’s minimum.',
+  ParlayLegCount: 'A parlay has 2 to 4 legs.',
+  MarketMismatch: 'A leg is not a venue market.',
+  ParlayDuplicateLeg: 'Two legs are on the same market.',
+  ParlayLegNotApproved: 'A leg’s market is not approved for parlays.',
+  ParlayLegClosed: 'A leg’s market has stopped trading.',
+  BadOutcome: 'A leg’s outcome is not one of its market’s outcomes.',
+  ParlayLegOdds: 'Each leg’s odds must be above 1× and at most 100×.',
+  ParlayCombinedOdds: 'The combined odds are above the pool’s maximum.',
+  Overflow: 'The payout is too large.',
+  Slippage: 'The odds moved since the quote. Quote again.',
+  ParlayMaxPayout: 'The payout is above the pool’s largest single payout. Lower the stake.',
+  ParlayPoolCapacity: 'The pool cannot back this payout right now (it keeps 110 % of what open tickets could cost). Lower the stake.',
+  ParlayLegLiquidity: 'The payout is above what one of the legs’ markets can back. Lower the stake or pick deeper markets.',
+  ParlayNotFinal: 'A leg is not final yet. Claim once every leg is resolved or cancelled.',
+  TicketLost: 'A leg lost, so the ticket pays nothing.',
+  ParlayAlreadyClaimed: 'This ticket was already claimed.',
+  ParlayBadGlobals: 'The parlay pool is not set up on this cluster yet.',
+  TurboRoundNotActive: 'This round is not taking bets.',
+  TurboBettingClosed: 'Betting on this round has closed. Bet on the next round.',
+  TurboRoundMismatch: 'This round changed while your bet was built. Try again.',
+  TurboNotSettled: 'This round is not settled yet. Claim once it is settled or cancelled.',
+  TurboNotWinner: 'This side lost the round, so the stake pays nothing.',
+  TurboOverclaim: 'This claim is more than the stake still owed on this side.',
+};
+
+export const explain = (code: string) => ERROR_TEXT[code] ?? VENUE_REFUSAL_TEXT[code] ?? code;
 
 /** The relayer refused (its error carried a code), as opposed to a node or the network failing to answer. */
 export class ContractRefusal extends Error {

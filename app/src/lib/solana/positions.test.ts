@@ -50,4 +50,18 @@ describe('chainPositions', () => {
     const notes = [note({ kind: KIND.BALANCE, asset: 1n }), note({ status: 'spent' }), note({ amount: 0n })];
     expect(chainPositions(notes, [], () => 'USDCX', () => ADDRESS)).toEqual([]);
   });
+
+  it('recovers a turbo stake (kind 4) as an Up or Down bet on its round account', () => {
+    const notes = [note({ kind: KIND.TURBO, asset: 42n, sub: 2, amount: 985_050n, market: 'RoundPda1111111111111111111111111111111111' })];
+    const [bet] = chainPositions(notes, [], () => undefined);
+    expect(bet.marketId).toBe('RoundPda1111111111111111111111111111111111');
+    expect(bet.outcome).toBe('down');
+    expect(bet.sharesReceived).toBe(985_050n);
+    expect(bet.marketQuestion).toContain('Up or Down');
+    expect(bet.id).toBe('chain:turbo:42:2');
+  });
+
+  it('does not list a parlay ticket (kind 5) as a market position: My Parlays shows it', () => {
+    expect(chainPositions([note({ kind: KIND.PARLAY, asset: 77n, sub: 0 })], [], () => undefined)).toHaveLength(0);
+  });
 });

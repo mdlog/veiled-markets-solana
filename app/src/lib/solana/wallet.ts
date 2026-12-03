@@ -2,9 +2,14 @@
 //
 // NEAR-origin: src/lib/wallet.ts. On NEAR this file held the Aleo adapters (Leo, Fox, Soter, Shield, Puzzle). On
 // Solana the adapter is Wallet Standard (./wallet-bridge.tsx, ./wallet-store.ts), so only the balance reads and the
-// manager the store calls are kept. Public balances are read from the Solana RPC for the pool's mUSDC.
-import { Connection, PublicKey } from '@solana/web3.js';
-import { RPC_URL, USDC_MINT } from './config';
+// manager the store calls are kept. Public balances (SOL and the pool's mUSDC) are read from the services API,
+// GET /v1/wallet/:address/balances (the only route a wallet address is sent to besides the deposit screening); in demo
+// mode (?source=mock) from the demo wallet (mock/wallet.ts).
+import { createApi, toDataError } from './api';
+import { USDC_MINT } from './config';
+import { isMockData } from './mode';
+import { mockWalletBalances } from './mock/wallet';
+import { cachedView, invalidateViews } from './rpc';
 import { walletStore } from './wallet-store';
 
 export type NetworkType = 'devnet' | 'mainnet' | 'testnet';
@@ -29,7 +34,34 @@ export interface WalletBalance {
 
 export const EMPTY_BALANCE: WalletBalance = { public: 0n, private: 0n, usdcxPublic: 0n, usdcxPrivate: 0n, usadPublic: 0n, usadPrivate: 0n };
 
-const connection = () => new Connection(RPC_URL, 'confirmed');
+const api = createApi();
+
+/** The wallet's public balances as the API reads them (cached 10 s there, 5 s here). */
+export interface PublicBalances {
+  /** Lamports. */
+  lamports: bigint;
+  /** mUSDC (the pool's collateral), micro units, over all the wallet's token accounts of the mint. */
+  usdc: bigint;
+  /** False when the wallet has no token account for the mint yet. */
+  usdcAccount: boolean;
+}
+
+export function readPublicBalances(address: string): Promise<PublicBalances> {
+  if (isMockData()) return Promise.resolve(mockWalletBalances(address));
+  return cachedView(`wallet:${address}`, 5000, async () => {
+    try {
+      const b = await api.walletBalances(address);
+      return { lamports: BigInt(b.sol), usdc: BigInt(b.usdc), usdcAccount: b.usdc_account };
+    } catch (e) {
+      throw toDataError(e, `/v1/wallet/${address}/balances`);
+    }
+  });
+}
+
+/** Forget a wallet's cached public balances (after a deposit or a withdrawal). */
+export function invalidatePublicBalances(address?: string): void {
+  invalidateViews(address ? `wallet:${address}` : 'wallet:');
+}
 
 /** Lamports per micro-SOL: the store keeps the native balance in 6-decimal micro units, as the NEAR UI did. */
 export const LAMPORTS_PER_MICRO_SOL = 1000n;
@@ -39,17 +71,14 @@ export const LAMPORTS_PER_MICRO_SOL = 1000n;
  * 6-decimal unit its formatters (formatCredits) read.
  */
 export async function fetchPublicBalance(address: string): Promise<bigint> {
-  return BigInt(await connection().getBalance(new PublicKey(address))) / LAMPORTS_PER_MICRO_SOL;
+  return (await readPublicBalances(address)).lamports / LAMPORTS_PER_MICRO_SOL;
 }
 
-/** mUSDC (the pool's collateral) held by the wallet, in micro units; 0 when it has no token account. */
+/** mUSDC (the pool's collateral) held by the wallet, in micro units; 0 when it has no token account (or another mint). */
 export async function fetchUsdcxPublicBalance(address: string, mint: string = USDC_MINT): Promise<bigint> {
-  try {
-    const accounts = await connection().getParsedTokenAccountsByOwner(new PublicKey(address), { mint: new PublicKey(mint) });
-    return accounts.value.reduce((s, a) => s + BigInt(a.account.data.parsed.info.tokenAmount.amount as string), 0n);
-  } catch {
-    return 0n;
-  }
+  // Solana has one collateral: the NEAR store also asks for its USAD slot, which has no mint here.
+  if (mint !== USDC_MINT) return 0n;
+  return (await readPublicBalances(address)).usdc;
 }
 
 /**

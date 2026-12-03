@@ -10,6 +10,11 @@
 //     longer a standalone tab) — users see resolution rules without needing
 //     to switch tabs.
 //   - Sidebar: recent results
+//
+// NEAR-origin. On Solana the rounds come from /v1/venue/rounds (the keeper
+// opens one per symbol every few minutes from the Pyth account; anyone settles
+// it from the same account). History rows link the round account and the Pyth
+// price account on the explorer, and /verify/turbo/:round shows both prices.
 // ============================================================================
 
 import { explorerAddress } from '@/lib/solana/explorer'
@@ -26,9 +31,10 @@ import {
   ChevronLeft, ChevronRight,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { getTransactionUrl } from '@/lib/config'
-import { TURBO_ORACLE_URL } from '@/lib/solana/config'
-import { VEILED_CONTRACT as NEAR_CONTRACT_ID } from '@/lib/solana/config'
+import { VENUE_PROGRAM_ID as NEAR_CONTRACT_ID } from '@veiled/sdk/constants'
+import { currentTurboRound, listTurboRounds, pythNumber } from '@/lib/solana/turbo'
+/** Explorer link for an account (the round, the Pyth price account) on this cluster. */
+const getTransactionUrl = (address: string) => explorerAddress(address)
 import { useTurboPriceSource } from '@/hooks/useTurboPriceSource'
 
 interface ResolvedEntry {
@@ -37,8 +43,8 @@ interface ResolvedEntry {
   closing_price: number
   direction: 'UP' | 'DOWN'
   timestamp: string              // resolve timestamp (ISO)
-  create_tx?: string             // aleo_tx_id from create event
-  resolve_tx?: string            // aleo_tx_id from resolve event
+  create_tx?: string             // the TurboRound account (opened by the keeper, settled on chain)
+  resolve_tx?: string            // the Pyth price account the round opened and settled from
   create_timestamp?: string      // create timestamp (ISO)
   create_block?: number          // aleo block height at create
   resolve_block?: number         // aleo block height at resolve
@@ -81,7 +87,7 @@ interface TurboCurrentMarket {
   baseline_price: number
   deadline: string
   deadline_ms?: number
-  status: 'active' | 'resolving' | 'resolved'
+  status: 'active' | 'resolving' | 'resolved' | 'cancelled'
   closing_price?: number
 }
 
@@ -121,12 +127,10 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
   // logic. Polls every 10s — enough to catch market chain transitions.
   useEffect(() => {
     let cancelled = false
-    const ORACLE_URL = TURBO_ORACLE_URL
     const fetchMarket = async () => {
       try {
-        const res = await fetch(`${ORACLE_URL}/chain/symbol?symbol=${symbol}`)
-        if (!res.ok) return
-        const m = (await res.json()) as TurboCurrentMarket
+        const m = await currentTurboRound(symbol)
+        if (!m) return
         if (!cancelled) setCurrentMarket(m)
       } catch {}
     }
@@ -145,91 +149,27 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
     let cancelled = false
     const fetchHistory = async () => {
       try {
-        const SBURL = TURBO_ORACLE_URL
-        const SBKEY = 'public'
-        if (!SBURL || !SBKEY) {
-          console.warn('[turbo-history] turbo oracle URL not set')
-          return
-        }
-        const headers = { apikey: SBKEY, authorization: `Bearer ${SBKEY}` }
-
-        // Pull a large page of resolves so the History tab's client-side
-        // pagination can walk back through the full testnet run. 500 rows
-        // ≈ 1.7 days of rolling 5-minute rounds, which covers typical dev
-        // sessions. `Prefer: count=exact` still gives us the true DB total
-        // in the Content-Range header so the summary card ("X total rounds")
-        // stays accurate even if the user has more than 500 historical
-        // rounds. Create events are pulled 2× so the market_id join below
-        // doesn't miss any resolve.
-        const RESOLVE_FETCH_LIMIT = 500
-        const CREATE_FETCH_LIMIT = 1000
-        const [resolveRes, createRes] = await Promise.all([
-          fetch(
-            `${SBURL}/rest/v1/turbo_oracle_audit?event=eq.resolve&symbol=eq.${symbol}&order=created_at.desc&limit=${RESOLVE_FETCH_LIMIT}`,
-            { headers: { ...headers, Prefer: 'count=exact' } },
-          ),
-          fetch(
-            `${SBURL}/rest/v1/turbo_oracle_audit?event=eq.create&symbol=eq.${symbol}&order=created_at.desc&limit=${CREATE_FETCH_LIMIT}`,
-            { headers },
-          ),
-        ])
-        if (!resolveRes.ok || !createRes.ok) {
-          console.error(
-            `[turbo-history] supabase fetch failed — resolve=${resolveRes.status} create=${createRes.status}`,
-            !resolveRes.ok ? await resolveRes.text() : '',
-            !createRes.ok ? await createRes.text() : '',
-          )
-          return
-        }
-        // Parse Content-Range header set by Supabase (present because of
-        // our `Prefer: count=exact` request). Format: "0-19/543" where 543
-        // is the total count of matching rows. Falls back to the fetched
-        // row count if the header is missing or malformed.
-        const contentRange = resolveRes.headers.get('content-range') || ''
-        const totalFromHeader = (() => {
-          const parts = contentRange.split('/')
-          const n = parts.length === 2 ? parseInt(parts[1], 10) : NaN
-          return Number.isFinite(n) ? n : null
-        })()
-
-        const resolveRows = (await resolveRes.json()) as any[]
-        const createRows = (await createRes.json()) as any[]
-        // devLog('[turbo-history]' + ${symbol}: ${resolveRows.length} resolve rows (of ${totalFromHeader ?? '?'} total), ${createRows.length} create rows`)
+        // The settled rounds, newest first (live ones from their accounts, older ones from the index). 200 rows
+        // ≈ 17 hours of 5-minute rounds; the summary card counts them.
+        const resolveRows = await listTurboRounds({ symbol, status: 'resolved', limit: 200 })
         if (cancelled) return
 
-        setTotalRoundsCount(totalFromHeader ?? resolveRows.length)
-
-        // Build a lookup: market_id → create event row. Create events are
-        // pulled with a bigger limit so we don't miss the matching create
-        // for each resolve (resolves come later so the create for a given
-        // resolve is always older — fetching 2× resolves' limit is safe).
-        const createByMarketId = new Map<string, any>()
-        for (const c of createRows) {
-          if (c.market_id && !createByMarketId.has(c.market_id)) {
-            createByMarketId.set(c.market_id, c)
-          }
-        }
+        setTotalRoundsCount(resolveRows.length)
 
         setHistory(resolveRows.map(r => {
-          const createRow = createByMarketId.get(r.market_id)
-          // Prefer the baseline from the resolve row's metadata (always
-          // written by the backend), fall back to the create row's
-          // pyth_price which is the baseline_price captured at creation.
-          const baseline = Number(
-            r.metadata?.baseline_price ?? createRow?.pyth_price ?? 0,
-          )
-          const closing = Number(r.pyth_price)
+          // The baseline is the RoundOpened price and the final price the RoundSettled one, both read on chain from
+          // the Pyth account. A tie settles DOWN (UP only on a strictly higher close).
+          const baseline = pythNumber(r.open_price)
+          const closing = pythNumber(r.close_price)
           return {
-            market_id: r.market_id,
+            market_id: r.round,
             baseline_price: baseline,
             closing_price: closing,
-            direction: closing > baseline ? 'UP' : 'DOWN',
-            timestamp: r.created_at,
-            create_tx: createRow?.aleo_tx_id,
-            resolve_tx: r.aleo_tx_id,
-            create_timestamp: createRow?.created_at,
-            create_block: createRow?.aleo_block != null ? Number(createRow.aleo_block) : undefined,
-            resolve_block: r.aleo_block != null ? Number(r.aleo_block) : undefined,
+            direction: r.winner === 'up' ? 'UP' : 'DOWN',
+            timestamp: new Date((r.close_price?.publish_time ?? r.close_ts) * 1000).toISOString(),
+            create_tx: r.round,
+            resolve_tx: r.price_account,
+            create_timestamp: new Date(r.open_ts * 1000).toISOString(),
           } satisfies ResolvedEntry
         }))
       } catch {}
@@ -239,8 +179,8 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
     return () => { cancelled = true; clearInterval(id) }
   }, [symbol])
 
-  // Fetch the create_tx for the current active market from Supabase.
-  // The oracle's /chain/symbol endpoint doesn't surface the Aleo tx_id of
+  // NEAR-origin: fetched the create_tx for the current active market from Supabase. On Solana the Verify CTA links
+  // the live round's account. The oracle's /chain/symbol endpoint doesn't surface the Aleo tx_id of
   // the create_market_turbo call, but the backend audit log does. Query a
   // single row scoped by market_id — the create event is written within a
   // few seconds of the on-chain create tx finalising, so in the normal case
@@ -252,26 +192,8 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
       setCurrentCreateTx(null)
       return
     }
-    let cancelled = false
-    ;(async () => {
-      try {
-        const SBURL = TURBO_ORACLE_URL
-        const SBKEY = 'public'
-        if (!SBURL || !SBKEY) return
-        const headers = { apikey: SBKEY, authorization: `Bearer ${SBKEY}` }
-        const res = await fetch(
-          `${SBURL}/rest/v1/turbo_oracle_audit?event=eq.create&market_id=eq.${encodeURIComponent(marketId)}&select=aleo_tx_id&limit=1`,
-          { headers },
-        )
-        if (!res.ok) return
-        const rows = (await res.json()) as Array<{ aleo_tx_id?: string }>
-        const tx = rows?.[0]?.aleo_tx_id
-        if (!cancelled) setCurrentCreateTx(tx && tx !== 'unknown' ? tx : null)
-      } catch {
-        /* best-effort — button falls back to hidden */
-      }
-    })()
-    return () => { cancelled = true }
+    // The live round's own account: the keeper's open_round wrote its baseline there.
+    setCurrentCreateTx(marketId)
   }, [currentMarket?.market_id])
 
   // Compute simple stats from history
@@ -639,7 +561,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                                     href={getTransactionUrl(createTx)}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    title="View create_market_turbo tx on Aleo explorer"
+                                    title="View the round account (baseline and settlement) on the explorer"
                                     className="shrink-0 text-surface-500 hover:text-amber-400 transition-colors"
                                   >
                                     <ExternalLink className="w-3 h-3" />
@@ -670,7 +592,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                                     href={getTransactionUrl(resolveTx)}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    title="View resolve_market tx on Aleo explorer"
+                                    title="View the Pyth price account the round settled from"
                                     className="shrink-0 text-surface-500 hover:text-amber-400 transition-colors"
                                   >
                                     <ExternalLink className="w-3 h-3" />
@@ -856,14 +778,12 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                           ? new Date(currentMarket.deadline_ms).toLocaleString('en-US', {
                               year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
                             })
-                          : currentMarket?.deadline
-                            ? `Block ${currentMarket.deadline}`
-                            : '—'}
+                          : '—'}
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-surface-500">Token</span>
-                      <span className="text-xs font-medium text-white">NEAR</span>
+                      <span className="text-xs font-medium text-white">USDC (private)</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-surface-500">Oracle</span>
@@ -903,7 +823,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                       href={getTransactionUrl(currentCreateTx)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title="View create_turbo_market transaction on NearBlocks"
+                      title="View this round's account on the explorer"
                       className="mt-4 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-brand-500/8 border border-brand-500/15 text-brand-400 hover:bg-brand-500/15 hover:border-brand-500/30 transition-all text-xs font-semibold"
                     >
                       <Shield className="w-3.5 h-3.5" />

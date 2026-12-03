@@ -64,13 +64,15 @@ export interface PositionView {
   side: 'yes' | 'no';
   shares: bigint;
   notes: OwnedNote[];
-  /** Note kind: 2 pm-AMM shares (the default), 6 venue outcome shares, 3 venue LP units. */
+  /** Note kind: 2 pm-AMM shares (the default), 6 venue outcome shares, 3 venue LP units, 4 a turbo stake, 5 a parlay ticket. */
   kind?: number;
   /** Venue positions: the outcome (1..4); 0 for LP units. */
   outcome?: number;
 }
 
-export type HistoryKind = 'deposit' | 'buy' | 'sell' | 'redeem' | 'withdraw' | 'refund' | 'lp_add' | 'lp_withdraw' | 'create';
+export type HistoryKind =
+  | 'deposit' | 'buy' | 'sell' | 'redeem' | 'withdraw' | 'refund' | 'lp_add' | 'lp_withdraw' | 'create'
+  | 'turbo_bet' | 'turbo_claim' | 'parlay_buy' | 'parlay_claim';
 
 export interface HistoryEntry {
   id: string;
@@ -84,6 +86,10 @@ export interface HistoryEntry {
   /** Venue entries: the outcome traded (1..4), and true for every venue action (kinds 3 and 6). */
   outcome?: number;
   venue?: boolean;
+  /** Turbo entries (kind 4): `marketId` is the round's asset id, `market` its TurboRound PDA, `outcome` the side. */
+  turbo?: boolean;
+  /** Parlay entries (kind 5): `marketId` is the ticket's asset id, `market` its Ticket PDA. */
+  parlay?: boolean;
   leafIndex: number;
   tree: number;
   signature?: string;
@@ -179,19 +185,67 @@ export function venueFootprint(a: Pick<VenueInput, 'action' | 'market' | 'amount
   ];
 }
 
+/**
+ * A private turbo action (actions 12–13): a bet spends USDC notes for a kind-4 stake note `(4, round asset id, side)`;
+ * a claim spends the stake note for USDC (the pari-mutuel payout, or the stake back on a cancelled round).
+ */
+export interface TurboInput {
+  keys: NoteKeys;
+  wallet: string;
+  snapshot: PrivateSnapshot;
+  action: 'bet' | 'claim';
+  /** The round as the keeper opened it: its PDA, the notes' asset id, and (symbol, open_ts) the planner checks. */
+  round: { address: string; assetId: string; symbol: string; openTs: number };
+  /** 1 UP, 2 DOWN. */
+  side: 1 | 2;
+  /** bet: the USDC to spend (the relayer fee comes off first); claim: the stake to claim. */
+  amount: bigint;
+}
+
+/** A private parlay action (actions 14–15). */
+export interface ParlayInput {
+  keys: NoteKeys;
+  wallet: string;
+  snapshot: PrivateSnapshot;
+  action: 'buy' | 'claim';
+  /** buy: the slip, 2..4 legs (venue market id, outcome 1..4) in order, and the stake. */
+  legs?: readonly { marketId: string; outcome: number }[];
+  stake?: bigint;
+  /** buy: how far the payout may fall below the quote, in basis points (default 200, as parlay-smoke). */
+  slippageBps?: number;
+  /** claim: the ticket (its PDA and the kind-5 note's asset id). */
+  ticket?: { address: string; assetId: string };
+}
+
+/** What a parlay buy or claim leaves: the ticket (PDA, asset id) and, for a buy, the payout the note holds. */
+export interface ParlayResult extends ActionResult {
+  ticket: string;
+  assetId: string;
+  payout?: bigint;
+}
+
+/** The program refusals a turbo or parlay action names, in plain words (moved to ./relayer, where refusals are explained). */
+import { VENUE_REFUSAL_TEXT } from './relayer';
+export { VENUE_REFUSAL_TEXT };
+
 const hexBytes = (h: string): Uint8Array => Uint8Array.from(h.match(/../g) ?? [], (b) => parseInt(b, 16));
 
 const hex32 = (x: bigint) => x.toString(16).padStart(64, '0');
 const ACTION_KIND: Record<number, HistoryKind> = {
   0: 'deposit', 1: 'buy', 2: 'sell', 3: 'redeem', 4: 'withdraw',
   5: 'buy', 6: 'sell', 7: 'redeem', 8: 'refund', 9: 'lp_add', 10: 'lp_withdraw', 11: 'create',
+  12: 'turbo_bet', 13: 'turbo_claim', 14: 'parlay_buy', 15: 'parlay_claim',
 };
 /** Venue note kinds: outcome shares (6) and LP units (3); their asset is the venue market id. */
 const isVenueKind = (kind: number) => kind === KIND.VENUE_SHARES || kind === KIND.LP;
+/** Notes whose leaf names a venue account: the TurboRound of a stake (4) and the Ticket of a parlay (5). */
+const isVenueAccountKind = (kind: number) => kind === KIND.TURBO || kind === KIND.PARLAY;
 /** Actions that spend USDC notes for something else: their USDC is what the notes lost. */
-const SPENDS_USDC: readonly HistoryKind[] = ['buy', 'withdraw', 'lp_add', 'create'];
+const SPENDS_USDC: readonly HistoryKind[] = ['buy', 'withdraw', 'lp_add', 'create', 'turbo_bet', 'parlay_buy'];
 /** Actions that pay USDC for shares or LP units: their USDC is the note they minted. */
-const PAYS_USDC: readonly HistoryKind[] = ['sell', 'redeem', 'refund', 'lp_withdraw'];
+const PAYS_USDC: readonly HistoryKind[] = ['sell', 'redeem', 'refund', 'lp_withdraw', 'turbo_claim', 'parlay_claim'];
+/** Actions that mint the position note (the right leaf): its amount is the shares, stake or ticket payout. */
+const MINTS_POSITION: readonly HistoryKind[] = ['buy', 'lp_add', 'create', 'turbo_bet', 'parlay_buy'];
 
 // ------------------------------------------------------------------ scanning
 
@@ -218,7 +272,12 @@ export function scanNotes(
       notes.push({
         ...n,
         tree,
-        market: n.kind === KIND.SHARES || isVenueKind(n.kind) ? (leaf?.market ?? marketById(n.asset.toString())) : null,
+        market:
+          n.kind === KIND.SHARES || isVenueKind(n.kind)
+            ? (leaf?.market ?? marketById(n.asset.toString()))
+            : isVenueAccountKind(n.kind)
+              ? (leaf?.market ?? null)
+              : null,
         action: leaf?.action ?? 0,
         t: leaf?.t ?? 0,
       });
@@ -227,9 +286,9 @@ export function scanNotes(
   const live = notes.filter((n) => n.status !== 'spent' && n.amount > 0n);
   const balance = live.filter((n) => n.kind === KIND.USDC).reduce((s, n) => s + n.amount, 0n);
   const posMap = new Map<string, PositionView>();
-  for (const n of live.filter((x) => x.kind === KIND.SHARES || isVenueKind(x.kind))) {
+  for (const n of live.filter((x) => x.kind === KIND.SHARES || isVenueKind(x.kind) || isVenueAccountKind(x.kind))) {
     const key = `${n.kind}:${n.asset}:${n.sub}`;
-    const venue = isVenueKind(n.kind);
+    const venue = isVenueKind(n.kind) || isVenueAccountKind(n.kind);
     const p = posMap.get(key) ?? {
       marketId: n.asset.toString(),
       market: n.market,
@@ -258,7 +317,7 @@ export function scanNotes(
       const spentInputs = (left.nullifiers ?? []).map((h) => byNullifier.get(h)).filter((n): n is OwnedNote => !!n);
       const inputTotal = spentInputs.reduce((s, n) => s + n.amount, 0n);
       const consumed = kind === 'deposit' || spentInputs.length === 0 ? 0n : inputTotal - (change?.amount ?? 0n);
-      const shareNote = kind === 'buy' || kind === 'lp_add' || kind === 'create' ? minted : spentInputs[0];
+      const shareNote = MINTS_POSITION.includes(kind) ? minted : spentInputs[0];
       const entry: HistoryEntry = {
         id: `${tree}:${left.index}`,
         t: left.t ?? 0,
@@ -273,7 +332,7 @@ export function scanNotes(
                 ? minted.amount
                 : (minted?.amount ?? 0n),
         shares:
-          kind === 'buy' || kind === 'lp_add' || kind === 'create'
+          MINTS_POSITION.includes(kind)
             ? (minted && minted.kind !== KIND.USDC ? minted.amount : 0n)
             : PAYS_USDC.includes(kind)
               ? consumed
@@ -290,6 +349,13 @@ export function scanNotes(
         entry.marketId = shareNote.asset.toString();
         entry.market = shareNote.market;
         if (shareNote.kind === KIND.VENUE_SHARES) entry.outcome = shareNote.sub;
+      } else if (shareNote && isVenueAccountKind(shareNote.kind)) {
+        if (shareNote.kind === KIND.TURBO) {
+          entry.turbo = true;
+          entry.outcome = shareNote.sub;
+        } else entry.parlay = true;
+        entry.marketId = shareNote.asset.toString();
+        entry.market = shareNote.market;
       }
       history.push(entry);
     }
@@ -835,6 +901,230 @@ export class SdkEngine {
     const what = venueWhat(a, sent.reduce((s, x) => s + x.fee, 0n));
     return this.result(sent, venueFootprint(a, (sent[0] as Sent).relayer, what));
   }
+
+  /** One private action through veiled → veiled_venue: prove here, the relayer submits (the shared tail of 12–15). */
+  private async proveRelay(plan: TransactPlan, wire: (args: TransactArgs, current: TransactPlan) => WireRelayRequest, onPart: OnStep): Promise<{ signature: string; ms: number }> {
+    let ms = 0;
+    try {
+      const result = await proveAndSubmit(plan, {
+        prove: async (inputs: SpendCircuitInputs) => {
+          const pr = await this.prove(inputs, { onProgress: (e) => onPart({ step: e.stage, pct: e.pct }) });
+          ms += pr.ms;
+          return { proof128: proof256To128(pr.proof256) };
+        },
+        submit: async (args: TransactArgs, current: TransactPlan) => {
+          onPart({ step: 'relay' });
+          try {
+            return (await this.api.relay(wire(args, current))).signature;
+          } catch (e) {
+            throw toDataError(e, '/v1/relay');
+          }
+        },
+        latestTree: (id: number) => this.latestTree(id),
+        maxAttempts: 3,
+        isUnknownRoot: (e: unknown) => e instanceof DataError && e.code === 'stale-root',
+        onRetry: (e: { reproved: boolean }) =>
+          onPart({ step: 'refresh', detail: e.reproved ? 'The pool moved on while your proof was built. Nothing was spent.' : 'Waiting for the relayer to see the newest pool state. Nothing was spent.' }),
+      });
+      onPart({ step: 'confirm' });
+      return { signature: result.result, ms };
+    } catch (e) {
+      if (e instanceof UnknownRootError) throw new DataError('stale-root', 'The pool kept moving while your proof was built.', 'Nothing was spent. Try again in a moment.');
+      if (e instanceof PlanExpiredError) throw new DataError('relayer-refused', 'This order expired before it was accepted.', 'Nothing was spent. Try again.');
+      throw toDataError(e, '/v1/relay');
+    }
+  }
+
+  /**
+   * TURBO_BET (12) or TURBO_CLAIM (13). The relayer quotes `turbo_bet` / `turbo_claim` on the round; the plan binds
+   * the round's (symbol, open_ts), so the planner refuses a note bet into, or claimed from, another round.
+   */
+  async turbo(a: TurboInput, on: OnStep): Promise<ActionResult> {
+    const cfg = await readConfig();
+    const feeRecipient = cfg.relayerFeeAccount;
+    if (!feeRecipient) throw new DataError('relayer-down', 'The relayer has no fee account configured.', 'Nothing was spent. Try again later.');
+    const bet = a.action === 'bet';
+    on({ step: 'select' });
+    const assetId = BigInt(a.round.assetId);
+    const parts = bet ? partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, a.amount) : partsFor(a.snapshot.notes, KIND.TURBO, assetId, a.side, a.amount);
+    const sent = await runParts(parts, on, async (part, index, onPart) => {
+      if (index > 0) onPart({ step: 'select' });
+      const q = await this.api.quote({ action: bet ? 'turbo_bet' : 'turbo_claim', amount: part.amount, market: a.round.address, side: a.side }).catch((e: unknown) => {
+        throw toDataError(e, '/v1/quote');
+      });
+      if (q.fee_recipient && q.fee_recipient !== feeRecipient) {
+        throw new DataError('relayer-refused', 'The relayer quoted a different fee account than its config.', 'Nothing was spent. Reload and try again.');
+      }
+      const fee = feeFor(BigInt(q.relayer_fee), 0n, q.max_fee != null ? { maxFee: Number(q.max_fee) } : cfg);
+      const tree = await this.latestTree(part.tree);
+      let plan: TransactPlan;
+      try {
+        plan = planTransact({
+          keys: a.keys,
+          tree,
+          notes: part.notes,
+          action: bet ? ACTION.TURBO_BET : ACTION.TURBO_CLAIM,
+          side: a.side,
+          market: a.round.address,
+          marketId: assetId,
+          outAmount: part.amount,
+          fee,
+          minOutput: 0n,
+          recipient: null,
+          programId: cfg.programId,
+          cluster: cfg.clusterCode ?? CLUSTER[cfg.cluster],
+          feeRecipient,
+          validUntil: validUntilFor(q.valid_until_suggested, cfg),
+          maxFee: BigInt(Math.min(cfg.maxFee || 1_000_000, 1_000_000)),
+          now: BigInt(Math.floor(Date.now() / 1000)),
+          round: { symbol: a.round.symbol, openTs: BigInt(a.round.openTs) },
+        });
+      } catch (e) {
+        planError(e);
+      }
+      const r = await this.proveRelay(plan, (args, current) => ({ nf1: toHex(current.nf1), nf2: toHex(current.nf2), args: toRelayArgs(args), market: a.round.address }), onPart);
+      return { ...r, relayer: cfg.relayer ?? 'the Veiled relayer', fee };
+    });
+    const fees = sent.reduce((s, x) => s + x.fee, 0n);
+    return this.result(sent, turboFootprint(a, (sent[0] as Sent).relayer, fees));
+  }
+
+  /**
+   * PARLAY_BUY (14) or PARLAY_CLAIM (15), in parlay-smoke's order: quote the slip (/v1/venue/parlay/quote), plan with
+   * `parlay.legs` (the planner derives the ticket from the legs and nf1), prove, then relay with `market` = the ticket
+   * and `legs` = the leg markets. A buy is one private action: the ticket is bound to its first note.
+   */
+  async parlay(a: ParlayInput, on: OnStep): Promise<ParlayResult> {
+    const cfg = await readConfig();
+    const feeRecipient = cfg.relayerFeeAccount;
+    if (!feeRecipient) throw new DataError('relayer-down', 'The relayer has no fee account configured.', 'Nothing was spent. Try again later.');
+    const maxFee = BigInt(Math.min(cfg.maxFee || 1_000_000, 1_000_000));
+    const now = BigInt(Math.floor(Date.now() / 1000));
+    on({ step: 'select' });
+    if (a.action === 'buy') {
+      const legs = (a.legs ?? []).map((l) => ({ marketId: BigInt(l.marketId), outcome: l.outcome }));
+      const q = await this.api.parlayQuote({ legs, stake: a.stake ?? 0n, slippageBps: a.slippageBps ?? 200 }).catch((e: unknown) => {
+        throw toDataError(e, '/v1/venue/parlay/quote');
+      });
+      if (!q.ok || !q.out_amount || !q.relayer_fee || !q.min_payout || !q.payout) {
+        throw new DataError('relayer-refused', VENUE_REFUSAL_TEXT[q.refusal ?? ''] ?? 'The venue would refuse this parlay now.', `${q.refusal ?? 'No relayer quote'}. Nothing was spent.`);
+      }
+      const fee = feeFor(BigInt(q.relayer_fee), 0n, cfg);
+      const parts = partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, BigInt(q.out_amount));
+      if (parts.length > 1) {
+        throw new DataError('note-fragmented', 'A parlay is one private action, and your balance is split over more notes than one action can combine.', 'Make a smaller trade first to combine notes, or lower the stake.');
+      }
+      const part = parts[0] as Part<OwnedNote>;
+      let plan: TransactPlan;
+      try {
+        plan = planTransact({
+          keys: a.keys,
+          tree: await this.latestTree(part.tree),
+          notes: part.notes,
+          action: ACTION.PARLAY_BUY,
+          side: legs.length,
+          market: null,
+          marketId: null,
+          outAmount: BigInt(q.out_amount),
+          fee,
+          minOutput: BigInt(q.min_payout),
+          recipient: null,
+          programId: cfg.programId,
+          cluster: cfg.clusterCode ?? CLUSTER[cfg.cluster],
+          feeRecipient,
+          validUntil: now + 600n,
+          maxFee,
+          now,
+          parlay: { legs },
+        });
+      } catch (e) {
+        planError(e);
+      }
+      const ticket = plan.parlay;
+      if (!ticket) throw new DataError('unknown', 'The planner did not derive a ticket for this parlay.');
+      const r = await this.proveRelay(
+        plan,
+        (args, current) => ({
+          nf1: toHex(current.nf1),
+          nf2: toHex(current.nf2),
+          args: toRelayArgs(args),
+          market: (current.parlay ?? ticket).ticket.toBase58(),
+          legs: (current.parlay ?? ticket).remaining.slice(1).map((k) => k.toBase58()),
+        }),
+        on,
+      );
+      const relayer = cfg.relayer ?? 'the Veiled relayer';
+      return {
+        ...this.result([{ ...r, relayer, fee }], parlayFootprint('buy', relayer, BigInt(a.stake ?? 0n), legs.length)),
+        ticket: ticket.ticket.toBase58(),
+        assetId: ticket.assetId.toString(),
+        payout: BigInt(q.payout),
+      };
+    }
+    const t = a.ticket;
+    if (!t) throw new DataError('unknown', 'No ticket to claim.');
+    const assetId = BigInt(t.assetId);
+    const notes = a.snapshot.notes.filter((n) => n.kind === KIND.PARLAY && n.asset === assetId && n.status !== 'spent' && n.amount > 0n);
+    const total = notes.reduce((s, n) => s + n.amount, 0n);
+    if (!notes.length) throw new DataError('insufficient-balance', 'The private ticket for this parlay is not in this wallet, or it was already claimed.');
+    const parts = partsFor(a.snapshot.notes, KIND.PARLAY, assetId, 0, total);
+    if (parts.length > 1) throw new DataError('note-fragmented', 'This ticket is split over notes in different trees.', 'A claim spends the whole ticket in one action.');
+    const part = parts[0] as Part<OwnedNote>;
+    const q = await this.api.quote({ action: 'parlay_claim', amount: total, market: t.address }).catch((e: unknown) => {
+      throw toDataError(e, '/v1/quote');
+    });
+    if (q.fee_recipient && q.fee_recipient !== feeRecipient) {
+      throw new DataError('relayer-refused', 'The relayer quoted a different fee account than its config.', 'Nothing was spent. Reload and try again.');
+    }
+    const fee = feeFor(BigInt(q.relayer_fee), 0n, q.max_fee != null ? { maxFee: Number(q.max_fee) } : cfg);
+    let plan: TransactPlan;
+    try {
+      plan = planTransact({
+        keys: a.keys,
+        tree: await this.latestTree(part.tree),
+        notes: part.notes,
+        action: ACTION.PARLAY_CLAIM,
+        side: 0,
+        market: t.address,
+        marketId: assetId,
+        outAmount: total,
+        fee,
+        minOutput: 0n,
+        recipient: null,
+        programId: cfg.programId,
+        cluster: cfg.clusterCode ?? CLUSTER[cfg.cluster],
+        feeRecipient,
+        validUntil: validUntilFor(q.valid_until_suggested, cfg),
+        maxFee,
+        now,
+      });
+    } catch (e) {
+      planError(e);
+    }
+    const r = await this.proveRelay(plan, (args, current) => ({ nf1: toHex(current.nf1), nf2: toHex(current.nf2), args: toRelayArgs(args), market: t.address }), on);
+    const relayer = cfg.relayer ?? 'the Veiled relayer';
+    return { ...this.result([{ ...r, relayer, fee }], parlayFootprint('claim', relayer, total, 0)), ticket: t.address, assetId: t.assetId };
+  }
+}
+
+/** The footprint of a turbo bet or claim: the relayer signs; the round and the side are public, the wallet is not. */
+export function turboFootprint(a: Pick<TurboInput, 'action' | 'round' | 'side' | 'amount'>, relayer: string, fees: bigint): FootprintLine[] {
+  const side = a.side === 1 ? 'UP' : 'DOWN';
+  return [
+    { label: 'Transaction', value: a.action === 'bet' ? `Veiled pool bet ${usdc(Number(a.amount - fees))} on ${side}` : `Veiled pool claimed a ${side} stake of ${usdc(Number(a.amount))}` },
+    { label: 'Round', value: `${a.round.symbol}/USD, opened ${new Date(a.round.openTs * 1000).toISOString().slice(11, 19)} UTC` },
+    { label: 'Signed and paid by', value: `${relayer.length > 20 ? short(relayer) : relayer} (Veiled relayer)`, mono: true },
+    { label: 'Your wallet', value: 'Not in this transaction' },
+  ];
+}
+
+/** The footprint of a parlay buy or claim. */
+export function parlayFootprint(action: 'buy' | 'claim', relayer: string, amount: bigint, legs: number): FootprintLine[] {
+  return [
+    { label: 'Transaction', value: action === 'buy' ? `Veiled pool bought a ${legs}-leg parlay ticket for ${usdc(Number(amount))}` : 'Veiled pool claimed a parlay ticket' },
+    { label: 'Signed and paid by', value: `${relayer.length > 20 ? short(relayer) : relayer} (Veiled relayer)`, mono: true },
+    { label: 'Your wallet', value: 'Not in this transaction' },
+  ];
 }
 
 const usdc = (micro: number) => `${(micro / 1_000_000).toFixed(2)} USDC`;

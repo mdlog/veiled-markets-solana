@@ -461,3 +461,246 @@ Tests (logs in `wt/logs/w7-*.log`):
 | `venue-live-market.png` | Live API: devnet market `4009151831334233383` |
 | `venue-live-resolve.png` | Live API: its Resolve tab (Close Market next, the bond notice) |
 | `venue-live-governance.png` | Live API: Governance with devnet's venue markets and settings (committee 3/2, 1 % bond floor) |
+
+## Stage 3: turbo and parlays (W8, branch `port/w8`, worktree `wt/w8`)
+
+Brief `briefs/w8-turbo-parlay-ui.md`, plus the coordinator's additions (copy, deposit UX, the deposit dialog, API
+wave 4, the done state). Built on `solana` 689de91, which includes the vault fix 902a5fc (background rescans, "Locked"
+instead of 0); that behaviour is kept. Nothing is committed. No key was read, no devnet transaction was sent, and the
+SDK is untouched.
+
+Turn it on with `VITE_FEATURES=turbo,parlays` (parlay legs are venue markets, so add `venueMarkets`; resolution and
+committee as in stage 2). Both flags are in `BUILDABLE_FEATURES`. With the flags off (the default build), smoke still
+checks that `/turbo` and `/my-parlays` redirect.
+
+### S3.1 What works
+
+**Turbo** (`lib/solana/turbo.ts`, the NEAR pages unchanged in layout):
+
+- `/turbo` (Turbo.tsx), `/turbo/:symbol` (TurboDetail + TurboRollingView + TurboMarketPanel) and the landing and
+  dashboard boards read `/v1/venue/rounds`, `/v1/venue/rounds/:id` and `/v1/venue/turbo/feeds`. The NEAR "chained
+  market" shape (`chainedOf`) keeps the pages' own logic: baseline, deadline, resolving after the close, closing price.
+- **TURBO_BET (12)** from the private balance, proved here and relayed (`betTurbo`). The stake note holds the net stake
+  (the relayer fee, then the 0.5 % venue fee, `turboNetStake`). The program's refusals have words
+  (`TurboRoundNotActive`, `TurboBettingClosed`, `TurboRoundMismatch`, `TurboNotSettled`, `TurboNotWinner`,
+  `TurboOverclaim`, in `relayer.ts VENUE_REFUSAL_TEXT`).
+- **TURBO_CLAIM (13)**: a win or a refund (cancelled round), from the panel or from Portfolio (ClaimWinningsModal's
+  turbo path). It spends every stake note of that side at once.
+- **Kind-4 notes** are recovered as "<Asset> Up or Down" bets in Portfolio and My Bets (`positions.ts`), keyed by the
+  round account.
+- **VerifyTurbo** shows each round's baseline and close as read on chain from the Pyth receiver account, with the
+  round and Pyth account links; the Hermes check needs the verifier's own Pyth key (no CoinGecko, no operator feed).
+- The demo (`?source=mock`, `mock/turbo.ts`) runs the same rules on 90-second SOL and BTC rounds.
+
+**Parlays** (`lib/solana/parlay.ts`):
+
+- The slip takes legs only from `/v1/venue/parlay/legs` (`parlayLeg` on a market); a market that is not a leg says why
+  (closed, not approved). The live quote is `/v1/venue/parlay/quote`, and a refusal is shown in words
+  (`parlayRefusalText`). A leg whose market has closed or lost its approval since it was added is marked on the slip.
+- **PARLAY_BUY (14)** as `scripts/devnet/parlay-smoke.mts` does it: the ticket PDA and its asset id derived from the
+  ticket id, min payout from the quote's slippage. The ticket address is stored at buy time (`rememberTicket`) for
+  notes whose leaf does not name it.
+- **My Parlays** lists kind-5 notes plus `/v1/venue/parlay/tickets/:address` (legs, settle state, claim state).
+  **PARLAY_CLAIM (15)** pays a win or refunds a cancelled ticket privately. The Parlays nav entry now shows when the
+  flag is on (it was `adminOnly` on NEAR).
+- **ParlayPoolAdmin** is read only: the pool, what open tickets could pay, the 110 % kept back, the room for new
+  payouts, the rules (legs, minimum stake, largest payout, fee on a won ticket) and the paused flag, from
+  `/v1/venue/parlay`. No admin action is sent from the app.
+
+**Deposit first, never silently** (coordinator 2, `lib/solana/funding.ts`, `FundingNotice`, `deposit-prompt.ts`):
+
+- The venue buy (MarketDetail), the turbo bet (TurboMarketPanel) and the parlay buy (ParlaySlip, ParlayConfirmModal)
+  spend private notes only. Short of them:
+  - if the wallet's public mUSDC covers the shortfall, the ticket says so and offers **"Deposit X USDC privately
+    first"** (the shortfall rounded up to whole USDC, at least the minimum deposit). It opens the one Deposit dialog,
+    prefilled, over the ticket; the trade waits, and "Back to your trade" returns to it;
+  - if not, it says how much of each the user holds: "Not enough USDC for this trade: it needs 2,000.00 USDC. You
+    hold 0.00 USDC private and 1,000.00 mUSDC in your wallet (public)." No button.
+- The wallet's balance is read from `/v1/wallet/:address/balances` (the only place the address is sent, with the
+  screening flow).
+
+**The Deposit and Withdraw dialogs** (coordinators 3 and 6, `FundsDialogs.tsx`, `ProofProgress.tsx`):
+
+- `wallet-usdc`: "Your wallet holds 1,234.56 mUSDC (public)." with SOL and the private balance on the next line
+  (the old "From your wallet: 0.00 USDC private" line read as "my wallet has 0"). Deposit is disabled, with the reason
+  in words, when the wallet's mUSDC or SOL is short; the devnet faucet button stays.
+- **Done state.** When a run ends well every step is green, the last one included ("Confirming" stayed grey under a
+  full bar: `finish` dropped the running step). This fixes the trade and withdraw progress too. The Deposit or Withdraw
+  button becomes a primary **Done** ("Back to your trade" when a ticket opened it), above a status line: "Updating
+  your private balance…" until the vault's background rescan sees the new note, then "Private balance: X USDC". There
+  is no auto-close: the e2e and a user reading the receipt both close it themselves.
+
+**API wave 4** (coordinator 4): venue trades from `/trades` (`VenueTrades` in MarketDetail's Activity tab, paged,
+"Private trader bought…", no wallet); fees, bond floor and committee from the `/v1/config` `venue` block
+(`venueParamsOf`); "Your votes and bonds" in Governance from `/v1/venue/votes?voter=` (`MyVenueVotes`: votes,
+disputes, committee votes, each bond locked / claimable / claimed / slashed); status badges and "Awaiting a vote" from
+`phase` (`PHASE_STATUS`, `AWAITING_VOTE_PHASES`); the odds chart from `/v1/venue/markets/:id/history` and pm-AMM
+`/v1/markets/:address` history. The devnet run's market `EP7JcXa4…` (id 3130699985079955038) is the unit fixture: it
+reads `phase: resolved`, resolved by the committee (No), with the resolver reward recovered as 9,950 micro-USDC.
+
+### S3.2 Still read from the RPC, and why
+
+| Read | Where | Why it stays |
+|---|---|---|
+| Blockhash, simulate, send, confirm of the deposit | `engine.ts deposit`, `deposit-tx.ts` | The deposit is the wallet's own transaction; only the RPC takes it. |
+| The wallet's mUSDC and SOL right before the deposit is signed | `engine.ts` → `walletFunds` | A last, `confirmed`-commitment check before a signature; the dialog itself reads the API. |
+| Simulate and confirm of public venue instructions (vote, dispute, committee, claims of bonds) | `venue-public.ts` | Wallet-signed public transactions. |
+| Faucet confirmation | `FundsDialogs` → `confirmSignature` | Waits for the faucet's transfer before re-reading the balance. |
+| A signature's status (`getSignatureStatuses`) | `store.ts`, `market-extras.ts diagnoseTransaction` | "Did my transaction land?" for a signature this browser sent. |
+| The veiled program's scheduled config change (timelock) | `scheduled.ts` (Trust) | `/v1/config` does not carry the pending change (API need 3). |
+
+Nothing reads venue accounts any more (`venue-accounts.ts` keeps only the decoder and its test). `rpc.ts`'s
+`fetchMarketAccounts`, `fetchMintHolders` and `fetchWalletTokenBalances` have no callers left.
+
+### S3.3 Needed API changes
+
+1. **Market `resolution`:** `bond_pool`, `resolver_reward`, `win_claimed` and `dispute_claimed`. The app recovers the
+   resolver reward from the protocol fees (`resolverRewardOf`: fees after × 10,000 / (10,000 − reward bps)) and
+   shows the bond pool and claim flags as 0.
+2. **Committee members in the `/v1/config` `venue` block.** Today only a market's `/votes` names them, so the
+   committee desk needs a market to read them from.
+3. **The veiled program's pending config change in `/v1/config`** (eta and new values), so Trust stops reading the
+   config account.
+4. Optional: a turbo stake lookup by round that does not need the notes (for a "your bets on this round" list without
+   unlocking). Not needed for the flows above.
+
+### S3.4 Copy (coordinator 1)
+
+- **RiskDisclosure** (18 of its 18 allowed deleted lines used):
+  - both programs named, `veiled` and `veiled_venue`, neither audited; one devnet key upgrades both;
+  - turbo: the keeper and Pyth on chain, any settler may pick a real price inside the window (60 s SOL, 150 s BTC),
+    only SOL and BTC on devnet; no operator feed, no CoinGecko; the keeper's runway;
+  - resolution: 3 voters minimum, 30-minute vote and dispute windows, a dispute bonds 3× the votes, a committee of 3
+    operator-held keys with quorum 2 and 24 hours, then cancel and refund;
+  - bonds: losing bonds go to the winning voters and the disputer, the treasury only when nobody bonded the winner;
+    the resolver reward is half the protocol fees;
+  - fees: venue fees change only through the timelock (`propose_config` → `apply_config`; 10 minutes on devnet, 72 h
+    on mainnet); the parlay fee is set directly but fixed per ticket; the turbo fee is fixed;
+  - "Account Registration" and "Two-Step Trades" became "Withdrawals Go to Your Wallet", "Deposit First" and "Key in
+    Memory Only".
+  - **Still stale, blocked by the 90 % line budget:** line 62 ("BTC, ETH and SOL"), 67 ("Once the operator
+    resolves"), 69 ("Late Resolution", 20 min / 5.5 h) and 70 ("streamed by the operator service"). Suggest adding
+    `src/pages/RiskDisclosure.tsx` to the check's `STRUCTURE` list (a copy page, like Docs and FAQ); I did not edit the
+    check.
+- **Trust:** a committee row (3 operator-held keys on devnet, quorum 2, what it can and cannot do), a turbo keeper row,
+  and the admin row names both programs. Demo controls gained "Cancel round (venue admin)" for turbo rounds this
+  browser bet on.
+- ParlayClaimModal: "Your private payout record is on its way back to the wallet" → "The payout is a private USDC note
+  in your balance: the wallet signed nothing." (and the ticket lookup no longer says "in your wallet").
+
+### S3.5 Files changed, by area
+
+- **Turbo:** `lib/solana/turbo.ts` (new), `lib/solana/mock/turbo.ts` (new), `lib/turbo-client.ts`,
+  `hooks/useTurboPriceSource.ts`, `pages/Turbo.tsx`, `pages/TurboDetail.tsx`, `pages/VerifyTurbo.tsx`,
+  `components/TurboMarketPanel.tsx`, `components/TurboRollingView.tsx`, `components/landing/data.ts`,
+  `pages/Dashboard.tsx`.
+- **Parlays:** `lib/solana/parlay.ts`, `lib/solana/mock/parlay.ts` (new), `lib/parlay-store.ts`,
+  `lib/parlay-helpers.ts`, `components/ParlaySlip.tsx`, `ParlayConfirmModal.tsx`, `ParlayClaimModal.tsx`,
+  `ParlayPoolAdmin.tsx` (read only), `pages/MyParlays.tsx` (the nav, USDC labels), `TransactionLink.tsx` (Solana
+  Explorer), `DashboardHeader.tsx` and `MobileNav.tsx` (the Parlays entry).
+- **Engine and notes:** `engine.ts`, `mock-engine.ts`, `relayer.ts`, `positions.ts`, `wallet-records.ts`,
+  `components/solana/PrivateAccount.tsx` (kinds 4 and 5), `ClaimWinningsModal.tsx` (turbo claim).
+- **Funding and dialogs:** `lib/solana/funding.ts`, `deposit-prompt.ts`, `mock/wallet.ts`, `wallet.ts`
+  (`readPublicBalances`) (new or changed); `components/solana/FundingNotice.tsx` (new), `FundsDialogs.tsx`,
+  `Dialog.tsx` (`raised`), `ProofProgress.tsx`; `pages/MarketDetail.tsx`; `App.tsx` (DepositPromptHost).
+- **API wave 4:** `lib/solana/venue.ts`, `venue-resolution.ts` (new), `history.ts` (new), `chain.ts`,
+  `market-source.ts`, `venue-accounts.ts` (RPC reads removed), `mock/venue.ts`, `lib/price-history.ts`,
+  `components/solana/VenueTrades.tsx` (new), `components/governance/MyVenueVotes.tsx` (new), `NearGovernance.tsx`.
+- **Copy:** `pages/RiskDisclosure.tsx`, `pages/Trust.tsx`.
+- **Tests:** see S3.6; `tests/e2e/flag-preview.ts` and `devnet-wallet.ts` (new helpers), `smoke.spec.ts`, `flow.spec.ts`
+  and `devnet.spec.ts` (the done state).
+
+### S3.6 Parity and tests
+
+`node wt/checks/app-parity.mjs wt/w8`: **96 baseline files compared, 0 violations.** The files this stage touched
+most, as kept lines of the NEAR baseline:
+
+| File | Kept | Note |
+|---|---|---|
+| `pages/Turbo.tsx` | 75 % (46 of 46 allowed deletions) | at the ADAPT limit; the nav was added as pure insertions |
+| `lib/turbo-client.ts` | 75 % (129 of 131) | ADAPT |
+| `pages/TurboDetail.tsx` | 87 % | |
+| `components/TurboMarketPanel.tsx` | 88 % | |
+| `pages/VerifyTurbo.tsx`, `components/TurboRollingView.tsx` | 93 % | |
+| `components/ParlaySlip.tsx`, `ParlayConfirmModal.tsx`, `ParlayClaimModal.tsx` | 98 % | |
+| `pages/MyParlays.tsx`, `lib/parlay-store.ts` | 99 % | |
+| `components/ParlayPoolAdmin.tsx` | 32 % | REPLACE: read only now |
+| `pages/RiskDisclosure.tsx` | 90 % (18 of 18) | at the limit; see S3.4 |
+| `components/MobileNav.tsx` | 82 % (8 of 11) | |
+| `lib/store.ts` | 88 % | |
+
+**Unit tests** (`npx vitest run`): **222 passed in 36 files** (163 at the start of the stage). New:
+
+- `lib/solana/turbo.test.ts`: the chained-market shape, Pyth prices, side names, odds, claimable sides,
+  `turboNetStake` (1 USDC with a 0.01 fee → 0.985050), the demo rounds and their bet / cancel / refund.
+- `lib/solana/parlay.test.ts`: refusals in words, the demo pool, a two-leg quote, the one-leg refusal, buy, ticket
+  and claim, `ticketOfNote` / `rememberTicket`, status names.
+- `lib/solana/funding.test.ts`: deposit first (1.01 needed, 0.20 private, 996.80 public → deposit 1.00), both short,
+  an unknown wallet, the minimum deposit, `FundingShortError`, `checkFunding` reading the balances route.
+- `lib/solana/venue-resolution.test.ts`: the `/v1/config` venue block, resolution state and the resolver reward on
+  the devnet market EP7JcXa4 (committee, No), `PHASE_STATUS`, the committee and a vote from the API.
+- `lib/solana/history.test.ts`: price history, trades paging, `phase` of the seeded markets, a wallet's votes and
+  bonds.
+- `lib/solana/positions.test.ts`: a kind-4 stake is recovered as an Up or Down bet; a kind-5 ticket is not a bet.
+- `components/solana/ProofProgress.test.tsx`: after a good run every deposit, withdraw and trade step is reached,
+  the last one included; a failed run stops at the failed step ("Nothing was spent").
+- `components/solana/FundsDone.test.tsx`: the Done button, "Updating your private balance…", "Private balance:
+  10.00 USDC", "Back to your trade", and the locked case.
+- `components/ParlaySlip.test.tsx` mocks the vault (the slip now reads it for the funding notice).
+
+**Gates:** `npx tsc --noEmit -p .` clean; `npm run build` ok; `npx playwright test flow smoke venue-flow turbo-flow parlay-flow`: **42 tests, all passed**. In the full run 38
+passed; smoke's Trust test (desktop and mobile) then expected 7 table rows (fixed to 9 below) and venue-flow met another
+worktree's preview on its port 4175 (no Create entry, 0 SOL); the rerun of `smoke venue-flow` passed all 36.
+
+**Mock e2e** (each builds its own preview with the flags on; `TURBO_E2E_URL` / `PARLAY_E2E_URL` reuse one):
+
+- `turbo-flow.spec.ts` (port 4176, `turbo,parlays`): the board (2 active); a 2,000 USDC bet with both balances short
+  says so and has no button; a 2 USDC bet offers "Deposit 2.00 USDC privately first", which opens the Deposit dialog
+  prefilled with the reason and the wallet's mUSDC; after the deposit (every step green, "Private balance:", Back to
+  your trade) a fresh round takes the bet, relayed, with no new wallet signature; Portfolio lists "Solana Up or Down";
+  Trust's demo controls cancel the round and Portfolio refunds it (TURBO_CLAIM); VerifyTurbo shows the baseline and
+  close with the Pyth account (7UVimffx…) and round links.
+- `parlay-flow.spec.ts` (port 4177, `venueMarkets,resolution,committee,parlays`): a venue buy short of private USDC
+  offers the deposit and does not take it; two approved legs go on the slip; the slip offers a deposit first; the
+  prefilled dialog deposits; PARLAY_BUY places a 2-leg ticket with no wallet signature; My Parlays shows it and the
+  pool; Trust cancels both leg markets; the ticket refunds its stake (PARLAY_CLAIM).
+- `smoke.spec.ts`: Trust's table has the committee and turbo keeper rows (9 rows).
+- `flow.spec.ts` F3 and F7 and `devnet.spec.ts` check the done state: the confirm step is reached, the balance line
+  updates, Done closes the dialog.
+
+**Devnet specs, opt-in and not run here** (they send relayed transactions; the reviewer runs them):
+`turbo-devnet.spec.ts` (`TURBO_DEVNET_URL`, `TURBO_DEVNET_KEY`; optional `_SYMBOL`, `_AMOUNT`, `_MARGIN`, `_SETTLE`)
+and `parlay-devnet.spec.ts` (`PARLAY_DEVNET_URL`, `PARLAY_DEVNET_KEY`; optional `_STAKE`, `_LEGS`, `_CLAIM`). The key
+file is read by path inside the Node process and never printed. Neither deposits: the tester needs the stake in its
+private balance first (devnet.spec.ts deposits). Both check that the relayed transaction does not name the wallet
+and that the wallet signed nothing. `npx playwright test --list` loads both.
+
+### S3.7 Screenshots (`app/docs/port-screens/`)
+
+| File | Shows |
+|---|---|
+| `turbo-board.png` | `/turbo`: SOL and BTC rounds, each offering the deposit first |
+| `turbo-deposit-first.png` | The Deposit dialog opened from the ticket: prefilled, the reason, the wallet's mUSDC |
+| `turbo-bet.png` | A bet relayed ("Submitted:"), the round's Pyth source |
+| `turbo-verify.png` | VerifyTurbo: baseline and close read on chain, Pyth and round links |
+| `parlay-slip.png` | The slip: live quote, two legs, the deposit offered first |
+| `parlay-ticket.png` | My Parlays: the 2-leg ticket and the house pool (read only) |
+| `parlay-claim.png` | The refund of a ticket whose legs were cancelled |
+
+### S3.8 Known issues and notes for the reviewer
+
+- **Seeded demo trades were silently skipped** (a W7 bug): `mock/venue.ts`'s `reservesOf` was a `const` arrow used
+  while the module loaded, so every seeded trade threw and was swallowed. It is a function declaration now; the demo
+  markets have their trade history and moved prices. Re-run `venue-flow` with this in mind (I did; see the gates).
+- **Pages without the nav:** `/turbo` and `/my-parlays` had no header on NEAR (they were reached from other pages).
+  Both now render `DashboardHeader` and its spacer, as My Bets does.
+- **The parlay receipt vanished**: placing a ticket empties the slip, and the confirm modal lived inside the slip's
+  tree, so "Parlay confirmed!" disappeared within a second. The modal now sits outside it. Its labels name USDC (not
+  "USDCX") and the ticket's leg count; `TransactionLink` says "View on Solana Explorer" (was "View on NearBlocks").
+- **Turbo bets were left "pending"**: `betTurbo` returns once the relayed transaction is confirmed, so the panel now
+  confirms the bet record at once; before, Portfolio's Open Positions skipped it.
+- A refundable (cancelled) ticket is listed under All, not Active, as on NEAR; the Claimable tile counts it.
+- The slip's token defaults to USDC (`USDCX` slot); an older slip in localStorage is migrated (store version 1).
+- The round title still says "5 Minutes" (devnet rounds are 300 s); the demo's rounds are 90 s.
+- No auto-close after Done: the receipt stays until the user closes it (and the e2e closes it).
+- `node scripts/sdk-types.mjs` must run before `tsc` in a fresh checkout (it writes `node_modules/.veiled-sdk-types`).

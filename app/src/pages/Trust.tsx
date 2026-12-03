@@ -11,6 +11,8 @@ import { DashboardHeader } from '@/components/DashboardHeader';
 import { Footer } from '@/components/Footer';
 import { API_URL, FEATURES, RPC_URL, SETUP_LEVEL, VEILED_PROGRAM, ZK_WASM_URL } from '@/lib/solana/config';
 import { mockVenueMarkets, mockVenuePublic } from '@/lib/solana/mock/venue';
+import { mockCancelTurboRound, mockTurbo, mockTurboRound } from '@/lib/solana/mock/turbo';
+import { invalidateTurbo } from '@/lib/solana/turbo';
 import { invalidateVenue } from '@/lib/solana/venue';
 import { invalidateReads } from '@/lib/solana/chain';
 import { ACTION_RENT_LAMPORTS, formatSol } from '@/lib/solana/fees';
@@ -27,7 +29,9 @@ import type { ScheduledChange } from '@/lib/solana/types';
 const TRUST: [string, string, string, string][] = [
   ['Public / explorers', 'Deposits and withdrawals (wallet, amount); every pool trade (market, side, amount, time)', 'Correlate by timing if a user trades right after depositing', 'Link a trade or a position to a wallet'],
   ['Relayer', 'Same as public, plus request metadata (IP)', 'Delay or refuse to relay', 'Change the action, amount, fee or recipient (bound by the proof); steal funds'],
-  ['Admin (one key on devnet; mainnet needs a multisig)', 'Same as public', 'Pause deposits, list/delist markets for new buys, change caps; change fees or the screening key only after a public timelock (72 h on mainnet); upgrade the program; resolve curated markets', 'Freeze withdrawals instantly; take more than the capped fee; send fees anywhere but Treasury; spend user notes'],
+  ['Admin (one key on devnet; mainnet needs a multisig)', 'Same as public', 'Pause deposits, list/delist markets for new buys, change caps; change fees or the screening key only after a public timelock (72 h on mainnet); upgrade both programs, veiled and veiled_venue (one devnet key holds both upgrade authorities); resolve curated markets', 'Freeze withdrawals instantly; take more than the capped fee; send fees anywhere but Treasury; spend user notes'],
+  ['Venue resolution committee (3 operator-held keys on devnet, quorum 2; disclosed)', 'Same as public', 'Decide a venue market whose vote was disputed or tied: any 2 of the 3 keys decide. On devnet the operator holds all 3, so the operator decides disputes', 'Decide a market that was not disputed or tied; decide after its 24-hour window (the market is then cancelled and refunded); touch notes or bonds'],
+  ['Turbo keeper (anyone may settle)', 'Same as public', 'Open turbo rounds and settle them first, choosing among the real Pyth prices published inside the close window (60 s for SOL, 150 s for BTC)', 'Type in a price; settle with a price from outside the window; touch stakes'],
   ['Screening service', 'Depositing/withdrawing wallet', "Refuse an attestation for a specific wallet (this can block that wallet's exit: the compliance trade-off)", 'See positions'],
   ['Market creator (external markets)', 'Same as public', 'Resolve its market; trade against the pool like any counterparty', 'Touch notes; it can win your stake only the way any counterparty can, which is why external markets are vetted before listing'],
   ['User', 'Own notes', 'Disclose any note or full history', 'Send value to another person inside the pool'],
@@ -232,6 +236,20 @@ function DemoControls() {
       setVenueError(e instanceof Error ? e.message : String(e));
     }
   };
+  // Turbo rounds this browser bet on that are not settled yet: the venue admin may cancel one (`cancel_round`), and
+  // every stake on it refunds.
+  const turboOpen = FEATURES.turbo && chainState
+    ? Object.keys(mockTurbo().bets).map((r) => mockTurboRound(r)).filter((r): r is NonNullable<typeof r> => r !== null && r.status === 'active')
+    : [];
+  const cancelTurbo = (round: string) => {
+    setVenueError(null);
+    try {
+      mockCancelTurboRound(round);
+      invalidateTurbo();
+    } catch (e) {
+      setVenueError(e instanceof Error ? e.message : String(e));
+    }
+  };
   return (
     <RecordPanel title="Demo controls" tag={false}>
       <p className="mb-4 text-sm text-surface-200">
@@ -252,6 +270,12 @@ function DemoControls() {
           <span key={v.market} className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-white/10 px-2 py-1" data-testid="venue-admin-cancel">
             <span className="max-w-[16rem] truncate text-xs text-surface-400" title={v.metadata?.question ?? v.market_id}>{v.metadata?.question ?? `Venue market #${v.market_id}`}</span>
             <Button size="sm" variant="ghost" className="text-no-400" onClick={() => cancelVenue(v.market)}>Cancel (venue admin)</Button>
+          </span>
+        ))}
+        {turboOpen.map((r) => (
+          <span key={r.round} className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-white/10 px-2 py-1" data-testid="turbo-admin-cancel">
+            <span className="text-xs text-surface-400">{r.symbol} round, closes {new Date(r.close_ts * 1000).toLocaleTimeString()}</span>
+            <Button size="sm" variant="ghost" className="text-no-400" onClick={() => cancelTurbo(r.round)}>Cancel round (venue admin)</Button>
           </span>
         ))}
         <Button size="sm" variant="secondary" onClick={() => apply((s) => { s.activeTree += 1; })}>

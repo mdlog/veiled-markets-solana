@@ -6,7 +6,22 @@
 // It is stored inside the demo chain (mock/chain.ts), so "Reset demo pool" clears it and a second tab sees it.
 // Seeded markets cover each stage: trading, voting open, a counted vote in its dispute window, a dispute with the
 // committee, resolved and cancelled. Times are relative to when the page loaded.
-import type { VenueMarketDetailResponse, VenueMarketSummary, VenueMetadata, VenueQuoteResponse, VenueStatus, VenueTrade } from '@veiled/sdk/api/types';
+import type {
+  VenueActivity,
+  VenueBondState,
+  VenueHistoryResponse,
+  VenueMarketDetailResponse,
+  VenueMarketSummary,
+  VenueMetadata,
+  VenuePhase,
+  VenueQuoteResponse,
+  VenueResolution,
+  VenueStatus,
+  VenueTrade,
+  VenueTradesResponse,
+  VenueVoterResponse,
+  VenueVotesResponse,
+} from '@veiled/sdk/api/types';
 import { DataError } from '../errors';
 import {
   advance,
@@ -20,6 +35,8 @@ import {
   FLAG,
   isFinal,
   RESOLVED_BY,
+  requiredDisputeBond,
+  requiredVoteBond,
   TIER_COMMITTEE,
   VENUE_STATUS,
   voterClaim,
@@ -312,11 +329,57 @@ const STATUS_NAME: Record<number, VenueStatus> = {
   1: 'active', 2: 'closed', 3: 'resolved', 4: 'cancelled', 5: 'pending_resolution', 6: 'pending_finalization', 7: 'disputed',
 };
 
-const reservesOf = (v: MockVenueMarket) => [0, 1, 2, 3].map((k) => v.reserves[k] ?? 0n) as [bigint, bigint, bigint, bigint];
+// A function declaration, not a const: the seeds (SEEDS, above) book their trades through it while this module loads.
+function reservesOf(v: MockVenueMarket): [bigint, bigint, bigint, bigint] {
+  return [0, 1, 2, 3].map((k) => v.reserves[k] ?? 0n) as [bigint, bigint, bigint, bigint];
+}
 
 /** The market with the clock applied (the API reads the account; the program settles on use). */
 function live(v: MockVenueMarket, at = now()): VenueMarketState {
   return advance(v.m, MOCK_VENUE_PARAMS, at);
+}
+
+/** The API's `phase`: where the market is now, the stored status moved with the clock (services venue phase). */
+export function mockPhase(m: VenueMarketState, at = now()): VenuePhase {
+  switch (m.status) {
+    case VENUE_STATUS.RESOLVED: return 'resolved';
+    case VENUE_STATUS.CANCELLED: return 'cancelled';
+    case VENUE_STATUS.DISPUTED: return m.escalationTier > 0 ? 'committee' : 'disputed';
+    case VENUE_STATUS.PENDING_FINALIZATION: return 'dispute_window';
+    case VENUE_STATUS.PENDING_RESOLUTION: return 'voting';
+    case VENUE_STATUS.CLOSED: return 'closed';
+    default: return at >= m.closeTs ? 'closed' : 'trading';
+  }
+}
+
+const RESOLVED_BY_NAME: Record<number, VenueResolution['resolved_by']> = { 1: 'admin', 2: 'votes', 3: 'committee', 4: 'dispute' };
+
+/** The API's `resolution` for a demo market. */
+export function mockResolution(m: VenueMarketState, at = now()): VenueResolution {
+  const p = MOCK_VENUE_PARAMS;
+  const voted = m.totalVoters > 0;
+  const escalated = m.escalationTier > 0;
+  return {
+    status: STATUS_NAME[m.status] ?? 'active',
+    trading_ended: m.status !== VENUE_STATUS.ACTIVE || at >= m.closeTs,
+    closed_early: m.status !== VENUE_STATUS.ACTIVE && m.closeTs > at,
+    early_close_allowed: (m.flags & FLAG.EARLY_CLOSE) !== 0,
+    close_ts: m.closeTs,
+    resolution_deadline: m.resolutionDeadline,
+    voting_deadline: voted ? m.votingDeadline : null,
+    dispute_deadline: voted ? m.disputeDeadline : null,
+    tallies: m.bonds.slice(0, m.n).map(String),
+    total_voters: m.totalVoters,
+    total_bonded: String(m.totalBonded),
+    voted_outcome: m.votedOutcome || null,
+    tie: (m.flags & FLAG.VOTE_TIE) !== 0,
+    dispute: m.disputer ? { disputer: m.disputer, proposed_outcome: m.disputeOutcome, bond: String(m.disputeBond), disputed_at: m.disputedAt } : null,
+    escalated_at: escalated ? m.escalatedAt : null,
+    committee_deadline: escalated ? m.escalatedAt + p.disputedTimeout : null,
+    committee_outcome: (m.flags & FLAG.COMMITTEE_FINALIZED) !== 0 ? m.committeeOutcome : null,
+    resolved_by: m.status === VENUE_STATUS.RESOLVED ? (RESOLVED_BY_NAME[m.resolvedBy] ?? null) : null,
+    cancel_reason: m.status === VENUE_STATUS.CANCELLED ? (escalated ? 'committee_timeout' : 'resolution_deadline') : null,
+  };
 }
 
 export function mockVenueSummary(v: MockVenueMarket): VenueMarketSummary {
@@ -341,6 +404,8 @@ export function mockVenueSummary(v: MockVenueMarket): VenueMarketSummary {
     resolved_at: m.status === VENUE_STATUS.RESOLVED ? m.resolvedAt : null,
     trades: String(v.trades),
     volume: String(v.volume),
+    resolution: mockResolution(m),
+    phase: mockPhase(m),
   };
 }
 
@@ -401,6 +466,124 @@ export function mockVenueCommittee(wallet: string | null): VenueCommittee {
 }
 
 export const mockVenueCommitteeVote = (pda: string, member: string): number | null => mockVenue().cvotes[`${pda}:${member}`] ?? null;
+
+/** The demo's /v1/venue/markets/:id/votes (its open votes; a claimed vote's account is closed, so it is not listed). */
+export function mockVenueVotes(key: string): VenueVotesResponse | null {
+  let v: MockVenueMarket;
+  try {
+    v = findMarket(mockVenue(), key);
+  } catch {
+    return null;
+  }
+  const m = live(v);
+  const p = MOCK_VENUE_PARAMS;
+  const phase = mockPhase(m);
+  const state = mockVenue();
+  const votes = Object.entries(state.votes)
+    .filter(([k]) => k.startsWith(`${v.pda}:`))
+    .map(([, x]) => ({ voter: x.voter, outcome: x.outcome, bond: String(x.bond), first: x.first, evidence: x.evidence, signature: seededSignature(x.votedAt), slot: mockChain.get().slot, block_time: x.votedAt }));
+  const committee = mockVenueCommittee(null);
+  const cvotes = Object.entries(state.cvotes)
+    .filter(([k]) => k.startsWith(`${v.pda}:`))
+    .map(([k, outcome]) => ({ member: k.slice(v.pda.length + 1), outcome, signature: seededSignature(outcome), slot: mockChain.get().slot, block_time: null }));
+  const resolution = mockResolution(m);
+  return {
+    market: v.pda,
+    market_id: v.id,
+    n: m.n,
+    resolution,
+    required_vote_bond: phase === 'closed' || phase === 'voting' ? String(requiredVoteBond(m, p)) : null,
+    required_dispute_bond: phase === 'dispute_window' ? String(requiredDisputeBond(m, p)) : null,
+    phase,
+    vote_open: (phase === 'closed' || phase === 'voting') && now() <= m.resolutionDeadline,
+    dispute_open: phase === 'dispute_window' && !m.disputer,
+    min_voters: p.minVoters,
+    votes,
+    dispute: m.disputer ? { disputer: m.disputer, original_outcome: m.votedOutcome, proposed_outcome: m.disputeOutcome, bond: String(m.disputeBond), disputed_at: m.disputedAt, signature: seededSignature(m.disputedAt) } : null,
+    committee: { members: committee.members, quorum: committee.quorum, votes: cvotes, outcome: resolution.committee_outcome, deadline: resolution.committee_deadline },
+    bond_claims: [],
+    timeline: [],
+  };
+}
+
+/** The demo's /v1/venue/markets/:id/trades: its trades, newest first (the demo does not record LP rows here). */
+export function mockVenueTrades(key: string, f: { limit?: number; before?: string } = {}): VenueTradesResponse {
+  const v = findMarket(mockVenue(), key);
+  const all: VenueActivity[] = v.recent.map((t) => ({
+    kind: t.direction,
+    outcome: t.outcome,
+    usdc: t.usdc,
+    shares: t.shares,
+    lp: null,
+    total_lp: null,
+    fees: t.fees,
+    reserves_after: t.reserves_after,
+    signature: t.signature,
+    slot: t.slot,
+    block_time: t.block_time,
+  }));
+  const start = f.before ? all.findIndex((t) => t.signature === f.before) + 1 : 0;
+  const limit = f.limit ?? 50;
+  const page = all.slice(start, start + limit);
+  return { market: v.pda, trades: page, next: start + limit < all.length ? (page[page.length - 1]?.signature ?? null) : null };
+}
+
+/** The demo's /v1/venue/markets/:id/history: equal prices at creation, then the prices after each trade. */
+export function mockVenueHistory(key: string): VenueHistoryResponse | null {
+  let v: MockVenueMarket;
+  try {
+    v = findMarket(mockVenue(), key);
+  } catch {
+    return null;
+  }
+  const n = v.m.n;
+  const priceOf = (reserves: string[]) =>
+    venueMath.pricesBps([0, 1, 2, 3].map((k) => BigInt(reserves[k] ?? '0')) as [bigint, bigint, bigint, bigint], n).map((b) => Number(b) / 10_000);
+  const trades = [...v.recent].reverse();
+  return {
+    market: v.pda,
+    n,
+    points: [
+      { ts: v.createdAt, slot: 0, prices: Array.from({ length: n }, () => 1 / n), source: 'create' as const },
+      ...trades.map((t) => ({ ts: t.block_time, slot: t.slot, prices: priceOf(t.reserves_after), source: 'trade' as const })),
+    ],
+  };
+}
+
+/** What a demo bond can do now (the API's `claim.state`). */
+function bondState(m: VenueMarketState, outcome: number): VenueBondState {
+  if (m.status === VENUE_STATUS.CANCELLED) return 'claimable';
+  if (m.status !== VENUE_STATUS.RESOLVED) return 'locked';
+  return m.winner === outcome ? 'claimable' : 'slashed';
+}
+
+/** The demo's /v1/venue/votes?voter=: the wallet's open votes, its disputes and its committee votes. */
+export function mockVenueVoter(voter: string): VenueVoterResponse {
+  const state = mockVenue();
+  const markets = Object.values(state.markets);
+  const base = (v: MockVenueMarket) => {
+    const m = live(v);
+    return { m, row: { market: v.pda, market_id: v.id, phase: mockPhase(m), winner: m.status === VENUE_STATUS.RESOLVED ? m.winner : null } };
+  };
+  const votes = markets.flatMap((v) => {
+    const x = state.votes[`${v.pda}:${voter}`];
+    if (!x) return [];
+    const { m, row } = base(v);
+    return [{ ...row, outcome: x.outcome, bond: String(x.bond), first: x.first, evidence: x.evidence, claim: { state: bondState(m, x.outcome), paid: null, signature: null }, signature: seededSignature(x.votedAt), slot: mockChain.get().slot, block_time: x.votedAt }];
+  });
+  const disputes = markets.flatMap((v) => {
+    const { m, row } = base(v);
+    if (m.disputer !== voter) return [];
+    const claim = { state: m.disputeClaimed ? ('claimed' as const) : bondState(m, m.disputeOutcome), paid: null, signature: null };
+    return [{ ...row, original_outcome: m.votedOutcome, proposed_outcome: m.disputeOutcome, bond: String(m.disputeBond), disputed_at: m.disputedAt, claim, signature: seededSignature(m.disputedAt), slot: mockChain.get().slot, block_time: m.disputedAt }];
+  });
+  const committee_votes = markets.flatMap((v) => {
+    const outcome = state.cvotes[`${v.pda}:${voter}`];
+    if (!outcome) return [];
+    return [{ ...base(v).row, outcome, signature: seededSignature(outcome), slot: mockChain.get().slot, block_time: null }];
+  });
+  return { voter, votes, disputes, committee_votes, read_at: now() };
+}
 
 /** The demo's /v1/venue/quote: the same maths the program runs. */
 export function mockVenueQuote(q: { market: string; action: VenueQuoteResponse['action']; amount: bigint; outcome?: number; slippageBps?: number }): VenueQuoteResponse {

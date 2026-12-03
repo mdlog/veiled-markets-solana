@@ -54,13 +54,23 @@ export function applyStep(s: RunState, e: StepEvent): RunState {
   return { ...s, current: e, done, refreshing };
 }
 
+/**
+ * The end of a run. On success the step that was running (the last, `confirm`) is done too; on an error it is the step
+ * that stopped, so it stays unreached.
+ */
+export function finishRun(s: RunState, ok: boolean): RunState {
+  if (s.status !== 'running') return s;
+  if (!ok) return { status: 'error', steps: s.steps, done: s.done };
+  return { status: 'done', steps: s.steps, done: s.current ? [...s.done, s.current] : s.done };
+}
+
 /** A run's state and the callbacks a panel gives to an engine action. */
 export function useRun() {
   const [state, setState] = useState<RunState>({ status: 'idle' });
   const start = useCallback((steps: StepId[] = TRADE_STEPS) => setState({ status: 'running', steps, current: null, done: [] }), []);
   const on = useCallback((e: StepEvent) => setState((s) => applyStep(s, e)), []);
   const finish = useCallback((ok: boolean) => {
-    setState((s) => (s.status === 'running' ? { status: ok ? 'done' : 'error', steps: s.steps, done: s.done } : s));
+    setState((s) => finishRun(s, ok));
   }, []);
   const reset = useCallback(() => setState({ status: 'idle' }), []);
   return { state, start, on, finish, reset };
@@ -71,7 +81,8 @@ export function ProofProgress({ steps, state, className }: { steps: StepId[]; st
   if (state.status === 'idle') return null;
   const label = (s: StepId) => (demo && DEMO_LABEL[s]) || LABEL[s];
   const current = state.status === 'running' ? state.current : null;
-  const reached = new Set(state.done.map((d) => d.step));
+  // A finished run reached every step, including the last (confirm), which may not have reported before the end.
+  const reached = new Set(state.status === 'done' ? steps : state.done.map((d) => d.step));
   if (current) reached.add(current.step);
   const index = current ? steps.indexOf(current.step) : state.status === 'done' ? steps.length : Math.max(0, steps.filter((s) => reached.has(s)).length);
   const pct = steps.length === 0 ? 0 : Math.min(1, Math.max(index / steps.length, current?.pct ?? 0));
@@ -95,7 +106,7 @@ export function ProofProgress({ steps, state, className }: { steps: StepId[]; st
       </div>
       <ol className="mt-3 space-y-1 text-caption">
         {steps.map((s) => (
-          <li key={s} className={cn('flex items-center gap-2', s === current?.step ? 'text-ivory' : reached.has(s) ? 'text-muted' : 'text-faint')}>
+          <li key={s} data-step={s} data-reached={reached.has(s) ? 'true' : 'false'} className={cn('flex items-center gap-2', s === current?.step ? 'text-ivory' : reached.has(s) ? 'text-muted' : 'text-faint')}>
             <span aria-hidden className={cn('h-1.5 w-1.5 rounded-full', s === current?.step ? 'bg-lamp' : reached.has(s) ? 'bg-yes' : 'bg-white/15')} />
             {label(s)}
             {s === current?.step && current?.pct !== undefined && current.pct > 0 && <span className="font-mono">{Math.round(current.pct * 100)}%</span>}

@@ -131,8 +131,11 @@ test('a private buy shows its size cap and stops a larger order', async ({ page 
 test('Trust & Safety states PRD §6 with the review fixes and residual risks', async ({ page }) => {
   await page.goto(mock('/trust'))
   const table = page.getByRole('table', { name: 'Who sees what, who can do what, who cannot' })
-  await expect(table.getByRole('row')).toHaveCount(7)
+  // Header, the six NEAR actors, and the venue's two (stage 3): its resolution committee and the turbo keeper.
+  await expect(table.getByRole('row')).toHaveCount(9)
   await expect(table.getByRole('rowheader', { name: 'Market creator (external markets)' })).toBeVisible()
+  await expect(table.getByRole('rowheader', { name: /^Venue resolution committee \(3 operator-held keys on devnet, quorum 2/ })).toBeVisible()
+  await expect(table.getByRole('rowheader', { name: 'Turbo keeper (anyone may settle)' })).toBeVisible()
   await expect(table.getByText('change fees or the screening key only after a public timelock (72 h on mainnet)', { exact: false })).toBeVisible()
   await expect(table.getByText('take more than the capped fee; send fees anywhere but Treasury', { exact: false })).toBeVisible()
   await expect(table.getByText("Refuse an attestation for a specific wallet (this can block that wallet's exit: the compliance trade-off)")).toBeVisible()

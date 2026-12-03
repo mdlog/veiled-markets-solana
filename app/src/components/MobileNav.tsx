@@ -9,7 +9,7 @@ const allItems = [
   { href: '/dashboard', icon: LayoutDashboard, label: 'Markets', adminOnly: false, flag: null },
   { href: '/radar', icon: Activity, label: 'Radar', adminOnly: false, flag: null },
   { href: '/portfolio', icon: TrendingUp, label: 'Portfolio', adminOnly: false, flag: null },
-  { href: '/my-parlays', icon: Ticket, label: 'Parlays', adminOnly: true, flag: 'parlays' },
+  { href: '/my-parlays', icon: Ticket, label: 'Parlays', adminOnly: false, flag: 'parlays' },
   { href: '/create', icon: Plus, label: 'Create', adminOnly: false, flag: 'create' },
   { href: '/governance', icon: Vote, label: 'Govern', adminOnly: false, flag: 'committee' },
 ] as const

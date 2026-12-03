@@ -35,6 +35,8 @@ vi.mock('@/lib/aleo-client', () => ({
 }));
 vi.mock('@/lib/price-history', () => ({ recordPriceSnapshot: vi.fn() }));
 vi.mock('./ParlayConfirmModal', () => ({ ParlayConfirmModal: () => null }));
+// The private balance is not under test: no vault is unlocked, so the funding notice stays out of the way.
+vi.mock('@/lib/solana/vault', () => ({ useVault: () => ({ snapshot: null }) }));
 
 import { ParlaySlip } from './ParlaySlip';
 import { PARLAY_LEG_NOT_APPROVED, useParlayStore, type ParlaySlipLeg } from '@/lib/parlay-store';

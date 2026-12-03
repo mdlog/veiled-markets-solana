@@ -14,6 +14,7 @@ import { useParlayStore, type ParlayRecord } from '@/lib/parlay-store'
 import { useWalletStore } from '@/lib/store'
 import { useRepairParlayExplorerIds } from '@/hooks/useRepairParlayExplorerIds'
 import { cn, getTokenSymbol } from '@/lib/utils'
+import { DashboardHeader } from '@/components/DashboardHeader'
 import {
   describeParlayFundingSource,
   formatParlayAmount,
@@ -134,6 +135,10 @@ export function MyParlays() {
   }
 
   return (
+    <>
+    {/* The app's nav, as on My Bets (the NEAR page was reached only from Portfolio). */}
+    <DashboardHeader />
+    <div className="h-20" aria-hidden />
     <div className="mx-auto max-w-6xl px-4 py-8">
       <div className="rounded-[32px] border border-white/[0.08] bg-[#10141f] shadow-[0_24px_80px_rgba(0,0,0,0.35)]">
         <div className="border-b border-white/[0.08] bg-gradient-to-r from-brand-500/12 via-white/[0.01] to-emerald-500/10 px-6 py-6">
@@ -302,7 +307,7 @@ export function MyParlays() {
                                     {leg.displayOdds.toFixed(2)}x
                                   </span>
                                   <span className="rounded-full border border-white/[0.08] px-2 py-1 text-surface-400">
-                                    {leg.marketTokenType}
+                                    {getTokenSymbol(leg.marketTokenType)}
                                   </span>
                                 </div>
                               </div>
@@ -392,5 +397,6 @@ export function MyParlays() {
         onClose={() => setClaimParlay(null)}
       />
     </div>
+    </>
   )
 }
