@@ -2,12 +2,21 @@
 # Builds services/resolver (the create page's AI draft / review / source check) and runs it on
 # 127.0.0.1:${RESOLVER_PORT:-18791}, detached, like run-service.sh. serve-web.mjs proxies /ai/* to it when AI_URL is set.
 #
-# The model key is optional and read by path, never printed: MARKET_AI_KEY_FILE=<file with the key>. Without it,
-# /draft and /review answer 503 and /health reports ai: false; /check-source still works. MARKET_AI_BASE_URL and
-# MARKET_AI_MODEL pass through (default: the Anthropic API, see services/resolver/README.md).
+# The model key is optional and read by path, never printed: MARKET_AI_KEY_FILE=<file with the key>, by default
+# $DEVNET_KEYS/market-ai.key when that file exists (mode 600, the key alone), so a reboot (devnet-boot.sh) keeps it.
+# Without a key, /draft and /review answer 503 and /health reports ai: false; /check-source still works.
+# MARKET_AI_BASE_URL and MARKET_AI_MODEL pass through (default: the Anthropic API, see services/resolver/README.md);
+# $DEVNET_KEYS/market-ai.env, when it exists, may set them (no secrets in it).
 # Logs: $DEVNET_DIR/resolver.log. Stop: kill "$(cat "$DEVNET_DIR/resolver.pid")".
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
+if [ -z "${MARKET_AI_KEY_FILE:-}" ] && [ -f "$DEVNET_KEYS/market-ai.key" ]; then MARKET_AI_KEY_FILE="$DEVNET_KEYS/market-ai.key"; fi
+if [ -f "$DEVNET_KEYS/market-ai.env" ]; then
+  # Only the two settings, read line by line: the file is not sourced.
+  while IFS='=' read -r k v; do
+    case "$k" in MARKET_AI_BASE_URL|MARKET_AI_MODEL) [ -n "${!k:-}" ] || export "$k=$v" ;; esac
+  done <"$DEVNET_KEYS/market-ai.env"
+fi
 SVC="$REPO/services/resolver"
 PORT_="${RESOLVER_PORT:-18791}"
 [ -d "$SVC/node_modules" ] || (cd "$SVC" && npm ci --no-audit --no-fund >/dev/null)
