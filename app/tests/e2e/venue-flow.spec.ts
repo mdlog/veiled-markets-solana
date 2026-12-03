@@ -175,6 +175,16 @@ test('create a venue market privately, trade it, add and withdraw liquidity', as
   await page.getByRole('button', { name: 'View market' }).click()
   await expect(page.getByRole('heading', { level: 1, name: QUESTION })).toBeVisible()
   const marketPath = new URL(page.url()).pathname
+
+  // Before trading: the browser hashes the rules shown and finds that hash on the Market account and in the market id.
+  const locked = page.getByTestId('locked-rules')
+  await expect(locked).toHaveAttribute('data-state', 'locked', { timeout: 30_000 })
+  await expect(locked).toContainText('Rules locked on chain')
+  await locked.getByText('How this market settles').click()
+  await expect(locked).toContainText('Bonded votes')
+  await expect(locked).toContainText(/At least \d+ voters? must vote/)
+  await expect(locked).toContainText('Settlement deadline')
+  await expect(locked.getByTestId('locked-rules-ai')).toContainText('no evidence pot')
   await page.screenshot({ path: `${SHOTS}venue-market.png`, fullPage: false })
 
   // ?open=<bps>: the link the forecast gives. The banner names the next buy toward 60/30/10 and fills it in.

@@ -96,6 +96,7 @@ import { FundingNotice } from '@/components/solana/FundingNotice'
 import { VenueTrades } from '@/components/solana/VenueTrades'
 import { OpeningBanner } from '@/components/solana/OpeningPrice'
 import { SettlementReport } from '@/components/solana/SettlementReport'
+import { LockedRules } from '@/components/solana/LockedRules'
 import { parseOpenTarget } from '@/lib/solana/opening'
 import { EvidencePanel } from '@/components/EvidencePanel'
 import { checkFunding, FundingShortError, useFunding, type Funding } from '@/lib/solana/funding'
@@ -1470,6 +1471,7 @@ export function MarketDetail() {
                   {/* Rules tab */}
                   {shownTab === 'rules' && (
                     <div className="space-y-6">
+                      {FEATURES.venueMarkets && market.venue && <LockedRules marketId={market.id} />}
                       <div>
                         <h3 className="text-sm font-semibold text-white mb-2">Resolution Criteria</h3>
                         <p className="text-sm text-surface-400 leading-relaxed">
@@ -1685,6 +1687,8 @@ export function MarketDetail() {
                 {/* Trading Form */}
                 {canTrade && step === 'select' && tradeMode === 'buy' && (
                   <>
+                    {/* Before the first trade: the rules this market is locked to, checked in the browser against the chain */}
+                    {FEATURES.venueMarkets && market.venue && <LockedRules marketId={market.id} compact />}
                     {openTarget && reserves && (
                       <OpeningBanner
                         target={openTarget}

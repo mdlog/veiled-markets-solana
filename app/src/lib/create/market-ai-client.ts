@@ -290,6 +290,19 @@ export async function requestReview(input: ReviewRequest, signal?: AbortSignal):
 }
 
 /** Whether the service has AI drafting set up: its /health names the model, or says "off". False when unreachable. */
+/** The model the AI resolver runs (its GET /health `drafting`), or null when it is off or unreachable. */
+export async function aiResolverModel(signal?: AbortSignal): Promise<string | null> {
+  if (!AI_RESOLVER_URL) return null;
+  try {
+    const res = await fetch(`${AI_RESOLVER_URL}/health`, { signal: signal ?? AbortSignal.timeout(8_000) });
+    if (!res.ok) return null;
+    const body: unknown = await res.json();
+    return isRecord(body) && isText(body.drafting) && body.drafting !== 'off' ? body.drafting : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function draftingAvailable(signal?: AbortSignal): Promise<boolean> {
   try {
     const res = await fetch(`${AI_RESOLVER_URL}/health`, { signal: signal ?? AbortSignal.timeout(8_000) });
