@@ -6,13 +6,13 @@
  * Simulated, and labelled so in every result: screening, the deposit transaction, the relay, and the pm-AMM swap
  * (computed with the real pm-AMM math). The relay receives the same `TransactArgs` the real relayer will.
  */
-import { CLUSTER, SIDE, USDC_ASSET } from '@veiled/sdk/constants'
+import { ACTION, CLUSTER, KIND, SIDE, USDC_ASSET } from '@veiled/sdk/constants'
 import { commitment } from '@veiled/sdk/notes'
 import { randomField } from '@veiled/sdk/bytes'
 import type { IncrementalTree } from '@veiled/sdk/tree'
-import { prepareDeposit, type TransactArgs, type TransactPlan, type TransactRequest } from '@veiled/sdk/wallet'
-// KIND, ACTION and planTransact with the evidence actions 16–17 and kind 7. SHIM: from the SDK again at merge.
-import { ACTION, KIND, planTransact, type EvidencePlan, type EvidenceTransactRequest } from './evidence-sdk-shim'
+import type { RelayRequest } from '@veiled/sdk/api/types'
+import { evidenceItemAddress, evidencePotAddress } from '@veiled/sdk/venue/evidence'
+import { planTransact, prepareDeposit, type TransactArgs, type TransactPlan, type TransactRequest } from '@veiled/sdk/wallet'
 import { mockChain, ROOT_RING, treeLeaves, type MockChainState } from './mock/chain'
 import { assertPrivateBuy, MAX_FEE_CEILING } from './listing'
 import { MOCK_ADDRESSES } from './mock/fixtures'
@@ -43,6 +43,7 @@ import {
   type EvidenceInput,
   type EvidenceResult,
   evidenceFootprint,
+  evidenceRelayRequest,
   turboFootprint,
   parlayFootprint,
   VENUE_REFUSAL_TEXT,
@@ -55,7 +56,8 @@ import {
 import { mockVenueExecute, mockVenueQuote } from './mock/venue'
 import { mockTurboBet, mockTurboClaim } from './mock/turbo'
 import { mockParlayBuy, mockParlayClaim, mockParlayQuote } from './mock/parlay'
-import { mockEvidenceClaim, mockEvidenceCommit, mockEvidenceSetTx } from './mock/evidence'
+import { mockEvidenceClaim, mockEvidenceCommit, mockEvidenceQuote, mockEvidenceSetTx } from './mock/evidence'
+import { checkRelayBody } from './mock/relay-body'
 import type { NoteKeys } from './private'
 
 export interface PrivateEngine {
@@ -636,13 +638,15 @@ export class MockEngine implements PrivateEngine {
   private async demoAction(
     keys: NoteKeys,
     part: { tree: number; notes: OwnedNote[] },
-    req: Omit<EvidenceTransactRequest, 'keys' | 'tree' | 'notes' | 'programId' | 'cluster' | 'feeRecipient' | 'validUntil' | 'maxFee' | 'now'>,
+    req: Omit<TransactRequest, 'keys' | 'tree' | 'notes' | 'programId' | 'cluster' | 'feeRecipient' | 'validUntil' | 'maxFee' | 'now'>,
     onPart: OnStep,
-    book: (plan: EvidencePlan) => bigint,
-    leafMarket: (plan: EvidencePlan) => string,
-  ): Promise<{ ms: number; signature: string; plan: EvidencePlan; minted: bigint }> {
+    book: (plan: TransactPlan) => bigint,
+    leafMarket: (plan: TransactPlan) => string,
+    /** The POST /v1/relay body the live engine sends for this action, checked as the relayer checks it. */
+    wire?: (args: TransactArgs, plan: TransactPlan) => RelayRequest,
+  ): Promise<{ ms: number; signature: string; plan: TransactPlan; minted: bigint }> {
     const cfg = this.config()
-    let plan: EvidencePlan
+    let plan: TransactPlan
     try {
       plan = planTransact({
         ...req,
@@ -664,6 +668,7 @@ export class MockEngine implements PrivateEngine {
       submit: async (args, current): Promise<Omit<Done, 'ms'>> => {
         onPart({ step: 'relay' })
         await pause(350)
+        if (wire) checkRelayBody(wire(args, current))
         const nfs = this.relay(current, args, part.tree, null, false)
         return { plan: current, args, nfs, tree: part.tree }
       },
@@ -672,7 +677,7 @@ export class MockEngine implements PrivateEngine {
       onRefresh: (reproved) =>
         onPart({ step: 'refresh', detail: reproved ? 'The pool moved on while your proof was built. Nothing was spent.' : 'Waiting for the pool to catch up. Nothing was spent.' }),
     })
-    const current = sent.result.plan as EvidencePlan
+    const current = sent.result.plan
     const got = book(current)
     if (got <= 0n) throw new DataError('unknown', 'This would pay less than the relayer fee, so nothing was sent.')
     const mint = current.mint
@@ -787,23 +792,32 @@ export class MockEngine implements PrivateEngine {
    * program's rules: a commit books the item at the end of the pot's queue, a claim pays design §3.3 less the fee.
    */
   async evidence(a: EvidenceInput, on: OnStep): Promise<EvidenceResult> {
-    const fee = BigInt(this.config().minFee)
     const relayer = this.relayer()
     const marketId = BigInt(a.marketId)
+    const wire = (args: TransactArgs, plan: TransactPlan) => {
+      if (!plan.evidence) throw new Error('an evidence action plans an item')
+      return evidenceRelayRequest(plan, args, plan.evidence)
+    }
     on({ step: 'select' })
     if (a.action === 'commit') {
       const stake = a.stake ?? 0n
       if (stake <= 0n || !a.contentHash) throw new DataError('unknown', 'No stake or content to commit.')
       const hash = toHex(a.contentHash)
-      mockEvidenceCommit({ marketId: a.marketId, itemId: '0', contentHash: hash, stake, dryRun: true })
-      const parts = partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, stake + fee, fee)
+      // The relayer's quote on the pot: prove stake + fee, stake exactly the stake.
+      const q = mockEvidenceQuote({ action: 'evidence_commit', amount: stake, market: evidencePotAddress(marketId).toBase58() })
+      const fee = BigInt(q.relayer_fee)
+      const outAmount = BigInt(q.amount)
+      if (BigInt(q.expected_output) !== stake || outAmount !== stake + fee) {
+        throw new DataError('relayer-refused', 'The stake for this market changed.', 'Nothing was spent. Reload the market and try again.')
+      }
+      const parts = partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, outAmount, fee)
       if (parts.length > 1) {
         throw new DataError('note-fragmented', 'Sending evidence is one private action, and your balance is split over more notes than one action can combine.', 'Make a small trade first to combine notes.')
       }
       const r = await this.demoAction(
         a.keys,
         parts[0] as { tree: number; notes: OwnedNote[] },
-        { action: ACTION.EVIDENCE_COMMIT, side: 0, market: null, marketId: null, outAmount: stake + fee, fee, minOutput: 0n, recipient: null, evidence: { marketId, contentHash: a.contentHash, stake } },
+        { action: ACTION.EVIDENCE_COMMIT, side: 0, market: null, marketId: null, outAmount, fee, minOutput: 0n, recipient: null, evidence: { marketId, contentHash: a.contentHash, stake } },
         on,
         (plan) => {
           const ev = plan.evidence
@@ -811,27 +825,44 @@ export class MockEngine implements PrivateEngine {
           return mockEvidenceCommit({ marketId: a.marketId, itemId: ev.itemId.toString(), contentHash: hash, stake })
         },
         (plan) => plan.evidence?.item.toBase58() ?? '',
+        wire,
       )
       const ev = r.plan.evidence!
       mockEvidenceSetTx(ev.itemId.toString(), r.signature)
-      return { ...this.result({ ms: r.ms, count: 1, signatures: [r.signature] }, relayer, evidenceFootprint('commit', relayer, stake)), itemId: ev.itemId.toString(), item: ev.item.toBase58(), fee }
+      return {
+        ...this.result({ ms: r.ms, count: 1, signatures: [r.signature] }, relayer, evidenceFootprint('commit', relayer, stake)),
+        itemId: ev.itemId.toString(),
+        item: ev.item.toBase58(),
+        fee,
+        received: stake,
+      }
     }
     if (!a.itemId) throw new DataError('unknown', 'No evidence item to claim.')
     const itemId = BigInt(a.itemId)
     const total = a.snapshot.notes.filter((n) => n.kind === KIND.EVIDENCE && n.asset === itemId && n.status !== 'spent').reduce((s, n) => s + n.amount, 0n)
     if (total === 0n) throw new DataError('insufficient-balance', 'The private stake for this evidence is not in this wallet, or it was already claimed.')
     const parts = partsFor(a.snapshot.notes, KIND.EVIDENCE, itemId, 0, total)
-    const pay = mockEvidenceClaim({ itemId: a.itemId, dryRun: true })
-    if (pay <= fee) throw new DataError('relayer-refused', 'This evidence lost its stake, so there is nothing to claim.', 'AmountTooSmall. Nothing was spent.')
+    const item = evidenceItemAddress(itemId).toBase58()
+    // The relayer's quote on the item: the payout less the fee (it refuses a lost item, or one paying no more than the fee).
+    const q = mockEvidenceQuote({ action: 'evidence_claim', amount: total, market: item })
+    const fee = BigInt(q.relayer_fee)
+    const received = BigInt(q.expected_output)
     const r = await this.demoAction(
       a.keys,
       parts[0] as { tree: number; notes: OwnedNote[] },
-      { action: ACTION.EVIDENCE_CLAIM, side: 0, market: null, marketId: itemId, outAmount: total, fee, minOutput: 0n, recipient: null, evidence: { marketId } },
+      { action: ACTION.EVIDENCE_CLAIM, side: 0, market: item, marketId: itemId, outAmount: total, fee, minOutput: 0n, recipient: null, evidence: { marketId } },
       on,
       () => mockEvidenceClaim({ itemId: a.itemId! }) - fee,
       (plan) => plan.evidence?.item.toBase58() ?? '',
+      wire,
     )
     const ev = r.plan.evidence!
-    return { ...this.result({ ms: r.ms, count: 1, signatures: [r.signature] }, relayer, evidenceFootprint('claim', relayer, total)), itemId: ev.itemId.toString(), item: ev.item.toBase58(), fee }
+    return {
+      ...this.result({ ms: r.ms, count: 1, signatures: [r.signature] }, relayer, evidenceFootprint('claim', relayer, total)),
+      itemId: ev.itemId.toString(),
+      item: ev.item.toBase58(),
+      fee,
+      received,
+    }
   }
 }

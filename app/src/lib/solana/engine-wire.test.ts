@@ -73,8 +73,7 @@ describe('toRelayArgs writes the recipient the SDK planned', () => {
 import { encryptMemo } from '@veiled/sdk/memo';
 import { commitment as noteCommitment, nullifier as noteNullifier, ownerBlindFor } from '@veiled/sdk/notes';
 import { randomField } from '@veiled/sdk/bytes';
-import { USDC_ASSET } from '@veiled/sdk/constants';
-import { KIND } from './evidence-sdk-shim';
+import { KIND, USDC_ASSET } from '@veiled/sdk/constants';
 
 /** One leaf pair of a private action: the change note left, the minted note right (amount from the Leaves event). */
 function actionPair(index: number, action: number, market: string | null, spent: bigint[], change: { kind: number; asset: bigint; amount: bigint }, minted: { kind: number; asset: bigint; amount: bigint }): { leaves: ApiTreeLeaf[]; mintedCommitment: bigint } {
@@ -125,22 +124,22 @@ describe('scanNotes reads evidence notes (kind 7)', () => {
 });
 
 describe('the relay request of an evidence action', () => {
-  it('names the item as the venue account, the pot and market as extra accounts, and the venue market id', async () => {
+  it('names the item as the venue account and the venue market id, and no legs (the relayer derives the pot and market)', async () => {
     const { evidenceRelayRequest } = await import('./engine');
-    const { evidenceItemAddress, evidencePotAddress } = await import('./evidence-sdk-shim');
-    const { venueIds } = await import('./venue-sdk');
+    const { evidenceItemAddress } = await import('@veiled/sdk/venue/evidence');
     const marketId = 6900538206191021275n;
     const itemId = 4698460035404779765n;
-    const ev = { marketId, itemId, item: evidenceItemAddress(itemId), pot: evidencePotAddress(marketId), remaining: [evidencePotAddress(marketId), venueIds.marketPda(marketId)] };
     const plan = { nf1: new Uint8Array(32).fill(1), nf2: new Uint8Array(32).fill(2) };
-    const wire = evidenceRelayRequest(plan, args({ action: 16 }), ev);
-    expect(wire).toMatchObject({
-      nf1: '01'.repeat(32),
-      nf2: '02'.repeat(32),
-      market: evidenceItemAddress(itemId).toBase58(),
-      legs: [evidencePotAddress(marketId).toBase58(), venueIds.marketPda(marketId).toBase58()],
-      evidence_market_id: '6900538206191021275',
-    });
-    expect(wire.args.action).toBe(16);
+    for (const action of [16, 17]) {
+      const wire = evidenceRelayRequest(plan, args({ action }), { marketId, item: evidenceItemAddress(itemId) });
+      expect(wire).toMatchObject({
+        nf1: '01'.repeat(32),
+        nf2: '02'.repeat(32),
+        market: evidenceItemAddress(itemId).toBase58(),
+        evidence_market_id: '6900538206191021275',
+      });
+      expect(wire).not.toHaveProperty('legs');
+      expect(wire.args.action).toBe(action);
+    }
   });
 });

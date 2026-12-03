@@ -2,9 +2,7 @@
 // and re-proving on UnknownRoot via the SDK's proveAndSubmit.
 //
 // NEAR-origin: web/src/private/sdk-compat.ts.
-import { PlanExpiredError, UnknownRootError, type TransactArgs, type TransactPlan } from '@veiled/sdk/wallet';
-// The SDK's proveAndSubmit, which also takes the plans of the evidence actions 16–17. SHIM: from the SDK again at merge.
-import { proveAndSubmit } from './evidence-sdk-shim';
+import { PlanExpiredError, proveAndSubmit, UnknownRootError, type TransactArgs, type TransactPlan } from '@veiled/sdk/wallet';
 import { IncrementalTree } from '@veiled/sdk/tree';
 import { proof256To128, type SpendCircuitInputs } from '@veiled/sdk/spend';
 import { DataError } from './errors';

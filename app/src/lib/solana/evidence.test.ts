@@ -34,7 +34,7 @@ vi.mock('./private', async (importOriginal) => ({
   refreshNotes: async () => [],
 }));
 
-import { evidenceContentHash } from './evidence-sdk-shim';
+import { evidenceContentHash, evidenceDeltas } from '@veiled/sdk/venue/evidence';
 import {
   EVIDENCE_NOTE_MAX,
   checkEvidenceInput,
@@ -43,28 +43,46 @@ import {
   invalidateEvidence,
   itemPayouts,
   parseEvidenceView,
+  readEvidenceFee,
   sendEvidence,
   type EvidenceItem,
   type EvidencePot,
+  type EvidenceViewWire,
 } from './evidence';
 
 const MARKET = '6900538206191021275';
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const nowSec = () => Math.floor(Date.now() / 1000);
 
-/** GET /v1/evidence/:marketId as the API serves it (strings for u64s, snake or camel case). */
-function wirePot(over: Record<string, unknown> = {}) {
+/** GET /v1/evidence/:marketId exactly as the API serves it: u64 amounts as decimal strings, times in Unix seconds. */
+function wirePot(over: Partial<NonNullable<EvidenceViewWire['pot']>> = {}): EvidenceViewWire {
   return {
-    pot: { market_id: MARKET, n: 2, stake: '5000000', subsidy: '50000000', balance: '50000000', cutoff: nowSec() + 3_600, items: 0, judged: 0, forecast: [5000, 5000, 0, 0], pos: ['0', '0', '0', '0'], neg: ['0', '0', '0', '0'], claimed: 0, closed: false, ...over },
-    forecast: [{ t: nowSec() - 600, p: [5000, 5000], source: 'open' }],
+    pot: {
+      address: 'Pot1111111111111111111111111111111111111111', marketId: MARKET, n: 2, judge: 'Judge111111111111111111111111111111111111111',
+      funder: 'Funder11111111111111111111111111111111111111', stake: '5000000', subsidy: '50000000', balance: '50000000', cutoff: nowSec() + 3_600,
+      items: 0, judged: 0, forecast: [5000, 5000], pos: ['0', '0'], neg: ['0', '0'], claimed: 0, closed: false, revealed: false, ...over,
+    },
+    forecast: [{ t: nowSec() - 600, p: [5000, 5000], source: 'open', tx: 'OpenSig111' }],
     items: [],
   };
 }
 
+const QUOTE = (o: { amount: string; expected_output: string; relayer_fee: string }) => ({
+  action: 'evidence_commit', market: 'Pot1111', side: null, min_output: '0', slippage_bps: 0, pmamm_fee: '0', network_rent_lamports: '0',
+  network_fee_lamports: '0', network_cost_usdc: '0', relayer_margin_usdc: '0', sol_usd: 0, creates_token_account: false, price_before: null,
+  price_after: null, avg_price: null, fee_recipient: 'Fee1111', valid_until_suggested: nowSec() + 600, max_fee: '1000000', listed: null, buy_cap: null,
+  evidence: { market_id: MARKET, pot: 'Pot1111', item: null, stake: '5000000', cutoff: nowSec() + 3_600, creates_item_account: true, payout: null, winner: null },
+  ...o,
+});
+
 let posted: { url: string; body: { note: string; links: string[]; salt: string } }[] = [];
-function stubFetch(pot: ReturnType<typeof wirePot>) {
+function stubFetch(pot: EvidenceViewWire, quote: () => Response = () => new Response('{}', { status: 503 })) {
   posted = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (String(url).includes('/v1/quote')) {
+      calls.push('quote');
+      return quote();
+    }
     if (init?.method === 'POST') {
       calls.push('post');
       const body = JSON.parse(String(init.body));
@@ -109,7 +127,7 @@ describe('sendEvidence: hash first, commit on chain, then the content', () => {
   });
 
   it('refuses a market without a pot, and a closed pot', async () => {
-    stubFetch({ pot: null, forecast: [], items: [] } as unknown as ReturnType<typeof wirePot>);
+    stubFetch({ pot: null, forecast: [], items: [] });
     await expect(sendEvidence({ marketId: MARKET, note: 'Something relevant to say here.', links: [] })).rejects.toThrow(/no evidence pot/i);
     invalidateEvidence();
     stubFetch(wirePot({ closed: true }));
@@ -129,30 +147,71 @@ describe('checkEvidenceInput', () => {
   });
 });
 
-describe('parseEvidenceView reads the wire, camel or snake case', () => {
-  it('reads the pot, the forecast path in seconds and the items', () => {
+describe('parseEvidenceView reads the API’s exact shape', () => {
+  it('reads the pot, the forecast path and the items, with u64 strings as bigints', () => {
+    const delta = evidenceDeltas([5000, 3000, 2000], [6000, 3000, 1000]).map(String);
     const v = parseEvidenceView({
-      pot: { marketId: MARKET, n: 3, stake: 5000000, subsidy: '50000000', cutoff: 1_800_000_000, items: 2, judged: 1, forecast: [6000, 3000, 1000, 0], pos: ['1', '2', '3', '0'], neg: [0, 0, 0, 0], closed: false },
-      forecast: [{ t: 1_799_000_000_000, p: [5000, 3000, 2000], source: 'open' }, { t: 1_799_000_100, p: [6000, 3000, 1000], source: 'item', index: 0 }],
-      items: [
-        { index: 0, itemId: '42', contentHash: 'ab'.repeat(32), committedAt: 1_799_000_050, tx: 'Sig1', verdict: 1, judged: true, pRefresh: [5000, 3000, 2000], pAfter: [6000, 3000, 1000], receiptHash: 'cd'.repeat(32), claimed: false },
-        { index: 1, item_id: '43', content_hash: 'ef'.repeat(32), committed_at: 1_799_000_060, tx: 'Sig2', verdict: 0, judged: false, p_refresh: null, p_after: null, receipt_hash: null, claimed: false, content: { note: 'n', links: [], salt: '00'.repeat(32) } },
+      pot: {
+        address: 'Pot111', marketId: MARKET, n: 3, judge: 'Judge111', funder: 'Funder111', stake: '5000000', subsidy: '50000000', balance: '60000000',
+        cutoff: 1_800_000_000, items: 2, judged: 1, forecast: [6000, 3000, 1000], pos: ['1', '2', '3'], neg: ['0', '0', '0'], claimed: 0, closed: false, revealed: false,
+      },
+      forecast: [
+        { t: 1_799_000_000, p: [5000, 3000, 2000], source: 'open', tx: 'OpenSig' },
+        { t: null, p: [6000, 3000, 1000], source: 'item', index: 0, tx: 'JudgeSig' },
       ],
-    }, MARKET);
-    expect(v.pot).toMatchObject({ marketId: MARKET, n: 3, stake: 5_000_000n, subsidy: 50_000_000n, cutoff: 1_800_000_000, forecast: [6000, 3000, 1000], pos: [1n, 2n, 3n], closed: false });
-    expect(v.forecast.map((f) => f.t)).toEqual([1_799_000_000, 1_799_000_100]);
-    expect(v.items[1]).toMatchObject({ itemId: '43', judged: false, verdict: 0, pAfter: null, content: { note: 'n' } });
+      items: [
+        { index: 0, itemId: '42', address: 'Item42', contentHash: 'ab'.repeat(32), committedAt: 1_799_000_050, committedSlot: 900, tx: 'Sig1', stake: '5000000', verdict: 1, judged: true, pRefresh: [5000, 3000, 2000], pAfter: [6000, 3000, 1000], delta, receiptHash: 'cd'.repeat(32), claimed: false },
+        { index: 1, itemId: '43', address: 'Item43', contentHash: 'ef'.repeat(32), committedAt: 1_799_000_060, committedSlot: 901, tx: null, stake: '5000000', verdict: 0, judged: false, pRefresh: null, pAfter: null, delta: ['0', '0', '0'], receiptHash: null, claimed: false, content: { note: 'n', links: [], salt: '00'.repeat(32) } },
+      ],
+    });
+    expect(v.pot).toEqual({
+      address: 'Pot111', marketId: MARKET, n: 3, judge: 'Judge111', funder: 'Funder111', stake: 5_000_000n, subsidy: 50_000_000n, balance: 60_000_000n,
+      cutoff: 1_800_000_000, items: 2, judged: 1, forecast: [6000, 3000, 1000], pos: [1n, 2n, 3n], neg: [0n, 0n, 0n], claimed: 0, closed: false, revealed: false,
+    });
+    // A point the history has no block time for yet keeps t = null (the chart skips it).
+    expect(v.forecast).toEqual([
+      { t: 1_799_000_000, p: [5000, 3000, 2000], source: 'open', tx: 'OpenSig' },
+      { t: null, p: [6000, 3000, 1000], source: 'item', index: 0, tx: 'JudgeSig' },
+    ]);
+    expect(v.items[0]).toMatchObject({ itemId: '42', address: 'Item42', committedSlot: 900, stake: 5_000_000n, delta: delta.map(BigInt), tx: 'Sig1' });
+    expect(v.items[1]).toMatchObject({ itemId: '43', tx: null, judged: false, verdict: 0, pAfter: null, delta: [0n, 0n, 0n], content: { note: 'n' } });
+  });
+
+  it('reads a market without a pot', () => {
+    expect(parseEvidenceView({ pot: null, forecast: [], items: [] })).toEqual({ pot: null, forecast: [], items: [] });
+  });
+});
+
+describe('readEvidenceFee asks the relayer’s quote', () => {
+  const ok = (body: unknown) => () => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  it('returns the quoted fee: the quote proves stake + fee and stakes exactly the stake', async () => {
+    stubFetch(wirePot(), ok(QUOTE({ amount: '5350000', expected_output: '5000000', relayer_fee: '350000' })));
+    await expect(readEvidenceFee(MARKET, 5_000_000n)).resolves.toBe(350_000n);
+  });
+
+  it('has no fallback: no quote, no fee', async () => {
+    stubFetch(wirePot());
+    await expect(readEvidenceFee(MARKET, 5_000_000n)).rejects.toBeTruthy();
+  });
+
+  it('refuses a quote for another stake', async () => {
+    stubFetch(wirePot(), ok(QUOTE({ amount: '6350000', expected_output: '6000000', relayer_fee: '350000' })));
+    await expect(readEvidenceFee(MARKET, 5_000_000n)).rejects.toThrow(/stake/i);
   });
 });
 
 const POT: EvidencePot = {
-  marketId: MARKET, n: 2, stake: 5_000_000n, subsidy: 50_000_000n, cutoff: 0, items: 2, judged: 2, forecast: [7000, 3000],
-  pos: [16_000_000n, 0n], neg: [0n, 24_000_000n], claimed: 0, closed: false,
+  address: 'Pot111', marketId: MARKET, n: 2, judge: 'Judge111', funder: 'Funder111', stake: 5_000_000n, subsidy: 50_000_000n, balance: 60_000_000n,
+  cutoff: 0, items: 2, judged: 2, forecast: [7000, 3000], pos: [16_000_000n, 0n], neg: [0n, 24_000_000n], claimed: 0, closed: false, revealed: true,
 };
-const item = (over: Partial<EvidenceItem>): EvidenceItem => ({
-  index: 0, itemId: '42', contentHash: 'ab'.repeat(32), committedAt: 0, tx: 'Sig', verdict: 1, judged: true,
-  pRefresh: [5000, 5000], pAfter: [7000, 3000], receiptHash: null, claimed: false, ...over,
-});
+/** An item; its `delta` is the chain's, the change in score its move made (zero until judged). */
+const item = (over: Partial<EvidenceItem>): EvidenceItem => {
+  const base: EvidenceItem = {
+    index: 0, itemId: '42', address: 'Item42', contentHash: 'ab'.repeat(32), committedAt: 0, committedSlot: 1, tx: 'Sig', stake: 5_000_000n, verdict: 1,
+    judged: true, pRefresh: [5000, 5000], pAfter: [7000, 3000], delta: [], receiptHash: null, claimed: false, ...over,
+  };
+  return over.delta ? base : { ...base, delta: base.judged && base.pRefresh && base.pAfter ? evidenceDeltas(base.pRefresh, base.pAfter) : [0n, 0n] };
+};
 
 describe('what an item can pay', () => {
   it('shows the payout per outcome while the market is open (design §3.3)', () => {
@@ -210,11 +269,18 @@ describe('the AI resolver’s vote', () => {
     expect(aiVoteOf(votes, '')).toBeNull();
   });
 
-  it('reads what a vote receipt says, whatever fields it lacks', async () => {
+  it('reads what a vote receipt says: the confidence, the reasoning and the sources it fetched', async () => {
     const { aiReceiptSummary } = await import('./evidence');
-    expect(aiReceiptSummary({ kind: 'vote', confidence: 0.97, reasoning: 'Unchanged.', sources: ['https://a.example', 7] })).toEqual({ confidence: 0.97, reasoning: 'Unchanged.', sources: ['https://a.example'] });
-    expect(aiReceiptSummary({ answer: { confidence: '0.9' } })).toEqual({ confidence: 0.9, reasoning: null, sources: [] });
+    const fetchedAt = '2026-12-01T00:00:00.000Z';
+    const r = {
+      hash: 'ab'.repeat(32), kind: 'vote' as const, marketId: MARKET, revealAt: 1_800_000_000, redacted: false as const,
+      receipt: {
+        v: 1 as const, kind: 'vote' as const, market: MARKET, model: 'demo', promptSha256: ['cd'.repeat(32)],
+        sources: [{ url: 'https://a.example', sha256: 'ef'.repeat(32), fetchedAt }, { url: 'https://b.example', sha256: null, fetchedAt, error: 'timeout' }],
+        answer: { outcome: 2, confidence: 0.97, reasoning: 'Unchanged.' }, revealAt: 1_800_000_000,
+      },
+    };
+    expect(aiReceiptSummary(r)).toEqual({ confidence: 0.97, reasoning: 'Unchanged.', sources: ['https://a.example'] });
     expect(aiReceiptSummary(null)).toEqual({ confidence: null, reasoning: null, sources: [] });
-    expect(aiReceiptSummary({ confidence: 3 })).toEqual({ confidence: null, reasoning: null, sources: [] });
   });
 });

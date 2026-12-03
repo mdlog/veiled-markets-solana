@@ -7,32 +7,80 @@
 // an item already on chain with that hash. Content the API has not taken is kept in this browser and sent again on the
 // next visit; past 3 minutes the judge rules it "unverifiable" and the stake comes back.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { quote, readConfig } from './api';
+import type { QuoteResponse } from '@veiled/sdk/api/types';
+import { evidenceContentHash, evidenceItemAddress, evidenceItemPayout, evidencePotAddress } from '@veiled/sdk/venue/evidence';
+import { quote } from './api';
 import { AI_VOTER, API_URL } from './config';
 import { getEngine } from './engine';
 import { DataError } from './errors';
-import { evidenceContentHash, evidenceDeltas, evidencePayout, evidencePotAddress } from './evidence-sdk-shim';
 import { toHex } from './hex';
 import { isMockData } from './mode';
 import { mockChain } from './mock/chain';
-import { MOCK_AI_VOTER, mockEvidencePostContent, mockEvidenceReceipt, mockEvidenceTick, mockEvidenceView } from './mock/evidence';
-import { mockConfig } from './mock/source';
+import { MOCK_AI_VOTER, mockEvidencePostContent, mockEvidenceQuote, mockEvidenceReceipt, mockEvidenceTick, mockEvidenceView } from './mock/evidence';
 import { noteKeys, refreshNotes, type PrivateStep } from './private';
 import { listVenueMarkets, readVenueVotes } from './venue';
 
-// ------------------------------------------------------------------ the API's shapes, read
+// ------------------------------------------------------------------ the API's shapes (services/api venue/evidence.ts)
 
 /** 0 waiting for the judge; 1 new, 2 duplicate, 3 unverifiable, 4 irrelevant (design §3.3). */
 export type EvidenceVerdict = 0 | 1 | 2 | 3 | 4;
 
+/** GET /v1/evidence/:marketId as the API sends it: u64 amounts as decimal strings, times in Unix seconds. */
+export interface EvidenceViewWire {
+  pot: {
+    address: string;
+    marketId: string;
+    n: number;
+    judge: string;
+    funder: string;
+    stake: string;
+    subsidy: string;
+    balance: string;
+    cutoff: number;
+    items: number;
+    judged: number;
+    forecast: number[];
+    pos: string[];
+    neg: string[];
+    claimed: number;
+    closed: boolean;
+    revealed: boolean;
+  } | null;
+  forecast: { t: number | null; p: number[]; source: 'open' | 'refresh' | 'item'; index?: number; tx: string }[];
+  items: {
+    index: number;
+    itemId: string;
+    address: string;
+    contentHash: string;
+    committedAt: number;
+    committedSlot: number;
+    tx: string | null;
+    stake: string;
+    verdict: number;
+    judged: boolean;
+    pRefresh: number[] | null;
+    pAfter: number[] | null;
+    delta: string[];
+    receiptHash: string | null;
+    claimed: boolean;
+    content?: EvidenceContent;
+  }[];
+}
+
 export interface EvidencePot {
+  /** The EvidencePot account. */
+  address: string;
   marketId: string;
   /** Outcomes, 2..4. */
   n: number;
+  judge: string;
+  funder: string;
   /** What one item puts at risk, micro-USDC. */
   stake: bigint;
   /** The most the pot pays beyond the stakes, micro-USDC. */
   subsidy: bigint;
+  /** What the pot holds now, micro-USDC. */
+  balance: bigint;
   /** Unix seconds: the last moment to send evidence. */
   cutoff: number;
   items: number;
@@ -44,6 +92,8 @@ export interface EvidencePot {
   neg: bigint[];
   claimed: number;
   closed: boolean;
+  /** The cutoff passed: content, salts and judge receipts are public. */
+  revealed: boolean;
 }
 
 export interface EvidenceContent {
@@ -55,16 +105,24 @@ export interface EvidenceContent {
 export interface EvidenceItem {
   index: number;
   itemId: string;
+  /** The EvidenceItem account. */
+  address: string;
   /** Hex, 32 bytes. */
   contentHash: string;
   /** Unix seconds. */
   committedAt: number;
-  tx: string;
+  committedSlot: number;
+  /** The commit transaction; null until the API's history has it. */
+  tx: string | null;
+  /** The stake the item put in, micro-USDC. */
+  stake: bigint;
   verdict: EvidenceVerdict;
   judged: boolean;
   /** The forecast from public information as of judging, and once the item was read (bps); null until judged. */
   pRefresh: number[] | null;
   pAfter: number[] | null;
+  /** Per outcome, the change in score the item made (×1e8): what its payout is computed from. Zero until judged. */
+  delta: bigint[];
   receiptHash: string | null;
   claimed: boolean;
   /** Published at the cutoff. */
@@ -72,12 +130,13 @@ export interface EvidenceItem {
 }
 
 export interface ForecastPoint {
-  /** Unix seconds. */
-  t: number;
+  /** Unix seconds; null while the API's history has no block time for it. */
+  t: number | null;
   /** bps per outcome. */
   p: number[];
   source: 'open' | 'refresh' | 'item';
   index?: number;
+  tx: string;
 }
 
 export interface EvidenceView {
@@ -97,76 +156,55 @@ export const VERDICT_LABEL: Record<EvidenceVerdict, string> = {
   4: 'Not about this market',
 };
 
-type Raw = Record<string, unknown>;
-const pick = (o: Raw, ...keys: string[]): unknown => {
-  for (const k of keys) if (o[k] !== undefined) return o[k];
-  return undefined;
-};
-const num = (x: unknown, d = 0): number => (typeof x === 'number' && Number.isFinite(x) ? x : typeof x === 'string' && x.trim() !== '' && Number.isFinite(Number(x)) ? Number(x) : d);
-const big = (x: unknown): bigint => {
-  try {
-    return typeof x === 'bigint' ? x : typeof x === 'number' ? BigInt(Math.trunc(x)) : typeof x === 'string' && /^-?\d+$/.test(x) ? BigInt(x) : 0n;
-  } catch {
-    return 0n;
+/** GET /v1/evidence/:marketId into the app's types: the amounts as bigints, everything else as the API sends it. */
+export function parseEvidenceView(raw: EvidenceViewWire): EvidenceView {
+  if (!raw || !Array.isArray(raw.items) || !Array.isArray(raw.forecast)) {
+    throw new DataError('network', 'The Veiled API sent an evidence pot this app cannot read.');
   }
-};
-const str = (x: unknown): string => (typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'bigint' ? String(x) : '');
-const secs = (t: unknown): number => {
-  const v = num(t);
-  return v > 1e12 ? Math.floor(v / 1000) : v;
-};
-const bpsList = (x: unknown, n: number): number[] | null => (Array.isArray(x) ? x.slice(0, n).map((v) => num(v)) : null);
-
-/** The API's GET /v1/evidence/:marketId body, read tolerantly (numbers or strings, camelCase or snake_case). */
-export function parseEvidenceView(raw: unknown, marketId: string): EvidenceView {
-  const body = (raw ?? {}) as Raw;
-  const p = body.pot as Raw | null | undefined;
-  const n = p ? Math.min(4, Math.max(2, num(p.n, Array.isArray(p.forecast) ? (p.forecast as unknown[]).filter((v) => num(v) > 0).length : 2))) : 2;
+  const p = raw.pot;
   const pot: EvidencePot | null = p
     ? {
-        marketId: str(pick(p, 'marketId', 'market_id')) || marketId,
-        n,
-        stake: big(p.stake),
-        subsidy: big(p.subsidy),
-        cutoff: secs(p.cutoff),
-        items: num(p.items),
-        judged: num(p.judged),
-        forecast: bpsList(p.forecast, n) ?? Array.from({ length: n }, () => Math.floor(10_000 / n)),
-        pos: Array.from({ length: n }, (_, i) => big((p.pos as unknown[] | undefined)?.[i])),
-        neg: Array.from({ length: n }, (_, i) => big((p.neg as unknown[] | undefined)?.[i])),
-        claimed: num(p.claimed),
-        closed: p.closed === true,
+        address: p.address,
+        marketId: p.marketId,
+        n: p.n,
+        judge: p.judge,
+        funder: p.funder,
+        stake: BigInt(p.stake),
+        subsidy: BigInt(p.subsidy),
+        balance: BigInt(p.balance),
+        cutoff: p.cutoff,
+        items: p.items,
+        judged: p.judged,
+        forecast: p.forecast,
+        pos: p.pos.map(BigInt),
+        neg: p.neg.map(BigInt),
+        claimed: p.claimed,
+        closed: p.closed,
+        revealed: p.revealed,
       }
     : null;
-  const forecast: ForecastPoint[] = (Array.isArray(body.forecast) ? (body.forecast as Raw[]) : []).map((f) => ({
-    t: secs(f.t),
-    p: bpsList(f.p, n) ?? [],
-    source: (f.source === 'refresh' || f.source === 'item' ? f.source : 'open') as ForecastPoint['source'],
-    ...(f.index !== undefined && f.index !== null ? { index: num(f.index) } : {}),
-  }));
-  const items: EvidenceItem[] = (Array.isArray(body.items) ? (body.items as Raw[]) : []).map((it) => {
-    const content = it.content as Raw | null | undefined;
-    const verdict = num(it.verdict);
-    return {
-      index: num(it.index),
-      itemId: str(pick(it, 'itemId', 'item_id')),
-      contentHash: str(pick(it, 'contentHash', 'content_hash')).toLowerCase(),
-      committedAt: secs(pick(it, 'committedAt', 'committed_at')),
-      tx: str(pick(it, 'tx', 'signature')),
-      verdict: (verdict >= 0 && verdict <= 4 ? verdict : 0) as EvidenceVerdict,
-      judged: it.judged === true,
-      pRefresh: bpsList(pick(it, 'pRefresh', 'p_refresh'), n),
-      pAfter: bpsList(pick(it, 'pAfter', 'p_after'), n),
-      receiptHash: str(pick(it, 'receiptHash', 'receipt_hash')) || null,
-      claimed: it.claimed === true,
-      ...(content && typeof content.note === 'string'
-        ? { content: { note: content.note, links: Array.isArray(content.links) ? (content.links as unknown[]).map(str) : [], salt: str(content.salt) } }
-        : {}),
-    };
-  });
-  items.sort((a, b) => a.index - b.index);
-  forecast.sort((a, b) => a.t - b.t);
-  return { pot, forecast, items };
+  return {
+    pot,
+    forecast: raw.forecast.map((f) => ({ t: f.t, p: f.p, source: f.source, ...(f.index !== undefined ? { index: f.index } : {}), tx: f.tx })),
+    items: raw.items.map((it) => ({
+      index: it.index,
+      itemId: it.itemId,
+      address: it.address,
+      contentHash: it.contentHash,
+      committedAt: it.committedAt,
+      committedSlot: it.committedSlot,
+      tx: it.tx,
+      stake: BigInt(it.stake),
+      verdict: it.verdict as EvidenceVerdict,
+      judged: it.judged,
+      pRefresh: it.pRefresh,
+      pAfter: it.pAfter,
+      delta: it.delta.map(BigInt),
+      receiptHash: it.receiptHash,
+      claimed: it.claimed,
+      ...(it.content ? { content: it.content } : {}),
+    })),
+  };
 }
 
 // ------------------------------------------------------------------ reads
@@ -188,10 +226,10 @@ async function getJson(path: string): Promise<unknown> {
 
 /** The pot, forecast path and items of a venue market (a market without a pot reads as `pot: null`). */
 export function readEvidence(marketId: string): Promise<EvidenceView> {
-  if (isMockData()) return Promise.resolve(parseEvidenceView(mockEvidenceView(marketId), marketId));
+  if (isMockData()) return Promise.resolve(parseEvidenceView(mockEvidenceView(marketId)));
   const hit = views.get(marketId);
   if (hit && Date.now() - hit.at < 5_000) return hit.value;
-  const value = getJson(`/v1/evidence/${marketId}`).then((raw) => parseEvidenceView(raw ?? { pot: null, forecast: [], items: [] }, marketId));
+  const value = getJson(`/v1/evidence/${marketId}`).then((raw) => parseEvidenceView((raw ?? { pot: null, forecast: [], items: [] }) as EvidenceViewWire));
   views.set(marketId, { at: Date.now(), value });
   value.catch(() => views.delete(marketId));
   return value;
@@ -208,35 +246,102 @@ export const evidenceReceiptUrl = (hash: string): string => `${API_URL}/v1/evide
 /** A vote receipt of the AI resolver (GET /v1/ai/receipts/:hash). */
 export const aiReceiptUrl = (hash: string): string => `${API_URL}/v1/ai/receipts/${hash}`;
 
-export async function readEvidenceReceipt(hash: string): Promise<unknown> {
-  if (isMockData()) return mockEvidenceReceipt(hash);
-  return getJson(`/v1/evidence/receipts/${hash}`);
+/** A source a receipt's model read: its URL, the sha256 of what it fetched (null when the fetch failed), and when. */
+export interface ReceiptSource {
+  url: string;
+  sha256: string | null;
+  /** ISO time. */
+  fetchedAt: string;
+  error?: string;
 }
 
-/** A vote receipt of the AI resolver: its JSON (mock: the demo AI's), or null when the API has none. */
-export async function readAiReceipt(hash: string): Promise<unknown> {
-  if (isMockData()) return mockEvidenceReceipt(hash);
-  return getJson(`/v1/ai/receipts/${hash}`);
+/** GET /v1/evidence/receipts/:hash: before its reveal time (the pot's cutoff) the verdict and the numbers only. */
+export type EvidenceReceipt =
+  | {
+      hash: string;
+      kind: 'evidence';
+      marketId: string;
+      revealAt: number;
+      redacted: true;
+      index: number | null;
+      verdict: number | null;
+      pRefresh: number[] | null;
+      pAfter: number[] | null;
+      duplicateOf: number | null;
+    }
+  | {
+      hash: string;
+      kind: 'evidence';
+      marketId: string;
+      revealAt: number;
+      redacted: false;
+      receipt: {
+        v: 1;
+        kind: 'evidence';
+        market: string;
+        index: number;
+        model: string;
+        promptSha256: string[];
+        sources: ReceiptSource[];
+        answer: {
+          verdict: number;
+          pRefresh: number[];
+          pAfter: number[];
+          duplicateOf: number | null;
+          contentStatus: string;
+          refresh: { reasoning: string };
+          item: { reasoning: string } | null;
+        };
+        revealAt: number;
+      };
+    };
+
+/** GET /v1/ai/receipts/:hash: a vote receipt of the AI resolver, always whole. */
+export interface AiReceipt {
+  hash: string;
+  kind: 'vote';
+  marketId: string;
+  revealAt: number;
+  redacted: false;
+  receipt: {
+    v: 1;
+    kind: 'vote';
+    market: string;
+    model: string;
+    promptSha256: string[];
+    sources: ReceiptSource[];
+    answer: { outcome: number; confidence: number; reasoning: string };
+    revealAt: number;
+  };
+}
+
+export async function readEvidenceReceipt(hash: string): Promise<EvidenceReceipt | null> {
+  if (isMockData()) return mockEvidenceReceipt(hash) as EvidenceReceipt | null;
+  return (await getJson(`/v1/evidence/receipts/${hash}`)) as EvidenceReceipt | null;
+}
+
+/** A vote receipt of the AI resolver (mock: the demo AI's), or null when the API has none. */
+export async function readAiReceipt(hash: string): Promise<AiReceipt | null> {
+  if (isMockData()) return mockEvidenceReceipt(hash) as AiReceipt | null;
+  return (await getJson(`/v1/ai/receipts/${hash}`)) as AiReceipt | null;
 }
 
 export interface AiReceiptSummary {
-  /** 0..1, when the receipt gives it. */
+  /** 0..1. */
   confidence: number | null;
   reasoning: string | null;
+  /** The pages the model fetched (a failed fetch is not listed). */
   sources: string[];
 }
 
-/** What a vote receipt says, read tolerantly (top-level fields, or under `answer`). */
-export function aiReceiptSummary(raw: unknown): AiReceiptSummary {
-  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const a = r.answer && typeof r.answer === 'object' ? (r.answer as Record<string, unknown>) : {};
-  const c = Number(r.confidence ?? a.confidence);
-  const why = r.reasoning ?? a.reasoning;
-  const src = r.sources ?? a.sources;
+/** What a vote receipt says: the AI's confidence and reasoning, and the sources it read. */
+export function aiReceiptSummary(r: AiReceipt | null): AiReceiptSummary {
+  if (!r) return { confidence: null, reasoning: null, sources: [] };
+  const a = r.receipt.answer;
   return {
-    confidence: Number.isFinite(c) && c >= 0 && c <= 1 ? c : null,
-    reasoning: typeof why === 'string' && why.trim() ? why.trim() : null,
-    sources: Array.isArray(src) ? src.filter((x): x is string => typeof x === 'string') : [],
+    confidence: a.confidence,
+    reasoning: a.reasoning.trim() || null,
+    sources: r.receipt.sources.filter((x) => x.sha256 !== null && !x.error).map((x) => x.url),
   };
 }
 
@@ -264,7 +369,7 @@ export interface AiVote {
 export function aiVoteOf(votes: readonly { voter: string; outcome: number; bond: string; evidence: string; signature: string; block_time: number | null }[], voter: string): AiVote | null {
   if (!voter) return null;
   const v = votes.find((x) => x.voter === voter);
-  return v ? { outcome: v.outcome, bond: big(v.bond), evidence: v.evidence, receiptHash: aiReceiptHashOf(v.evidence), signature: v.signature, at: v.block_time } : null;
+  return v ? { outcome: v.outcome, bond: BigInt(v.bond), evidence: v.evidence, receiptHash: aiReceiptHashOf(v.evidence), signature: v.signature, at: v.block_time } : null;
 }
 
 /** The AI resolver's vote on a venue market (null when it has not voted, or no AI key is configured). */
@@ -347,15 +452,9 @@ export function useEvidence(marketId: string | null | undefined): { data: Eviden
 /** True while the pot takes evidence: open, and before its cutoff. */
 export const evidenceOpen = (pot: EvidencePot | null, at = Math.floor(Date.now() / 1000)): boolean => !!pot && !pot.closed && at < pot.cutoff;
 
-/** What the item pays for each possible winner (slot o − 1), as the pot stands now. Unjudged or refused: the stake. */
+/** What the item pays for each possible winner (slot o − 1), as the pot stands now (the SDK's evidenceItemPayout). */
 export function itemPayouts(item: EvidenceItem, pot: EvidencePot): bigint[] {
-  const out: bigint[] = [];
-  const deltas = item.judged && item.pRefresh && item.pAfter ? evidenceDeltas(item.pRefresh, item.pAfter) : null;
-  for (let o = 0; o < pot.n; o++) {
-    const d = deltas?.[o] ?? 0n;
-    out.push(evidencePayout(pot.stake, d, pot.subsidy, pot.pos[o] ?? 0n, pot.neg[o] ?? 0n));
-  }
-  return out;
+  return Array.from({ length: pot.n }, (_, o) => evidenceItemPayout(pot, item, o + 1));
 }
 
 export type EvidenceDue =
@@ -371,11 +470,11 @@ export type EvidenceDue =
 export function evidenceDue(item: EvidenceItem, pot: EvidencePot, market: { status: string; winner: number | null }, fee: bigint): EvidenceDue {
   if (item.claimed) return { state: 'claimed' };
   if (market.status === 'cancelled') {
-    const pay = pot.stake;
+    const pay = evidenceItemPayout(pot, item, 0);
     return pay > fee ? { state: 'refund', pay, receive: pay - fee } : { state: 'lost', pay };
   }
   if (market.status === 'resolved' && market.winner) {
-    const pay = itemPayouts(item, pot)[market.winner - 1] ?? pot.stake;
+    const pay = evidenceItemPayout(pot, item, market.winner);
     return pay > fee ? { state: 'claim', pay, receive: pay - fee } : { state: 'lost', pay };
   }
   return { state: market.status === 'active' ? 'open' : 'waiting', perOutcome: itemPayouts(item, pot) };
@@ -435,19 +534,32 @@ export async function findEvidenceItem(itemId: string): Promise<{ marketId: stri
 
 // ------------------------------------------------------------------ sending and claiming
 
+/** GET /v1/quote for an evidence action (the demo relayer's in demo mode). */
+export function quoteEvidence(q: { action: 'evidence_commit' | 'evidence_claim'; amount: bigint; market: string }): Promise<Omit<QuoteResponse, 'side' | 'listed'>> {
+  if (isMockData()) return Promise.resolve().then(() => mockEvidenceQuote(q));
+  return quote(q);
+}
+
 /**
- * The relayer fee a send costs: its quote for `evidence_commit` (it covers the new item account's rent), else the
- * config's minimum fee when the relayer gives no quote yet. Shown next to the stake before anything is proved.
+ * The relayer fee a send costs, from its `evidence_commit` quote on the pot (it covers the new item account's rent):
+ * the quote proves `amount` = stake + fee and stakes `expected_output` = the stake. No quote, no send.
  */
 export async function readEvidenceFee(marketId: string, stake: bigint): Promise<bigint> {
-  if (isMockData()) return BigInt(mockConfig().minFee);
-  try {
-    const q = await quote({ action: 'evidence_commit' as 'parlay_buy', amount: stake, market: evidencePotAddress(BigInt(marketId)).toBase58() });
-    return BigInt(q.relayer_fee);
-  } catch {
-    const cfg = await readConfig();
-    return BigInt(cfg.minFee);
+  const q = await quoteEvidence({ action: 'evidence_commit', amount: stake, market: evidencePotAddress(BigInt(marketId)).toBase58() });
+  const fee = BigInt(q.relayer_fee);
+  if (BigInt(q.expected_output) !== stake || BigInt(q.amount) !== stake + fee) {
+    throw new DataError('relayer-refused', 'The stake for this market changed.', 'Reload the market and try again. Nothing was spent.');
   }
+  return fee;
+}
+
+/**
+ * What a claim of an item would pay now, from the relayer's `evidence_claim` quote: the payout less the relayer fee.
+ * The quote refuses a lost item (evidence_lost), one paying no more than the fee, and a market that is not final.
+ */
+export async function readEvidenceClaim(itemId: string, stake: bigint): Promise<{ receive: bigint; fee: bigint; payout: bigint | null }> {
+  const q = await quoteEvidence({ action: 'evidence_claim', amount: stake, market: evidenceItemAddress(BigInt(itemId)).toBase58() });
+  return { receive: BigInt(q.expected_output), fee: BigInt(q.relayer_fee), payout: q.evidence?.payout != null ? BigInt(q.evidence.payout) : null };
 }
 
 /** Why this note and these links cannot be sent, in plain words; null when they can. */
@@ -563,7 +675,8 @@ export async function sendEvidence(p: { marketId: string; note: string; links: s
 
 /**
  * Claims an evidence note (kind 7, asset = the item id) once its market is resolved or cancelled: the payout less the
- * relayer fee arrives in the private balance. A lost item is refused here, before any proof.
+ * relayer fee arrives in the private balance (the claim quote's `expected_output`). A lost item is refused here, before
+ * any proof.
  */
 export async function claimEvidence(note: { asset: bigint }, opts: { fee?: bigint; onStep?: (s: PrivateStep) => void } = {}): Promise<{ tx: string; amount: bigint }> {
   const itemId = note.asset.toString();
@@ -585,5 +698,5 @@ export async function claimEvidence(note: { asset: bigint }, opts: { fee?: bigin
   invalidateEvidence(found.marketId);
   void refreshNotes(false).catch(() => undefined);
   opts.onStep?.('done');
-  return { tx: r.signature, amount: due.pay - r.fee };
+  return { tx: r.signature, amount: r.received };
 }

@@ -88,7 +88,8 @@ interface Row {
 
 function chartRows(view: EvidenceView, prices: PricePoint[] | null, outcome: number, end: number): Row[] {
   const rows: Row[] = []
-  for (const f of view.forecast) if (f.p.length > outcome) rows.push({ t: f.t, ai: (f.p[outcome] ?? 0) / 100 })
+  // A point the API has no block time for yet (t null) is left out; the pot's current forecast still ends the line.
+  for (const f of view.forecast) if (f.t !== null && f.p.length > outcome) rows.push({ t: f.t, ai: (f.p[outcome] ?? 0) / 100 })
   const from = rows[0]?.t ?? 0
   for (const p of prices ?? []) {
     const t = Math.floor(p.t / 1000)
@@ -96,7 +97,8 @@ function chartRows(view: EvidenceView, prices: PricePoint[] | null, outcome: num
   }
   rows.sort((a, b) => a.t - b.t)
   // Each line holds its last value to the right edge (now, or the close once the market closed).
-  const lastAi = [...rows].reverse().find((r) => r.ai !== undefined)?.ai
+  const now = view.pot?.forecast[outcome]
+  const lastAi = now !== undefined && rows.some((r) => r.ai !== undefined) ? now / 100 : [...rows].reverse().find((r) => r.ai !== undefined)?.ai
   const lastMarket = [...rows].reverse().find((r) => r.market !== undefined)?.market
   const right = Math.max(end, rows[rows.length - 1]?.t ?? end)
   if (rows.length) rows.push({ t: right, ...(lastAi !== undefined ? { ai: lastAi } : {}), ...(lastMarket !== undefined ? { market: lastMarket } : {}) })
@@ -221,13 +223,20 @@ function SendForm({ marketId, stake, onSent }: { marketId: string; stake: bigint
   const [note, setNote] = useState('')
   const [links, setLinks] = useState<string[]>(['', ''])
   const [fee, setFee] = useState<bigint | null>(null)
+  const [feeError, setFeeError] = useState<string | null>(null)
+  const [feeTry, setFeeTry] = useState(0)
   const [step, setStep] = useState<PrivateStep | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     let live = true
-    void readEvidenceFee(marketId, stake).then((f) => live && setFee(f)).catch(() => undefined)
+    setFeeError(null)
+    // The relayer's quote prices the send; without one there is no send.
+    void readEvidenceFee(marketId, stake).then(
+      (f) => live && setFee(f),
+      (e) => live && setFeeError(explainError(e).title),
+    )
     return () => { live = false }
-  }, [marketId, stake])
+  }, [marketId, stake, feeTry])
   const need = fee === null ? 0n : stake + fee
   const funding = useOneActionFunding(need, vault.snapshot, vault.wallet, BigInt(cfg?.minDeposit ?? 0))
   const short = funding !== null && funding.status !== 'ok'
@@ -309,6 +318,12 @@ function SendForm({ marketId, stake, onSent }: { marketId: string; stake: bigint
 
       {ready ? <FundingNotice funding={funding} what="sending this evidence" /> : <UnlockGate compact />}
       {problem && <p role="alert" className="text-xs text-no-400">{problem}</p>}
+      {feeError && fee === null && (
+        <p role="alert" className="text-xs text-no-400">
+          The relayer could not price this send: {feeError}{' '}
+          <button type="button" onClick={() => setFeeTry((n) => n + 1)} className="text-brand-400 hover:text-brand-300">Try again</button>
+        </p>
+      )}
       {error && <p role="alert" className="text-xs text-no-400">{error}</p>}
       {ready && (
         <button

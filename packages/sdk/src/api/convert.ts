@@ -7,7 +7,8 @@ import type { RelayRequest, TreeLeaf } from './types.js';
 /**
  * POST /v1/relay body for a proven action: `args` = wallet.withProof(plan, proof128), `nf1`/`nf2` = plan.nf1/nf2,
  * `market` for BUY/SELL/REDEEM and the venue actions, `legs` for PARLAY_BUY (`plan.parlay.remaining.slice(1)`, the
- * leg markets in slip order). Bytes are hex, u64 decimal strings, the recipient base58.
+ * leg markets in slip order), `evidenceMarketId` for EVIDENCE_COMMIT / EVIDENCE_CLAIM (`plan.evidence.marketId`, with
+ * `market` = `plan.evidence.item`). Bytes are hex, u64 decimal strings, the recipient base58.
  */
 export function toRelayRequest(
   args: TransactArgs,
@@ -15,12 +16,14 @@ export function toRelayRequest(
   nf2: Uint8Array,
   market?: PublicKeyLike | null,
   legs?: readonly PublicKeyLike[] | null,
+  evidenceMarketId?: bigint | null,
 ): RelayRequest {
   return {
     nf1: bytesToHex(nf1),
     nf2: bytesToHex(nf2),
     ...(market ? { market: base58Encode(pubkeyBytes(market)) } : {}),
     ...(legs ? { legs: legs.map((l) => base58Encode(pubkeyBytes(l))) } : {}),
+    ...(evidenceMarketId !== undefined && evidenceMarketId !== null ? { evidence_market_id: evidenceMarketId.toString() } : {}),
     args: {
       proof: bytesToHex(args.proof),
       root: bytesToHex(args.root),

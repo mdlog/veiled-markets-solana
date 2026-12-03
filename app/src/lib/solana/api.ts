@@ -226,6 +226,16 @@ const CODES: Record<string, [DataError['code'], string]> = {
   market_not_cancelled: ['relayer-refused', 'Refunds open only on a cancelled market.'],
   metadata_hash_required: ['relayer-refused', "The market's description was not attached to the create."],
   markets_unavailable: ['network', 'The market list is still loading on the server.'],
+  // Evidence pots (actions 16–17: services/api relayer/venue.ts, venue/quote.ts).
+  evidence_pot_not_found: ['not-found', 'This market has no evidence pot.'],
+  evidence_cutoff_passed: ['market-expired', 'Sending evidence for this market has closed.'],
+  evidence_wrong_stake: ['relayer-refused', 'The stake for this market changed. Reload and try again.'],
+  evidence_item_exists: ['relayer-refused', 'This evidence was already sent.'],
+  evidence_item_mismatch: ['relayer-refused', 'This evidence belongs to another market.'],
+  evidence_lost: ['relayer-refused', 'This evidence lost its stake, so there is nothing to claim.'],
+  evidence_already_claimed: ['relayer-refused', 'This evidence was already claimed.'],
+  market_not_final: ['market-expired', 'You can claim once the market is resolved.'],
+  proceeds_below_fee: ['relayer-refused', 'This would pay no more than the relayer fee, so there is nothing to claim.'],
 };
 
 /** The SDK's error shape: its class, or anything else carrying a status and a code. */

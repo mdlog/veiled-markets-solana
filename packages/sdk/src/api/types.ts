@@ -200,6 +200,11 @@ export interface RelayRequest {
   market?: string;
   /** PARLAY_BUY only: the leg Market PDAs in slip order (`plan.parlay.remaining` without its first entry, the globals). */
   legs?: string[];
+  /**
+   * EVIDENCE_COMMIT / EVIDENCE_CLAIM only (16–17): the venue market id of the item's pot, a decimal string
+   * (`plan.evidence.marketId`). The relayer cannot derive it from the item address; `market` is the EvidenceItem PDA.
+   */
+  evidence_market_id?: string;
 }
 
 export interface RelayResponse {
@@ -234,7 +239,32 @@ export interface RegisterMarketResponse {
 export type ActionName =
   | 'buy' | 'sell' | 'redeem' | 'withdraw'
   | 'mkt_buy' | 'mkt_sell' | 'mkt_redeem' | 'mkt_refund' | 'lp_add' | 'lp_withdraw' | 'mkt_create'
-  | 'turbo_bet' | 'turbo_claim' | 'parlay_buy' | 'parlay_claim';
+  | 'turbo_bet' | 'turbo_claim' | 'parlay_buy' | 'parlay_claim'
+  | 'evidence_commit' | 'evidence_claim';
+
+/**
+ * evidence_commit / evidence_claim quotes: the pot and item the quote was priced on (micro-USDC, Unix seconds).
+ * evidence_commit quotes `market` = the EvidencePot with `amount` = the stake; its `amount` is the out_amount to prove
+ * (stake + relayer_fee) and `expected_output` the stake. evidence_claim quotes `market` = the EvidenceItem with
+ * `amount` = its stake; `expected_output` is the payout less the relayer fee.
+ */
+export interface EvidenceQuoteInfo {
+  /** The pot's venue market id (decimal): the relay body's `evidence_market_id`. */
+  market_id: string;
+  /** The EvidencePot address. */
+  pot: string;
+  /** evidence_claim: the EvidenceItem quoted; evidence_commit: null (the item is the PDA of the market id and nf1). */
+  item: string | null;
+  /** The pot's stake: a commit pays exactly this; a claim spends a note of it. */
+  stake: string;
+  /** Commits are taken while now < cutoff. */
+  cutoff: number;
+  /** evidence_commit: the relayer creates the item account (its rent is in the fee). */
+  creates_item_account: boolean;
+  /** evidence_claim: what the venue pays before the relayer fee, and the winner it is paid on (0 = cancelled). */
+  payout: string | null;
+  winner: number | null;
+}
 
 export interface QuoteResponse {
   action: ActionName;
@@ -275,6 +305,8 @@ export interface QuoteResponse {
   creates_market_account?: boolean;
   /** parlay_buy: the relayer pays the new Ticket account's rent (included in network_rent_lamports and the fee). */
   creates_ticket_account?: boolean;
+  /** evidence_commit / evidence_claim: the pot and item quoted. */
+  evidence?: EvidenceQuoteInfo;
   /** Venue actions: the compute-unit limit the relayer requests (it sizes the priority fee in relayer_fee). */
   cu_limit?: number;
   price_before: number | null;

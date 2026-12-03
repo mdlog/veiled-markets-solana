@@ -18,15 +18,27 @@ vi.mock('../config', async (importOriginal) => {
   return { ...real, FEATURES: { ...real.FEATURES, venueMarkets: true, resolution: true, evidence: true } };
 });
 
-import { evidenceContentHash } from '../evidence-sdk-shim';
+import { evidenceContentHash, evidenceItemAddress, evidencePotAddress } from '@veiled/sdk/venue/evidence';
 import { parseEvidenceView } from '../evidence';
 import { toHex } from '../hex';
 import { mockChain } from './chain';
-import { MOCK_AI_VOTER, MOCK_EVIDENCE_STAKE, mockEvidenceClaim, mockEvidenceCommit, mockEvidencePostContent, mockEvidenceReceipt, mockEvidenceView } from './evidence';
+import { mockConfig } from './source';
+import {
+  MOCK_AI_VOTER,
+  MOCK_EVIDENCE_STAKE,
+  mockEvidenceClaim,
+  mockEvidenceCommit,
+  mockEvidencePostContent,
+  mockEvidenceQuote,
+  mockEvidenceReceipt,
+  mockEvidenceSetTx,
+  mockEvidenceView,
+} from './evidence';
 import { MOCK_EVIDENCE_DEMO, MOCK_EVIDENCE_DEMO_CLOSE, mockVenue, mockVenueMarkets, mockVenueVotes } from './venue';
 
 const demoId = () => Object.values(mockVenue().markets).find((v) => v.metadata.question === MOCK_EVIDENCE_DEMO.question)!.id;
-const view = (id: string) => parseEvidenceView(mockEvidenceView(id), id);
+const view = (id: string) => parseEvidenceView(mockEvidenceView(id));
+const fee = () => BigInt(mockConfig().minFee);
 const start = Date.now();
 const at = (s: number) => vi.setSystemTime(start + s * 1000);
 
@@ -55,18 +67,34 @@ describe('the seeded pots', () => {
     expect(f.items[2]!.verdict).toBe(3);
   });
 
-  it('serves judge receipts redacted before the cutoff', () => {
+  it('serves the API’s exact shape: every pot and item field, amounts as strings, the path with its transactions', () => {
+    const stable = mockVenueMarkets().find((m) => m.metadata?.question.startsWith('Which chain settles'))!.market_id;
+    const raw = mockEvidenceView(stable) as unknown as { pot: Record<string, unknown>; forecast: Record<string, unknown>[]; items: Record<string, unknown>[] };
+    expect(Object.keys(raw.pot).sort()).toEqual(['address', 'balance', 'claimed', 'closed', 'cutoff', 'forecast', 'funder', 'items', 'judge', 'judged', 'marketId', 'n', 'neg', 'pos', 'revealed', 'stake', 'subsidy']);
+    expect(raw.pot).toMatchObject({ address: evidencePotAddress(BigInt(stable)).toBase58(), marketId: stable, n: 3, stake: '5000000', subsidy: '50000000', revealed: false });
+    expect(raw.pot.forecast).toHaveLength(3);
+    expect(raw.pot.pos).toHaveLength(3);
+    expect(Object.keys(raw.items[0]!).sort()).toEqual(['address', 'claimed', 'committedAt', 'committedSlot', 'contentHash', 'delta', 'index', 'itemId', 'judged', 'pAfter', 'pRefresh', 'receiptHash', 'stake', 'tx', 'verdict']);
+    expect(raw.items[0]).toMatchObject({ address: evidenceItemAddress(BigInt(raw.items[0]!.itemId as string)).toBase58(), stake: '5000000' });
+    expect(raw.items[0]!.delta).toHaveLength(3);
+    expect(raw.forecast.every((f) => typeof f.tx === 'string' && typeof f.t === 'number')).toBe(true);
+  });
+
+  it('serves judge receipts redacted before the cutoff and whole after it', () => {
     const stable = mockVenueMarkets().find((m) => m.metadata?.question.startsWith('Which chain settles'))!;
-    const r = mockEvidenceReceipt(view(stable.market_id).items[0]!.receiptHash!);
-    expect(r).toMatchObject({ kind: 'judge', verdict: 1, redacted: true });
-    expect(r).not.toHaveProperty('reasoning');
+    const hidden = mockEvidenceReceipt(view(stable.market_id).items[0]!.receiptHash!);
+    expect(hidden).toMatchObject({ kind: 'evidence', marketId: stable.market_id, redacted: true, index: 0, verdict: 1, duplicateOf: null });
+    expect(hidden).not.toHaveProperty('receipt');
+    const fed = mockVenueMarkets().find((m) => m.metadata?.question.startsWith('Will the Fed cut rates'))!;
+    const open = mockEvidenceReceipt(view(fed.market_id).items[0]!.receiptHash!);
+    expect(open).toMatchObject({ kind: 'evidence', redacted: false, receipt: { v: 1, kind: 'evidence', index: 0, answer: { verdict: 1, contentStatus: 'ok' } } });
   });
 
   it('shows the AI resolver’s vote on the resolved Fed market with its receipt link', () => {
     const fed = mockVenueMarkets().find((m) => m.metadata?.question.startsWith('Will the Fed cut rates'))!;
     const ai = mockVenueVotes(fed.market_id)!.votes.find((v) => v.voter === MOCK_AI_VOTER)!;
     const hash = /\/v1\/ai\/receipts\/([0-9a-f]{64})$/.exec(ai.evidence)![1]!;
-    expect(mockEvidenceReceipt(hash)).toMatchObject({ kind: 'vote', outcome: 2 });
+    expect(mockEvidenceReceipt(hash)).toMatchObject({ hash, kind: 'vote', marketId: fed.market_id, redacted: false, receipt: { kind: 'vote', answer: { outcome: 2, confidence: 0.97 } } });
   });
 });
 
@@ -80,7 +108,9 @@ describe('a send on the demo market, judged, resolved and claimed', () => {
     at(10);
     expect(mockEvidenceCommit({ marketId: id, itemId: '777', contentHash: hash, stake: MOCK_EVIDENCE_STAKE })).toBe(MOCK_EVIDENCE_STAKE);
     expect(() => mockEvidenceCommit({ marketId: id, itemId: '778', contentHash: hash, stake: 1_000_000n })).toThrow(/stake/);
-    expect(view(id).items[1]).toMatchObject({ index: 1, itemId: '777', judged: false, verdict: 0 });
+    expect(view(id).items[1]).toMatchObject({ index: 1, itemId: '777', judged: false, verdict: 0, tx: null });
+    mockEvidenceSetTx('777', 'CommitSig777');
+    expect(view(id).items[1]!.tx).toBe('CommitSig777');
     expect(mockEvidencePostContent(id, content)).toEqual({ hash, index: 1 });
     // Not judged before the delay, judged after: new, toward Yes.
     at(12);
@@ -101,8 +131,13 @@ describe('a send on the demo market, judged, resolved and claimed', () => {
     expect(ai!.evidence).toMatch(/^https:\/\/veiled\.mdloglabs\.org\/v1\/ai\/receipts\/[0-9a-f]{64}$/);
     at(MOCK_EVIDENCE_DEMO_CLOSE + 25);
     expect(mockVenueMarkets().find((m) => m.market_id === id)).toMatchObject({ status: 'resolved', winner: 1 });
+    // The claim quote: the item's payout less the fee.
+    const q = mockEvidenceQuote({ action: 'evidence_claim', amount: MOCK_EVIDENCE_STAKE, market: evidenceItemAddress(777n).toBase58() });
+    const due = mockEvidenceClaim({ itemId: '777', dryRun: true });
+    expect(q).toMatchObject({ amount: String(MOCK_EVIDENCE_STAKE), expected_output: String(due - fee()), evidence: { item: evidenceItemAddress(777n).toBase58(), payout: String(due), winner: 1 } });
     // Moving the forecast toward the winner paid: more than the stake back, once.
     const pay = mockEvidenceClaim({ itemId: '777' });
+    expect(pay).toBe(due);
     expect(pay).toBeGreaterThan(MOCK_EVIDENCE_STAKE);
     expect(view(id).items[1]!.claimed).toBe(true);
     expect(() => mockEvidenceClaim({ itemId: '777' })).toThrow(/already claimed/);
@@ -123,5 +158,25 @@ describe('a send on the demo market, judged, resolved and claimed', () => {
     mockEvidenceCommit({ marketId: id, itemId: '802', contentHash: 'ef'.repeat(32), stake: MOCK_EVIDENCE_STAKE });
     at(400);
     expect(view(id).items[1]!.judged).toBe(false);
+  });
+});
+
+describe('the demo quote for evidence actions (GET /v1/quote)', () => {
+  it('prices a commit on the pot: prove stake + fee, stake exactly the stake', () => {
+    const id = demoId();
+    const pot = evidencePotAddress(BigInt(id)).toBase58();
+    const q = mockEvidenceQuote({ action: 'evidence_commit', amount: MOCK_EVIDENCE_STAKE, market: pot });
+    expect(q).toMatchObject({
+      action: 'evidence_commit', market: pot, amount: String(MOCK_EVIDENCE_STAKE + fee()), expected_output: String(MOCK_EVIDENCE_STAKE), relayer_fee: String(fee()),
+      evidence: { market_id: id, pot, item: null, stake: String(MOCK_EVIDENCE_STAKE), creates_item_account: true, payout: null, winner: null },
+    });
+    expect(() => mockEvidenceQuote({ action: 'evidence_commit', amount: 1_000_000n, market: pot })).toThrow(/stake/);
+    at(MOCK_EVIDENCE_DEMO_CLOSE + 1);
+    expect(() => mockEvidenceQuote({ action: 'evidence_commit', amount: MOCK_EVIDENCE_STAKE, market: pot })).toThrow(/closed/);
+  });
+
+  it('refuses a claim before the market is final', () => {
+    const item = mockEvidenceView(demoId());
+    expect(() => mockEvidenceQuote({ action: 'evidence_claim', amount: MOCK_EVIDENCE_STAKE, market: item.items[0]!.address })).toThrow(/resolved/);
   });
 });

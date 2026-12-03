@@ -17,7 +17,7 @@ import { useVault } from '@/lib/solana/vault'
 import { FEATURES, KIND } from '@/lib/solana/config'
 import { listVenueMarkets, venueDisplay } from '@/lib/solana/venue'
 import { claimTurbo, readTurboRound, sideName, turboDue, type TurboDue } from '@/lib/solana/turbo'
-import { claimEvidence, evidenceDue, evidenceMarketOf, findEvidenceItem, VERDICT_LABEL, type EvidenceDue, type EvidenceItem, type EvidencePot } from '@/lib/solana/evidence'
+import { claimEvidence, evidenceDue, evidenceMarketOf, findEvidenceItem, readEvidenceClaim, VERDICT_LABEL, type EvidenceDue, type EvidenceItem, type EvidencePot } from '@/lib/solana/evidence'
 import { usePrivateConfig } from '@/lib/solana/mode'
 import type { VenueMarketSummary } from '@/lib/solana/venue'
 import { explainError } from '@/lib/solana/errors'
@@ -301,15 +301,24 @@ function evidenceDueText(due: EvidenceDue | null, labels: string[]): string {
 function EvidenceRow({ p, venues }: { p: PositionView; venues: Map<string, VenueName> }) {
   const vault = useVault()
   const cfg = usePrivateConfig()
-  const fee = BigInt(cfg?.minFee ?? 0)
   const itemId = p.marketId
   const [found, setFound] = useState<{ marketId: string; pot: EvidencePot; item: EvidenceItem } | null>(null)
   const [market, setMarket] = useState<Pick<VenueMarketSummary, 'status' | 'winner'> | null>(null)
+  // The relayer's claim quote, once the market is final: its fee and what arrives (the payout less the fee).
+  const [quoted, setQuoted] = useState<{ receive: bigint; fee: bigint } | null>(null)
   const [step, setStep] = useState<PrivateStep | null>(null)
   const [claimed, setClaimed] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const fee = quoted?.fee ?? BigInt(cfg?.minFee ?? 0)
   const due = found && market ? evidenceDue(found.item, found.pot, market, fee) : null
   const final = due !== null && due.state !== 'open' && due.state !== 'waiting'
+  const payable = due?.state === 'claim' || due?.state === 'refund'
+  useEffect(() => {
+    if (!payable || !found || quoted) return
+    let live = true
+    void readEvidenceClaim(itemId, found.item.stake).then((q) => live && setQuoted(q)).catch(() => undefined)
+    return () => { live = false }
+  }, [payable, found, quoted, itemId])
   useEffect(() => {
     if (final) return
     let live = true
@@ -370,7 +379,7 @@ function EvidenceRow({ p, venues }: { p: PositionView; venues: Map<string, Venue
             disabled={step !== null}
             className="mt-2 rounded-lg bg-yes-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-yes-400 disabled:opacity-60"
           >
-            {step ? CLAIM_STEP[step] : `Claim ${formatUsdc(due.receive)}`}
+            {step ? CLAIM_STEP[step] : `Claim ${formatUsdc(quoted?.receive ?? due.receive)}`}
           </button>
         )}
         {claimed && (

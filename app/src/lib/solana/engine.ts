@@ -9,18 +9,19 @@
 //  - BUY only in listed markets, and at most max_buy_bps of the market's liquidity (F-05); SELL/REDEEM always;
 //  - one proof spends notes of one tree; a larger order runs as several private actions (F-02);
 //  - on UnknownRoot the proof is rebuilt against the current tree and sent again (F-03).
-import { CLUSTER, SIDE, USDC_ASSET } from '@veiled/sdk/constants';
+import { ACTION, CLUSTER, KIND, SIDE, USDC_ASSET } from '@veiled/sdk/constants';
 import {
+  planTransact,
   prepareDeposit,
+  proveAndSubmit,
   UnknownRootError,
   PlanExpiredError,
+  type PlannedEvidence,
   type TransactArgs,
   type TransactPlan,
   type TransactRequest,
 } from '@veiled/sdk/wallet';
-// KIND, ACTION, planTransact and proveAndSubmit with the evidence actions 16–17 and kind 7. SHIM: at merge these four
-// come from @veiled/sdk/constants and @veiled/sdk/wallet again (see evidence-sdk-shim.ts).
-import { ACTION, KIND, evidenceItemAddress, evidencePotAddress, planTransact, proveAndSubmit, type EvidencePlan, type EvidenceRelayRequest } from './evidence-sdk-shim';
+import { evidenceItemAddress, evidencePotAddress } from '@veiled/sdk/venue/evidence';
 import { IncrementalTree } from '@veiled/sdk/tree';
 import { proof256To128, type SpendCircuitInputs } from '@veiled/sdk/spend';
 import { scanNotes as sdkScanNotes, type OwnedNote as SdkOwnedNote } from '@veiled/sdk/wallet';
@@ -250,11 +251,13 @@ export interface EvidenceInput {
   itemId?: string;
 }
 
-/** What an evidence commit or claim leaves: the item (id and PDA); for a commit, the relayer fee paid on top. */
+/** What an evidence commit or claim leaves: the item (id and PDA), the relayer fee, and what it put in or paid out. */
 export interface EvidenceResult extends ActionResult {
   itemId: string;
   item: string;
   fee: bigint;
+  /** commit: the stake now in the pot; claim: the USDC the private balance got (the payout less the fee). */
+  received: bigint;
 }
 
 /** The program refusals a turbo or parlay action names, in plain words (moved to ./relayer, where refusals are explained). */
@@ -527,21 +530,20 @@ export function toRelayArgs(a: TransactArgs): WireRelayRequest['args'] {
 }
 
 /**
- * The relay request of EVIDENCE_COMMIT (16) or EVIDENCE_CLAIM (17): the item PDA is the venue account, the extra
- * accounts [pot, market] ride in `legs` (the remaining-accounts list PARLAY_BUY uses), and `evidence_market_id` names
- * the venue market, which the relayer cannot derive from the item address.
+ * The relay request of EVIDENCE_COMMIT (16) or EVIDENCE_CLAIM (17): the item PDA is the venue account and
+ * `evidence_market_id` names the pot's venue market (a decimal string). No `legs`: the relayer refuses them on any
+ * action but PARLAY_BUY, and derives the extra accounts [EvidencePot, Market] itself from the market id.
  */
 export function evidenceRelayRequest(
   plan: { nf1: Uint8Array; nf2: Uint8Array },
   args: TransactArgs,
-  ev: Pick<NonNullable<EvidencePlan['evidence']>, 'item' | 'remaining' | 'marketId'>,
-): EvidenceRelayRequest {
+  ev: Pick<PlannedEvidence, 'item' | 'marketId'>,
+): WireRelayRequest {
   return {
     nf1: toHex(plan.nf1),
     nf2: toHex(plan.nf2),
     args: toRelayArgs(args),
     market: ev.item.toBase58(),
-    legs: ev.remaining.map((k) => k.toBase58()),
     evidence_market_id: ev.marketId.toString(),
   };
 }
@@ -1167,7 +1169,9 @@ export class SdkEngine {
   /**
    * EVIDENCE_COMMIT (16) or EVIDENCE_CLAIM (17), in PARLAY_BUY / PARLAY_CLAIM's order: quote, plan with `evidence`
    * (the planner derives the item from the market id and nf1 and binds the content hash in `recipient`), prove, then
-   * relay with `market` = the item PDA and the pot and the market as the extra accounts. One private action each.
+   * relay with `market` = the item PDA and `evidence_market_id` (the relayer adds the pot and the market as the extra
+   * accounts). One private action each. The quote prices both: a commit proves `amount` = stake + fee and stakes
+   * `expected_output`; a claim spends the whole stake note and pays `expected_output` = the item's payout less the fee.
    */
   async evidence(a: EvidenceInput, on: OnStep): Promise<EvidenceResult> {
     const cfg = await readConfig();
@@ -1178,21 +1182,27 @@ export class SdkEngine {
     const marketId = BigInt(a.marketId);
     on({ step: 'select' });
     const commit = a.action === 'commit';
-    let plan: EvidencePlan;
+    let plan: TransactPlan;
     let fee: bigint;
     let amount: bigint;
+    let received: bigint;
     if (commit) {
       const stake = a.stake ?? 0n;
       if (stake <= 0n || !a.contentHash) throw new DataError('unknown', 'No stake or content to commit.');
-      const q = await this.api.quote({ action: 'evidence_commit' as 'parlay_buy', amount: stake, market: evidencePotAddress(marketId).toBase58() }).catch((e: unknown) => {
+      const q = await this.api.quote({ action: 'evidence_commit', amount: stake, market: evidencePotAddress(marketId).toBase58() }).catch((e: unknown) => {
         throw toDataError(e, '/v1/quote');
       });
       if (q.fee_recipient && q.fee_recipient !== feeRecipient) {
         throw new DataError('relayer-refused', 'The relayer quoted a different fee account than its config.', 'Nothing was spent. Reload and try again.');
       }
       fee = feeFor(BigInt(q.relayer_fee), 0n, q.max_fee != null ? { maxFee: Number(q.max_fee) } : cfg);
+      const outAmount = BigInt(q.amount);
+      if (BigInt(q.expected_output) !== stake || outAmount !== stake + fee) {
+        throw new DataError('relayer-refused', 'The stake for this market changed.', 'Nothing was spent. Reload the market and try again.');
+      }
       amount = stake;
-      const parts = partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, stake + fee);
+      received = stake;
+      const parts = partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, outAmount);
       if (parts.length > 1) {
         throw new DataError('note-fragmented', 'Sending evidence is one private action, and your balance is split over more notes than one action can combine.', 'Make a small trade first to combine notes.');
       }
@@ -1206,7 +1216,7 @@ export class SdkEngine {
           side: 0,
           market: null,
           marketId: null,
-          outAmount: stake + fee,
+          outAmount,
           fee,
           minOutput: 0n,
           recipient: null,
@@ -1231,7 +1241,7 @@ export class SdkEngine {
       if (parts.length > 1) throw new DataError('note-fragmented', 'This stake is split over notes in different trees.', 'A claim spends the whole stake in one action.');
       const part = parts[0] as Part<OwnedNote>;
       const item = evidenceItemAddress(itemId).toBase58();
-      const q = await this.api.quote({ action: 'evidence_claim' as 'parlay_claim', amount: total, market: item }).catch((e: unknown) => {
+      const q = await this.api.quote({ action: 'evidence_claim', amount: total, market: item }).catch((e: unknown) => {
         throw toDataError(e, '/v1/quote');
       });
       if (q.fee_recipient && q.fee_recipient !== feeRecipient) {
@@ -1239,6 +1249,8 @@ export class SdkEngine {
       }
       fee = feeFor(BigInt(q.relayer_fee), 0n, q.max_fee != null ? { maxFee: Number(q.max_fee) } : cfg);
       amount = total;
+      received = BigInt(q.expected_output);
+      if (received <= 0n) throw new DataError('relayer-refused', 'This evidence lost its stake, so there is nothing to claim.', 'Nothing was spent.');
       try {
         plan = planTransact({
           keys: a.keys,
@@ -1268,7 +1280,7 @@ export class SdkEngine {
     if (!planned) throw new DataError('unknown', 'The planner did not derive the evidence item.');
     const r = await this.proveRelay(
       plan,
-      (args, current) => evidenceRelayRequest(current, args, (current as EvidencePlan).evidence ?? planned),
+      (args, current) => evidenceRelayRequest(current, args, current.evidence ?? planned),
       on,
     );
     const relayer = cfg.relayer ?? 'the Veiled relayer';
@@ -1277,6 +1289,7 @@ export class SdkEngine {
       itemId: planned.itemId.toString(),
       item: planned.item.toBase58(),
       fee,
+      received,
     };
   }
 }

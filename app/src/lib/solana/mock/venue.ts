@@ -50,7 +50,7 @@ import { venueIds, venueMath } from '../venue-sdk';
 import { FEATURES, USDC_MINT } from '../config';
 import { mockChain } from './chain';
 import { mulberry32, seededAddress, seededSignature } from './fixtures';
-import { AI_RECEIPT_BASE, FED_AI_RECEIPT_HASH, MOCK_AI_VOTER } from './ai-voter';
+import { AI_RECEIPT_BASE, fedVoteReceipt, MOCK_AI_VOTER } from './ai-voter';
 
 const NOW = Math.floor(Date.now() / 1000);
 const HOUR = 3_600;
@@ -304,7 +304,7 @@ function seedVotes(): Record<string, VenueVote> {
   if (!fed) return {};
   const at = fed.m.votingDeadline - 600;
   return {
-    [`${fed.pda}:${MOCK_AI_VOTER}`]: { voter: MOCK_AI_VOTER, outcome: 2, first: true, bond: 1_000_000n, votedAt: at, evidence: `${AI_RECEIPT_BASE}${FED_AI_RECEIPT_HASH}` },
+    [`${fed.pda}:${MOCK_AI_VOTER}`]: { voter: MOCK_AI_VOTER, outcome: 2, first: true, bond: 1_000_000n, votedAt: at, evidence: `${AI_RECEIPT_BASE}${fedVoteReceipt(fed.id, at).hash}` },
     [`${fed.pda}:${seededAddress(4301)}`]: { voter: seededAddress(4301), outcome: 2, first: false, bond: 1_000_000n, votedAt: at + 120, evidence: 'https://www.federalreserve.gov/newsevents/pressreleases.htm' },
   };
 }
