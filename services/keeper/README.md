@@ -95,6 +95,11 @@ close, normally a few minutes later.
 | `KEEPER_PRIORITY_FEE` | `10000` | Micro-lamports per compute unit (0–1,000,000) |
 | `KEEPER_RPC_PER_10S` | `40` | RPC requests the keeper allows itself per 10 s (5–100) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `AI_AGENT` | `0` | `1` runs the AI judge (`src/evidence-judge.ts`, every 20 s) and the AI voter (`src/ai-voter.ts`, every minute) of the evidence pots |
+| `AI_JUDGE_KEYPAIR` | (required with `AI_AGENT=1`) | Path to the AI key: the judge the pots name and the voter (bonds in mUSDC). Read by path, never printed |
+| `AI_INTERNAL_TOKEN_FILE` | (required with `AI_AGENT=1`) | File holding the token sent as `x-evidence-token` to the API and `x-internal-token` to the resolver |
+| `VEILED_API_URL` | `http://127.0.0.1:8787` | The API: item content, receipts (stored before each judge or vote transaction), market metadata |
+| `AI_RESOLVER_URL` | `http://127.0.0.1:18791` | The resolver: `POST /internal/judge`, `POST /internal/vote-decision` |
 
 Every value is validated at start; a bad one exits with code 2 and a message naming the variable.
 

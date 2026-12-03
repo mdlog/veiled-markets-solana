@@ -59,6 +59,7 @@ import { requiredDisputeBond, requiredVoteBond, VENUE_ACTION, VENUE_STATUS, type
 import { checkClaim, checkSlip, legOpen, PARLAY_ERRORS } from './venue/parlay.js';
 import { quoteVenue, VENUE_QUOTE_ACTIONS, VenueQuoteError, withSlippage, type VenueQuoteAction } from './venue/quote.js';
 import type { VenueState } from './venue/state.js';
+import { parseHash, parseMarketId, type EvidenceService } from './venue/evidence.js';
 import {
   marketRef, metadataMatches, parlayLegView, parseActivityCursor, VENUE_PHASES, venueActivityView, venuePhase, venueSettingsView, voterView, parlayPoolView, parlayTicketView, parseSlip, ROUND_STATUS_FILTERS, roundRef, ticketRef,
   turboFeedView, turboRoundView, VENUE_STATUS_FILTERS, venueChange, venueDetail, venuePricePoint, venueQuoteView, venueResolution,
@@ -91,6 +92,8 @@ export interface AppDeps {
   latestBlockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }>;
   version: string;
   startedAt?: number;
+  /** Evidence pots (EVIDENCE-DESIGN §5): /v1/evidence/*, /v1/ai/receipts/*, /internal/*. Absent = 503. */
+  evidence?: EvidenceService;
   /** Log destination (tests capture logs to check that no IP or wallet address is written). Default stdout. */
   logStream?: { write(line: string): void };
 }
@@ -104,6 +107,8 @@ const METADATA_PATH = '/v1/venue/metadata';
 const VENUE_RELAY_ACTION: Record<VenueQuoteAction, number> = { buy: 5, sell: 6, redeem: 7, refund: 8, lp_add: 9, lp_withdraw: 10 };
 
 const REGISTER_PATH = /^\/v1\/markets\/[^/]+\/register\/?$/;
+/** POST /v1/evidence/:marketId/content: its own per-IP limit per hour. */
+const EVIDENCE_CONTENT_PATH = /^\/v1\/evidence\/[^/]+\/content\/?$/;
 
 /** §12 F-02: health turns degraded and the relayer alerts from this fill of the active tree. */
 export const TREE_ALARM_FILL = 0.75;
@@ -135,6 +140,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const relayLimit = new SlidingWindowLimiter(cfg.rate.relayPerMin, 60_000, cfg.rate.relayGlobalPerMin);
   const registerLimit = new SlidingWindowLimiter(cfg.rate.registerPerMin, 60_000);
   const metadataLimit = new SlidingWindowLimiter(cfg.rate.metadataPerMin, 60_000);
+  const evidenceLimit = new SlidingWindowLimiter(cfg.rate.evidencePerHour, 3_600_000);
   const isRegister = (path: string) => REGISTER_PATH.test(path);
   const ipOf = (req: FastifyRequest) => clientIp(req.headers['x-forwarded-for'], req.socket.remoteAddress, cfg.trustedProxies);
 
@@ -150,7 +156,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
             ? registerLimit
             : req.method === 'POST' && (path === METADATA_PATH || path === `${METADATA_PATH}/`)
               ? metadataLimit
-              : readLimit;
+              : req.method === 'POST' && EVIDENCE_CONTENT_PATH.test(path)
+                ? evidenceLimit
+                : readLimit;
     const r = limiter.take(ip);
     if (!r.ok) throw tooMany(r.scope === 'global' ? 'rate_limited_global' : 'rate_limited', r.retryAfterSec);
   });
@@ -1005,6 +1013,54 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const row = await repo.getVenueMetadata(hash);
     if (!row) throw notFound('metadata_not_found', 'no metadata was posted under this hash');
     return { hash: row.hash, market_id: row.marketId, market_pda: row.market, metadata: JSON.parse(row.body), created_at: row.createdAt };
+  });
+
+  // ---- evidence pots (EVIDENCE-DESIGN §5) ----
+
+  const evidenceOf = () => {
+    if (!deps.evidence) throw unavailable('evidence_disabled', 'evidence pots are not enabled on this server');
+    return deps.evidence;
+  };
+  /** The internal routes (the AI judge and voter): the x-evidence-token header, compared in constant time. */
+  const requireEvidenceToken = (req: FastifyRequest) => {
+    const token = cfg.evidence.internalToken;
+    if (!token) throw unavailable('evidence_internal_disabled', 'EVIDENCE_INTERNAL_TOKEN_FILE is not configured on this server');
+    const given = String(req.headers['x-evidence-token'] ?? '');
+    if (given.length !== token.length || !timingSafeEqual(Buffer.from(given), Buffer.from(token))) {
+      throw new ApiError(401, 'unauthorized', 'x-evidence-token required');
+    }
+  };
+
+  // The pot, its forecast path and items, read from chain; content (with its salt) only once now ≥ cutoff.
+  app.get('/v1/evidence/:marketId', async (req) => evidenceOf().view(parseMarketId((req.params as { marketId: string }).marketId)));
+
+  // Content after its commit: accepted only for an item of that market already on chain with that hash.
+  app.post('/v1/evidence/:marketId/content', async (req, reply) => {
+    const ev = evidenceOf();
+    const r = await ev.postContent(parseMarketId((req.params as { marketId: string }).marketId), req.body);
+    reply.status(r.created ? 201 : 200);
+    return { hash: r.hash, index: r.index };
+  });
+
+  // Judge receipts: verdict and numbers until the pot's cutoff, whole after.
+  app.get('/v1/evidence/receipts/:hash', async (req) => evidenceOf().receipt(parseHash((req.params as { hash: string }).hash), 'evidence'));
+
+  // The AI resolver's vote receipts (written after close, never redacted): the link a vote's evidence string holds.
+  app.get('/v1/ai/receipts/:hash', async (req) => evidenceOf().receipt(parseHash((req.params as { hash: string }).hash), 'vote'));
+
+  app.get('/internal/evidence/:marketId/content/:hash', async (req) => {
+    const ev = evidenceOf();
+    requireEvidenceToken(req);
+    const p = req.params as { marketId: string; hash: string };
+    return ev.internalContent(parseMarketId(p.marketId), parseHash(p.hash));
+  });
+
+  app.post('/internal/receipts', { bodyLimit: 80 * 1024 }, async (req, reply) => {
+    const ev = evidenceOf();
+    requireEvidenceToken(req);
+    const r = await ev.putReceipt(req.body);
+    reply.status(r.created ? 201 : 200);
+    return r;
   });
 
   // ---- operator ----

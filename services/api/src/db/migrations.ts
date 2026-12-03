@@ -500,6 +500,59 @@ CREATE INDEX venue_committee_votes_member ON venue_committee_votes (member, slot
 CREATE INDEX venue_bond_claims_claimant ON venue_bond_claims (claimant, slot);
 `,
   },
+  {
+    id: 8,
+    name: 'evidence',
+    // Evidence pots (EVIDENCE-DESIGN §5). Content posted after its hash is on chain (private until the pot's cutoff,
+    // no IP or sender kept), receipts of the AI judge and voter (the exact JSON whose sha256 went on chain), and what
+    // the pot and item histories on chain hold (the forecast path and each item's commit transaction).
+    sql: `
+CREATE TABLE evidence_content (
+  hash TEXT PRIMARY KEY,
+  market_id TEXT NOT NULL,
+  item TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  item_index INTEGER NOT NULL,
+  note TEXT NOT NULL,
+  links TEXT NOT NULL,
+  salt TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX evidence_content_market ON evidence_content (market_id, item_index);
+CREATE TABLE evidence_receipts (
+  hash TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  market_id TEXT NOT NULL,
+  reveal_at BIGINT NOT NULL,
+  body TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX evidence_receipts_market ON evidence_receipts (market_id, kind);
+-- open_evidence_pot, refresh_forecast and judge_evidence instructions of successful transactions touching a pot.
+CREATE TABLE evidence_history (
+  signature TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  market_id TEXT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT,
+  kind TEXT NOT NULL,
+  item_index INTEGER,
+  p TEXT NOT NULL,
+  p_after TEXT,
+  verdict SMALLINT,
+  PRIMARY KEY (signature, ord)
+);
+CREATE INDEX evidence_history_market ON evidence_history (market_id, slot);
+-- The first successful transaction touching an item account: its commit.
+CREATE TABLE evidence_item_txs (
+  item TEXT PRIMARY KEY,
+  market_id TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  slot BIGINT NOT NULL,
+  block_time BIGINT
+);
+`,
+  },
 ];
 
 export async function migrate(db: SqlDriver): Promise<number[]> {

@@ -7,6 +7,9 @@
 # Without a key, /draft and /review answer 503 and /health reports ai: false; /check-source still works.
 # MARKET_AI_BASE_URL and MARKET_AI_MODEL pass through (default: the Anthropic API, see services/resolver/README.md);
 # $DEVNET_KEYS/market-ai.env, when it exists, may set them (no secrets in it).
+# The internal routes of the AI judge and voter (POST /internal/judge, /internal/vote-decision) take the token in
+# $DEVNET_DIR/ai-internal-token (AI_INTERNAL_TOKEN_FILE; mode 600, generated once, shared with run-service.sh and
+# run-keeper.sh, never printed). AI_INTERNAL_PER_HOUR and AI_INTERNAL_DAILY_CAP pass through.
 # Logs: $DEVNET_DIR/resolver.log. Stop: kill "$(cat "$DEVNET_DIR/resolver.pid")".
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
@@ -21,12 +24,14 @@ SVC="$REPO/services/resolver"
 PORT_="${RESOLVER_PORT:-18791}"
 [ -d "$SVC/node_modules" ] || (cd "$SVC" && npm ci --no-audit --no-fund >/dev/null)
 (cd "$SVC" && node build.mjs >/dev/null 2>&1)
+[ -s "$DEVNET_DIR/ai-internal-token" ] || (umask 077 && head -c 32 /dev/urandom | base64 | tr -d '/+=\n' >"$DEVNET_DIR/ai-internal-token")
 
 if [ -f "$DEVNET_DIR/resolver.pid" ] && kill -0 "$(cat "$DEVNET_DIR/resolver.pid")" 2>/dev/null; then
   kill "$(cat "$DEVNET_DIR/resolver.pid")"; sleep 1
 fi
 (
   export NODE_ENV=production HOST=127.0.0.1 PORT="$PORT_"
+  export AI_INTERNAL_TOKEN_FILE="${AI_INTERNAL_TOKEN_FILE:-$DEVNET_DIR/ai-internal-token}"
   export MARKET_AI_ORIGINS="${MARKET_AI_ORIGINS:-https://veiled.mdloglabs.org,http://127.0.0.1:8797}"
   if [ -n "${MARKET_AI_KEY_FILE:-}" ]; then
     [ -s "$MARKET_AI_KEY_FILE" ] || { echo "MARKET_AI_KEY_FILE is empty or missing"; exit 1; }

@@ -1454,4 +1454,132 @@ export class Repository {
     );
     return rows.map((r) => ({ ts: n(r.ts), priceYes: Number(r.price_yes) }));
   }
+
+  // ---- evidence pots (EVIDENCE-DESIGN §5) ----
+
+  /** Stores an item's content under its hash. False when that hash was already stored (content never changes). */
+  async putEvidenceContent(row: Omit<EvidenceContentRow, 'createdAt'>): Promise<boolean> {
+    const changed = await this.db.run(
+      'INSERT INTO evidence_content (hash, market_id, item, item_id, item_index, note, links, salt, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (hash) DO NOTHING',
+      [row.hash, row.marketId, row.item, row.itemId, row.index, row.note, JSON.stringify(row.links), row.salt, Date.now()],
+    );
+    return changed > 0;
+  }
+
+  private evidenceContentRow(r: Record<string, unknown>): EvidenceContentRow {
+    return {
+      hash: String(r.hash), marketId: String(r.market_id), item: String(r.item), itemId: String(r.item_id), index: n(r.item_index),
+      note: String(r.note), links: JSON.parse(String(r.links)) as string[], salt: String(r.salt), createdAt: n(r.created_at),
+    };
+  }
+
+  async evidenceContent(marketId: string, hash: string): Promise<EvidenceContentRow | null> {
+    const [r] = await this.db.all('SELECT * FROM evidence_content WHERE hash = $1 AND market_id = $2', [hash, marketId]);
+    return r ? this.evidenceContentRow(r) : null;
+  }
+
+  /** Every stored content of a market, by hash. */
+  async evidenceContents(marketId: string): Promise<Map<string, EvidenceContentRow>> {
+    const rows = await this.db.all('SELECT * FROM evidence_content WHERE market_id = $1', [marketId]);
+    return new Map(rows.map((r) => [String(r.hash), this.evidenceContentRow(r)]));
+  }
+
+  /** Stores a receipt. False when that hash was already stored. */
+  async putEvidenceReceipt(row: Omit<EvidenceReceiptRow, 'createdAt'>): Promise<boolean> {
+    const changed = await this.db.run(
+      'INSERT INTO evidence_receipts (hash, kind, market_id, reveal_at, body, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (hash) DO NOTHING',
+      [row.hash, row.kind, row.marketId, row.revealAt, row.body, Date.now()],
+    );
+    return changed > 0;
+  }
+
+  async evidenceReceipt(hash: string): Promise<EvidenceReceiptRow | null> {
+    const [r] = await this.db.all('SELECT * FROM evidence_receipts WHERE hash = $1', [hash]);
+    return r
+      ? { hash: String(r.hash), kind: String(r.kind), marketId: String(r.market_id), revealAt: n(r.reveal_at), body: String(r.body), createdAt: n(r.created_at) }
+      : null;
+  }
+
+  /** Stores what one pot transaction holds (idempotent) and moves the market's history cursor to it, atomically. */
+  async putEvidenceHistory(marketId: string, signature: string, rows: Omit<EvidenceHistoryRow, 'signature' | 'marketId'>[]): Promise<void> {
+    await this.db.tx(async (q) => {
+      for (const r of rows) {
+        await q.run(
+          'INSERT INTO evidence_history (signature, ord, market_id, slot, block_time, kind, item_index, p, p_after, verdict) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (signature, ord) DO NOTHING',
+          [signature, r.ord, marketId, r.slot, r.blockTime, r.kind, r.index, JSON.stringify(r.p), r.pAfter ? JSON.stringify(r.pAfter) : null, r.verdict],
+        );
+      }
+      await this.setCursor(`evidence:${marketId}`, signature, q);
+    });
+  }
+
+  async evidenceHistory(marketId: string): Promise<EvidenceHistoryRow[]> {
+    const rows = await this.db.all('SELECT * FROM evidence_history WHERE market_id = $1 ORDER BY slot, signature, ord', [marketId]);
+    return rows.map((r) => ({
+      signature: String(r.signature), ord: n(r.ord), marketId: String(r.market_id), slot: n(r.slot), blockTime: nn(r.block_time),
+      kind: String(r.kind) as EvidenceHistoryRow['kind'], index: nn(r.item_index), p: JSON.parse(String(r.p)) as number[],
+      pAfter: r.p_after === null || r.p_after === undefined ? null : (JSON.parse(String(r.p_after)) as number[]), verdict: nn(r.verdict),
+    }));
+  }
+
+  async putEvidenceItemTx(row: EvidenceItemTxRow): Promise<void> {
+    await this.db.run(
+      'INSERT INTO evidence_item_txs (item, market_id, signature, slot, block_time) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (item) DO NOTHING',
+      [row.item, row.marketId, row.signature, row.slot, row.blockTime],
+    );
+  }
+
+  async evidenceItemTxs(marketId: string): Promise<Map<string, EvidenceItemTxRow>> {
+    const rows = await this.db.all('SELECT * FROM evidence_item_txs WHERE market_id = $1', [marketId]);
+    return new Map(
+      rows.map((r) => [String(r.item), { item: String(r.item), marketId: String(r.market_id), signature: String(r.signature), slot: n(r.slot), blockTime: nn(r.block_time) }]),
+    );
+  }
+}
+
+/** An evidence item's content (posted after its hash was committed on chain). */
+export interface EvidenceContentRow {
+  hash: string;
+  marketId: string;
+  /** The item account. */
+  item: string;
+  itemId: string;
+  index: number;
+  note: string;
+  links: string[];
+  salt: string;
+  createdAt: number;
+}
+
+/** A judge or vote receipt: `body` is the exact JSON whose sha256 is `hash`. */
+export interface EvidenceReceiptRow {
+  hash: string;
+  kind: string;
+  marketId: string;
+  /** Unix seconds: a judge receipt is redacted before it. */
+  revealAt: number;
+  body: string;
+  createdAt: number;
+}
+
+/** One forecast-moving instruction of a pot transaction (`p` = p0, the refreshed p, or p_refresh of a judgement). */
+export interface EvidenceHistoryRow {
+  signature: string;
+  ord: number;
+  marketId: string;
+  slot: number;
+  blockTime: number | null;
+  kind: 'open' | 'refresh' | 'judge';
+  index: number | null;
+  p: number[];
+  pAfter: number[] | null;
+  verdict: number | null;
+}
+
+export interface EvidenceItemTxRow {
+  item: string;
+  marketId: string;
+  signature: string;
+  slot: number;
+  blockTime: number | null;
 }

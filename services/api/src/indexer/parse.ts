@@ -24,9 +24,10 @@ const DEFAULT_KEY = '11111111111111111111111111111111';
 /**
  * Actions whose right leaf is a minted note with an amount (the program's Leaves event carries it, and wallets need it
  * to recognise the note): pm-AMM BUY/SELL/REDEEM, every market action 5–11, the turbo actions 12–13 and the parlay
- * actions 14 (the kind-5 ticket note, amount = the payout) and 15 (the USDC a claim pays).
+ * actions 14 (the kind-5 ticket note, amount = the payout) and 15 (the USDC a claim pays), and the evidence actions
+ * 16 (the kind-7 evidence note, amount = the stake) and 17 (the USDC a claim pays) of EVIDENCE-DESIGN §3.4.
  */
-const MINTING = new Set([1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+const MINTING = new Set([1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
 /** §12 F-02: Deposited and Leaves carry `tree: u32` (absent before tree rollover: tree 0). */
 const treeOf = (e: VeiledEvent): number => Number((e as { tree?: number | bigint }).tree ?? 0);
 

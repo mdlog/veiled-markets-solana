@@ -1,10 +1,16 @@
 // Entry point: `node dist/main.js`. Reads the config, the keypair (by path, never printed), connects to the RPC with
 // the request budget and 429 backoff, then runs discovery every minute and a tick every 2 s, and serves /health on
 // 127.0.0.1. SIGINT/SIGTERM stop the loops, wait (bounded) for in-flight sends, and exit.
+// With AI_AGENT=1 it also runs the AI judge (evidence-judge.ts, every 20 s) and the AI voter (ai-voter.ts, every
+// minute), signed by the AI key (AI_JUDGE_KEYPAIR), asking the resolver (AI_RESOLVER_URL) and storing receipts in the
+// API (VEILED_API_URL), both with the token in AI_INTERNAL_TOKEN_FILE.
 import http from 'node:http';
 import { Keypair } from '@solana/web3.js';
+import { VoterState, voteDue } from './ai-voter.js';
 import { RpcChain } from './chain.js';
-import { ConfigError, type KeeperConfig, loadConfig, readKeypair } from './config.js';
+import { ConfigError, type KeeperConfig, loadConfig, readKeypair, readTokenFile } from './config.js';
+import { HttpEvidenceAi, HttpEvidenceApi } from './evidence-agent.js';
+import { JudgeState, judgeNext } from './evidence-judge.js';
 import { healthHandler } from './health.js';
 import { Keeper } from './keeper.js';
 import { jsonLogger, parseLevel } from './log.js';
@@ -15,14 +21,24 @@ import { VENUE_IDL, Venue } from './venue.js';
 const TICK_MS = 2_000;
 const DISCOVERY_MS = 60_000;
 const SHUTDOWN_GRACE_MS = 15_000;
+const JUDGE_MS = 20_000;
+const VOTER_MS = 60_000;
+/** Items judged back to back in one judge round (each is two model calls and a transaction). */
+const JUDGE_PER_ROUND = 3;
 
 async function main(): Promise<void> {
   const boot = jsonLogger({ level: parseLevel(process.env.LOG_LEVEL) });
   let cfg: KeeperConfig;
   let payer: Keypair;
+  let aiKey: Keypair | undefined;
+  let aiToken: string | undefined;
   try {
     cfg = loadConfig();
     payer = cfg.keypairPath ? readKeypair(cfg.keypairPath, (m) => boot.warn(m)) : Keypair.generate();
+    if (cfg.ai.enabled) {
+      aiKey = readKeypair(cfg.ai.judgeKeypairPath, (m) => boot.warn(m), 'AI_JUDGE_KEYPAIR');
+      aiToken = readTokenFile(cfg.ai.tokenFile, 'AI_INTERNAL_TOKEN_FILE');
+    }
   } catch (e) {
     boot.error('keeper cannot start', { error: e instanceof ConfigError ? e.message : `unexpected: ${(e as Error).message}` });
     process.exit(2);
@@ -50,17 +66,64 @@ async function main(): Promise<void> {
     log,
     errorNames: errorNames(VENUE_IDL as { errors?: Array<{ code: number; name: string }> }),
   });
-  const keeper = new Keeper({ chain: new RpcChain(conn), sender, venue, log, symbols: cfg.symbols, dryRun: cfg.dryRun });
+  const chain = new RpcChain(conn);
+  const keeper = new Keeper({ chain, sender, venue, log, symbols: cfg.symbols, dryRun: cfg.dryRun });
+
+  // ---- the AI judge and voter (AI_AGENT=1) ----
+  const judgeState = new JudgeState();
+  const voterState = new VoterState();
+  const inflight = new Set<Promise<unknown>>();
+  const track = (p: Promise<unknown>) => {
+    inflight.add(p);
+    void p.finally(() => inflight.delete(p));
+  };
+  let judgeRound: (() => Promise<void>) | undefined;
+  let voterRound: (() => Promise<void>) | undefined;
+  if (cfg.ai.enabled && aiKey && aiToken) {
+    const aiSender = new RpcSender(conn, aiKey, {
+      priorityFeeMicroLamports: cfg.priorityFeeMicroLamports,
+      dryRun: cfg.dryRun,
+      log,
+      errorNames: errorNames(VENUE_IDL as { errors?: Array<{ code: number; name: string }> }),
+    });
+    const api = new HttpEvidenceApi(cfg.ai.apiUrl, aiToken);
+    const ai = new HttpEvidenceAi(cfg.ai.resolverUrl, aiToken);
+    let judging = false;
+    let voting = false;
+    judgeRound = async () => {
+      if (judging) return;
+      judging = true;
+      try {
+        for (let i = 0; i < JUDGE_PER_ROUND; i++) {
+          const r = await judgeNext({ chain, sender: aiSender, programId: cfg.programId, api, ai, log, state: judgeState });
+          if (r !== 'judged') break;
+        }
+      } finally {
+        judging = false;
+      }
+    };
+    voterRound = async () => {
+      if (voting) return;
+      voting = true;
+      try {
+        await voteDue({ chain, sender: aiSender, venue, api, ai, log, state: voterState });
+      } finally {
+        voting = false;
+      }
+    };
+  }
   // The RPC URL may carry an API key in its query: only the host is logged or served.
   const rpcHost = new URL(cfg.rpcUrl).host;
   log.info('keeper starting', {
     keeper: payer.publicKey, program: cfg.programId, rpc: rpcHost, dryRun: cfg.dryRun, symbols: cfg.symbols,
     priorityFeeMicroLamports: cfg.priorityFeeMicroLamports, rpcRequestsPer10s: cfg.rpcRequestsPer10s, port: cfg.port,
+    aiAgent: aiKey ? { key: aiKey.publicKey, api: new URL(cfg.ai.enabled ? cfg.ai.apiUrl : 'http://x').host, resolver: new URL(cfg.ai.enabled ? cfg.ai.resolverUrl : 'http://x').host } : false,
   });
 
   const server = http.createServer(healthHandler(() => ({
     ...keeper.health(),
     rpc: { host: rpcHost, requestsLast10s: budget.used(), budgetPer10s: budget.max, rateLimited },
+    ai: aiKey ? { key: aiKey.publicKey.toBase58(), judge: judgeState.counts, voter: voterState.counts } : { enabled: false },
   })));
   server.on('error', (e) => {
     log.error('health server failed', { error: e.message, port: cfg.port });
@@ -76,6 +139,16 @@ async function main(): Promise<void> {
   const discover = setInterval(() => {
     keeper.discover().catch((e: unknown) => log.error('discovery failed', { error: (e as Error).message }));
   }, DISCOVERY_MS);
+  const aiTimers: NodeJS.Timeout[] = [];
+  if (judgeRound && voterRound) {
+    const runJudge = judgeRound;
+    const runVoter = voterRound;
+    const judgeTick = () => track(runJudge().catch((e: unknown) => log.error('AI judge round failed', { error: (e as Error).message })));
+    const voterTick = () => track(runVoter().catch((e: unknown) => log.error('AI voter round failed', { error: (e as Error).message })));
+    judgeTick();
+    voterTick();
+    aiTimers.push(setInterval(judgeTick, JUDGE_MS), setInterval(voterTick, VOTER_MS));
+  }
 
   let stopping = false;
   const shutdown = (signal: string) => {
@@ -84,11 +157,12 @@ async function main(): Promise<void> {
     log.info('keeper stopping', { signal });
     clearInterval(tick);
     clearInterval(discover);
+    for (const t of aiTimers) clearInterval(t);
     keeper.stop();
     server.close();
     const grace = new Promise<void>((r) => setTimeout(r, SHUTDOWN_GRACE_MS).unref());
-    void Promise.race([keeper.idle(), grace]).then(() => {
-      log.info('keeper stopped', { counts: keeper.counts });
+    void Promise.race([Promise.all([keeper.idle(), ...inflight]), grace]).then(() => {
+      log.info('keeper stopped', { counts: keeper.counts, ai: aiKey ? { judge: judgeState.counts, voter: voterState.counts } : undefined });
       process.exit(0);
     });
   };

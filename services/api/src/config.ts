@@ -112,6 +112,12 @@ const Env = z.object({
   RATE_REGISTER_PER_MIN: int(5, 1),
   // POST /v1/venue/metadata, per client IP.
   RATE_METADATA_PER_MIN: int(10, 1),
+  // POST /v1/evidence/:marketId/content, per client IP per hour (EVIDENCE-DESIGN §5).
+  RATE_EVIDENCE_PER_HOUR: int(20, 1),
+
+  // Evidence pots (EVIDENCE-DESIGN §5): a file holding the token of the internal routes the AI judge and voter use
+  // (GET /internal/evidence/…, POST /internal/receipts, header x-evidence-token). Unset = those routes answer 503.
+  EVIDENCE_INTERNAL_TOKEN_FILE: optStr,
 });
 
 export interface Config {
@@ -136,6 +142,8 @@ export interface Config {
   corsOrigins: string[] | '*';
   trustedProxies: number;
   adminToken?: string;
+  /** Evidence pots: the token of the internal routes (read from EVIDENCE_INTERNAL_TOKEN_FILE; never logged). */
+  evidence: { internalToken?: string };
   markets: { refreshSec: number; historyMaxTx: number; radarCacheSec: number };
   screening: {
     secretKey?: Uint8Array;
@@ -174,6 +182,7 @@ export interface Config {
     nullifierPer10Min: number;
     registerPerMin: number;
     metadataPerMin: number;
+    evidencePerHour: number;
   };
 }
 
@@ -232,6 +241,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ? parseSecretKey(readFileSync(e.SCREENING_KEYPAIR_PATH, 'utf8'), 'SCREENING_KEYPAIR_PATH')
       : undefined;
   if (e.RELAYER_ENABLED && !screeningKey) throw new ConfigError('RELAYER_ENABLED needs SCREENING_SECRET_KEY (withdrawals carry an attestation)');
+  const internalToken = e.EVIDENCE_INTERNAL_TOKEN_FILE ? readToken(e.EVIDENCE_INTERNAL_TOKEN_FILE, 'EVIDENCE_INTERNAL_TOKEN_FILE') : undefined;
 
   return {
     env: e.NODE_ENV,
@@ -253,6 +263,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     corsOrigins: e.CORS_ORIGINS.trim() === '*' ? '*' : parseList(e.CORS_ORIGINS),
     trustedProxies: e.TRUSTED_PROXIES,
     adminToken: e.ADMIN_TOKEN,
+    evidence: { internalToken },
     markets: { refreshSec: e.MARKETS_REFRESH_SEC, historyMaxTx: e.MARKET_HISTORY_MAX_TX, radarCacheSec: e.RADAR_CACHE_SEC },
     screening: {
       secretKey: screeningKey,
@@ -292,8 +303,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       nullifierPer10Min: e.RATE_NULLIFIER_PER_10MIN,
       registerPerMin: e.RATE_REGISTER_PER_MIN,
       metadataPerMin: e.RATE_METADATA_PER_MIN,
+      evidencePerHour: e.RATE_EVIDENCE_PER_HOUR,
     },
   };
+}
+
+/** A shared secret from a file (one line, at least 16 characters). Errors name the variable, never the content. */
+function readToken(path: string, name: string): string {
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch {
+    throw new ConfigError(`${name}: file not found or not readable`);
+  }
+  const token = text.trim();
+  if (token.length < 16 || /\s/.test(token)) throw new ConfigError(`${name}: expected one token of at least 16 characters`);
+  return token;
 }
 
 /** Summary safe to log: no secrets, no URLs with embedded API keys. */

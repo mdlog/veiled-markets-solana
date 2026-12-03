@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Keypair } from '@solana/web3.js';
 import { afterAll, describe, expect, test } from 'vitest';
-import { ConfigError, DEFAULT_PROGRAM_ID, loadConfig, readKeypair } from '../src/config.js';
+import { ConfigError, DEFAULT_PROGRAM_ID, loadConfig, readKeypair, readTokenFile } from '../src/config.js';
 
 const env = (e: Record<string, string>) => e as NodeJS.ProcessEnv;
 
@@ -109,5 +109,47 @@ describe('readKeypair', () => {
     }
     expect(() => readKeypair(join(dir, 'missing.json'))).toThrow(/not found/);
     expect(() => readKeypair(dir)).toThrow(/not a regular file/);
+  });
+});
+
+describe('the AI agent (AI_AGENT=1)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'keeper-ai-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const base = { KEEPER_KEYPAIR_PATH: '/k.json' };
+
+  test('off by default; on, it needs the judge key and the token file, with local API and resolver defaults', () => {
+    expect(loadConfig(env(base)).ai).toEqual({ enabled: false });
+    const c = loadConfig(env({ ...base, AI_AGENT: '1', AI_JUDGE_KEYPAIR: '/keys/devnet-ai-judge.json', AI_INTERNAL_TOKEN_FILE: '/run/token' }));
+    expect(c.ai).toEqual({
+      enabled: true, judgeKeypairPath: '/keys/devnet-ai-judge.json', tokenFile: '/run/token', apiUrl: 'http://127.0.0.1:8787', resolverUrl: 'http://127.0.0.1:18791',
+    });
+    const urls = loadConfig(env({
+      ...base, AI_AGENT: '1', AI_JUDGE_KEYPAIR: '/j.json', AI_INTERNAL_TOKEN_FILE: '/t', VEILED_API_URL: 'https://api.example/', AI_RESOLVER_URL: 'http://127.0.0.1:9000',
+    }));
+    expect(urls.ai).toMatchObject({ apiUrl: 'https://api.example/', resolverUrl: 'http://127.0.0.1:9000' });
+    expect(() => loadConfig(env({ ...base, AI_AGENT: '1', AI_INTERNAL_TOKEN_FILE: '/t' }))).toThrow(/AI_JUDGE_KEYPAIR is required/);
+    expect(() => loadConfig(env({ ...base, AI_AGENT: '1', AI_JUDGE_KEYPAIR: '/j.json' }))).toThrow(/AI_INTERNAL_TOKEN_FILE is required/);
+    expect(() => loadConfig(env({ ...base, AI_AGENT: '1', AI_JUDGE_KEYPAIR: '/j.json', AI_INTERNAL_TOKEN_FILE: '/t', VEILED_API_URL: 'ftp://x' }))).toThrow(/VEILED_API_URL/);
+    expect(() => loadConfig(env({ ...base, AI_AGENT: 'maybe' }))).toThrow(/AI_AGENT/);
+  });
+
+  test('readKeypair names the variable it was given; readTokenFile never echoes the token', () => {
+    expect(() => readKeypair(join(dir, 'missing.json'), () => {}, 'AI_JUDGE_KEYPAIR')).toThrow(/^AI_JUDGE_KEYPAIR: file not found/);
+    const ok = join(dir, 'token');
+    writeFileSync(ok, 'SECRET-token-0123456789\n', { mode: 0o600 });
+    expect(readTokenFile(ok, 'AI_INTERNAL_TOKEN_FILE')).toBe('SECRET-token-0123456789');
+    const short = join(dir, 'short');
+    writeFileSync(short, 'SECRET', { mode: 0o600 });
+    for (const path of [short, join(dir, 'missing')]) {
+      let err: unknown;
+      try {
+        readTokenFile(path, 'AI_INTERNAL_TOKEN_FILE');
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(ConfigError);
+      expect((err as Error).message).toMatch(/^AI_INTERNAL_TOKEN_FILE/);
+      expect((err as Error).message).not.toContain('SECRET');
+    }
   });
 });

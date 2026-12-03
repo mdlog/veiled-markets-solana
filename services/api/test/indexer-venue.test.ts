@@ -126,6 +126,14 @@ describe('parseVeiledTx: venue events and actions 5–11', () => {
     }
   });
 
+  it('evidence actions 16 (the kind-7 note: amount = the stake) and 17 (the USDC a claim pays) record their minted amount', async () => {
+    for (const action of [16, 17]) {
+      const r = parseVeiledTx(program, `e${action}`, await parse(transactRaw(400 + action, action, [], BigInt(2000 + action), 0)), false, VENUE_ID);
+      expect(r.leaves[1]?.mintedAmount).toBe(String(2000 + action));
+      expect(r.leaves[1]?.action).toBe(action);
+    }
+  });
+
   it('decodes each Stage 1 event: MarketCreated, MarketTraded (buy, sell), LiquidityChanged, Resolved, Cancelled, ConfigChanged', async () => {
     const payloads = [EVENTS.created(), EVENTS.traded(1), EVENTS.traded(2), EVENTS.liquidity(true), EVENTS.liquidity(false), EVENTS.resolved(), EVENTS.cancelled(), EVENTS.config()];
     const r = parseVeiledTx(program, 'all', await parse(transactRaw(210, 11, payloads)), false, VENUE_ID);
