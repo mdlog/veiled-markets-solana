@@ -169,10 +169,25 @@ test('create a venue market privately, trade it, add and withdraw liquidity', as
   await page.getByRole('button', { name: 'Create Market' }).click()
   await expect(page.getByText(/Market #\d+ is live\./)).toBeVisible({ timeout: 120_000 })
   expect(await signCount(page)).toBe(signsAfterDeposit)
+  // The opening price: the success screen offers the AI forecaster's opening price (asked only on request).
+  await expect(page.getByTestId('opening-price')).toContainText('The market opens at 33.3% per outcome')
+  await expect(page.getByRole('button', { name: 'Ask the AI for an opening price' })).toBeVisible()
   await page.getByRole('button', { name: 'View market' }).click()
   await expect(page.getByRole('heading', { level: 1, name: QUESTION })).toBeVisible()
   const marketPath = new URL(page.url()).pathname
   await page.screenshot({ path: `${SHOTS}venue-market.png`, fullPage: false })
+
+  // ?open=<bps>: the link the forecast gives. The banner names the next buy toward 60/30/10 and fills it in.
+  await page.evaluate((p) => {
+    window.history.pushState({}, '', p)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, `${marketPath}?open=6000,3000,1000`)
+  const opening = page.getByTestId('opening-banner')
+  await expect(opening).toContainText('Opening at the AI forecast: Base 60%, Arbitrum 30%, Another rollup 10%')
+  await expect(opening).toContainText(/Next: buy Base with \d+\.\d\d m?USDC/)
+  await opening.getByRole('button', { name: 'Fill in this buy' }).click()
+  await expect(page.getByPlaceholder('0.00').first()).toHaveValue(/^\d+\.\d\d$/)
+  await goInApp(page, marketPath)
 
   // MKT_BUY: 5 USDC on Base, quoted by the relayer (a buy takes at most 20 % of the pool's 30 USDC at once).
   await page.getByRole('button', { name: /^Base/ }).first().click()

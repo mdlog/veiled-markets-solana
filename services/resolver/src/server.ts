@@ -1,12 +1,12 @@
 // The standalone resolver service: a plain node:http server built on the copied market-ai-http.ts routes.
-// Endpoints: GET /check-source?url=…, POST /draft, POST /review (same shapes as on NEAR), plus GET /health.
+// Endpoints: GET /check-source?url=…, POST /draft, POST /review (same shapes as on NEAR), POST /forecast, plus GET /health.
 // Without MARKET_AI_API_KEY, /draft and /review answer 503, as on NEAR.
 // POST /internal/judge and /internal/vote-decision (evidence-ai.ts) serve the keeper's AI judge and voter; they need
 // the x-internal-token header (AI_INTERNAL_TOKEN_FILE) and answer 503 without it or without a key.
 import { readFileSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { anthropicModel } from './anthropic-model.js';
-import { evidenceRoutes, type ReadSource } from './evidence-ai.js';
+import { evidenceRoutes, openingForecast, type ReadSource } from './evidence-ai.js';
 import { draftMarket, reviewMarket, type ModelCall } from './market-ai.js';
 import { marketAiRoutes, type RouteDeps } from './market-ai-http.js';
 import { RateLimiter } from './rate-limit.js';
@@ -95,6 +95,7 @@ export function buildDeps(cfg: ResolverConfig): RouteDeps {
     review: model
       ? (input) => reviewMarket(input, { model, read: async (url) => (await readSource(url)).sourceText, now: () => new Date() })
       : undefined,
+    forecast: model ? (input) => openingForecast(input, { model, modelName: cfg.model, now: () => new Date() }) : undefined,
     origins: cfg.origins,
     checkLimiter: new RateLimiter({ perClient: DEFAULT_CHECK_PER_MIN, clientWindowMs: 60_000 }),
     aiLimiter: new RateLimiter({ perClient: cfg.aiPerHour, clientWindowMs: 3_600_000, globalPerUtcDay: cfg.aiDailyCap }),

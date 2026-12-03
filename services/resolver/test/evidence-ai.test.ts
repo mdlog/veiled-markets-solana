@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'vitest';
 import {
-  judgeEvidence, normalizeForecast, parseJudgeRequest, parseVoteRequest, voteDecision, VOTE_MIN_CONFIDENCE, type JudgeInput, type ReadSource, type VoteInput,
+  judgeEvidence, normalizeForecast, openingForecast, parseForecastRequest, parseJudgeRequest, parseVoteRequest, voteDecision, VOTE_MIN_CONFIDENCE,
+  type JudgeInput, type ReadSource, type VoteInput,
 } from '../src/evidence-ai.js';
 import { ModelFailure, type ModelCall, type ModelRequest } from '../src/market-ai.js';
 import { createHandler, loadConfig, type ResolverConfig } from '../src/server.js';
@@ -122,6 +123,45 @@ describe('judgeEvidence', () => {
     assert.deepEqual(d.pRefresh, [5500, 4500]);
     assert.equal(d.item, null);
     assert.equal(d.promptSha256.length, 1);
+  });
+});
+
+describe('openingForecast (POST /forecast)', () => {
+  test('asks the judge\'s house-forecast prompt with no evidence: the same prompt hash as a pot\'s first refresh', async () => {
+    const opening = fakeModel([{ probabilities: [62, 38], reasoning: 'Cuts are priced in.' }]);
+    const f = await openingForecast(MARKET, { model: opening, modelName: 'claude-opus-5-5', now: () => new Date(NOW) });
+    assert.deepEqual(f.bps, [6200, 3800]);
+    assert.equal(f.reasoning, 'Cuts are priced in.');
+    assert.equal(f.model, 'claude-opus-5-5');
+    assert.equal(f.at, NOW);
+    assert.match(f.prompt_sha256, /^[0-9a-f]{64}$/);
+    const judge = fakeModel([{ probabilities: [62, 38], reasoning: 'x' }]);
+    const d = await judgeEvidence({ market: MARKET, earlier: [], item: null, now: NOW }, { model: judge, read, modelName: 'claude-opus-5-5' });
+    assert.equal(opening.calls[0]!.system, judge.calls[0]!.system);
+    assert.equal(opening.calls[0]!.user, judge.calls[0]!.user);
+    assert.equal(f.prompt_sha256, d.promptSha256[0]);
+  });
+
+  test('a model answer that is not a forecast is a model failure', async () => {
+    await assert.rejects(openingForecast(MARKET, { model: fakeModel([{ probabilities: [100] }]), modelName: 'm', now: () => new Date(NOW) }), ModelFailure);
+  });
+
+  test('parseForecastRequest takes the create page\'s snake_case body and refuses a bad one', () => {
+    const body = {
+      question: ` ${MARKET.question} `, outcomes: MARKET.outcomes, rules: MARKET.rules, source: MARKET.source,
+      closes_at: new Date(MARKET.closeTs * 1000).toISOString(), resolution_deadline_at: '2027-01-14T03:20:00+00:00', market_id: '424242',
+    };
+    assert.deepEqual(parseForecastRequest(body), { ...MARKET, resolutionDeadline: Date.parse('2027-01-14T03:20:00Z') / 1000 });
+    const noId = parseForecastRequest({ ...body, market_id: undefined, source: '', resolution_deadline_at: undefined });
+    assert.equal(noId.id, 'new');
+    assert.equal(noId.source, null);
+    assert.equal(noId.resolutionDeadline, undefined);
+    for (const bad of [
+      null, {}, { ...body, question: ' ' }, { ...body, outcomes: ['Yes'] }, { ...body, outcomes: ['a', 'b', 'c', 'd', 'e'] },
+      { ...body, closes_at: '2026-12-04 12:00' }, { ...body, closes_at: undefined }, { ...body, market_id: 'abc' }, { ...body, market_id: 12 },
+    ]) {
+      assert.throws(() => parseForecastRequest(bad), /must|Send/, JSON.stringify(bad));
+    }
   });
 });
 

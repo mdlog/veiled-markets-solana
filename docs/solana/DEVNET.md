@@ -23,12 +23,15 @@ node scripts/devnet/run.mjs venue-smoke     # metadata → private MKT_CREATE �
 node scripts/devnet/run.mjs venue-admin status   # venue config, pending timelocked change, committee (read-only)
 node scripts/devnet/run.mjs venue-admin parlay-status   # ParlayGlobals (read-only); parlay-init / parlay-fund / parlay-leg change it
 node scripts/devnet/run.mjs venue-demo-markets --dry   # the demo markets (Pyth-resolved, open past judging); without --dry: create them privately
+node scripts/devnet/run.mjs venue-demo-markets --events --review   # the real-world event markets: the create page's AI review only
+node scripts/devnet/run.mjs venue-demo-markets --events --open     # create the ready ones, then open each at the AI forecast
 node scripts/devnet/run.mjs venue-resolution   # a Pyth question resolved end to end: votes, a dispute, the committee, bond claims, private REDEEM + LP_WITHDRAW
 node scripts/devnet/run.mjs upgrade-program venue <so>  # buffer → write → Upgrade through the loader, for SBPFv3 ELFs (see below)
 node scripts/devnet/run.mjs turbo-feeds --check  # Pyth accounts and feed PDAs (read-only); without --check: set_turbo_feed
 bash scripts/devnet/run-keeper.sh                # the turbo keeper, detached (KEEPER_DRY_RUN=1 to simulate only)
 node scripts/devnet/run.mjs resolve short   # evidence → resolve_curated_market → settle → private REDEEM (--check: read-only)
 bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash scripts/devnet/stop.sh stops it
+                                        # $DEVNET_DIR/venue-hidden-markets: ids kept off /v1/venue/markets (VENUE_HIDDEN_MARKETS)
 ```
 
 `bootstrap.mts` carries out these steps in order. A rerun prints `·` for each step that is already done.

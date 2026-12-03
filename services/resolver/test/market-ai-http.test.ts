@@ -267,6 +267,53 @@ test('a bad /draft or /review body answers 400 without spending an AI call', asy
   }
 });
 
+const FORECAST = {
+  question: 'Will the Rhine at Kaub read below 85 cm at 12:00 UTC on 7 December 2026?',
+  outcomes: ['Yes', 'No'],
+  rules: 'Resolves Yes if gauge KAUB reads below 85 cm at 12:00 UTC on 7 December 2026, else No.',
+  source: 'https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations/KAUB/W/measurements.json?start=P2D',
+  closes_at: '2026-12-07T06:00:00Z',
+  resolution_deadline_at: '2026-12-08T06:00:00Z',
+};
+
+test('POST /forecast gets the parsed market and answers with the forecast; a bad body costs no AI call; then 429', async () => {
+  const seen: unknown[] = [];
+  const s = await start(deps({
+    forecast: async input => (seen.push(input), { bps: [6000, 4000] }),
+    aiLimiter: new RateLimiter({ perClient: 1, clientWindowMs: 3_600_000, globalPerUtcDay: 150 }),
+  }));
+  try {
+    for (const body of ['{}', JSON.stringify({ ...FORECAST, outcomes: ['Yes'] }), JSON.stringify({ ...FORECAST, closes_at: 'soon' })]) {
+      const r = await s.request('POST', '/forecast', JSON_HEADERS, body);
+      assert.equal(r.status, 400, body);
+    }
+    assert.equal(seen.length, 0);
+    const ok = await s.request('POST', '/forecast', { ...JSON_HEADERS, origin: APP }, JSON.stringify(FORECAST));
+    assert.equal(ok.status, 200);
+    assert.deepEqual(JSON.parse(ok.body), { bps: [6000, 4000] });
+    assert.equal(ok.headers['access-control-allow-origin'], APP);
+    assert.deepEqual(seen, [{
+      id: 'new', question: FORECAST.question, outcomes: FORECAST.outcomes, rules: FORECAST.rules, source: FORECAST.source,
+      closeTs: Date.parse(FORECAST.closes_at) / 1000, resolutionDeadline: Date.parse(FORECAST.resolution_deadline_at) / 1000,
+    }]);
+    const over = await s.request('POST', '/forecast', JSON_HEADERS, JSON.stringify(FORECAST));
+    assert.equal(over.status, 429);
+    assert.ok(Number(over.headers['retry-after']) > 0);
+  } finally {
+    await s.close();
+  }
+});
+
+test('POST /forecast answers 503 when AI is not set up, and GET is refused', async () => {
+  const s = await start(deps());
+  try {
+    assert.equal((await s.request('POST', '/forecast', JSON_HEADERS, JSON.stringify(FORECAST))).status, 503);
+    assert.equal((await s.request('GET', '/forecast')).status, 405);
+  } finally {
+    await s.close();
+  }
+});
+
 test('other paths are not handled', async () => {
   const s = await start(deps());
   try {

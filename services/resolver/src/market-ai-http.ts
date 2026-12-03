@@ -2,9 +2,11 @@
 // The create page's endpoints on the AI resolver service:
 //   GET  /check-source?url=…   can the resolver read this source? (source-check.ts)
 //   POST /draft, POST /review  AI drafting and review with the owner's Anthropic key (market-ai.ts; 503 until set up)
+//   POST /forecast             the forecast a new market opens at: the evidence judge's house forecast (evidence-ai.ts)
 // CORS answers the app's origins only. Every response is JSON, and no error escapes: an unhandled rejection would stop
 // the resolver's service loop. Errors map by class: a bad body 400, a model refusal 422, a model failure 502, else 500.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { type EvidenceMarket, parseForecastRequest } from './evidence-ai.js';
 import { InvalidRequest, ModelFailure, ModelRefusal, parseDraftRequest, parseReviewRequest, type ReviewInput } from './market-ai.js';
 import type { RateLimiter } from './rate-limit.js';
 import type { SourceCheck } from './source-check.js';
@@ -14,13 +16,15 @@ export interface RouteDeps {
   /** Absent until AI drafting is set up: the endpoint then answers 503. */
   draft?(input: { idea: string; category?: number }): Promise<unknown>;
   review?(input: ReviewInput): Promise<unknown>;
+  /** The forecast a market opens at (evidence-ai.ts openingForecast). */
+  forecast?(input: EvidenceMarket): Promise<unknown>;
   origins: string[];
   checkLimiter: RateLimiter;
   aiLimiter: RateLimiter;
   now?(): number;
 }
 
-const PATHS = new Set(['/check-source', '/draft', '/review']);
+const PATHS = new Set(['/check-source', '/draft', '/review', '/forecast']);
 const CACHE_MS = 60_000;
 /** A failed check may be passing in a moment (a slow or briefly broken site), so the creator can retry soon. */
 const FAILED_CACHE_MS = 5_000;
@@ -140,6 +144,10 @@ export function marketAiRoutes(deps: RouteDeps): (req: IncomingMessage, res: Ser
         const review = deps.review;
         const input = parseReviewRequest(body);
         run = () => review(input);
+      } else if (url.pathname === '/forecast' && deps.forecast) {
+        const forecast = deps.forecast;
+        const input = parseForecastRequest(body);
+        run = () => forecast(input);
       }
       if (!run) return send(503, { error: 'AI drafting is not set up' }), true;
       const limit = deps.aiLimiter.take(clientOf(req));

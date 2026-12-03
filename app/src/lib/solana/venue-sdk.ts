@@ -9,3 +9,5 @@ export * as venueIds from '../../../../packages/sdk/src/venue/ids.ts';
 // Turbo (actions 12–13) and parlay (14–15) math: the program's twins, for the demo venue and the payout previews.
 export * as venueTurbo from '../../../../packages/sdk/src/venue/turbo.ts';
 export * as venueParlay from '../../../../packages/sdk/src/venue/parlay.ts';
+// Opening a new market at a forecast: the buys that move a fresh FPMM to it (no program change).
+export * as venueOpening from '../../../../packages/sdk/src/venue/opening.ts';

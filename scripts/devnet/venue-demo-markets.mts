@@ -8,9 +8,23 @@
 //   node scripts/devnet/run.mjs venue-demo-markets         # create the ones not created yet
 //   node scripts/devnet/run.mjs venue-demo-markets --short # one SOL market closing ~75 min from now, for a full
 //                                                          # evidence + vote + claim cycle before the event deadline
+//   node scripts/devnet/run.mjs venue-demo-markets --events --review  # the real-world event markets: the AI review only
+//   node scripts/devnet/run.mjs venue-demo-markets --events           # create those whose review is ready (all scores ≥ 7)
+//   node scripts/devnet/run.mjs venue-demo-markets --events --open    # move each untraded one to the AI forecast
+//
+// --open asks the resolver for the evidence judge's house forecast (POST /internal/judge with no item, the token in
+// $DEVNET_DIR/ai-internal-token read by path; the same prompt as the public POST /forecast) and makes the private buys
+// (MKT_BUY, as the demo user) that move the FPMM there: packages/sdk/src/venue/opening.ts, split under max_buy_bps.
+// Forecasts are kept in $DEVNET_DIR/venue-event-forecasts.json; a market that already has trades is left alone.
+//
+// The event markets (3 Dec 2026) are questions about public events whose answer appears at a source the AI resolver
+// reads (checked with its own /check-source), so evidence pots and the AI's bonded vote can settle them. Several are
+// decided on 4-7 December, before the hackathon deadline; the rest during judging. Each is reviewed by the same AI
+// review the create page uses (services/resolver /review), and one that is not ready is skipped unless --force.
 //
 // Created markets are recorded in $DEVNET_DIR/venue-demo-markets.json and skipped on a rerun. A deposit runs first
 // only when the private USDC balance is too small (that step is public by design). Keys are read by path, never printed.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { ed25519 } from '@noble/curves/ed25519';
 import * as spl from '@solana/spl-token';
@@ -21,6 +35,7 @@ import { ACTION, KIND, USDC_ASSET } from '../../packages/sdk/src/constants.js';
 import { deriveKeys, keyMessageBytes, origin } from '../../packages/sdk/src/notes.js';
 import { PM_AMM_USDC } from '../../packages/sdk/src/pmamm/index.js';
 import { PROGRAM_ID, eventsFromTransaction, ix, screeningInstruction, type LeavesEvent } from '../../packages/sdk/src/program/index.js';
+import { planOpeningBuys } from '../../packages/sdk/src/venue/opening.js';
 import { proveSpend, terminateProver } from '../../packages/sdk/src/prover.js';
 import { TreeSet } from '../../packages/sdk/src/tree.js';
 import { type OwnedNote, type SpendingKeys, planTransact, prepareDeposit, scanNotes, withProof } from '../../packages/sdk/src/wallet.js';
@@ -38,6 +53,11 @@ const API = need('DEVNET_API');
 const REPO = need('REPO');
 const DRY = process.argv.includes('--dry');
 const SHORT = process.argv.includes('--short');
+const EVENTS = process.argv.includes('--events');
+const REVIEW = process.argv.includes('--review');
+const FORCE = process.argv.includes('--force');
+const OPEN = process.argv.includes('--open');
+const RESOLVER_URL = (process.env.RESOLVER_URL ?? 'http://127.0.0.1:18791').replace(/\/$/, '');
 const conn = patientConnection(RPC);
 const api = new VeiledApi({ baseUrl: API, timeoutMs: 180_000 });
 const MUSDC = new PublicKey(PM_AMM_USDC.devnet);
@@ -46,7 +66,7 @@ const ARTIFACTS = { wasmUrl: `${REPO}/circuits/build/spend_v2.wasm`, zkeyUrl: `$
 const USDC_CLASS = { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
 const LIQUIDITY = 50_000_000n; // per market: deep enough for 25 % parlay leg caps
 const DEPOSIT = 250_000_000n;
-const OUT = `${DIR}/venue-demo-markets.json`;
+const OUT = EVENTS ? `${DIR}/venue-event-markets.json` : `${DIR}/venue-demo-markets.json`;
 const utc = (iso: string) => BigInt(Date.parse(iso) / 1000);
 const DAY = 86_400n;
 const PYTH = {
@@ -63,6 +83,8 @@ interface Spec {
   resolutionSource: string;
   closeTs: bigint;
   resolutionDeadline: bigint;
+  /** The contract's category (1 Politics, 2 Sports, 3 Crypto, 4 Culture, 5 AI & Tech, 6 Macro, 7 Science, 8 Climate). */
+  category?: number;
 }
 const SPECS: Spec[] = [
   {
@@ -100,6 +122,141 @@ const SPECS: Spec[] = [
     resolutionSource: `${PYTH.sol} · ${PYTH.btc} · ${PYTH.eth}`,
     closeTs: utc('2026-12-30T23:00:00Z'),
     resolutionDeadline: utc('2026-12-30T23:00:00Z') + 7n * DAY,
+  },
+];
+
+const TOY = 'Devnet demo market with toy collateral (mUSDC).';
+/** Real-world event markets: each source passed the resolver's /check-source on 3 Dec 2026. */
+const EVENT_SPECS: Spec[] = [
+  {
+    key: 'us-payrolls-nov',
+    question: 'Will US nonfarm payrolls for November 2026 show a gain of 75,000 or more in the first estimate?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if the first estimate of the November 2026 change in total nonfarm payrolls, from the BLS Employment Situation release due at 13:30 UTC on 4 December 2026, is +75,000 or more, else No. Only FRED counts: the resolver reads series PAYEMS (thousands, seasonally adjusted), and the November 2026 level minus the October 2026 level, both as FRED shows them after that release, is the change (75 or more = Yes). If FRED shows no November 2026 value by 11 December 2026, No. Trading closes at 12:00 UTC on 4 December 2026, before the release. ${TOY}`,
+    resolutionSource: 'https://fred.stlouisfed.org/graph/fredgraph.csv?id=PAYEMS&cosd=2025-10-01',
+    closeTs: utc('2026-12-04T12:00:00Z'),
+    resolutionDeadline: utc('2026-12-11T12:00:00Z'),
+    category: 6,
+  },
+  {
+    key: 'agave-v450',
+    question: 'Will Anza publish Agave v4.5.0 as a stable GitHub release between 4 and 10 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Agave is the main Solana validator client; release candidates of v4.5.0 appeared in late November 2026. Resolves Yes if a GitHub release tagged exactly v4.5.0, not marked Pre-release, appears on github.com/anza-xyz/agave/releases with a publish time (UTC) from 12:00 on 4 December 2026 to before 00:00 on 11 December 2026, else No. Release candidates (v4.5.0-rc.N) do not count, and a v4.5.0 published before 12:00 UTC on 4 December resolves No. Trading closes at 12:00 UTC on 4 December 2026, when the window opens. ${TOY}`,
+    resolutionSource: 'https://github.com/anza-xyz/agave/releases',
+    closeTs: utc('2026-12-04T12:00:00Z'),
+    resolutionDeadline: utc('2026-12-13T00:00:00Z'),
+    category: 3,
+  },
+  {
+    key: 'k8s-v1374',
+    question: 'Will Kubernetes v1.37.4 be published as a GitHub release between 4 and 10 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if a full GitHub release (not a draft or pre-release) tagged exactly v1.37.4 appears on github.com/kubernetes/kubernetes/releases with a publish time (UTC) from 12:00 on 4 December 2026 to before 00:00 on 11 December 2026, else No. A bare git tag, a release candidate (v1.37.4-rc.N) or a v1.37.4 published before 12:00 UTC on 4 December does not count. If the release is edited later, its original publish time decides. v1.37.3 was published on 25 November 2026. Trading closes at 12:00 UTC on 4 December 2026, when the window opens. ${TOY}`,
+    resolutionSource: 'https://github.com/kubernetes/kubernetes/releases',
+    closeTs: utc('2026-12-04T12:00:00Z'),
+    resolutionDeadline: utc('2026-12-13T00:00:00Z'),
+    category: 5,
+  },
+  {
+    key: 'nvda-close-dec4-150',
+    question: 'Will Nvidia (NVDA) close at or above $150.00 on Friday 4 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if Nvidia's official Nasdaq closing price (Close/Last) for 4 December 2026 is $150.00 or more, else No. The resolver reads Nasdaq's daily history for NVDA from 4 to 5 December 2026; the row dated 12/04/2026 decides. If Nasdaq shows no row for 4 December 2026 by the resolution deadline (for example, a market closure), the market is cancelled. NVDA closed at $151.72 on 2 December 2026. Trading closes at 14:00 UTC on 4 December 2026, before the US market opens. ${TOY}`,
+    resolutionSource: 'https://api.nasdaq.com/api/quote/NVDA/historical?assetclass=stocks&fromdate=2026-12-04&todate=2026-12-05&limit=10',
+    closeTs: utc('2026-12-04T14:00:00Z'),
+    resolutionDeadline: utc('2026-12-06T12:00:00Z'),
+    category: 5,
+  },
+  {
+    key: 'eurusd-ecb-dec7',
+    question: "Will the ECB's euro reference rate for 7 December 2026 be at or above 1.0850 US dollars?",
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if the European Central Bank's euro foreign exchange reference rate against the US dollar for Monday 7 December 2026 (set around 13:15 UTC) is 1.0850 or more, else No. The resolver reads the Frankfurter API for that date; its "date" field must be 2026-12-07, and if it shows an earlier date (no rate set on 7 December) the market is cancelled. The rate was 1.0856 on 2 December 2026. Trading closes at 12:00 UTC on 7 December 2026. ${TOY}`,
+    resolutionSource: 'https://api.frankfurter.dev/v1/2026-12-07?from=EUR&to=USD',
+    closeTs: utc('2026-12-07T12:00:00Z'),
+    resolutionDeadline: utc('2026-12-09T00:00:00Z'),
+    category: 6,
+  },
+  {
+    key: 'kp-storm-dec5-10',
+    question: 'Will a geomagnetic storm (planetary Kp 5.00 or more, G1 or higher) occur between 5 and 10 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if NOAA SWPC's planetary K-index JSON (noaa-planetary-k-index, the last seven days of 3-hour values) lists a Kp of 5.00 or more for any interval starting from 00:00 UTC on 5 December 2026 to 21:00 UTC on 10 December 2026, else No. "5-" is listed as 4.67 and does not count; intervals missing from the feed count as below 5. The values in the feed when the resolver reads it decide, even if SWPC revises them later. Trading closes at 23:00 UTC on 4 December 2026, before the window opens. ${TOY}`,
+    resolutionSource: 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json',
+    closeTs: utc('2026-12-04T23:00:00Z'),
+    resolutionDeadline: utc('2026-12-11T12:00:00Z'),
+    category: 7,
+  },
+  {
+    key: 'slovenia-ziurs-turnout',
+    question: "Will turnout reach 50% in Slovenia's referendum on the ZIURS law on 6 December 2026?",
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if turnout in the referendum on the Act on Intervention Measures for the Development of Slovenia (ZIURS), held on 6 December 2026, is 50.0% or more, else No. The resolver reads the State Election Commission's turnout file udelezba_ZIURS.json: the national figure slovenija.prc (0.5 = 50%), not rounded, in the latest version DVK has published by the resolution deadline. A version dated before 6 December 2026 (the file holds a 2022 template until election day) does not count; if none is dated 6 December or later, No. Trading closes at 06:00 UTC on 6 December 2026, when polls open. ${TOY}`,
+    resolutionSource: 'https://www.dvk-rs.si/fileadmin/user_upload/udelezba_ZIURS.json',
+    closeTs: utc('2026-12-06T06:00:00Z'),
+    resolutionDeadline: utc('2026-12-09T00:00:00Z'),
+    category: 1,
+  },
+  {
+    key: 'f1-2026-russell-third',
+    question: "Will George Russell finish third in the 2026 Formula 1 Drivers' Championship?",
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if formula1.com's 2026 Drivers' Championship standings, updated with the Abu Dhabi Grand Prix (the last race, starting about 13:00 UTC on 6 December 2026), show George Russell in position 3, else No. The position number decides, ties included (the FIA countback). Before the race: Russell 282 points, Hamilton 275, Norris 274. Standings that do not yet include Abu Dhabi do not count; if none appear by the resolution deadline, the market is cancelled. Later penalties are ignored. Trading closes at 12:00 UTC on 6 December 2026. ${TOY}`,
+    resolutionSource: 'https://www.formula1.com/en/results/2026/drivers',
+    closeTs: utc('2026-12-06T12:00:00Z'),
+    resolutionDeadline: utc('2026-12-10T00:00:00Z'),
+    category: 2,
+  },
+  {
+    key: 'kaub-dec7-85cm',
+    question: 'Will the Rhine at Kaub read below 85 cm at 12:00 UTC on 7 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if the water level (W) of gauge KAUB in WSV PEGELONLINE is below 85 cm in the measurement for 12:00 UTC (13:00+01:00) on 7 December 2026, else No; exactly 85 cm is No. If that measurement is missing, the nearest one within 15 minutes decides (the earlier one if two are equally near). The value as PEGELONLINE publishes it when the resolver reads it decides, even if corrected later. The level fell from about 177 cm on 28 November to about 107 cm on 3 December 2026. Trading closes at 06:00 UTC on 7 December 2026. ${TOY}`,
+    resolutionSource: 'https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations/KAUB/W/measurements.json?start=P2D',
+    closeTs: utc('2026-12-07T06:00:00Z'),
+    resolutionDeadline: utc('2026-12-08T06:00:00Z'),
+    category: 8,
+  },
+  {
+    key: 'wcc-2026-sindarov',
+    question: 'Will Javokhir Sindarov win the 2026 World Chess Championship match against Gukesh?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if Javokhir Sindarov wins the 2026 World Chess Championship match against the champion, Gukesh Dommaraju: 7½ points from the 14 classical games, or the tiebreaks if the score is 7–7, as shown in the results of the English Wikipedia article "World Chess Championship 2026". No if Gukesh keeps the title, or if the match is not completed by 13 December 2026. After seven games Sindarov led 4½–2½, so no result is possible before game 10. Trading closes at 12:00 UTC on 5 December 2026. ${TOY}`,
+    resolutionSource: 'https://en.wikipedia.org/wiki/World_Chess_Championship_2026',
+    closeTs: utc('2026-12-05T12:00:00Z'),
+    resolutionDeadline: utc('2026-12-16T00:00:00Z'),
+    category: 2,
+  },
+  {
+    key: 'swiss-fc-aeschi',
+    question: 'Will Thomas Aeschi be elected to the Swiss Federal Council on 9 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if Thomas Aeschi (SVP) wins the Federal Assembly's ballot of 9 December 2026 for the Federal Council seat of Guy Parmelin, as shown in the infobox or results of the English Wikipedia article "2026 Swiss Federal Council election"; winning the decisive ballot counts even if he then declines. No if anyone else wins, or no one is elected that day. Trading closes at 23:00 UTC on 8 December 2026. ${TOY}`,
+    resolutionSource: 'https://en.wikipedia.org/wiki/2026_Swiss_Federal_Council_election',
+    closeTs: utc('2026-12-08T23:00:00Z'),
+    resolutionDeadline: utc('2026-12-15T00:00:00Z'),
+    category: 1,
+  },
+  {
+    key: 'boc-dec9-hold',
+    question: 'Will the Bank of Canada keep its policy rate at 2.50% on 9 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if the Bank of Canada's target for the overnight rate (Valet series V39079) is 2.50 for 10 December 2026, its first value after the announcement due at 14:45 UTC on 9 December 2026, else No (a cut or a raise). The rate has been 2.50% since 29 October 2026. If Valet shows no value dated 10 December 2026 or later by the resolution deadline, the market is cancelled. Trading closes at 13:45 UTC on 9 December 2026. ${TOY}`,
+    resolutionSource: 'https://www.bankofcanada.ca/valet/observations/V39079/json?start_date=2026-11-15',
+    closeTs: utc('2026-12-09T13:45:00Z'),
+    resolutionDeadline: utc('2026-12-14T00:00:00Z'),
+    category: 6,
+  },
+  {
+    key: 'fomc-dec9-hold',
+    question: 'Will the Federal Reserve keep the top of its target range at 4.00% on 9 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if the upper limit of the federal funds target range (FRED series DFEDTARU) is 4.00 for 10 December 2026, the day after the FOMC statement due at 19:00 UTC on 9 December 2026, else No (a cut or a hike). It has been 4.00% since 17 September 2026. If FRED shows no value for 10 December 2026 by the resolution deadline, the market is cancelled. Trading closes at 18:00 UTC on 9 December 2026. ${TOY}`,
+    resolutionSource: 'https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFEDTARU&cosd=2026-11-01',
+    closeTs: utc('2026-12-09T18:00:00Z'),
+    resolutionDeadline: utc('2026-12-14T00:00:00Z'),
+    category: 6,
   },
 ];
 
@@ -226,7 +383,7 @@ async function ensureNote(amount: bigint) {
 
 async function create(spec: Spec) {
   const meta = await again('metadata', () => api.postVenueMetadata({
-    question: spec.question, outcomeLabels: spec.outcomeLabels, description: spec.description, category: 3, resolutionSource: spec.resolutionSource,
+    question: spec.question, outcomeLabels: spec.outcomeLabels, description: spec.description, category: spec.category ?? 3, resolutionSource: spec.resolutionSource,
   }));
   const market = new PublicKey(meta.market_pda);
   const marketId = BigInt(meta.market_id);
@@ -255,20 +412,154 @@ async function create(spec: Spec) {
   return { key: spec.key, question: spec.question, outcomes: spec.outcomeLabels, market: market.toBase58(), marketId: marketId.toString(), signature: res.signature };
 }
 
+interface Review { scores: Record<string, number>; critiques: string[]; ready: boolean }
+/** Reviews already paid for (the resolver allows a client ten AI calls an hour), keyed by spec key + a hash of its text. */
+const REVIEWS = `${DIR}/venue-event-reviews.json`;
+const specHash = (s: Spec) =>
+  createHash('sha256').update(JSON.stringify([s.question, s.outcomeLabels, s.description, s.resolutionSource, String(s.closeTs), String(s.resolutionDeadline)])).digest('hex').slice(0, 16);
+function cachedReviews(): Record<string, Review & { hash: string }> {
+  return existsSync(REVIEWS) ? JSON.parse(readFileSync(REVIEWS, 'utf8')) : {};
+}
+/** The create page's AI review of a spec (services/resolver POST /review): four 1-10 scores, critiques, ready = all ≥ 7. */
+async function review(spec: Spec): Promise<Review> {
+  const iso = (t: bigint) => new Date(Number(t) * 1000).toISOString();
+  const r = await fetch(`${RESOLVER_URL}/review`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ question: spec.question, rules: spec.description, source: spec.resolutionSource, closes_at: iso(spec.closeTs), resolution_deadline_at: iso(spec.resolutionDeadline) }),
+  });
+  const j = (await r.json()) as Review & { error?: string };
+  if (!r.ok || !j.scores) throw new Error(`${spec.key}: review answered ${r.status}${j.error ? `: ${j.error}` : ''}`);
+  return j;
+}
+
+const FORECASTS = `${DIR}/venue-event-forecasts.json`;
+interface Forecast { bps: number[]; reasoning: string; model: string; promptSha256: string; at: string }
+
+/** The evidence judge's house forecast for a market (no evidence yet): the price it opens at. */
+async function houseForecast(spec: Spec, marketId: string): Promise<Forecast> {
+  const all: Record<string, Forecast> = existsSync(FORECASTS) ? JSON.parse(readFileSync(FORECASTS, 'utf8')) : {};
+  if (all[spec.key]) return all[spec.key]!;
+  const token = readFileSync(`${DIR}/ai-internal-token`, 'utf8').trim();
+  const at = new Date().toISOString();
+  const r = await fetch(`${RESOLVER_URL}/internal/judge`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-internal-token': token },
+    body: JSON.stringify({
+      market: {
+        id: marketId, question: spec.question, outcomes: spec.outcomeLabels, rules: spec.description, source: spec.resolutionSource,
+        closeTs: Number(spec.closeTs), resolutionDeadline: Number(spec.resolutionDeadline),
+      },
+      earlier: [], item: null, now: at,
+    }),
+  });
+  const j = (await r.json()) as { pRefresh?: number[]; refresh?: { reasoning: string }; model?: string; promptSha256?: string[]; error?: string };
+  if (!r.ok || !j.pRefresh) throw new Error(`${spec.key}: forecast answered ${r.status}${j.error ? `: ${j.error}` : ''}`);
+  const f = { bps: j.pRefresh, reasoning: j.refresh?.reasoning ?? '', model: j.model ?? '', promptSha256: j.promptSha256?.[0] ?? '', at };
+  writeFileSync(FORECASTS, JSON.stringify({ ...all, [spec.key]: f }, null, 2));
+  return f;
+}
+
+/** One private MKT_BUY by the demo user (quote → plan → prove → relay → read back). */
+async function privateBuy(key: string, market: PublicKey, marketId: bigint, side: number, amount: bigint) {
+  await ensureNote(amount);
+  const { trees, notes } = await sync();
+  const note = usdcNotes(notes).find((x) => x.amount >= amount)!;
+  const cfg = await again('config', () => api.config());
+  const q = await again('quote', () => api.quote({ action: 'mkt_buy', amount, market: market.toBase58(), side, slippageBps: 300 }));
+  const plan = planTransact({
+    keys, tree: trees.get(note.tree), notes: [note], action: ACTION.MKT_BUY, side, market, marketId, outAmount: amount,
+    fee: BigInt(q.relayer_fee), maxFee: BigInt(cfg.fees.max_fee!), minOutput: BigInt(q.min_output), recipient: null, programId: PROGRAM_ID,
+    cluster: CLUSTER, feeRecipient: cfg.relayer.fee_account!, validUntil: BigInt(q.valid_until_suggested), now: BigInt(await chainNow()),
+  });
+  const proof = await proveSpend(plan.built.inputs, ARTIFACTS);
+  const res = await again('relay', () => api.relay(toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, market)));
+  if (res.status !== 'confirmed') throw new Error(`${key}: buy relay ${res.status}`);
+  const tx = await waitFor(`transaction ${res.signature}`, () => conn.getTransaction(res.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }));
+  if (tx.meta?.err) throw new Error(`${key}: buy failed on chain: ${JSON.stringify(tx.meta.err)}`);
+  if (tx.transaction.message.staticAccountKeys.some((k) => k.equals(user.publicKey) || k.equals(userUsdc))) throw new Error(`${key}: the user's key is in the buy`);
+  const leaves = eventsFromTransaction(tx).find((e): e is LeavesEvent => e.name === 'Leaves');
+  if (leaves) await waitFor('the indexer', async () => (await api.treeRoot()).next_index >= Number(leaves.index + 2n));
+  return res.signature;
+}
+
+/** Moves an untraded event market to the judge's house forecast with private buys (at most 12). */
+async function openAtForecast(m: { key: string; market: string; marketId: string }) {
+  const spec = EVENT_SPECS.find((s) => s.key === m.key);
+  if (!spec) return;
+  let v = await again('market', () => api.venueMarket(m.marketId));
+  if (!v.trading_open) return void console.log(`${m.key}: trading is closed; not opened`);
+  const f = await houseForecast(spec, m.marketId);
+  const n = spec.outcomeLabels.length;
+  const label = (bps: number[]) => bps.map((b, i) => `${spec.outcomeLabels[i]} ${(b / 100).toFixed(1)}%`).join(', ');
+  console.log(`${m.key}: house forecast ${label(f.bps)} (${f.model}): ${f.reasoning.slice(0, 160)}`);
+  for (let i = 0; i < 12; i++) {
+    const reserves = [0, 1, 2, 3].map((k) => BigInt(v.reserves[k] ?? '0')) as [bigint, bigint, bigint, bigint];
+    const venue = v.venue!;
+    const plan = planOpeningBuys(reserves, n, f.bps, {
+      protocolBps: BigInt(venue.protocol_fee_bps), creatorBps: BigInt(venue.creator_fee_bps), maxBuyBps: venue.max_buy_bps,
+      minBuy: BigInt(venue.min_trade), maxSpend: 150_000_000n,
+    });
+    const first = plan.buys[0];
+    if (!first) return void console.log(`${m.key}: at ${label(plan.prices)}, the forecast (target ${label(plan.target)})`);
+    if (i === 0 && BigInt(v.trades) > 0n) return void console.log(`${m.key}: already traded; not opened`);
+    const sig = await privateBuy(m.key, new PublicKey(m.market), BigInt(m.marketId), first.outcome, first.amountIn);
+    console.log(`${m.key}: buy ${spec.outcomeLabels[first.outcome - 1]} ${Number(first.amountIn) / 1e6} mUSDC (${plan.buys.length - 1} more planned): ${explorer(sig)}`);
+    const before = v.reserves.join();
+    v = await waitFor(`${m.key} reserves to update`, async () => {
+      const next = await api.venueMarket(m.marketId);
+      return next.reserves.join() !== before ? next : null;
+    });
+  }
+}
+
 async function main() {
   const done: { key: string }[] = existsSync(OUT) ? (JSON.parse(readFileSync(OUT, 'utf8')) as { markets: { key: string }[] }).markets : [];
   const btc = await btcUsd();
   const specs = SHORT
     ? [await shortSpec()]
-    : SPECS.map((s) => (s.key === 'btc-buckets-jan1' ? btcBuckets(s, btc) : s)).filter((s) => !done.some((d) => d.key === s.key));
+    : EVENTS
+      ? EVENT_SPECS.filter((s) => !done.some((d) => d.key === s.key))
+      : SPECS.map((s) => (s.key === 'btc-buckets-jan1' ? btcBuckets(s, btc) : s)).filter((s) => !done.some((d) => d.key === s.key));
   console.log(`BTC/USD now ${btc.toFixed(0)}; ${specs.length} market(s) to create`);
   for (const s of specs) console.log(`- ${s.key}: ${s.question} [${s.outcomeLabels.join(' | ')}] closes ${new Date(Number(s.closeTs) * 1000).toISOString()}`);
   if (DRY) return;
+  const reviews = new Map<string, Review>();
+  if (EVENTS || REVIEW) {
+    const cache = cachedReviews();
+    for (const s of specs) {
+      const hit = cache[s.key]?.hash === specHash(s) ? cache[s.key] : undefined;
+      let r: Review;
+      try {
+        r = hit ?? (await review(s));
+      } catch (e) {
+        if (!/answered 429/.test((e as Error).message)) throw e;
+        console.log(`the resolver's AI limit for this hour is reached at ${s.key}: the rest wait for the next run`);
+        break;
+      }
+      if (!hit) writeFileSync(REVIEWS, JSON.stringify({ ...cache, [s.key]: { ...r, hash: specHash(s) } }, null, 2));
+      if (!hit) cache[s.key] = { ...r, hash: specHash(s) };
+      reviews.set(s.key, r);
+      const sc = Object.entries(r.scores).map(([k, v]) => `${k} ${v}`).join(', ');
+      console.log(`${r.ready ? 'READY' : 'NOT READY'} ${s.key}: ${sc}${r.critiques.length ? `\n    - ${r.critiques.join('\n    - ')}` : ''}`);
+    }
+    if (REVIEW) return;
+  }
   const created = [...done];
   for (const s of specs) {
-    created.push(await create(s));
+    const r = reviews.get(s.key);
+    if (EVENTS && !r) {
+      console.log(`skip ${s.key}: not reviewed yet`);
+      continue;
+    }
+    if (r && !r.ready && !FORCE) {
+      console.log(`skip ${s.key}: the AI review is not ready (rerun with --force to create it anyway)`);
+      continue;
+    }
+    created.push({ ...(await create(s)), ...(r ? { review: r } : {}) });
     writeFileSync(OUT, JSON.stringify({ at: new Date().toISOString(), markets: created }, null, 2));
   }
+  if (OPEN) for (const m of created as { key: string; market: string; marketId: string }[]) await openAtForecast(m);
   console.log(JSON.stringify({ venueDemoMarkets: 'done', report: OUT }));
 }
 

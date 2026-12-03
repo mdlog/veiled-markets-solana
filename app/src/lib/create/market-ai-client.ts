@@ -164,12 +164,13 @@ export class AiUnavailable extends Error {
 /** A draft can take two model calls and two source checks; a review reads the source and makes one call. */
 const DRAFT_TIMEOUT_MS = 180_000;
 const REVIEW_TIMEOUT_MS = 120_000;
+const FORECAST_TIMEOUT_MS = 90_000;
 const UNREADABLE = 'The AI service gave an answer this page cannot read. Try again in a minute.';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === 'string';
 
-async function postAi(path: '/draft' | '/review', body: unknown, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+async function postAi(path: '/draft' | '/review' | '/forecast', body: unknown, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   signal?.addEventListener('abort', onAbort);
@@ -241,6 +242,44 @@ export async function requestDraft(idea: string, category?: number, signal?: Abo
   const result = asDraftResult(await postAi('/draft', category === undefined ? { idea } : { idea, category }, DRAFT_TIMEOUT_MS, signal));
   if (!result) throw new AiUnavailable('failed', UNREADABLE);
   return result;
+}
+
+/** POST /forecast's body: the market as it was published (venue id once it exists). */
+export interface ForecastRequest {
+  question: string;
+  outcomes: string[];
+  rules: string;
+  source: string;
+  closes_at: string;
+  resolution_deadline_at: string;
+  market_id?: string;
+}
+
+/**
+ * POST /forecast's answer: the evidence pot judge's house forecast with no evidence yet (same prompt and model), in basis
+ * points per outcome summing to 10,000.
+ */
+export interface OpeningForecast {
+  model: string;
+  bps: number[];
+  reasoning: string;
+  prompt_sha256: string;
+  at: string;
+}
+
+function asForecast(v: unknown, n: number): OpeningForecast | null {
+  if (!isRecord(v) || !Array.isArray(v.bps) || v.bps.length !== n) return null;
+  if (!v.bps.every((b) => typeof b === 'number' && Number.isInteger(b) && b >= 0 && b <= 10_000)) return null;
+  if ((v.bps as number[]).reduce((a, b) => a + b, 0) !== 10_000) return null;
+  if (![v.model, v.reasoning, v.prompt_sha256, v.at].every(isText)) return null;
+  return { model: v.model as string, bps: v.bps as number[], reasoning: v.reasoning as string, prompt_sha256: v.prompt_sha256 as string, at: v.at as string };
+}
+
+/** Asks the AI forecaster for the price a market should open at (one AI call of the hour). */
+export async function requestForecast(input: ForecastRequest, signal?: AbortSignal): Promise<OpeningForecast> {
+  const forecast = asForecast(await postAi('/forecast', input, FORECAST_TIMEOUT_MS, signal), input.outcomes.length);
+  if (!forecast) throw new AiUnavailable('failed', UNREADABLE);
+  return forecast;
 }
 
 /** Asks the AI to score a market before it is published. */

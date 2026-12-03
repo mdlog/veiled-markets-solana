@@ -5,7 +5,7 @@ import {
   Check, Loader2, AlertTriangle, DollarSign,
   Upload, Link, Image, Sparkles,
 } from 'lucide-react'
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useWalletStore } from '@/lib/store'
 import { useVault } from '@/lib/solana/vault'
@@ -39,6 +39,7 @@ import {
   publishBlocker, reviewBlocker, reviewFellBack, reviewFingerprint, storedMetadata, toLocalFields, type MarketFormData, type ReviewState,
 } from '@/lib/create/form'
 import { draftingAvailable, type DraftResult, type SourceCheck } from '@/lib/create/market-ai-client'
+import { OpeningPriceCard } from '@/components/solana/OpeningPrice'
 import type { TemplateResult } from '@/lib/create/templates'
 import { StartStep, type StartKind } from '@/components/create/StartStep'
 import { TemplateForm } from '@/components/create/TemplateForm'
@@ -330,6 +331,18 @@ export function CreateMarketPage() {
     return () => { cancelled = true }
   }, [step, createdTx, venueCreated])
   const createdId = created !== null && created.hash === marketId ? created.id : undefined
+  // What POST /forecast is asked about once the venue market exists: the market as it was published.
+  const openingMarket = useMemo(() => {
+    if (!VENUE || step !== 'success') return null
+    const meta = venueMetadataOf(formData)
+    const closes = new Date(`${formData.deadlineDate}T${formData.deadlineTime}`)
+    const deadline = new Date(`${formData.resolutionDeadlineDate}T${formData.resolutionDeadlineTime}`)
+    if (Number.isNaN(closes.getTime()) || Number.isNaN(deadline.getTime())) return null
+    return {
+      question: meta.question, outcomes: meta.outcomeLabels, rules: meta.description, source: meta.resolutionSource,
+      closes_at: closes.toISOString(), resolution_deadline_at: deadline.toISOString(),
+    }
+  }, [step, formData])
   // The resolver's answer for the source in the form (SourceCheckPanel); unavailable when the service can't answer.
   const [sourceCheck, setSourceCheck] = useState<{ result: SourceCheck | null; unavailable: boolean }>({ result: null, unavailable: false })
   // The review step's tick, tied to what it covers: changing the text, the source or a time clears it.
@@ -1053,6 +1066,9 @@ export function CreateMarketPage() {
                           <p className="text-xs text-surface-400 mt-1">This usually takes a few seconds.</p>
                         </div>
                       </div>
+                    )}
+                    {VENUE && createdId && /^\d+$/.test(createdId) && openingMarket && (
+                      <OpeningPriceCard market={{ ...openingMarket, market_id: createdId }} />
                     )}
                     <div className="flex gap-3">
                       {createdId && (

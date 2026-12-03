@@ -29,7 +29,7 @@ import {
   Ticket,
 } from 'lucide-react'
 import { useEffect, useState, useMemo, useRef } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useWalletStore, useBetsStore, type Market, outcomeToString } from '@/lib/store'
 import { config } from '@/lib/config'
 import { useAleoTransaction } from '@/hooks/useAleoTransaction'
@@ -93,6 +93,8 @@ const nearIdOrSelf = (id: string) => {
 import { PrivateStepText } from '@/components/PrivateStepText'
 import { FundingNotice } from '@/components/solana/FundingNotice'
 import { VenueTrades } from '@/components/solana/VenueTrades'
+import { OpeningBanner } from '@/components/solana/OpeningPrice'
+import { parseOpenTarget } from '@/lib/solana/opening'
 import { EvidencePanel } from '@/components/EvidencePanel'
 import { checkFunding, FundingShortError, useFunding, type Funding } from '@/lib/solana/funding'
 import { useVault } from '@/lib/solana/vault'
@@ -276,6 +278,8 @@ export function MarketDetail() {
   // The route param is the market's creating transaction hash (/market/<hash>) or, for older links, its id ("933" or
   // "933field"); an id is looked up in the UI spelling, so it opens without the market → hash index.
   const { marketId: routeParam } = useParams<{ marketId: string }>()
+  // ?open=<bps,…>: the create page's link to open this market at the AI forecast (OpeningBanner).
+  const [searchParams] = useSearchParams()
   // A market's page URL is its address (or a venue id): on Solana there is no transaction-hash addressing to resolve.
   const routeIsTx = false
   const [marketId, setMarketId] = useState<string | undefined>(() => (routeParam ? routeMarketId(routeParam) : undefined))
@@ -856,6 +860,7 @@ export function MarketDetail() {
   const isStablecoin = tokenType === 'USDCX' || tokenType === 'USAD'
   const numOutcomes = market.numOutcomes ?? 2
   const outcomeLabels = market.outcomeLabels ?? (numOutcomes === 2 ? ['Yes', 'No'] : Array.from({ length: numOutcomes }, (_, i) => `Outcome ${i + 1}`))
+  const openTarget = market.venue ? parseOpenTarget(searchParams.get('open'), numOutcomes) : null
 
   // Buy shares via wallet
   const handleBuyShares = async () => {
@@ -1674,6 +1679,16 @@ export function MarketDetail() {
                 {/* Trading Form */}
                 {canTrade && step === 'select' && tradeMode === 'buy' && (
                   <>
+                    {openTarget && reserves && (
+                      <OpeningBanner
+                        target={openTarget}
+                        labels={outcomeLabels}
+                        reserves={[reserves.reserve_1, reserves.reserve_2, reserves.reserve_3, reserves.reserve_4].slice(0, numOutcomes)}
+                        prices={prices}
+                        unit={tokenSymbol}
+                        onFill={(outcome, amount) => { setSelectedOutcome(outcome); setBuyAmount(amount.toFixed(2)) }}
+                      />
+                    )}
                     {/* Outcome Selection */}
                     <div className="mb-6">
                       <label className="text-sm text-surface-400 mb-2 block">Select Outcome</label>

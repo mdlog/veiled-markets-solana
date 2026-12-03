@@ -10,8 +10,11 @@ import {
   checkSourceRemote,
   draftingAvailable,
   requestDraft,
+  requestForecast,
   requestReview,
   type DraftResult,
+  type ForecastRequest,
+  type OpeningForecast,
   type MarketReview,
   type ReviewRequest,
   type SourceCheck,
@@ -140,6 +143,26 @@ describe('AI drafting and review', () => {
     await expect(requestReview(reviewInput)).resolves.toEqual(review);
     expect(fetchMock.mock.calls[0][0]).toBe(`${AI_RESOLVER_URL}/review`);
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual(reviewInput);
+  });
+
+  it('requestForecast posts the published market and returns the opening forecast; a malformed answer is a failure', async () => {
+    const input: ForecastRequest = {
+      question: 'Will the Rhine at Kaub read below 85 cm at 12:00 UTC on 7 December 2026?', outcomes: ['Yes', 'No'],
+      rules: 'Resolves Yes if gauge KAUB reads below 85 cm.', source: SOURCE,
+      closes_at: '2026-12-07T06:00:00.000Z', resolution_deadline_at: '2026-12-08T06:00:00.000Z', market_id: '123',
+    };
+    const forecast: OpeningForecast = { model: 'claude-opus-5-5', bps: [6200, 3800], reasoning: 'Falling for a week.', prompt_sha256: 'ab'.repeat(32), at: '2026-12-03T15:00:00.000Z' };
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => json(forecast));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(requestForecast(input)).resolves.toEqual(forecast);
+    expect(fetchMock.mock.calls[0][0]).toBe(`${AI_RESOLVER_URL}/forecast`);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual(input);
+    for (const bad of [{ ...forecast, bps: [6200, 3700] }, { ...forecast, bps: [10_000] }, { ...forecast, bps: [6200.5, 3799.5] }, { ...forecast, model: 1 }]) {
+      vi.stubGlobal('fetch', vi.fn(async () => json(bad)));
+      await expect(requestForecast(input)).rejects.toMatchObject({ reason: 'failed' });
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'You have used your AI calls for this hour.' }, 429)));
+    await expect(requestForecast(input)).rejects.toMatchObject({ reason: 'limit' });
   });
 
   it('each error status maps to its AiUnavailable reason', async () => {
