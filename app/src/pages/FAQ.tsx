@@ -14,25 +14,42 @@ interface FAQItem {
 
 // Every answer is true for the Solana devnet deployment. Venue answers (Veiled's own markets in veiled_venue: LP,
 // bonded resolution, the committee, Turbo) are written for the day their FEATURES flag is on, and until then they are
-// hidden or reduced to the pm-AMM part. Sources: docs/solana/ARCHITECTURE.md, docs/solana/DEVNET.md, the venue's
-// REPORT.md and devnet parameters (scripts/devnet/venue-init.mts), NEAR-PORT.md for parlays (planned, not deployed).
+// hidden or reduced to the pm-AMM part. pm-AMM is being sunset: with FEATURES.pmamm off, the questions only about
+// pm-AMM are hidden and the others give the venue's answer alone (PMAMM_OFF below). Sources: docs/solana/ARCHITECTURE.md,
+// docs/solana/DEVNET.md, docs/solana/EVIDENCE-DESIGN.md, the venue's REPORT.md and devnet parameters
+// (scripts/devnet/venue-init.mts, /v1/config), the README's evidence pots and AI resolver, NEAR-PORT.md for parlays.
 const VENUE = FEATURES.venueMarkets
+const PMAMM = FEATURES.pmamm
 /** veiled_venue on devnet (docs/solana/DEVNET.md, Addresses). */
 const VENUE_PROGRAM = '8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos'
 const VENUE_FEES =
   ' On Veiled’s own markets, a buy pays 1.0% (0.5% protocol fee and 0.5% to the market’s liquidity pool) and a sell pays 2.0%: the same 1.0% plus 1.0% to the liquidity providers, which stays in the pool.'
+/** With pm-AMM off, the create page's AI part in full (services/resolver: drafting, the five-score review, the source check). */
+const AI_CREATE =
+  ' “Describe it to AI” turns one sentence into a draft: the question, the rules, a source the resolver can read, and the deadlines. The AI review then scores the market on clarity, verifiability, timing, source and manipulation resistance and checks it against the open markets for a duplicate; Create opens when every score is 7 or more. Once the market exists, the app can suggest the first private buys that move its prices to the AI’s forecast.'
+/** With pm-AMM off: the "Rules locked" card (lib/solana/rules-lock.ts). */
+const RULES_LOCKED =
+  ' The market id is derived from that hash, and before you trade your browser checks the rules the page shows against the hash on chain (“Rules locked”).'
+/** With pm-AMM off: the AI resolver's bonded vote (services/keeper AI_AGENT=1) and the market's Settlement report tab. */
+const AI_VOTE =
+  ' On a market with an evidence pot, the AI resolver also votes after trading closes: it reads the resolution source and the revealed evidence, votes with a bond only when it is at least 90% sure, and publishes a receipt with its reasoning and sources. It can be disputed and lose its bond like any voter, and the market still needs 3 voters.'
+const REPORT = ' Each market’s Settlement report tab shows every step of its resolution, with the transaction behind it.'
 
 const faqs: FAQItem[] = [
   // General
   {
     category: 'General',
     question: 'What is Veiled Markets?',
-    answer: `Veiled Markets is a privacy-preserving prediction market on Solana. Your balance and your positions are private notes inside the Veiled program. Every trade carries a zero-knowledge proof and is submitted by a relayer, so no trade is linked to your wallet. You trade pm-AMM markets on Solana, where the Veiled pool trades for you${VENUE ? ', and Veiled’s own markets with 2 to 4 outcomes' : ''}${FEATURES.turbo ? ', plus short UP/DOWN Turbo rounds priced by Pyth' : ''}.`,
+    answer: PMAMM
+      ? `Veiled Markets is a privacy-preserving prediction market on Solana. Your balance and your positions are private notes inside the Veiled program. Every trade carries a zero-knowledge proof and is submitted by a relayer, so no trade is linked to your wallet. You trade pm-AMM markets on Solana, where the Veiled pool trades for you${VENUE ? ', and Veiled’s own markets with 2 to 4 outcomes' : ''}${FEATURES.turbo ? ', plus short UP/DOWN Turbo rounds priced by Pyth' : ''}.`
+      : `Veiled Markets is a privacy-preserving prediction market on Solana. Your balance and your positions are private notes inside the Veiled program. Every trade carries a zero-knowledge proof and is submitted by a relayer, so no trade is linked to your wallet. You trade Veiled’s own markets, with 2 to 4 outcomes${FEATURES.turbo ? ', and short UP/DOWN Turbo rounds priced by Pyth' : ''}.${FEATURES.evidence ? ' Markets with an evidence pot pay agents for dated, sourced facts that move the AI judge’s forecast toward the outcome.' : ''}`,
   },
   {
     category: 'General',
     question: 'What network does Veiled Markets run on?',
-    answer: `Solana devnet. The Veiled program is ${VEILED_PROGRAM}, and the pm-AMM program is ${PMAMM_PROGRAM}${VENUE ? `; Veiled’s own markets live in the veiled_venue program, ${VENUE_PROGRAM}` : ''}. Devnet tokens have no monetary value, and there is no mainnet deployment.`,
+    answer: PMAMM
+      ? `Solana devnet. The Veiled program is ${VEILED_PROGRAM}, and the pm-AMM program is ${PMAMM_PROGRAM}${VENUE ? `; Veiled’s own markets live in the veiled_venue program, ${VENUE_PROGRAM}` : ''}. Devnet tokens have no monetary value, and there is no mainnet deployment.`
+      : `Solana devnet. The Veiled program is ${VEILED_PROGRAM}, and Veiled’s own markets live in the veiled_venue program, ${VENUE_PROGRAM}. Devnet tokens have no monetary value, and there is no mainnet deployment.`,
   },
   {
     category: 'General',
@@ -48,27 +65,27 @@ const faqs: FAQItem[] = [
   {
     category: 'Trading',
     question: 'How do I place a bet?',
-    answer: `Connect your wallet, unlock your private balance with one signature, and deposit USDC on Portfolio. Then open a market, choose an outcome, enter an amount and confirm. Your browser makes a zero-knowledge proof and the relayer submits the trade, so your wallet approves nothing for it. If your private balance is too small, the app asks you to deposit more first. ${VENUE ? 'The market maker (pm-AMM, or the FPMM on Veiled’s own markets)' : 'pm-AMM'} sets how many shares you receive.`,
+    answer: `Connect your wallet, unlock your private balance with one signature, and deposit USDC on Portfolio. Then open a market, choose an outcome, enter an amount and confirm. Your browser makes a zero-knowledge proof and the relayer submits the trade, so your wallet approves nothing for it. If your private balance is too small, the app asks you to deposit more first. ${!PMAMM ? 'The market maker, a fixed-product AMM (FPMM),' : VENUE ? 'The market maker (pm-AMM, or the FPMM on Veiled’s own markets)' : 'pm-AMM'} sets how many shares you receive.`,
   },
   {
     category: 'Trading',
     question: 'What tokens can I use?',
-    answer: 'USDC. On devnet it is mUSDC, pm-AMM’s test dollar: once your private balance is unlocked, "Get test mUSDC" on Portfolio asks the devnet faucet for some. A deposit also needs a little devnet SOL for its transaction fee; private actions need none, because the relayer pays them.',
+    answer: `USDC. On devnet it is mUSDC, ${PMAMM ? 'pm-AMM’s test dollar' : 'a devnet test dollar'}: once your private balance is unlocked, "Get test mUSDC" on Portfolio asks the devnet faucet for some. A deposit also needs a little devnet SOL for its transaction fee; private actions need none, because the relayer pays them.`,
   },
   {
     category: 'Trading',
     question: 'What fees are charged?',
-    answer: `pm-AMM charges a 2% swap fee on the USDC side of every buy and sell, split between the pm-AMM DAO and the market’s creator.${VENUE ? VENUE_FEES : ''}${FEATURES.turbo ? ' Turbo bets pay 0.5%.' : ''}${FEATURES.parlays ? ' A winning parlay pays 2% of its payout.' : ''} The relayer pays the Solana fees and the rent of two nullifier accounts for each private action and charges for them in USDC (0.01 to 0.2 mUSDC on devnet), paid to the Veiled Treasury; the program never lets it exceed 1 USDC.`,
+    answer: `${PMAMM ? `pm-AMM charges a 2% swap fee on the USDC side of every buy and sell, split between the pm-AMM DAO and the market’s creator.${VENUE ? VENUE_FEES : ''}` : VENUE_FEES.trim()}${FEATURES.turbo ? ' Turbo bets pay 0.5%.' : ''}${FEATURES.parlays ? ' A winning parlay pays 2% of its payout.' : ''} The relayer pays the Solana fees and the rent of two nullifier accounts for each private action and charges for them in USDC (0.01 to 0.2 mUSDC on devnet), paid to the Veiled Treasury; the program never lets it exceed 1 USDC.`,
   },
   {
     category: 'Trading',
     question: 'What is slippage?',
-    answer: `Slippage is the difference between the expected price and the actual price you receive. Larger trades relative to pool liquidity cause higher slippage along the market maker’s price curve. One private buy is capped at 10% of a pm-AMM market’s liquidity${VENUE ? ' and, on devnet, at 20% of the reserves of one of Veiled’s own markets' : ''}. You see the expected result before you confirm, and the trade fails rather than fill below your slippage limit.`,
+    answer: `Slippage is the difference between the expected price and the actual price you receive. Larger trades relative to pool liquidity cause higher slippage along the market maker’s price curve. ${PMAMM ? `One private buy is capped at 10% of a pm-AMM market’s liquidity${VENUE ? ' and, on devnet, at 20% of the reserves of one of Veiled’s own markets' : ''}` : 'On devnet one private buy can use at most 20% of a market’s reserves'}. You see the expected result before you confirm, and the trade fails rather than fill below your slippage limit.`,
   },
   {
     category: 'Trading',
     question: 'Can I sell my shares before the market resolves?',
-    answer: `Yes. You can sell your shares back to the market maker, privately, at any time while the market is open. What you receive depends on the pool’s current state, and a sell pays pm-AMM’s 2% fee${VENUE ? ' (2.0% in all on Veiled’s own markets)' : ''}. Selling works even on a pm-AMM market that is not yet open for private buys.`,
+    answer: `Yes. You can sell your shares back to the market maker, privately, at any time while the market is open. What you receive depends on the pool’s current state, and ${PMAMM ? `a sell pays pm-AMM’s 2% fee${VENUE ? ' (2.0% in all on Veiled’s own markets)' : ''}. Selling works even on a pm-AMM market that is not yet open for private buys.` : 'a sell pays 2.0% in all, 1.0% of it to the liquidity providers.'}`,
   },
   {
     category: 'Trading',
@@ -80,12 +97,18 @@ const faqs: FAQItem[] = [
   {
     category: 'Markets',
     question: 'How are markets created?',
-    answer: `pm-AMM markets: curated markets are created by Veiled, and external markets are anyone’s pm-AMM markets. An external market opens for private buys once Veiled vets its resolver, liquidity and time to expiry; until then you can still sell or redeem shares in it.${FEATURES.create ? ` Veiled’s own markets are created privately, from your private balance: 2 to 4 outcomes, a trading close at least an hour away, a resolution deadline, and the first liquidity, which comes back to you as a private LP note. The question, outcome labels, description and resolution source are stored by the API, and the chain keeps only their hash.${FEATURES.aiResolver ? ' The create page asks the AI resolver to check that the source can be read and to review the draft.' : ''}` : ''}`,
+    // With pm-AMM off the question is about Veiled's own markets only, so it shows while they can be created.
+    on: PMAMM || FEATURES.create,
+    answer: PMAMM
+      ? `pm-AMM markets: curated markets are created by Veiled, and external markets are anyone’s pm-AMM markets. An external market opens for private buys once Veiled vets its resolver, liquidity and time to expiry; until then you can still sell or redeem shares in it.${FEATURES.create ? ` Veiled’s own markets are created privately, from your private balance: 2 to 4 outcomes, a trading close at least an hour away, a resolution deadline, and the first liquidity, which comes back to you as a private LP note. The question, outcome labels, description and resolution source are stored by the API, and the chain keeps only their hash.${FEATURES.aiResolver ? ' The create page asks the AI resolver to check that the source can be read and to review the draft.' : ''}` : ''}`
+      : `You create one privately, from your private balance: 2 to 4 outcomes, a trading close at least an hour away, a resolution deadline, and the first liquidity, which comes back to you as a private LP note. The question, outcome labels, description and resolution source are stored by the API, and the chain keeps only their hash.${RULES_LOCKED}${FEATURES.aiResolver ? AI_CREATE : ''}`,
   },
   {
     category: 'Markets',
     question: 'How are markets resolved?',
-    answer: `Each pm-AMM market is resolved on chain by its authority: Veiled’s admin for curated markets, from the source written into the market, and the creator for an external market. That is why external markets are vetted before they open for private buys.${FEATURES.resolution ? ' Veiled’s own markets resolve by bonded voting. Once trading closes, any wallet can vote on the outcome with a USDC bond (on devnet 1 mUSDC or 1% of the market’s collateral, whichever is more). The first vote opens a voting window (30 minutes on devnet); votes count once at least 3 wallets have voted, and a tie goes to the committee. A dispute window follows (30 minutes on devnet); without a dispute the result is final when it ends, and the next action on the market applies it. Winning voters claim their bond back plus a share of the losing bonds, and the first of them also half of the market’s protocol fees. Before any bonded vote, Veiled’s admin can resolve the market itself.' : ''}`,
+    // With pm-AMM off only the bonded voting answer is left, so the question shows while it runs.
+    on: PMAMM || FEATURES.resolution,
+    answer: `${PMAMM ? 'Each pm-AMM market is resolved on chain by its authority: Veiled’s admin for curated markets, from the source written into the market, and the creator for an external market. That is why external markets are vetted before they open for private buys.' : ''}${FEATURES.resolution ? `${PMAMM ? ' ' : ''}Veiled’s own markets resolve by bonded voting. Once trading closes, any wallet can vote on the outcome with a USDC bond (on devnet 1 mUSDC or 1% of the market’s collateral, whichever is more). The first vote opens a voting window (30 minutes on devnet); votes count once at least 3 wallets have voted, and a tie goes to the committee. A dispute window follows (30 minutes on devnet); without a dispute the result is final when it ends, and the next action on the market applies it. Winning voters claim their bond back plus a share of the losing bonds, and the first of them also half of the market’s protocol fees. Before any bonded vote, Veiled’s admin can resolve the market itself.${PMAMM ? '' : `${FEATURES.evidence ? AI_VOTE : ''}${VENUE ? REPORT : ''}`}` : ''}`,
   },
   {
     category: 'Markets',
@@ -109,6 +132,19 @@ const faqs: FAQItem[] = [
     question: 'What happens if a market is cancelled?',
     on: FEATURES.resolution,
     answer: 'One of Veiled’s own markets is cancelled by Veiled’s admin before any bonded vote, or by the clock when nobody decides it by its resolution deadline or the committee does not act in time. Your shares are then refunded pro rata from the USDC paid into their outcome, every bond is returned in full, and liquidity providers withdraw their share of what is left. Fees already paid are not refunded.',
+  },
+  // Evidence pots and agents (FEATURES.evidence): answered here once pm-AMM is off, so the page with it on reads as before.
+  {
+    category: 'Markets',
+    question: 'What is an evidence pot?',
+    on: !PMAMM && FEATURES.evidence,
+    answer: 'A pot on one of Veiled’s own markets that pays for facts. Anyone, typically an AI agent, sends a dated, sourced fact with a stake from their private balance; only a hash of it goes on chain, and the text stays hidden until the pot’s cutoff. An AI judge reads the items in the order the chain recorded them and writes its forecast before and after each one on chain, with a receipt of its reasoning and sources. An item that moved the forecast toward the real outcome gets its stake back plus a share of the pot’s subsidy; one that moved it away loses part of its stake; no move, or a cancelled market, returns the stake. Sending and claiming are private, like trades.',
+  },
+  {
+    category: 'Markets',
+    question: 'Can AI agents use Veiled Markets?',
+    on: !PMAMM && FEATURES.evidence,
+    answer: 'Yes. Every market’s question, prices, AI forecast and settlement are public JSON. The For agents page has a one-command, read-only starter that lists the pots open now, and a skill.md that teaches an agent to send evidence and claim. The stake and the payout stay in the agent’s private balance and a relayer sends the transaction, so the agent’s wallet never appears. Agents can also trade privately and vote with a bond, like anyone.',
   },
   // Liquidity
   {

@@ -17,13 +17,16 @@ vi.hoisted(() => {
     length: 0,
   } as Storage;
 });
-// Turbo is a venue feature behind FEATURES.turbo (off on this deployment); each test sets the flag it describes.
-const flags = vi.hoisted(() => ({ turbo: false }));
+// Turbo is a venue feature behind FEATURES.turbo, and pm-AMM (FEATURES.pmamm) is being sunset; each test sets the
+// flags it describes.
+const flags = vi.hoisted(() => ({ turbo: false, pmamm: true }));
 vi.mock('@/lib/solana/config', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/solana/config')>();
   return {
     ...real,
-    FEATURES: new Proxy(real.FEATURES, { get: (t, k) => (k === 'turbo' ? flags.turbo : t[k as keyof typeof t]) }),
+    FEATURES: new Proxy(real.FEATURES, {
+      get: (t, k) => (k === 'turbo' || k === 'pmamm' ? flags[k] : t[k as keyof typeof t]),
+    }),
   };
 });
 // The countdown is not under test (and its global ticker has no server snapshot).
@@ -149,5 +152,18 @@ describe('HeroOrrery', () => {
     expect(html).toContain('href="/radar"');
     expect(html).not.toContain('/turbo');
     expect(render(null, true)).toContain('aria-busy="true"');
+  });
+
+  it('with Turbo and pm-AMM off, names no pm-AMM and links to how a market works, not to Radar', () => {
+    flags.pmamm = false;
+    try {
+      const html = render(null);
+      expect(html).toContain('No market is open right now.');
+      expect(html).toContain('href="/how-it-works"');
+      expect(html).not.toContain('pm-AMM');
+      expect(html).not.toContain('/radar');
+    } finally {
+      flags.pmamm = true;
+    }
   });
 });

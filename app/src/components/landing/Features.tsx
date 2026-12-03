@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { Gavel, KeyRound, Layers, Radar, Scale, ShieldCheck, Timer, type LucideIcon } from 'lucide-react'
+import { Bot, Gavel, KeyRound, Layers, Radar, Receipt, Scale, ShieldCheck, Sparkles, Timer, type LucideIcon } from 'lucide-react'
 import { useTurboPriceSource } from '@/hooks/useTurboPriceSource'
 import { FEATURES } from '@/lib/solana/config'
 import { Container, Rule, SectionHeading, Stagger, StaggerItem } from './shared'
@@ -13,9 +13,9 @@ interface Feature {
 
 /**
  * Solana: a venue feature's card shows while its FEATURES flag is on (NEAR-PORT §4.3). Until then the card in its place
- * says what the pm-AMM markets do instead.
+ * says what the pm-AMM markets do instead, or, with pm-AMM off (FEATURES.pmamm), its `venueOnly` card or nothing.
  */
-const VENUE_CARDS: Record<string, { on: boolean; card: Feature }> = {
+const VENUE_CARDS: Record<string, { on: boolean; card: Feature; venueOnly?: Feature }> = {
   'Turbo rounds': {
     on: FEATURES.turbo,
     card: {
@@ -23,6 +23,13 @@ const VENUE_CARDS: Record<string, { on: boolean; card: Feature }> = {
       title: 'See the veil yourself',
       text: 'Radar reads the public record anyone can pull. A private trade shows the Veiled pool as holder and the relayer as signer, never your wallet.',
       spec: 'Radar · public record',
+    },
+    // Radar tracks pm-AMM positions and is hidden with pm-AMM; the disclosure tools work on every note.
+    venueOnly: {
+      icon: Receipt,
+      title: 'Disclosure, when you choose',
+      text: 'Download a receipt for any private action, or export a viewing key that shows your history without letting anyone spend. Anyone can check a receipt against the chain.',
+      spec: 'Receipts · viewing key',
     },
   },
   'Always-on pricing': {
@@ -32,6 +39,12 @@ const VENUE_CARDS: Record<string, { on: boolean; card: Feature }> = {
       title: 'Always-on pricing',
       text: 'pm-AMM quotes YES and NO at all times, on a curve built for outcomes that settle at a deadline. Private trades swap against it through the Veiled pool.',
       spec: 'pm-AMM · 2% swap fee',
+    },
+    venueOnly: {
+      icon: Scale,
+      title: 'Always-on pricing',
+      text: 'A fixed-product market maker quotes every outcome at all times. Private trades swap against it through the Veiled pool.',
+      spec: 'FPMM',
     },
   },
   'Up to four outcomes': {
@@ -54,9 +67,55 @@ const VENUE_CARDS: Record<string, { on: boolean; card: Feature }> = {
   },
 }
 
-const onThisDeployment = (f: Feature): Feature => {
+/**
+ * With pm-AMM off, Veiled's own markets are the whole product, and three cards say what sets them apart, each while its
+ * flag is on: creation with AI help and locked rules, resolution with the AI's receipts, and evidence pots. Sources: the
+ * README (evidence pots and the AI resolver), lib/solana/rules-lock.ts, components/create/AiReviewPanel.tsx,
+ * lib/solana/settlement-report.ts.
+ */
+const VENUE_PITCH: Record<string, { on: boolean; card: Feature }> = {
+  'Up to four outcomes': {
+    on: !FEATURES.pmamm && FEATURES.venueMarkets && FEATURES.create,
+    card: FEATURES.aiResolver
+      ? {
+          icon: Sparkles,
+          title: 'Markets drafted with AI',
+          text: 'Describe a question in one sentence and the AI drafts its rules, source and deadlines. An AI review scores it on five counts, manipulation risk among them, and checks for duplicates before it opens.',
+          spec: '2 to 4 outcomes · rules locked on chain',
+        }
+      : {
+          icon: Layers,
+          title: 'Private market creation',
+          text: 'Create a market with 2 to 4 outcomes from your private balance. Your liquidity comes back as a private LP note, and only a hash of the rules goes on chain.',
+          spec: '2 to 4 outcomes · rules locked on chain',
+        },
+  },
+  'Community resolution': {
+    on: !FEATURES.pmamm && FEATURES.resolution,
+    card: {
+      icon: Gavel,
+      title: 'Resolution with receipts',
+      text: `Any wallet can vote with a bond${FEATURES.evidence ? ', and the AI resolver casts its own bonded vote with a public receipt' : ''}. Anyone can dispute, disputes go to a committee, and a cancelled market refunds traders pro rata.`,
+      spec: FEATURES.venueMarkets ? 'Bonded votes · settlement report' : 'Vote · dispute · committee',
+    },
+  },
+  'Your notes on any device': {
+    on: !FEATURES.pmamm && FEATURES.evidence,
+    card: {
+      icon: Bot,
+      title: 'Evidence pots that pay agents',
+      text: 'Anyone, often an AI agent, can send a dated, sourced fact. The AI judge updates a public forecast, and the program pays each item by how far it moved that forecast toward the real outcome.',
+      spec: 'Evidence pots · Brier score',
+    },
+  },
+}
+
+const onThisDeployment = (f: Feature): Feature | null => {
+  const pitch = VENUE_PITCH[f.title]
+  if (pitch?.on) return pitch.card
   const venue = VENUE_CARDS[f.title]
-  return venue && !venue.on ? venue.card : f
+  if (!venue || venue.on) return f
+  return FEATURES.pmamm ? venue.card : venue.venueOnly ?? null
 }
 
 export function Features() {
@@ -109,7 +168,11 @@ export function Features() {
           index="04"
           eyebrow="Product"
           title="A complete prediction market, built around privacy."
-          lead="Everything you expect from a prediction market, on Solana: one Veiled program in front of pm-AMM’s markets."
+          lead={
+            FEATURES.pmamm
+              ? 'Everything you expect from a prediction market, on Solana: one Veiled program in front of pm-AMM’s markets.'
+              : 'Everything you expect from a prediction market, on Solana: Veiled’s own markets, traded through one private pool.'
+          }
         />
 
         <Stagger
@@ -117,7 +180,7 @@ export function Features() {
           gap={0.08}
           className="mt-14 grid gap-px overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.07] sm:grid-cols-2 lg:grid-cols-3"
         >
-          {features.map(onThisDeployment).map((f) => (
+          {features.map(onThisDeployment).filter((f): f is Feature => f !== null).map((f) => (
             <li key={f.title} className="bg-[#08090c]">
               <StaggerItem className="flex h-full flex-col p-7 sm:p-8">
                 <motion.span

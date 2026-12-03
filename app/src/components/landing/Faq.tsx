@@ -7,9 +7,12 @@ import { formatUsdc } from '@/lib/solana/format'
 
 export function Faq() {
   const facts = useProtocolFacts()
-  // Solana: pm-AMM's swap fee on every buy and sell, and the relayer's fee for submitting a private action.
-  const fee =
-    `A buy or a sell pays pm-AMM’s ${formatPct(facts.feePct)} swap fee, split between the pm-AMM DAO and the market’s creator.`
+  // Solana: pm-AMM's swap fee on every buy and sell, and the relayer's fee for submitting a private action. With pm-AMM
+  // off (FEATURES.pmamm), the fees of Veiled's own markets (devnet VenueConfig: 0.5% protocol and 0.5% to the market's
+  // pool on every trade, 1.0% to liquidity providers on a sell; scripts/devnet/venue-init.mts, /v1/config).
+  const fee = FEATURES.pmamm
+    ? `A buy or a sell pays pm-AMM’s ${formatPct(facts.feePct)} swap fee, split between the pm-AMM DAO and the market’s creator.`
+    : 'A buy pays 1.0%: 0.5% to the protocol and 0.5% to the market’s pool. A sell pays 2.0%: the same 1.0% plus 1.0% to the liquidity providers.'
   const relayer =
     facts.relayerMaxFee === null
       ? 'The relayer submits each private action and pays its Solana fees and rent; it charges for them in USDC, within a cap the program enforces.'
@@ -22,7 +25,7 @@ export function Faq() {
     },
     {
       q: 'Is this real money?',
-      a: 'No. Veiled Markets runs on Solana devnet. You trade with mUSDC, pm-AMM’s devnet test dollar, and need a little devnet SOL for the deposit transaction; neither has any value. Once your private balance is unlocked, “Get test mUSDC” on Portfolio asks the devnet faucet for some.',
+      a: `No. Veiled Markets runs on Solana devnet. You trade with mUSDC, ${FEATURES.pmamm ? 'pm-AMM’s devnet test dollar' : 'a devnet test dollar'}, and need a little devnet SOL for the deposit transaction; neither has any value. Once your private balance is unlocked, “Get test mUSDC” on Portfolio asks the devnet faucet for some.`,
     },
     {
       q: 'Which wallet can I use?',
@@ -43,14 +46,23 @@ export function Faq() {
   ]
   // Solana: voting, disputes and Turbo are venue features (FEATURES.resolution, FEATURES.turbo). Until they run, a
   // pm-AMM market resolves by its authority; once they run, Turbo settles from Pyth on chain, not from an oracle operator.
+  // With pm-AMM off, the answer is the venue's alone: the AI resolver's bonded vote (FEATURES.evidence), refunds on a
+  // cancelled market and the settlement report.
   items[0].a = items[0].a.replace('Which account holds', 'Which wallet holds')
   const resolves = items.find((i) => i.q === 'Who decides how a market resolves?')
-  const byAuthority =
-    'Each pm-AMM market is resolved on chain by its authority: Veiled’s admin for curated markets, the creator for an external market. That is why external markets are vetted before they open for private buys. Winning shares are redeemed privately, through the pool.'
+  const byAuthority = FEATURES.pmamm
+    ? 'Each pm-AMM market is resolved on chain by its authority: Veiled’s admin for curated markets, the creator for an external market. That is why external markets are vetted before they open for private buys. Winning shares are redeemed privately, through the pool.'
+    : `A cancelled market refunds its traders pro rata and returns every bond.${FEATURES.venueMarkets ? ' Each market’s settlement report shows every step with its transaction.' : ''} Winning shares are redeemed privately, through the pool.`
+  const aiVote =
+    !FEATURES.pmamm && FEATURES.evidence
+      ? ' On a market with an evidence pot, the AI resolver casts its own bonded vote with a public receipt of its reasoning and sources, and can lose its bond like anyone.'
+      : ''
   if (resolves) {
     resolves.a = FEATURES.resolution
-      ? `Veiled’s own markets resolve by vote: voters post a USDC bond, anyone can dispute the result, and disputes go to a committee, which on devnet is three keys the operator holds.${FEATURES.turbo ? ' Turbo rounds settle from a Pyth price account on chain, with no operator price.' : ''} ${byAuthority}`
-      : byAuthority
+      ? `Veiled’s own markets resolve by vote: voters post a USDC bond, anyone can dispute the result, and disputes go to a committee, which on devnet is three keys the operator holds.${aiVote}${FEATURES.turbo ? ' Turbo rounds settle from a Pyth price account on chain, with no operator price.' : ''} ${byAuthority}`
+      : FEATURES.pmamm
+        ? byAuthority
+        : 'Veiled’s own markets are resolved on chain. Winning shares are redeemed privately, through the pool.'
   }
 
   return (

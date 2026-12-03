@@ -41,15 +41,17 @@ const ITEMS: { label: string; id: string; text: string; links: { href: string; t
 /** veiled_venue on devnet (docs/solana/DEVNET.md, Addresses). */
 const VENUE_PROGRAM = '8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos'
 ITEMS[0].label = 'Program'
+// pm-AMM is being sunset (FEATURES.pmamm): without it the pool routes private actions to the venue program only.
+if (!FEATURES.pmamm) ITEMS[0].text = 'The Veiled program: the note pool, the proofs it checks, and the private actions it routes to Veiled’s own markets.'
 ITEMS[1].text = 'Signs every private trade and pays its Solana fees and rent, for a USDC fee the program caps. The proof stops it from changing a trade.'
 ITEMS.splice(
   2,
   1,
-  FEATURES.venueMarkets
+  FEATURES.venueMarkets || !FEATURES.pmamm
     ? {
         label: 'Venue program',
         id: VENUE_PROGRAM,
-        text: `veiled_venue: Veiled’s own markets and their resolution${FEATURES.turbo ? ', and Turbo rounds settled from Pyth price accounts on chain' : ''}. The Veiled pool trades on it by CPI.`,
+        text: `veiled_venue: ${FEATURES.pmamm || !FEATURES.evidence ? 'Veiled’s own markets and their resolution' : 'Veiled’s own markets, their resolution and their evidence pots'}${FEATURES.turbo ? ', and Turbo rounds settled from Pyth price accounts on chain' : ''}. The Veiled pool trades on it by CPI.`,
         links: [{ href: accountUrl(VENUE_PROGRAM), text: 'Solana Explorer' }],
       }
     : {
@@ -72,7 +74,12 @@ export function Verify() {
           index="05"
           eyebrow="Verify"
           title="Don’t take our word for it. Check the chain."
-          lead="Everything on this page runs in the open on Solana devnet. Inspect the accounts, read the code, or check any private trade on Radar."
+          lead={
+            FEATURES.pmamm
+              ? 'Everything on this page runs in the open on Solana devnet. Inspect the accounts, read the code, or check any private trade on Radar.'
+              : // Radar is hidden with pm-AMM; a venue market's Settlement report links each step's transaction.
+                `Everything on this page runs in the open on Solana devnet. Inspect the accounts, read the code, or open any market’s settlement report${FEATURES.evidence ? ', where each step links its transaction and the AI’s receipts' : ', where each step links its transaction'}.`
+          }
         />
 
         <Stagger as="ul" gap={0.1} className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

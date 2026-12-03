@@ -2,12 +2,17 @@ import { Eye, EyeOff, Info } from 'lucide-react'
 import { Container, Reveal, Rule, SectionHeading, Stagger, StaggerItem, VeilDraw } from './shared'
 import { FEATURES } from '@/lib/solana/config'
 
+const EVIDENCE = !FEATURES.pmamm && FEATURES.evidence
+
 const PUBLIC_ITEMS = [
   'Deposits and withdrawals, with wallet and amount',
   'Market prices and pool sizes',
   'Each trade’s market, outcome and amount, with the Veiled pool as trader',
   // Resolution votes are a venue feature (FEATURES.resolution); a pm-AMM market's resolution is its authority's transaction.
   FEATURES.resolution ? 'Resolution votes and bonds' : 'How each market resolved, and who resolved it',
+  // Evidence pots, listed once pm-AMM is off (FEATURES.pmamm) and Veiled's own markets are the product (README, "What is
+  // public and what is hidden").
+  ...(EVIDENCE ? ['Each evidence item’s hash, verdict and forecasts, and its text after the cutoff'] : []),
 ]
 
 const PRIVATE_ITEMS = [
@@ -15,6 +20,7 @@ const PRIVATE_ITEMS = [
   'Your balance inside the private pool',
   'Who placed each trade',
   'Your trading history',
+  ...(EVIDENCE ? ['Who sent each piece of evidence'] : []),
 ]
 
 export function PrivacyModel() {

@@ -50,7 +50,13 @@ export function LiveMarkets({
           index="01"
           eyebrow="Live markets"
           title="Real markets, trading on Solana devnet now."
-          lead="Prices come from pm-AMM, the on-chain market maker, and move as people trade. Open any market to see its chart and rules. You can look around without a wallet."
+          lead={
+            FEATURES.pmamm
+              ? 'Prices come from pm-AMM, the on-chain market maker, and move as people trade. Open any market to see its chart and rules. You can look around without a wallet.'
+              : // pm-AMM is being sunset (FEATURES.pmamm): the markets here are Veiled's own, with their rules hashed on
+                // chain (lib/solana/rules-lock.ts) and a Settlement report tab.
+                'Prices come from each market’s own pool on chain and move as people trade. Open any market to see its chart, its rules locked on chain and its settlement report. You can look around without a wallet.'
+          }
         />
 
         <div className="mt-14 grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
