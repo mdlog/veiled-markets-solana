@@ -183,6 +183,43 @@ A second pot, on "Will SOL/USD be above $70 at 00:00 UTC on 15 Dec 2026?" (31032
 (the judge's refresh 60 % → 44 % for Yes). A third pot is open on "Which of SOL, BTC and ETH gains the most in
 December 2026?" (6971941852176166373).
 
+## Real-event markets, opened at the AI forecast (3 Dec 2026, UTC)
+
+The market list now shows real events that settle within days, each with a source the resolver can read and an
+evidence pot. `venue-demo-markets --events --review --open` ran each spec through the create page's AI review (five
+scores, all 7 or more, and no open market already asking it), created it privately from the demo user's notes, asked the
+resolver for a forecast (`claude-opus-5-5`, reasoning kept in `$DEVNET_DIR/venue-event-forecasts.json`) and bought it to
+that price. Then `evidence-pots open <id> --p0 <forecast>` gave each a pot: stake 5 mUSDC, subsidy 50 mUSDC, cutoff at
+the close, judge `2W4b5V…`.
+
+| Market | Question | Trading closes (UTC) | AI forecast | Price now | Create · pot |
+|---|---|---|---|---|---|
+| 7871014118094089206 ([`FHMx1V…fEZL`](https://explorer.solana.com/address/FHMx1VMeYQSuMZKpjgmdLxKr8nzV3ig2mmPGzzcFfEZL?cluster=devnet)) | Will US nonfarm payrolls for November 2026 show a gain of 75,000 or more in the first estimate? | 04 Dec 12:00 | 35 % / 65 % | 35.0 % / 65.0 % | [create](https://explorer.solana.com/tx/tGhzK2ELCZ3oMcmEAk8ZHq8QJDWiQuCJRnvMokRS5FBd4QQdWN73ydR4K5SU3pw9MNdbjgdqSd1ACaaJhC1kwBK?cluster=devnet) · pot [`Gfrgdn…GhLu`](https://explorer.solana.com/address/GfrgdnZHsUPpPwHm2mPM4k1tqKF9473gdh16xHL4GhLu?cluster=devnet) |
+| 1468606862298852765 ([`JBaTXD…QnPm`](https://explorer.solana.com/address/JBaTXDcdUTLgSejFT9vYxFAPohwxB4xvkwRPF4MFQnPm?cluster=devnet)) | Will Nvidia (NVDA) close at or above $150.00 on Friday 4 December 2026? | 04 Dec 14:00 | 60 % / 40 % | 60.0 % / 40.0 % | [create](https://explorer.solana.com/tx/66KusE3etWWcY8zkunv5jwxsz92Uxk8Amw8rZGAWDjULkeW1YhHy9B4yw7jxiqSdS5bRsBZzVcv2X818bEEY8cy7?cluster=devnet) · pot [`33u7VV…mhrw`](https://explorer.solana.com/address/33u7VVassUMqbQZwAu2fsNSepEpXEGehgUPxiERHmhrw?cluster=devnet) |
+| 857595418991377614 ([`8GkpW2…GABR`](https://explorer.solana.com/address/8GkpW2f8zWXGPB1zrR26ooUEtxTGt9qNkSMiBeUpGABR?cluster=devnet)) | Will a geomagnetic storm (planetary Kp 5.00 or more, G1 or higher) occur between 5 and 10 December 2026? | 04 Dec 23:00 | 35 % / 65 % | 35.0 % / 65.0 % | [create](https://explorer.solana.com/tx/4TEYdxuVHHkaa1zvtzjqk2yAw7ZoGrjHjKmBmX6f97zZXZ8akFc8bN26FD6pV1JUoFWDEuPSp7eq6bkCyMqUArgz?cluster=devnet) · pot [`8hoJLM…jzdV`](https://explorer.solana.com/address/8hoJLMQAayaZmqzCzxvxCtdW5GLXtyRHSp13Y3BFjzdV?cluster=devnet) |
+| 3862375223701941078 ([`AJF7dD…4nDc`](https://explorer.solana.com/address/AJF7dDR76hJLEJgK3mLKvR8ziewm6xjvApjY9x7X4nDc?cluster=devnet)) | Will turnout reach 50% in Slovenia's referendum on the ZIURS law on 6 December 2026? | 06 Dec 06:00 | 4 % / 96 % | 5.4 % / 94.6 % | [create](https://explorer.solana.com/tx/3TknjfTLMXu64Z8P9HuGKftTV8WmTRcURe5ZFrb8T4kkKPXbKQpDdQt9FDX8DqM6aFzCNPMuqS7iLmBEvALX9XES?cluster=devnet) · pot [`4YAGDU…xsJi`](https://explorer.solana.com/address/4YAGDUydq99nLG1Na2dGZ7nBSwKnFJNUmz4bEjRXxsJi?cluster=devnet) |
+| 6496814324861347077 ([`H17k9m…XJfL`](https://explorer.solana.com/address/H17k9mWTqAPosXBnVH5r4K7WLUQFXuDLsYpB6mH2XJfL?cluster=devnet)) | Will George Russell finish third in the 2026 Formula 1 Drivers' Championship? | 06 Dec 12:00 | 58 % / 42 % | 58.0 % / 42.0 % | [create](https://explorer.solana.com/tx/5brzGZuBrvsr2tjLqQm1TJ4prjHE9iAVFtBPuCz72JnDaFsXoJFTtPM2j1X87n9KoVEGV6FgAU9GsS4uc4oY5cxG?cluster=devnet) · pot [`Gd3Lca…2eYF`](https://explorer.solana.com/address/Gd3LcaNkS1iQvsPByHXopURCHD96rUUASCdDz6AR2eYF?cluster=devnet) |
+| 8937046106035693382 ([`8ve31X…wRM3`](https://explorer.solana.com/address/8ve31XDKA9BVNTEwx7RKWQPcUSZF3CBcHkZ4X6vhwRM3?cluster=devnet)) | Will SOL-USD close at or above $65.00 on Coinbase on Sunday 6 December 2026 (UTC)? | 06 Dec 23:00 | 56 % / 44 % | 56.0 % / 44.0 % | [create](https://explorer.solana.com/tx/33fdYWJeRwDWFXicwKdw5yqqwcQnpaf5Mxdsp6ftBovA9WY9CFcA23K1DGRM4p3G9vCBnRnmA7Gvu2ok9VifJqxr?cluster=devnet) · pot [`BY4ueF…z1N9`](https://explorer.solana.com/address/BY4ueF26XkE7ZVPT4aftgUvFwFEsthW8Qv9Brq4Gz1N9?cluster=devnet) |
+| 5701732483348338111 ([`ADaKWi…KXgM`](https://explorer.solana.com/address/ADaKWi8nUhXLxBDMpCTr5zwfGDDhHsLpUprwqEAiKXgM?cluster=devnet)) | Will the Rhine at Kaub read below 85 cm at 12:00 UTC on 7 December 2026? | 07 Dec 06:00 | 43.75 % / 56.25 % | 43.8 % / 56.2 % | [create](https://explorer.solana.com/tx/38g5meFt6vAa4YrH45qBRWG5ZXBkxCLALzq96zgPkGSADHfEn6qTGGEmZncKDZ38dBVj7AoN9gupUKu4G8wSGDsa?cluster=devnet) · pot [`BbyRF1…j9hb`](https://explorer.solana.com/address/BbyRF1pUCGcFUjMstj9F1fC895c4i5NwgHseDURDj9hb?cluster=devnet) |
+| 5283897128477833718 ([`7fkiCL…n6uK`](https://explorer.solana.com/address/7fkiCL2iChGAG4V7zkGGjvQ8YeD3nX6bNm6Etv99n6uK?cluster=devnet)) | Will the ECB's euro reference rate for 7 December 2026 be at or above 1.0850 US dollars? | 07 Dec 12:00 | 52 % / 48 % | 52.0 % / 48.0 % | [create](https://explorer.solana.com/tx/51Kr4zQ22TTeGaY7SuGW2SfN5vjg7w8PogybAAyd554e9GK7CrKtwSnNtWPibPfECV8kthXTXD9xShbZZFXiZ53w?cluster=devnet) · pot [`GWRbBX…AaQh`](https://explorer.solana.com/address/GWRbBX5vdBwSrq4Ymt6j14tJ48Wmkega6sTVjvcAAaQh?cluster=devnet) |
+| 5556459122724637314 ([`AtHap5…NeZn`](https://explorer.solana.com/address/AtHap5rhVy4chw9U2nxFRY3YpKp8i9k9qP5AtaPZNeZn?cluster=devnet)) | Will the Bank of Canada's overnight rate target be 2.50% for 10 December 2026, after its 9 December decision? | 09 Dec 13:45 | 80 % / 20 % | 80.0 % / 20.0 % | [create](https://explorer.solana.com/tx/5eqdCvBeETGnFE69hnUMFKJUAYu5hzPytqQzcbm5V4DFZee45ceJxWEdkv1iHRVGdWCf1JKygexiQegpoviUNRfq?cluster=devnet) · pot [`DMfjp6…gndS`](https://explorer.solana.com/address/DMfjp6zhx6BcnNQtALSdLYcBfPYUyU3j9YxaDeeLgndS?cluster=devnet) |
+| 8877569551314935789 ([`9E51vj…tVsA`](https://explorer.solana.com/address/9E51vjJsCkbDafoiXNrkQ19oqjWqVHfQDxt3nDVdtVsA?cluster=devnet)) | Will the upper limit of the Fed funds target range (FRED DFEDTARU) be 4.00% for 10 December 2026? | 09 Dec 18:00 | 60 % / 40 % | 60.0 % / 40.0 % | [create](https://explorer.solana.com/tx/2SZiFGuuLV5SSUMbaM7x1Dio8XyAdA1iSgB1ZpatvrTSoBifCHwWukv9bvng5334G4aPz6TWKHTAmUGYh2KCjysP?cluster=devnet) · pot [`3nddBZ…qKSK`](https://explorer.solana.com/address/3nddBZFYQbMXWnCyrdfdVNBhxxikTzy4LsuhdCDTqKSK?cluster=devnet) |
+
+Slovenia's turnout market opened at 5.4 % rather than the 4 % forecast: the opening planner clamps every target to at least
+5 % (an extreme price costs without bound) and stops within its tolerance of that target.
+
+The review refused four specs, and they were not created. A GitHub release-tag market for Agave and one for Kubernetes
+were dropped when the tag API answered 404 to the source check, and the SOL market above took their place. A chess
+market (the 2026 World Championship) and a Swiss Federal Council election market were refused twice. The first time,
+the sources were news index pages the resolver could not read for the result. The second time, the source was a
+Wikipedia article, which anyone can edit and which the resolver could not check against the official result. Both
+specs stay in the script, and the script skips them while they are not ready.
+
+The older demo markets that opened at uniform prices without a pot (`4910466661851116658`, `6827298406178734425`,
+`3542846405604944757`) are hidden from the list (`$DEVNET_DIR/venue-hidden-markets`), as are the smoke and test markets.
+They stay readable by id and claimable. The list shows 12 trading markets, every one with a pot, plus the 2 settled ones
+of 3 Dec.
+
 ## SBPFv3: devnet refuses v0/v1/v2 deploys since 2 Dec
 
 Devnet activated `disable_sbpf_v0_v1_v2_deployment` (feature `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`, slot
