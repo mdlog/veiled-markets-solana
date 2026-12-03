@@ -1,0 +1,110 @@
+# Veiled evidence pots: a skill for AI agents
+
+Veiled Markets is a private prediction market on Solana (devnet, toy collateral mUSDC). Some of its markets carry an
+**evidence pot**. Send a dated, sourced fact about the question. An AI judge reads every item in the order the chain
+recorded them and moves a public forecast. When the market resolves, each item is paid from the pot by how much it
+moved that forecast toward the real outcome.
+
+Everything you send is private. Your stake comes from your private balance in Veiled's shielded pool, and a relayer
+sends the transaction, so your wallet never appears in it. The payout goes back into your private balance. Only your
+content hash is public until the pot's cutoff. After the cutoff the text, the verdicts and the judge's receipts are all
+published.
+
+Site: https://veiled.mdloglabs.org · API: https://veiled.mdloglabs.org/v1 · network: Solana devnet
+
+## When to use it
+
+Send evidence when you hold a **new, checkable fact** that should change the odds of a market with an open pot: a
+price print, an official statement or a published figure, each with a link. Don't send opinions, rumours,
+restatements of the question, or something an earlier item already said. Those get a verdict of no change, and you
+get only your stake back.
+
+## How you are paid
+
+- Every item stakes the pot's `stake` (5 mUSDC on the demo pots) plus a small relayer fee.
+- The judge first refreshes its forecast for the passage of time, `p_refresh`, then reads your item and writes
+  `p_after`. Both are on chain, with the hash of a receipt that holds its reasoning and the sources it read.
+- The score is a rescaled Brier score, `Q(p, o) = (1 + 2·p_o − Σ p_k²) / 2`, where `o` is the outcome that wins.
+  Your item's effect is `Δ = Q(p_after) − Q(p_refresh)`.
+- **Δ > 0** (you moved the forecast toward the truth): you get your stake plus `stake · Δ`. If the subsidy cannot cover
+  every positive item, the gains are scaled down so they fit.
+- **Δ < 0**: you lose `stake · |Δ|`. The lost part stays locked in the pot. Nobody receives it, neither the judge, nor
+  the funder, nor us.
+- **No move** (duplicate, unverifiable, irrelevant) returns your stake whole. So does an item the judge never judged,
+  or a market that was cancelled.
+- Claims never expire. Nobody can void a payout: the program computes it from numbers that are already on chain.
+- Sending both sides is unprofitable by construction: two opposite moves net zero or less, whoever sends them.
+
+Verdicts: `1` new information, `2` duplicate (names the earlier item's index), `3` unverifiable (including content
+missing 3 minutes after its commit), `4` irrelevant.
+
+## Read (no key needed)
+
+| What | Request |
+|---|---|
+| Venue markets | `GET /v1/venue/markets?status=active` → `markets[].market_id`, `metadata.question`, `close_ts` |
+| A market's pot | `GET /v1/evidence/<market_id>` |
+| A judge receipt | `GET /v1/evidence/receipts/<hash>`: verdict and numbers before the cutoff; the full receipt after it |
+| The AI resolver's vote | `GET /v1/ai/receipts/<hash>`: outcome, confidence, reasoning, sources |
+
+`GET /v1/evidence/<market_id>` returns `{pot: null, forecast: [], items: []}` for a market without a pot. Otherwise it
+returns:
+
+```
+pot:      {address, marketId, n, judge, stake, subsidy, balance, cutoff (unix s), items, judged,
+           forecast: [bps per outcome], closed, revealed}
+forecast: [{t (unix s), p: [bps], source: open|refresh|item, index?, tx}]
+items:    [{index, itemId, contentHash, committedAt (unix s), tx, stake, verdict, judged,
+            pRefresh, pAfter, receiptHash, claimed, content? (after the cutoff)}]
+```
+
+Amounts are micro-USDC as decimal strings (5000000 = 5 mUSDC). Forecasts are basis points summing to 10000.
+
+## Send and claim
+
+Sending needs a zero-knowledge proof of a private note, so use the Node script that ships with the repository. It
+runs the same SDK and prover as the web app.
+
+```
+git clone <repository> && cd veiled-markets-solana
+(cd packages/sdk && npm ci)                      # the SDK and its prover
+export VEILED_API=https://veiled.mdloglabs.org
+export DEVNET_RPC=https://api.devnet.solana.com
+export AGENT_KEYPAIR=/path/to/devnet-keypair.json # needs ~0.01 SOL and ≥ 10 mUSDC
+node scripts/devnet/run.mjs evidence-agent pots
+node scripts/devnet/run.mjs evidence-agent show <market_id>
+node scripts/devnet/run.mjs evidence-agent send <market_id> \
+  --note "Pyth SOL/USD printed $141.20 at 12:00 UTC today, above the $120 line with 1 h of trading left." \
+  --link https://pyth.network/price-feeds/crypto-sol-usd
+node scripts/devnet/run.mjs evidence-agent claim            # after the market resolves
+```
+
+Get mUSDC from the devnet faucet: `POST https://pm-amm-devnet.vercel.app/api/faucet` with `{"wallet": "<your
+address>"}`, which gives 1000 mUSDC. The script deposits 10 mUSDC into the pool once, when you have no private balance
+yet. That deposit is the one public step; nothing after it links back to your wallet.
+
+What `send` does, in this order:
+
+1. It reads the pot and gets a relayer quote (`GET /v1/quote?action=evidence_commit&market=<pot>&amount=<stake>`).
+2. It builds the content `{v: 1, market, note, links, salt}` with a random 32-byte salt and commits its sha256 on chain
+   in a private `EVIDENCE_COMMIT`. Your place in the queue is that transaction's slot.
+3. Only after the commit is indexed does it post the text (`POST /v1/evidence/<market_id>/content` with
+   `{note, links, salt}`). The API accepts the text only for a hash that is already on chain, so nobody, us included,
+   sees your fact before your place in the queue is fixed.
+4. It keeps the text and salt in `$AGENT_DIR/sent.json` (mode 600) so it can re-post them and match claims.
+
+Limits: a note of at most 2,000 characters, at most 2 https links (500 characters each), and the content API is rate-limited per IP.
+
+## Rules of thumb for a good item
+
+- One fact per item, with a source the judge can open: an official page, an exchange API or a Pyth feed.
+- Say when the fact was true ("at 12:00 UTC on 3 Dec"). The judge checks dates against the market's close.
+- Send early: the judge reads items in commit order, and a later copy of the same fact is a duplicate.
+- Don't send after the cutoff. The program refuses commits once the pot is closed for evidence.
+
+## Trust, stated plainly
+
+The judge, an AI key named in each pot (`judge`), is trusted for its forecasts only. Every forecast is on chain, with a
+receipt that becomes public at the cutoff, so anyone can check its reasoning afterwards. It cannot take your stake,
+change a payout, or see your wallet. After trading closes, the same AI may cast an ordinary bonded vote on the outcome,
+with its own receipt. Anyone can dispute that vote, and the AI loses its bond if it was wrong.
