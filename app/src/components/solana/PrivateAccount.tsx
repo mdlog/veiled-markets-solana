@@ -25,6 +25,7 @@ import type { VenueMarketSummary } from '@/lib/solana/venue'
 import type { VenueStatus } from '@veiled/sdk/api/types'
 import { explainError } from '@/lib/solana/errors'
 import { claimVenuePosition } from '@/lib/solana/executor'
+import { readRefundLedger, refundOf } from '@/lib/solana/venue-refund'
 import type { PrivateStep } from '@/lib/solana/private'
 import { useBetsStore } from '@/lib/store'
 import { Dialog } from './Dialog'
@@ -219,6 +220,23 @@ function useReport(report: Report, key: string, r: RowReport) {
   }, [report, key, r.state, r.value, r.claim]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+/**
+ * What a position on a cancelled venue market is refunded (micro-USDC), from the market's Market account: undefined
+ * while it is read, null when it cannot be (the row then says the stake comes back, without a figure).
+ */
+function useVenueRefund(marketId: string, outcome: number, shares: bigint, cancelled: boolean): bigint | null | undefined {
+  const [refund, setRefund] = useState<bigint | null | undefined>(undefined)
+  useEffect(() => {
+    if (!cancelled) return
+    let live = true
+    readRefundLedger(marketId)
+      .then((l) => { if (live) setRefund(l ? refundOf(shares, outcome, l) : null) })
+      .catch(() => { if (live) setRefund(null) })
+    return () => { live = false }
+  }, [marketId, outcome, shares, cancelled])
+  return cancelled ? refund : null
+}
+
 /** Venue outcome shares (kind 6): open, won (MKT_REDEEM, 1 USDC a share), lost, or refundable (MKT_REFUND). */
 function VenueRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | undefined; hidden: (s: RowState) => boolean; report: Report }) {
   const outcome = p.outcome ?? 0
@@ -226,13 +244,18 @@ function VenueRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | un
   const state0: RowState = !v ? 'unknown' : v.status === 'cancelled' ? 'refund' : resolved ? (v.winner === outcome ? 'claim' : 'lost') : 'open'
   const c = useClaim(async (on) => (await claimVenuePosition(p.marketId, outcome, state0 === 'refund' ? 'refund' : 'redeem', on)).transactionId)
   const state: RowState = c.claimed ? 'claimed' : state0
+  const refund = useVenueRefund(p.marketId, outcome, p.shares, state0 === 'refund')
+  const refundMicro = typeof refund === 'bigint' ? Number(refund) : null
   const price = v ? (resolved ? (v.winner === outcome ? 1 : 0) : (v.prices[outcome - 1] ?? null)) : null
-  const value = state === 'claimed' || state === 'lost' ? 0 : state === 'refund' ? null : price === null ? null : Number(p.shares) * price
-  useReport(report, positionKey(p), { state, value, claim: state === 'claim' ? Number(p.shares) : null })
+  const value = state === 'claimed' || state === 'lost' ? 0 : state === 'refund' ? refundMicro : price === null ? null : Number(p.shares) * price
+  useReport(report, positionKey(p), { state, value, claim: state === 'claim' ? Number(p.shares) : state === 'refund' ? refundMicro : null })
   const detail =
     state === 'claimed' ? 'Claimed: the USDC is in your private balance.'
       : state === 'claim' ? 'Won: each share pays 1 USDC.'
-        : state === 'refund' ? 'Cancelled: your stake comes back.'
+        : state === 'refund'
+          ? refundMicro !== null
+            ? `Cancelled: refund ${formatUsdc(refundMicro)}, your shares' part of what buyers of this outcome paid in.`
+            : refund === undefined ? 'Cancelled: reading your refund from the market account…' : 'Cancelled: your stake comes back.'
           : state === 'lost' ? 'Resolved against this outcome.'
             : v && v.status !== 'active' ? 'Trading closed: waiting for the result.' : undefined
   return (
@@ -244,10 +267,10 @@ function VenueRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | un
       tone={state === 'claim' || state === 'claimed' ? 'win' : state === 'refund' ? 'refund' : 'muted'}
       side={venueSide(v, outcome)}
       size={formatShares(p.shares)}
-      price={price === null ? '—' : formatCents(price)}
+      price={state === 'refund' && refundMicro !== null && p.shares > 0n ? formatCents(refundMicro / Number(p.shares)) : price === null ? '—' : formatCents(price)}
       value={value === null ? '—' : formatUsdc(value)}
       action={
-        isClaimable(state) ? <ClaimButton label={state === 'claim' ? 'Claim' : 'Claim refund'} onClick={() => void c.claim()} step={c.step} />
+        isClaimable(state) ? <ClaimButton label={state === 'claim' ? 'Claim' : refundMicro !== null ? `Claim ${formatUsdc(refundMicro)}` : 'Claim refund'} onClick={() => void c.claim()} step={c.step} />
           : state === 'open' ? <RowLink to={`/market/${p.marketId}`}>Trade</RowLink> : null
       }
       footer={<>{c.claimed && <ClaimedNote tx={c.claimed} />}<RowError error={c.error} /></>}

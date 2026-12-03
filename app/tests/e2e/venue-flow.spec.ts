@@ -238,6 +238,22 @@ test('create a venue market privately, trade it, add and withdraw liquidity', as
   // Portfolio lists the venue notes by market name.
   await nav(page, 'Portfolio')
   await expect(page.getByText(QUESTION).first()).toBeVisible()
+
+  // The market is cancelled: the Base shares are refunded their part of what Base's buyers paid in, read from the
+  // market account (q × outcome_collateral / outcome_shares), and the row says how much before the claim.
+  const refundRow = page.locator('[data-testid="venue-position"][data-state="refund"]').filter({ hasText: QUESTION })
+  await expect(refundRow).toContainText(/Cancelled: refund [\d,]+\.\d\d USDC/, { timeout: 30_000 })
+  const due = (await refundRow.textContent())?.match(/Cancelled: refund ([\d,]+\.\d\d) USDC/)?.[1]
+  expect(due).toBeTruthy()
+  // The summary's Claimable counts the refund.
+  const summary = page.getByRole('region', { name: 'Portfolio summary' })
+  await expect(summary).toContainText(`${due} USDC`)
+  await page.screenshot({ path: `${SHOTS}venue-refund-due.png` })
+  // MKT_REFUND, privately: the shares' note is spent, so the row leaves the list and nothing is left to claim.
+  await refundRow.getByRole('button', { name: `Claim ${due} USDC` }).click()
+  await expect(page.locator('[data-testid="venue-position"]').filter({ hasText: QUESTION })).toHaveCount(0, { timeout: 120_000 })
+  await expect(summary).toContainText('Nothing to claim right now')
+  expect(await signCount(page)).toBe(signsAfterDeposit)
 })
 
 test('vote, dispute, claim a bond and decide a dispute as the committee', async ({ page }) => {
