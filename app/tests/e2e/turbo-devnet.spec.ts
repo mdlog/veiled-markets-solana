@@ -82,7 +82,7 @@ test('live devnet turbo: a private bet on a keeper round, the stake in Portfolio
   await installDevnetWallet(page, kp)
   await connectDevnet(page)
   await page.getByRole('button', { name: 'Unlock private balance' }).click()
-  await expect(page.getByRole('heading', { name: 'Private balance' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('region', { name: 'Portfolio summary' })).toBeVisible({ timeout: 60_000 })
 
   // The board reads /v1/venue/rounds: one live round per feed.
   await goInApp(page, '/turbo')
@@ -110,7 +110,7 @@ test('live devnet turbo: a private bet on a keeper round, the stake in Portfolio
 
   // The stake note (kind 4) is an Up or Down bet in Portfolio.
   await nav(page, 'Portfolio')
-  await expect(page.getByText(`${NAMES[SYMBOL] ?? SYMBOL} Up or Down`).first()).toBeVisible({ timeout: 60_000 })
+  await expect(page.locator(`[data-testid="turbo-position"][data-round="${round.round}"]`)).toContainText(`${NAMES[SYMBOL] ?? SYMBOL} Up or Down`, { timeout: 60_000 })
 
   // VerifyTurbo: a settled round's prices, read on chain from the Pyth account, with the round and Pyth links. The
   // newest settled round (History polls every 30 s), with a bet or not.

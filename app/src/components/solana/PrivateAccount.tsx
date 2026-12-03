@@ -1,9 +1,11 @@
-// The private account read from the engine's notes: positions, history, receipts (disclosure) and the wallet's public
-// footprint. The Portfolio page (pages/MyBets.tsx) shows it under the private balance once the vault is unlocked.
+// The private account read from the engine's notes: the positions (each row with its one action), the history, the
+// receipts (disclosure) and the wallet's public footprint. The Portfolio page (pages/MyBets.tsx) lays them out in
+// tabs: Positions, Claimable, History and Privacy.
 //
 // NEAR-origin: web/src/pages/Portfolio.tsx (Positions, History, Disclosure, PublicFootprint), re-skinned in this
 // app's design system. The NEAR app read its positions from bet records in browser storage; these are read from the
-// notes themselves, so they are the same in any browser the wallet unlocks.
+// notes themselves, so they are the same in any browser the wallet unlocks. Every claim happens in its row here:
+// turbo (TURBO_CLAIM), evidence (EVIDENCE_CLAIM), venue shares (MKT_REDEEM, MKT_REFUND) and pm-AMM shares (REDEEM).
 import { Download, FileKey2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -11,7 +13,7 @@ import { cn } from '@/lib/utils'
 import { formatCents, formatShares, formatUsdc, relativeTime } from '@/lib/solana/format'
 import { explorerTx } from '@/lib/solana/explorer'
 import type { HistoryEntry, OwnedNote, PositionView } from '@/lib/solana/engine'
-import { useMarkets, useRadarWallet } from '@/lib/solana/market-hooks'
+import { useRadarWallet } from '@/lib/solana/market-hooks'
 import type { Market } from '@/lib/solana/types'
 import { useVault } from '@/lib/solana/vault'
 import { FEATURES, KIND } from '@/lib/solana/config'
@@ -20,12 +22,15 @@ import { claimTurbo, readTurboRound, sideName, turboDue, type TurboDue } from '@
 import { claimEvidence, evidenceDue, evidenceMarketOf, findEvidenceItem, readEvidenceClaim, VERDICT_LABEL, type EvidenceDue, type EvidenceItem, type EvidencePot } from '@/lib/solana/evidence'
 import { usePrivateConfig } from '@/lib/solana/mode'
 import type { VenueMarketSummary } from '@/lib/solana/venue'
+import type { VenueStatus } from '@veiled/sdk/api/types'
 import { explainError } from '@/lib/solana/errors'
+import { claimVenuePosition } from '@/lib/solana/executor'
 import type { PrivateStep } from '@/lib/solana/private'
 import { useBetsStore } from '@/lib/store'
 import { Dialog } from './Dialog'
 import { SideText } from './market-bits'
 import { Skeleton } from './primitives'
+import { tradeMarket } from './TradePanel'
 
 function download(name: string, data: unknown) {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
@@ -51,16 +56,18 @@ function Card({ title, children, className, label }: { title: string; children: 
   )
 }
 
-/** A venue market as Portfolio names it: its question, outcome labels and prices (kinds 3 and 6 carry its id). */
+/** A venue market as Portfolio names it: its question, outcome labels, prices, and whether it is final. */
 export interface VenueName {
   id: string
   name: string
   labels: string[]
   prices: number[]
+  status: VenueStatus | null
+  winner: number | null
 }
 
-/** The venue markets by decimal id, for naming venue notes (empty while the venue flag is off). */
-export function useVenueNames(): Map<string, VenueName> {
+/** The venue markets by decimal id (empty while the venue flag is off); read again whenever `version` changes. */
+export function useVenueNames(version?: unknown): Map<string, VenueName> {
   const [names, setNames] = useState<Map<string, VenueName>>(new Map())
   useEffect(() => {
     if (!FEATURES.venueMarkets) return
@@ -70,12 +77,12 @@ export function useVenueNames(): Map<string, VenueName> {
         if (!live) return
         setNames(new Map(list.map((m) => {
           const d = venueDisplay(m)
-          return [m.market_id, { id: m.market_id, name: d.question, labels: d.labels, prices: m.prices }]
+          return [m.market_id, { id: m.market_id, name: d.question, labels: d.labels, prices: m.prices, status: m.status, winner: m.winner }]
         })))
       })
       .catch(() => undefined)
     return () => { live = false }
-  }, [])
+  }, [version])
   return names
 }
 
@@ -83,109 +90,246 @@ export function useVenueNames(): Map<string, VenueName> {
 const venueSide = (v: VenueName | undefined, outcome: number | undefined) =>
   !outcome ? 'LP units' : (v?.labels[outcome - 1] ?? `Outcome ${outcome}`)
 
-function Positions({ positions, byId, venues }: { positions: PositionView[]; byId: Map<string, Market>; venues: Map<string, VenueName> }) {
-  if (positions.length === 0) {
-    return (
-      <p className="text-sm text-surface-400">
-        No private positions yet. Buy YES or NO in any market open for private trading; the position lives in your notes and
-        nowhere else. <Link to="/dashboard" className="text-brand-400 hover:text-brand-300">Browse markets</Link>
-      </p>
-    )
-  }
+// ------------------------------------------------------------------ positions
+
+/** Where a position stands: open, owed (a claim or a refund), lost, or already claimed in this tab. */
+export type RowState = 'open' | 'claim' | 'refund' | 'lost' | 'claimed' | 'unknown'
+export const isClaimable = (s: RowState) => s === 'claim' || s === 'refund'
+
+/** A position's key: the table's row key, and the key its row reports under. */
+export const positionKey = (p: PositionView) => `${p.kind ?? 2}:${p.marketId}:${p.outcome ?? p.side}`
+
+/** What a row tells the page: its state, what it is worth now and what a claim pays (micro-USDC, when known). */
+export interface RowReport {
+  state: RowState
+  value: number | null
+  claim: number | null
+}
+type Report = (key: string, r: RowReport) => void
+
+const CLAIM_STEP: Record<PrivateStep, string> = {
+  unlocking: 'Unlocking…', syncing: 'Reading notes…', merging: 'Merging notes…',
+  proving: 'Proving…', relaying: 'Relaying…', done: 'Confirmed',
+}
+
+/** The engine's step ids, as the claim button names them. */
+const stepOf = (id: string): PrivateStep =>
+  id === 'relay' || id === 'confirm' ? 'relaying' : id === 'prove' || id === 'witness' || id === 'download' || id === 'verify' ? 'proving' : id === 'sign' || id === 'screen' ? 'unlocking' : 'syncing'
+
+const TONE = { win: 'text-yes-400', refund: 'text-orange-300', muted: 'text-surface-500', loss: 'text-surface-500' } as const
+
+/** One position: the market and its state in words, the side, size, price and value, and its one action. */
+function PositionRow({
+  hidden, attrs, name, detail, tone = 'muted', side, size, price, value, action, footer,
+}: {
+  hidden: boolean
+  attrs?: Record<string, string>
+  name: React.ReactNode
+  detail?: React.ReactNode
+  tone?: keyof typeof TONE
+  side: React.ReactNode
+  size: string
+  price: string
+  value: string
+  action?: React.ReactNode
+  footer?: React.ReactNode
+}) {
   return (
-    <div className="-mx-6 overflow-x-auto px-6">
-      <table className="w-full min-w-[560px] text-left">
-        <caption className="sr-only">Your private positions</caption>
-        <thead>
-          <tr className="border-b border-white/[0.06] text-2xs uppercase tracking-wider text-surface-500">
-            <th scope="col" className="py-2 pr-3 font-semibold">Market</th>
-            <th scope="col" className="py-2 pr-3 font-semibold">Side</th>
-            <th scope="col" className="py-2 pr-3 text-right font-semibold">Shares</th>
-            <th scope="col" className="py-2 pr-3 text-right font-semibold">Price</th>
-            <th scope="col" className="py-2 text-right font-semibold">Value</th>
-          </tr>
-        </thead>
-        <tbody>
-          {positions.map((p) => {
-            if (p.kind === KIND.TURBO) return <TurboRow key={`${p.kind}:${p.marketId}:${p.outcome}`} p={p} />
-            if (p.kind === KIND.EVIDENCE) return <EvidenceRow key={`${p.kind}:${p.marketId}`} p={p} venues={venues} />
-            if (p.kind === KIND.PARLAY) {
-              return (
-                <tr key={`${p.kind}:${p.marketId}:${p.outcome}`} className="border-b border-white/[0.04] align-top">
-                  <th scope="row" className="py-3 pr-3 font-normal">
-                    <Link to="/my-parlays" className="text-sm text-white hover:text-brand-300">
-                      Parlay ticket {(p.market ?? '').slice(0, 6)}…
-                    </Link>
-                    <p className="mt-1 text-xs text-surface-500">Claim it from My Parlays once every leg is final.</p>
-                  </th>
-                  <td className="py-3 pr-3 text-sm text-surface-200">Ticket</td>
-                  <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-white">{formatUsdc(p.shares)}</td>
-                  <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-surface-300">n/a</td>
-                  <td className="py-3 text-right font-mono text-sm tabular-nums text-surface-300">n/a</td>
-                </tr>
-              )
-            }
-            if (p.kind) {
-              const v = venues.get(p.marketId)
-              const price = p.outcome ? (v?.prices[p.outcome - 1] ?? null) : null
-              return (
-                <tr key={`${p.kind}:${p.marketId}:${p.outcome}`} className="border-b border-white/[0.04] align-top">
-                  <th scope="row" className="py-3 pr-3 font-normal">
-                    <Link to={`/market/${p.marketId}`} className="text-sm text-white hover:text-brand-300">{v?.name ?? `Venue market #${p.marketId}`}</Link>
-                  </th>
-                  <td className="py-3 pr-3 text-sm text-surface-200">{venueSide(v, p.outcome)}</td>
-                  <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-white">{formatShares(p.shares)}</td>
-                  <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-surface-300">{price === null ? 'n/a' : formatCents(price)}</td>
-                  <td className="py-3 text-right font-mono text-sm tabular-nums text-white">{price === null ? 'n/a' : formatUsdc(Number(p.shares) * price)}</td>
-                </tr>
-              )
-            }
-            const m = byId.get(p.marketId)
-            const price = priceOf(m, p.side)
-            const settled = m?.resolved
-            const won = settled && ((m.winningSide === 1 && p.side === 'yes') || (m.winningSide === 2 && p.side === 'no'))
-            return (
-              <tr key={`${p.marketId}:${p.side}`} className="border-b border-white/[0.04] align-top">
-                <th scope="row" className="py-3 pr-3 font-normal">
-                  {m ? (
-                    <Link to={`/market/${m.address}`} className="text-sm text-white hover:text-brand-300">{m.name}</Link>
-                  ) : (
-                    <span className="font-mono text-xs text-surface-400">market #{p.marketId}</span>
-                  )}
-                  {settled && (
-                    <p className={cn('mt-1 text-xs', won ? 'text-yes-400' : 'text-surface-500')}>
-                      {won ? 'Won. Redeem from the market page.' : 'Settled at 0.'}
-                    </p>
-                  )}
-                </th>
-                <td className="py-3 pr-3 text-sm"><SideText side={p.side} /></td>
-                <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-white">{formatShares(p.shares)}</td>
-                <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-surface-300">{price === null ? 'n/a' : formatCents(price)}</td>
-                <td className="py-3 text-right font-mono text-sm tabular-nums text-white">{price === null ? 'n/a' : formatUsdc(Number(p.shares) * price)}</td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
+    <tr className="border-b border-white/[0.04] align-middle last:border-0" hidden={hidden} {...attrs}>
+      <th scope="row" className="py-3.5 pr-4 font-normal">
+        <div className="max-w-[46ch] text-sm text-white">{name}</div>
+        {/* Narrow screens: the side and size under the name, instead of their own columns. */}
+        <p className="mt-0.5 text-xs text-surface-300 sm:hidden">{side}, {size}</p>
+        {detail && <p className={cn('mt-0.5 text-xs', TONE[tone])}>{detail}</p>}
+        {footer}
+      </th>
+      <td className="hidden py-3.5 pr-4 text-sm text-surface-200 sm:table-cell">{side}</td>
+      <td className="hidden py-3.5 pr-4 text-right text-sm tabular-nums text-surface-200 sm:table-cell">{size}</td>
+      <td className="hidden py-3.5 pr-4 text-right text-sm tabular-nums text-surface-300 sm:table-cell">{price}</td>
+      <td className="whitespace-nowrap py-3.5 pr-4 text-right text-sm tabular-nums text-white">{value}</td>
+      <td className="py-3.5 text-right">{action}</td>
+    </tr>
   )
 }
 
-const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
-  deposit: 'Deposit', buy: 'Bought', sell: 'Sold', redeem: 'Redeemed', withdraw: 'Withdrew',
-  refund: 'Refunded', lp_add: 'Added liquidity', lp_withdraw: 'Withdrew liquidity', create: 'Created market',
-  turbo_bet: 'Turbo bet', turbo_claim: 'Turbo claim', parlay_buy: 'Parlay ticket', parlay_claim: 'Parlay claim',
-  evidence_commit: 'Sent evidence', evidence_claim: 'Evidence claim',
+function ClaimButton({ label, onClick, step }: { label: string; onClick: () => void; step: PrivateStep | null }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={step !== null}
+      className="whitespace-nowrap rounded-lg bg-yes-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-yes-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yes-400 disabled:opacity-60"
+    >
+      {step ? CLAIM_STEP[step] : label}
+    </button>
+  )
 }
-/** Entries that moved USDC into or out of a position: the amount is shown on the right. */
-const TRADE_KINDS: readonly HistoryEntry['kind'][] = ['buy', 'sell', 'redeem', 'refund', 'lp_add', 'lp_withdraw', 'create', 'turbo_bet', 'turbo_claim', 'parlay_buy', 'parlay_claim', 'evidence_commit', 'evidence_claim']
-const PAID_IN: readonly HistoryEntry['kind'][] = ['buy', 'lp_add', 'create', 'turbo_bet', 'parlay_buy', 'evidence_commit']
+
+function RowLink({ to, children }: { to: string; children: React.ReactNode }) {
+  return (
+    <Link
+      to={to}
+      className="whitespace-nowrap rounded-lg border border-white/10 px-3 py-1.5 text-xs text-surface-300 transition-colors hover:border-white/20 hover:text-white"
+    >
+      {children}
+    </Link>
+  )
+}
+
+/** After a claim: where it went, and the relayed transaction. */
+function ClaimedNote({ tx }: { tx: string }) {
+  return (
+    <a href={explorerTx(tx)} target="_blank" rel="noopener noreferrer" className="mt-0.5 block text-xs text-brand-400 hover:text-brand-300">
+      View the relayed claim
+    </a>
+  )
+}
+
+function RowError({ error }: { error: string | null }) {
+  return error ? <p role="alert" className="mt-1 text-xs text-no-400">{error}</p> : null
+}
+
+/** Runs a claim with its steps and error, the same way in every row. */
+function useClaim(run: (onStep: (s: PrivateStep) => void) => Promise<string>, after?: () => void) {
+  const vault = useVault()
+  const [step, setStep] = useState<PrivateStep | null>(null)
+  const [claimed, setClaimed] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const claim = async () => {
+    setError(null)
+    setStep('unlocking')
+    try {
+      setClaimed(await run(setStep))
+      after?.()
+      void vault.refresh()
+    } catch (e) {
+      const x = explainError(e)
+      setError([x.title, x.next].filter(Boolean).join(' '))
+    } finally {
+      setStep(null)
+    }
+  }
+  return { step, claimed, error, claim }
+}
+
+/** Reports a row's numbers to the page whenever they change. */
+function useReport(report: Report, key: string, r: RowReport) {
+  useEffect(() => {
+    report(key, r)
+  }, [report, key, r.state, r.value, r.claim]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** Venue outcome shares (kind 6): open, won (MKT_REDEEM, 1 USDC a share), lost, or refundable (MKT_REFUND). */
+function VenueRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | undefined; hidden: (s: RowState) => boolean; report: Report }) {
+  const outcome = p.outcome ?? 0
+  const resolved = v?.status === 'resolved' && v.winner !== null
+  const state0: RowState = !v ? 'unknown' : v.status === 'cancelled' ? 'refund' : resolved ? (v.winner === outcome ? 'claim' : 'lost') : 'open'
+  const c = useClaim(async (on) => (await claimVenuePosition(p.marketId, outcome, state0 === 'refund' ? 'refund' : 'redeem', on)).transactionId)
+  const state: RowState = c.claimed ? 'claimed' : state0
+  const price = v ? (resolved ? (v.winner === outcome ? 1 : 0) : (v.prices[outcome - 1] ?? null)) : null
+  const value = state === 'claimed' || state === 'lost' ? 0 : state === 'refund' ? null : price === null ? null : Number(p.shares) * price
+  useReport(report, positionKey(p), { state, value, claim: state === 'claim' ? Number(p.shares) : null })
+  const detail =
+    state === 'claimed' ? 'Claimed: the USDC is in your private balance.'
+      : state === 'claim' ? 'Won: each share pays 1 USDC.'
+        : state === 'refund' ? 'Cancelled: your stake comes back.'
+          : state === 'lost' ? 'Resolved against this outcome.'
+            : v && v.status !== 'active' ? 'Trading closed: waiting for the result.' : undefined
+  return (
+    <PositionRow
+      hidden={hidden(state)}
+      attrs={{ 'data-testid': 'venue-position', 'data-market': p.marketId, 'data-state': state }}
+      name={<Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{v?.name ?? `Venue market #${p.marketId}`}</Link>}
+      detail={detail}
+      tone={state === 'claim' || state === 'claimed' ? 'win' : state === 'refund' ? 'refund' : 'muted'}
+      side={venueSide(v, outcome)}
+      size={formatShares(p.shares)}
+      price={price === null ? '—' : formatCents(price)}
+      value={value === null ? '—' : formatUsdc(value)}
+      action={
+        isClaimable(state) ? <ClaimButton label={state === 'claim' ? 'Claim' : 'Claim refund'} onClick={() => void c.claim()} step={c.step} />
+          : state === 'open' ? <RowLink to={`/market/${p.marketId}`}>Trade</RowLink> : null
+      }
+      footer={<>{c.claimed && <ClaimedNote tx={c.claimed} />}<RowError error={c.error} /></>}
+    />
+  )
+}
+
+/** Venue LP units (kind 3): withdrawn from the market's Liquidity tab. */
+function LpRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | undefined; hidden: (s: RowState) => boolean; report: Report }) {
+  useReport(report, positionKey(p), { state: 'open', value: null, claim: null })
+  return (
+    <PositionRow
+      hidden={hidden('open')}
+      attrs={{ 'data-testid': 'lp-position', 'data-market': p.marketId }}
+      name={<Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{v?.name ?? `Venue market #${p.marketId}`}</Link>}
+      detail="Liquidity: withdraw it from the market's Liquidity tab."
+      side="LP units"
+      size={formatShares(p.shares)}
+      price="—"
+      value="—"
+      action={<RowLink to={`/market/${p.marketId}`}>Manage</RowLink>}
+    />
+  )
+}
+
+/** pm-AMM shares (kind 2): open, won (REDEEM through the pool), or settled at 0. */
+function PmAmmRow({ p, m, hidden, report }: { p: PositionView; m: Market | undefined; hidden: (s: RowState) => boolean; report: Report }) {
+  const vault = useVault()
+  const cfg = usePrivateConfig()
+  const settled = !!m?.resolved
+  const won = settled && ((m.winningSide === 1 && p.side === 'yes') || (m.winningSide === 2 && p.side === 'no'))
+  const c = useClaim(async (on) => {
+    if (!m) throw new Error('This market is not listed any more.')
+    const r = await vault.redeem({ market: tradeMarket(m), side: p.side, fee: BigInt(cfg?.minFee ?? 0) }, (e) => on(stepOf(e.step)))
+    return r.signature
+  })
+  const state: RowState = c.claimed ? 'claimed' : !m ? 'unknown' : won ? 'claim' : settled ? 'lost' : 'open'
+  const price = settled ? (won ? 1 : 0) : priceOf(m, p.side)
+  const value = state === 'claimed' || state === 'lost' ? 0 : price === null ? null : Number(p.shares) * price
+  useReport(report, positionKey(p), { state, value, claim: state === 'claim' ? Number(p.shares) : null })
+  return (
+    <PositionRow
+      hidden={hidden(state)}
+      attrs={{ 'data-testid': 'pmamm-position', 'data-market': p.marketId, 'data-state': state }}
+      name={m ? <Link to={`/market/${m.address}`} className="hover:text-brand-300">{m.name}</Link> : <span className="font-mono text-xs text-surface-400">market #{p.marketId}</span>}
+      detail={state === 'claimed' ? 'Claimed: the USDC is in your private balance.' : state === 'claim' ? 'Won: each share pays 1 USDC.' : state === 'lost' ? 'Settled at 0.' : 'pm-AMM market'}
+      tone={state === 'claim' || state === 'claimed' ? 'win' : 'muted'}
+      side={<SideText side={p.side} />}
+      size={formatShares(p.shares)}
+      price={price === null ? '—' : formatCents(price)}
+      value={value === null ? '—' : formatUsdc(value)}
+      action={
+        state === 'claim' ? <ClaimButton label="Claim" onClick={() => void c.claim()} step={c.step} />
+          : state === 'open' && m ? <RowLink to={`/market/${m.address}`}>Trade</RowLink> : null
+      }
+      footer={<>{c.claimed && <ClaimedNote tx={c.claimed} />}<RowError error={c.error} /></>}
+    />
+  )
+}
+
+/** A parlay ticket (kind 5): claimed from My Parlays once every leg is final. */
+function ParlayRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowState) => boolean; report: Report }) {
+  useReport(report, positionKey(p), { state: 'open', value: null, claim: null })
+  return (
+    <PositionRow
+      hidden={hidden('open')}
+      attrs={{ 'data-testid': 'parlay-position' }}
+      name={<Link to="/my-parlays" className="hover:text-brand-300">Parlay ticket {(p.market ?? '').slice(0, 6)}…</Link>}
+      detail="Claimed from My Parlays once every leg is final."
+      side="Ticket"
+      size={formatUsdc(p.shares)}
+      price="—"
+      value="—"
+      action={<RowLink to="/my-parlays">View</RowLink>}
+    />
+  )
+}
+
 const turboSide = (outcome: number | undefined) => (outcome === 2 ? 'DOWN' : 'UP')
 
-const CLAIM_STEP: Record<PrivateStep, string> = {
-  unlocking: 'Unlocking your notes…', syncing: 'Reading your notes…', merging: 'Merging notes…',
-  proving: 'Proving in this browser…', relaying: 'Relaying (the wallet signs nothing)…', done: 'Confirmed.',
-}
+/** The turbo feeds' assets by symbol, as the turbo pages name them. */
+const TURBO_ASSET: Record<string, string> = { BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana' }
 
 /** What the row says a stake is owed, in words. */
 function dueText(due: TurboDue, closeTs: number | null): string {
@@ -199,17 +343,13 @@ function dueText(due: TurboDue, closeTs: number | null): string {
 }
 
 /**
- * A turbo stake (kind 4) in the private positions: what the round owes it now (won, refunded, lost or still open),
- * and the private claim right here (TURBO_CLAIM 13, proved in this browser and relayed) once it is settled.
+ * A turbo stake (kind 4): what the round owes it now (won, refunded, lost or still open), and the private claim in
+ * this row (TURBO_CLAIM 13, proved in this browser and relayed) once it is settled.
  */
-function TurboRow({ p }: { p: PositionView }) {
-  const vault = useVault()
+function TurboRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowState) => boolean; report: Report }) {
   const round = p.market ?? ''
   const side = p.outcome === 2 ? 2 : 1
   const [r, setR] = useState<Awaited<ReturnType<typeof readTurboRound>>>(null)
-  const [step, setStep] = useState<PrivateStep | null>(null)
-  const [claimed, setClaimed] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const due = turboDue(r, side, p.shares)
   const settled = due.state !== 'open' && due.state !== 'unknown'
   useEffect(() => {
@@ -221,58 +361,44 @@ function TurboRow({ p }: { p: PositionView }) {
     const t = setInterval(read, 20_000)
     return () => { live = false; clearInterval(t) }
   }, [round, settled])
-
-  const claim = async () => {
-    setError(null)
-    setStep('unlocking')
-    try {
-      const res = await claimTurbo({ round, side: sideName(side), onStep: setStep })
-      setClaimed(res.txHash)
-      // The bet records of this side are paid: My Bets stops offering the claim.
+  const c = useClaim(
+    async (on) => (await claimTurbo({ round, side: sideName(side), onStep: on })).txHash,
+    () => {
+      // The bet records of this side are paid: nothing else offers the claim again.
       const bets = useBetsStore.getState()
       for (const b of bets.userBets) {
         if (b.marketId === round && b.outcome === (side === 2 ? 'down' : 'up') && !b.claimed) bets.markBetClaimed(b.id)
       }
-      void vault.refresh()
-    } catch (e) {
-      const x = explainError(e)
-      setError([x.title, x.next].filter(Boolean).join(' '))
-    } finally {
-      setStep(null)
-    }
-  }
-
+    },
+  )
+  const state: RowState = c.claimed ? 'claimed' : due.state === 'won' ? 'claim' : due.state === 'refund' ? 'refund' : due.state === 'lost' ? 'lost' : due.state === 'open' ? 'open' : 'unknown'
+  const amount = due.amount === null ? null : Number(due.amount)
+  useReport(report, positionKey(p), {
+    state,
+    value: state === 'claimed' || state === 'lost' ? 0 : amount ?? Number(p.shares),
+    claim: isClaimable(state) ? amount : null,
+  })
   return (
-    <tr className="border-b border-white/[0.04] align-top" data-testid="turbo-position" data-round={round} data-state={claimed ? 'claimed' : due.state}>
-      <th scope="row" className="py-3 pr-3 font-normal">
-        <Link to={`/verify/turbo/${round}`} className="text-sm text-white hover:text-brand-300">
-          {r ? `${r.symbol} turbo round` : 'Turbo round'} {round.slice(0, 6)}…
+    <PositionRow
+      hidden={hidden(state)}
+      attrs={{ 'data-testid': 'turbo-position', 'data-round': round, 'data-state': c.claimed ? 'claimed' : due.state }}
+      name={
+        <Link to={`/verify/turbo/${round}`} className="hover:text-brand-300">
+          {r ? `${TURBO_ASSET[r.symbol] ?? r.symbol} Up or Down` : 'Turbo round'}
+          <span className="ml-2 font-mono text-xs text-surface-500">{round.slice(0, 6)}…</span>
         </Link>
-        <p className={cn('mt-1 text-xs', due.state === 'won' ? 'text-yes-400' : due.state === 'refund' ? 'text-orange-300' : 'text-surface-500')}>
-          {claimed ? 'Claimed: the USDC is in your private balance.' : dueText(due, r?.close_ts ?? null)}
-        </p>
-        {!claimed && (due.state === 'won' || due.state === 'refund') && (
-          <button
-            type="button"
-            onClick={claim}
-            disabled={step !== null}
-            className="mt-2 rounded-lg bg-yes-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-yes-400 disabled:opacity-60"
-          >
-            {step ? CLAIM_STEP[step] : due.state === 'won' ? `Claim ${formatUsdc(due.amount ?? 0n)}` : 'Claim refund'}
-          </button>
-        )}
-        {claimed && (
-          <a href={explorerTx(claimed)} target="_blank" rel="noopener noreferrer" className="mt-1 block text-xs text-brand-400 hover:text-brand-300">
-            View the relayed claim
-          </a>
-        )}
-        {error && <p role="alert" className="mt-1 text-xs text-no-400">{error}</p>}
-      </th>
-      <td className="py-3 pr-3 text-sm text-surface-200">{turboSide(p.outcome)}</td>
-      <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-white">{formatUsdc(p.shares)}</td>
-      <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-surface-300">n/a</td>
-      <td className="py-3 text-right font-mono text-sm tabular-nums text-surface-300">{due.amount === null ? 'n/a' : formatUsdc(due.amount)}</td>
-    </tr>
+      }
+      detail={c.claimed ? 'Claimed: the USDC is in your private balance.' : dueText(due, r?.close_ts ?? null)}
+      tone={due.state === 'won' || c.claimed ? 'win' : due.state === 'refund' ? 'refund' : 'muted'}
+      side={turboSide(p.outcome)}
+      size={formatUsdc(p.shares)}
+      price="—"
+      value={due.amount === null ? '—' : formatUsdc(due.amount)}
+      action={!c.claimed && (due.state === 'won' || due.state === 'refund')
+        ? <ClaimButton label={due.state === 'won' ? `Claim ${formatUsdc(due.amount ?? 0n)}` : 'Claim refund'} onClick={() => void c.claim()} step={c.step} />
+        : null}
+      footer={<>{c.claimed && <ClaimedNote tx={c.claimed} />}<RowError error={c.error} /></>}
+    />
   )
 }
 
@@ -293,22 +419,18 @@ function evidenceDueText(due: EvidenceDue | null, labels: string[]): string {
 }
 
 /**
- * An evidence stake (kind 7: asset = the item id, leaf market = the EvidenceItem PDA) in the private positions: what it
- * would pay for each outcome while the market is open, then the private claim here (EVIDENCE_CLAIM 17, proved in this
- * browser and relayed) once the market is resolved or cancelled. A payout that does not exceed the relayer fee cannot
- * be claimed (the pool refuses it), so the row says so instead of offering a claim.
+ * An evidence stake (kind 7: asset = the item id, leaf market = the EvidenceItem PDA): what it would pay for each
+ * outcome while the market is open, then the private claim in this row (EVIDENCE_CLAIM 17, proved in this browser and
+ * relayed) once the market is resolved or cancelled. A payout that does not exceed the relayer fee cannot be claimed
+ * (the pool refuses it), so the row says so instead of offering a claim.
  */
-function EvidenceRow({ p, venues }: { p: PositionView; venues: Map<string, VenueName> }) {
-  const vault = useVault()
+function EvidenceRow({ p, venues, hidden, report }: { p: PositionView; venues: Map<string, VenueName>; hidden: (s: RowState) => boolean; report: Report }) {
   const cfg = usePrivateConfig()
   const itemId = p.marketId
   const [found, setFound] = useState<{ marketId: string; pot: EvidencePot; item: EvidenceItem } | null>(null)
   const [market, setMarket] = useState<Pick<VenueMarketSummary, 'status' | 'winner'> | null>(null)
   // The relayer's claim quote, once the market is final: its fee and what arrives (the payout less the fee).
   const [quoted, setQuoted] = useState<{ receive: bigint; fee: bigint } | null>(null)
-  const [step, setStep] = useState<PrivateStep | null>(null)
-  const [claimed, setClaimed] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const fee = quoted?.fee ?? BigInt(cfg?.minFee ?? 0)
   const due = found && market ? evidenceDue(found.item, found.pot, market, fee) : null
   const final = due !== null && due.state !== 'open' && due.state !== 'waiting'
@@ -334,70 +456,98 @@ function EvidenceRow({ p, venues }: { p: PositionView; venues: Map<string, Venue
     const t = setInterval(() => void read(), 10_000)
     return () => { live = false; clearInterval(t) }
   }, [itemId, final])
+  const c = useClaim(async (on) => (await claimEvidence({ asset: BigInt(itemId) }, { fee, onStep: on })).tx)
 
   const marketId = found?.marketId ?? evidenceMarketOf(itemId)
   const v = marketId ? venues.get(marketId) : undefined
   const labels = v?.labels ?? []
-  const claimable = !claimed && (due?.state === 'claim' || due?.state === 'refund')
-
-  const claim = async () => {
-    setError(null)
-    setStep('unlocking')
-    try {
-      const res = await claimEvidence({ asset: BigInt(itemId) }, { fee, onStep: setStep })
-      setClaimed(res.tx)
-      void vault.refresh()
-    } catch (e) {
-      const x = explainError(e)
-      setError([x.title, x.next].filter(Boolean).join(' '))
-    } finally {
-      setStep(null)
-    }
-  }
-
-  const tone = claimed || due?.state === 'claim' ? 'text-yes-400' : due?.state === 'refund' ? 'text-orange-300' : 'text-surface-500'
+  const claimable = !c.claimed && (due?.state === 'claim' || due?.state === 'refund')
+  const receive = due && 'receive' in due ? (quoted?.receive ?? due.receive) : null
+  const state: RowState = c.claimed || due?.state === 'claimed' ? 'claimed' : due?.state === 'claim' ? 'claim' : due?.state === 'refund' ? 'refund' : due?.state === 'lost' ? 'lost' : due ? 'open' : 'unknown'
+  useReport(report, positionKey(p), {
+    state,
+    value: state === 'claimed' || state === 'lost' ? 0 : due && 'pay' in due ? Number(due.pay) : Number(p.shares),
+    claim: claimable && receive !== null ? Number(receive) : null,
+  })
   return (
-    <tr className="border-b border-white/[0.04] align-top" data-testid="evidence-position" data-item={itemId} data-state={claimed ? 'claimed' : (due?.state ?? 'unknown')}>
-      <th scope="row" className="py-3 pr-3 font-normal">
-        {marketId ? (
-          <Link to={`/market/${marketId}`} className="text-sm text-white hover:text-brand-300">{v?.name ?? `Venue market #${marketId}`}</Link>
-        ) : (
-          <span className="text-sm text-white">Evidence item {itemId.slice(0, 8)}…</span>
-        )}
-        {found && (
-          <p className="mt-0.5 text-xs text-surface-400">
-            Evidence #{found.item.index}: {VERDICT_LABEL[found.item.verdict].toLowerCase()}
-          </p>
-        )}
-        <p className={cn('mt-1 text-xs', tone)}>
-          {claimed ? 'Claimed: the USDC is in your private balance.' : evidenceDueText(due, labels)}
-        </p>
-        {claimable && due && 'receive' in due && (
-          <button
-            type="button"
-            onClick={claim}
-            disabled={step !== null}
-            className="mt-2 rounded-lg bg-yes-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-yes-400 disabled:opacity-60"
-          >
-            {step ? CLAIM_STEP[step] : `Claim ${formatUsdc(quoted?.receive ?? due.receive)}`}
-          </button>
-        )}
-        {claimed && (
-          <a href={explorerTx(claimed)} target="_blank" rel="noopener noreferrer" className="mt-1 block text-xs text-brand-400 hover:text-brand-300">
-            View the relayed claim
-          </a>
-        )}
-        {error && <p role="alert" className="mt-1 text-xs text-no-400">{error}</p>}
-      </th>
-      <td className="py-3 pr-3 text-sm text-surface-200">Evidence stake</td>
-      <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-white">{formatUsdc(p.shares)}</td>
-      <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-surface-300">n/a</td>
-      <td className="py-3 text-right font-mono text-sm tabular-nums text-surface-300">{due && 'pay' in due ? formatUsdc(due.pay) : 'n/a'}</td>
-    </tr>
+    <PositionRow
+      hidden={hidden(state)}
+      attrs={{ 'data-testid': 'evidence-position', 'data-item': itemId, 'data-state': c.claimed ? 'claimed' : (due?.state ?? 'unknown') }}
+      name={marketId
+        ? <Link to={`/market/${marketId}`} className="hover:text-brand-300">{v?.name ?? `Venue market #${marketId}`}</Link>
+        : <span>Evidence item {itemId.slice(0, 8)}…</span>}
+      detail={
+        <>
+          {found && <span className="text-surface-400">Evidence #{found.item.index}: {VERDICT_LABEL[found.item.verdict].toLowerCase()}. </span>}
+          {c.claimed ? 'Claimed: the USDC is in your private balance.' : evidenceDueText(due, labels)}
+        </>
+      }
+      tone={c.claimed || due?.state === 'claim' ? 'win' : due?.state === 'refund' ? 'refund' : 'muted'}
+      side="Evidence stake"
+      size={formatUsdc(p.shares)}
+      price="—"
+      value={due && 'pay' in due ? formatUsdc(due.pay) : '—'}
+      action={claimable && receive !== null ? <ClaimButton label={`Claim ${formatUsdc(receive)}`} onClick={() => void c.claim()} step={c.step} /> : null}
+      footer={<>{c.claimed && <ClaimedNote tx={c.claimed} />}<RowError error={c.error} /></>}
+    />
   )
 }
 
-function History({ history, byId, multiTree, venues }: { history: HistoryEntry[]; byId: Map<string, Market>; multiTree: boolean; venues: Map<string, VenueName> }) {
+/**
+ * Every private position in one table, one action per row. `view` 'claimable' hides the rest without unmounting
+ * them, so each row keeps reading its market and reporting whether it is owed anything.
+ */
+export function PositionsTable({ positions, byId, venues, view, report }: {
+  positions: PositionView[]
+  byId: Map<string, Market>
+  venues: Map<string, VenueName>
+  view: 'all' | 'claimable'
+  report: Report
+}) {
+  const hidden = (s: RowState) => view === 'claimable' && !isClaimable(s)
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left sm:min-w-[720px]">
+        <caption className="sr-only">Your private positions</caption>
+        <thead>
+          <tr className="border-b border-white/[0.06] text-xs text-surface-500">
+            <th scope="col" className="py-2.5 pr-4 font-medium">Market</th>
+            <th scope="col" className="hidden py-2.5 pr-4 font-medium sm:table-cell">Side</th>
+            <th scope="col" className="hidden py-2.5 pr-4 text-right font-medium sm:table-cell">Size</th>
+            <th scope="col" className="hidden py-2.5 pr-4 text-right font-medium sm:table-cell">Price</th>
+            <th scope="col" className="py-2.5 pr-4 text-right font-medium">Value</th>
+            <th scope="col" className="py-2.5 text-right font-medium"><span className="sr-only">Action</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {positions.map((p) => {
+            const key = positionKey(p)
+            if (p.kind === KIND.TURBO) return <TurboRow key={key} p={p} hidden={hidden} report={report} />
+            if (p.kind === KIND.EVIDENCE) return <EvidenceRow key={key} p={p} venues={venues} hidden={hidden} report={report} />
+            if (p.kind === KIND.PARLAY) return <ParlayRow key={key} p={p} hidden={hidden} report={report} />
+            if (p.kind === KIND.LP || (p.kind === KIND.VENUE_SHARE && !p.outcome)) return <LpRow key={key} p={p} v={venues.get(p.marketId)} hidden={hidden} report={report} />
+            if (p.kind === KIND.VENUE_SHARE) return <VenueRow key={key} p={p} v={venues.get(p.marketId)} hidden={hidden} report={report} />
+            return <PmAmmRow key={key} p={p} m={byId.get(p.marketId)} hidden={hidden} report={report} />
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ history
+
+const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
+  deposit: 'Deposit', buy: 'Bought', sell: 'Sold', redeem: 'Redeemed', withdraw: 'Withdrew',
+  refund: 'Refunded', lp_add: 'Added liquidity', lp_withdraw: 'Withdrew liquidity', create: 'Created market',
+  turbo_bet: 'Turbo bet', turbo_claim: 'Turbo claim', parlay_buy: 'Parlay ticket', parlay_claim: 'Parlay claim',
+  evidence_commit: 'Sent evidence', evidence_claim: 'Evidence claim',
+}
+/** Entries that moved USDC into or out of a position: the amount is shown on the right. */
+const TRADE_KINDS: readonly HistoryEntry['kind'][] = ['buy', 'sell', 'redeem', 'refund', 'lp_add', 'lp_withdraw', 'create', 'turbo_bet', 'turbo_claim', 'parlay_buy', 'parlay_claim', 'evidence_commit', 'evidence_claim']
+const PAID_IN: readonly HistoryEntry['kind'][] = ['buy', 'lp_add', 'create', 'turbo_bet', 'parlay_buy', 'evidence_commit']
+
+export function History({ history, byId, multiTree, venues }: { history: HistoryEntry[]; byId: Map<string, Market>; multiTree: boolean; venues: Map<string, VenueName> }) {
   if (history.length === 0) return <p className="text-sm text-surface-400">Nothing yet. Your deposits and trades will be listed here, read from your own notes.</p>
   return (
     <ol className="divide-y divide-white/[0.04]">
@@ -437,7 +587,7 @@ function History({ history, byId, multiTree, venues }: { history: HistoryEntry[]
             </div>
             <div className="text-right">
               {TRADE_KINDS.includes(h.kind) && h.usdc > 0n && (
-                <p className="font-mono text-sm tabular-nums text-surface-300">{PAID_IN.includes(h.kind) ? '−' : '+'}{formatUsdc(h.usdc)}</p>
+                <p className="text-sm tabular-nums text-surface-200">{PAID_IN.includes(h.kind) ? '−' : '+'}{formatUsdc(h.usdc)}</p>
               )}
               <p className="text-xs text-surface-500">
                 {h.t ? relativeTime(h.t) : `leaf ${h.leafIndex}`}
@@ -451,12 +601,14 @@ function History({ history, byId, multiTree, venues }: { history: HistoryEntry[]
   )
 }
 
-function Disclosure({ notes, multiTree }: { notes: OwnedNote[]; multiTree: boolean }) {
+// ------------------------------------------------------------------ privacy
+
+export function Disclosure({ notes, multiTree }: { notes: OwnedNote[]; multiTree: boolean }) {
   const vault = useVault()
   const [confirm, setConfirm] = useState(false)
   const live = notes.filter((n) => n.status === 'unspent' && n.amount > 0n)
   return (
-    <Card title="Disclose">
+    <Card title="Disclose a note">
       <p className="mb-4 text-sm text-surface-300">
         Prove a note to anyone (an auditor, an exchange, a tax adviser) without giving them your keys. They check it on the{' '}
         <Link to="/verify" className="text-brand-400 hover:text-brand-300">verify page</Link> against the chain.
@@ -517,7 +669,7 @@ function Disclosure({ notes, multiTree }: { notes: OwnedNote[]; multiTree: boole
  * otherwise the same events come from this wallet's own notes (a deposit and a withdrawal are public on chain anyway,
  * with the wallet's address).
  */
-function PublicFootprint({ wallet, history }: { wallet: string; history: HistoryEntry[] }) {
+export function PublicFootprint({ wallet, history }: { wallet: string; history: HistoryEntry[] }) {
   const { data: dossier, isLoading } = useRadarWallet(wallet)
   const own = useMemo(
     () =>
@@ -535,7 +687,7 @@ function PublicFootprint({ wallet, history }: { wallet: string; history: History
       ) : events.length === 0 ? (
         <p className="text-sm text-surface-400">No deposits or withdrawals yet. When you make one, it appears here, because it is public.</p>
       ) : (
-        <ul className="divide-y divide-white/[0.04] font-mono text-sm">
+        <ul className="divide-y divide-white/[0.04] text-sm tabular-nums">
           {events.slice(0, 8).map((e) => (
             <li key={e.signature} className="flex justify-between gap-3 py-2">
               <span className="text-white">
@@ -557,30 +709,5 @@ function PublicFootprint({ wallet, history }: { wallet: string; history: History
         <Link to={`/radar?wallet=${wallet}`} className="text-brand-400 hover:text-brand-300">See your Radar dossier</Link>
       </p>
     </Card>
-  )
-}
-
-/** The unlocked private account: renders nothing until the vault holds a snapshot. */
-export function PrivateAccount() {
-  const vault = useVault()
-  const { markets } = useMarkets()
-  const byId = useMemo(() => new Map((markets ?? []).map((m) => [m.marketId, m])), [markets])
-  const venues = useVenueNames()
-  const snap = vault.snapshot
-  if (vault.status !== 'ready' || !snap) return null
-  const multiTree = snap.trees.length > 1
-  return (
-    <div className="space-y-6 mb-8">
-      <Card title="Private positions" label="Private positions">
-        <Positions positions={snap.positions} byId={byId} venues={venues} />
-      </Card>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="Private history">
-          <History history={snap.history} byId={byId} multiTree={multiTree} venues={venues} />
-        </Card>
-        <Disclosure notes={snap.notes} multiTree={multiTree} />
-      </div>
-      {vault.wallet && <PublicFootprint wallet={vault.wallet} history={snap.history} />}
-    </div>
   )
 }

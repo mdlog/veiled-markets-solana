@@ -70,7 +70,7 @@ test('live devnet evidence: a private send to a pot, its verdict, the AI vote ca
   await installDevnetWallet(page, kp)
   await connectDevnet(page)
   await page.getByRole('button', { name: 'Unlock private balance' }).click()
-  await expect(page.getByRole('heading', { name: 'Private balance' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('region', { name: 'Portfolio summary' })).toBeVisible({ timeout: 60_000 })
 
   if (SEND) {
   // The pot's panel: the AI forecast next to the market price, the evidence so far, and the form while it is open.

@@ -171,7 +171,7 @@ test('live devnet venue: private buy and sell on a venue market, then an optiona
   await installDevnetWallet(page, kp)
   await connectDevnet(page)
   await page.getByRole('button', { name: 'Unlock private balance' }).click()
-  await expect(page.getByRole('heading', { name: 'Private balance' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('region', { name: 'Portfolio summary' })).toBeVisible({ timeout: 60_000 })
 
   // The venue market renders from /v1/venue/markets/:id: labels, prices and the public/bonded resolution notice.
   await openMarket(page, MARKET)

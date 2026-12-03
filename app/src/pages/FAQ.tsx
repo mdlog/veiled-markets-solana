@@ -102,7 +102,7 @@ const faqs: FAQItem[] = [
   {
     category: 'Markets',
     question: 'How do I claim my winnings?',
-    answer: 'After the market resolves, open its market page and redeem your winning shares. They are redeemed privately through the relayer, and the payout goes into your private balance. Withdraw it to the wallet that deposited from the Private balance panel on Portfolio.',
+    answer: 'After the market resolves, open Portfolio: the position is under Claimable, with a Claim button in its row (the market page can redeem it too). The claim is relayed privately, and the payout goes into your private balance. Withdraw it to the wallet that deposited with Withdraw on Portfolio.',
   },
   {
     category: 'Markets',

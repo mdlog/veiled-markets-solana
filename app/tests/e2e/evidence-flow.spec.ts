@@ -107,6 +107,7 @@ test('send evidence privately, see it judged, then claim its share once the AI-v
   await expect(row).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
   await expect(row).toContainText('Evidence #1: new information')
   await expect(row).toContainText(/If it resolved now, it would pay: Yes [\d.]+ USDC, No [\d.]+ USDC\./)
+  await page.getByRole('tab', { name: 'History' }).click()
   await expect(page.getByText('Sent evidence').first()).toBeVisible()
 
   // The resolved Fed market: the AI's vote with its receipt, and every text public after the cutoff.
@@ -149,6 +150,7 @@ test('send evidence privately, see it judged, then claim its share once the AI-v
     .poll(async () => ((await row.count()) === 0 ? 'gone' : await row.getAttribute('data-state')), { timeout: 120_000 })
     .toMatch(/^(claimed|gone)$/)
   expect(await signCount(page)).toBe(signsAfterDeposit)
+  await page.getByRole('tab', { name: 'History' }).click()
   await expect(page.getByText('Evidence claim').first()).toBeVisible({ timeout: 30_000 })
   await expect.poll(async () => money(await page.getByTestId('private-balance').textContent()), { timeout: 30_000 }).toBeCloseTo(before + receive, 2)
   expect(errors).toEqual([])

@@ -483,8 +483,8 @@ export function Docs() {
                   title: 'Unlock your private balance',
                   body: (
                     <>
-                      <Link to="/portfolio" className="text-brand-400 hover:text-brand-300">Portfolio</Link> → Private
-                      balance → <B>Unlock private balance</B>. Your wallet signs a fixed message (no transaction, no
+                      <Link to="/portfolio" className="text-brand-400 hover:text-brand-300">Portfolio</Link> →{' '}
+                      <B>Unlock private balance</B>. Your wallet signs a fixed message (no transaction, no
                       fee). Your note keys are derived from that signature, so the same wallet finds its notes on any
                       device; a wallet that signs the same message differently each time is refused. The keys stay in this
                       tab&apos;s memory.
@@ -495,8 +495,8 @@ export function Docs() {
                   title: 'Get test mUSDC',
                   body: (
                     <>
-                      <B>Get test mUSDC</B> in the same panel asks pm-AMM&apos;s devnet faucet to send mUSDC to your
-                      wallet. The panel also links the <A href={USDC_FAUCET_URL}>pm-AMM devnet app</A>.
+                      <B>Get test mUSDC</B>, under Portfolio&apos;s summary, asks pm-AMM&apos;s devnet faucet to send mUSDC to
+                      your wallet. If the browser cannot reach it, a link to the <A href={USDC_FAUCET_URL}>pm-AMM devnet app</A> appears instead.
                     </>
                   ),
                 },
@@ -510,11 +510,11 @@ export function Docs() {
                 },
                 {
                   title: 'Redeem',
-                  body: 'When a market resolves, redeem your winning shares on its market page. The payout, less the relayer fee, goes into your private balance.',
+                  body: 'When a market resolves, claim the position from Portfolio (the Claimable tab) or redeem it on its market page. The payout, less the relayer fee, goes into your private balance.',
                 },
                 {
                   title: 'Withdraw',
-                  body: 'Withdraw in the Private balance panel. The proof allows only the wallet that deposited as the recipient, and the API screens that wallet again. A withdrawal is public: wallet and amount.',
+                  body: 'Withdraw on Portfolio, next to your private cash. The proof allows only the wallet that deposited as the recipient, and the API screens that wallet again. A withdrawal is public: wallet and amount.',
                 },
               ]}
             />

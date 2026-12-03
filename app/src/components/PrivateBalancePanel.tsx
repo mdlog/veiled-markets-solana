@@ -1,19 +1,19 @@
-// Private balance on Solana: moves funds between the wallet and the shielded note pool. Trades spend from the
-// private balance, so depositing ahead of time keeps a trade from needing a public top-up at the same moment.
+// Portfolio's summary strip: what the portfolio is worth, the private balance (cash) with Deposit and Withdraw, and
+// what is waiting to be claimed. Locked, the same strip is veiled and offers the one signature that unlocks it.
 //
-// NEAR-origin: the NEAR app's PrivateBalancePanel, kept in its card layout (header, token tab, private and wallet
-// tiles, unlock or deposit/withdraw actions, footnote). What changed with the chain (NEAR-PORT §2.5 N-44, N-45, T-5,
-// §4.2 "PrivateBalancePanel → vault + FundsDialogs"):
+// NEAR-origin: the NEAR app's PrivateBalancePanel. Portfolio was redesigned on 3 Dec 2026 (one summary strip instead
+// of four stat cards, a chart and this panel as its own card); what changed with the chain is unchanged
+// (NEAR-PORT §2.5 N-44, N-45, T-5, §4.2 "PrivateBalancePanel → vault + FundsDialogs"):
 //   - one collateral (USDC, mUSDC on devnet);
 //   - keys from one wallet signature held in memory only by the vault (lib/solana/vault.tsx): no seed backup, the
 //     same wallet recovers them in any browser;
 //   - deposit and withdraw run in web's FundsDialogs (screening, the mUSDC and SOL checks, simulation, proof progress
 //     and the receipt), and the devnet faucet is web's.
 import { useState } from 'react'
-import { ArrowDownToLine, ArrowUpFromLine, ExternalLink, EyeOff, KeyRound, Loader2, RefreshCw } from 'lucide-react'
+import { KeyRound, Loader2 } from 'lucide-react'
 import { useWalletStore } from '@/lib/store'
 import { cn, formatCredits } from '@/lib/utils'
-import { RPC_URL, TOKEN, USDC_FAUCET_URL, tokenLabel } from '@/lib/solana/config'
+import { RPC_URL, USDC_FAUCET_URL } from '@/lib/solana/config'
 import { useVault } from '@/lib/solana/vault'
 import { usePrivateConfig } from '@/lib/solana/mode'
 import { explainError } from '@/lib/solana/errors'
@@ -22,18 +22,39 @@ import { confirmSignature, requestTestUsdc, usdcName } from '@/lib/solana/deposi
 import { DepositDialog, WithdrawDialog } from './solana/FundsDialogs'
 import { Notice, Veil } from './solana/primitives'
 
-const TOKENS = [{ id: TOKEN.USDCX, symbol: tokenLabel('USDCX') }]
-
 const VAULT_STEP: Partial<Record<string, string>> = {
   unlocking: 'Waiting for the wallet signature…',
   syncing: 'Reading your private notes…',
 }
 
-export function PrivateBalancePanel({ className }: { className?: string } = {}) {
+function Figure({ label, children, foot }: { label: string; children: React.ReactNode; foot?: React.ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col p-6">
+      <p className="text-sm text-surface-400">{label}</p>
+      <div className="mt-2 flex min-h-[2.25rem] items-center text-[1.75rem] font-semibold leading-none tracking-tight text-white tabular-nums">
+        {children}
+      </div>
+      {foot && <div className="mt-3 text-xs text-surface-500">{foot}</div>}
+    </div>
+  )
+}
+
+export interface PortfolioTotals {
+  /** What the open positions are worth at current prices, in micro-USDC (rows whose value is unknown count 0). */
+  positions: number
+  /** How many positions can be claimed now, and what the claims pay, in micro-USDC. */
+  claimCount: number
+  claimAmount: number
+}
+
+export function PrivateBalancePanel({ totals, onReviewClaims, className }: {
+  totals: PortfolioTotals
+  onReviewClaims: () => void
+  className?: string
+}) {
   const { wallet, refreshBalance } = useWalletStore()
   const vault = useVault()
   const cfg = usePrivateConfig()
-  const [token, setToken] = useState<number>(TOKEN.USDCX)
   const [depositOpen, setDepositOpen] = useState(false)
   const [withdrawOpen, setWithdrawOpen] = useState(false)
   const [faucet, setFaucet] = useState<'idle' | 'busy' | 'done' | 'blocked' | string>('idle')
@@ -44,7 +65,6 @@ export function PrivateBalancePanel({ className }: { className?: string } = {}) 
   const tokenName = usdcName(cfg?.cluster ?? 'devnet')
   // F-02: notes can sit in several trees once the first one fills up.
   const multiTree = (snap?.trees.length ?? 0) > 1
-  const liveNotes = snap ? snap.notes.filter((n) => n.status === 'unspent' && n.amount > 0n).length : 0
 
   const getTestUsdc = async () => {
     if (!wallet.address) return
@@ -65,134 +85,105 @@ export function PrivateBalancePanel({ className }: { className?: string } = {}) 
     if (!o) void refreshBalance()
   }
 
+  const veil = <Veil label="Hidden until unlocked" className="h-8 w-60 max-w-full" />
+  const claimable = totals.claimCount > 0
+
   return (
-    <div className={cn('glass-card p-6', className)}>
-      <div className="flex items-center gap-3 mb-6">
-        <div className="w-10 h-10 rounded-xl bg-brand-500/10 flex items-center justify-center">
-          <EyeOff className="w-5 h-5 text-brand-400" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <h2 className="text-lg font-semibold text-white">Private balance</h2>
-          <p className="text-sm text-surface-400">Trades spend from here, so they are not linked to your account</p>
-        </div>
-        {unlocked && (
-          <button
-            onClick={() => void vault.refresh()}
-            aria-label="Rescan notes"
-            className="p-2 rounded-lg bg-white/[0.03] border border-white/[0.04] hover:bg-white/[0.06] transition-colors text-surface-400 hover:text-white"
+    <div className={className}>
+      <section id="private-balance" aria-label="Portfolio summary" className="glass-card scroll-mt-24 overflow-hidden">
+        <div className="grid divide-y divide-white/[0.05] md:grid-cols-3 md:divide-x md:divide-y-0">
+          <Figure label="Portfolio value" foot={unlocked ? 'Private cash plus positions at current prices' : undefined}>
+            {unlocked ? formatUsdc(snap.balance + BigInt(Math.round(totals.positions))) : veil}
+          </Figure>
+          <Figure
+            label="Private cash"
+            foot={unlocked ? (
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setDepositOpen(true)}
+                  className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
+                >
+                  Deposit
+                </button>
+                <button
+                  onClick={() => setWithdrawOpen(true)}
+                  disabled={snap.balance === 0n}
+                  className="rounded-lg border border-white/10 px-4 py-2 text-sm text-surface-200 transition-colors hover:border-white/20 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400 disabled:opacity-50"
+                >
+                  Withdraw
+                </button>
+              </div>
+            ) : undefined}
           >
-            <RefreshCw className="w-4 h-4" />
-          </button>
+            {unlocked ? <span data-testid="private-balance">{formatUsdc(snap.balance)}</span> : veil}
+          </Figure>
+          <Figure
+            label="Claimable"
+            foot={unlocked ? (
+              claimable ? (
+                <button onClick={onReviewClaims} className="text-sm text-yes-400 hover:text-yes-300">
+                  Claim {totals.claimCount === 1 ? '1 position' : `${totals.claimCount} positions`}
+                </button>
+              ) : 'Nothing to claim right now'
+            ) : undefined}
+          >
+            {unlocked ? <span className={cn(claimable ? 'text-yes-400' : 'text-surface-300')}>{formatUsdc(totals.claimAmount)}</span> : veil}
+          </Figure>
+        </div>
+
+        {!unlocked && (
+          <div className="flex flex-col gap-4 border-t border-white/[0.05] p-6 md:flex-row md:items-center md:justify-between">
+            <p className="max-w-2xl text-sm text-surface-300" data-testid="locked-note">
+              Your balance and positions are private notes that only this wallet can read. Unlocking takes one signature,
+              not a transaction; the keys stay in this tab&apos;s memory until you reload.
+            </p>
+            <button
+              onClick={() => void vault.unlock()}
+              disabled={busy || !wallet.address}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400 disabled:opacity-60"
+            >
+              {busy ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <KeyRound aria-hidden className="h-4 w-4" />}
+              <span>{busy ? VAULT_STEP[vault.status] : 'Unlock private balance'}</span>
+            </button>
+          </div>
+        )}
+      </section>
+
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-surface-500">
+        <span>Wallet (public): {formatCredits(wallet.balance.usdcxPublic)} {tokenName}</span>
+        {unlocked && (
+          <>
+            <button
+              onClick={getTestUsdc}
+              disabled={faucet === 'busy' || !wallet.address}
+              className="text-brand-400 hover:text-brand-300 disabled:opacity-50"
+            >
+              {faucet === 'busy' ? 'Asking the faucet…' : 'Get test mUSDC'}
+            </button>
+            {faucet === 'done' && <span className="text-yes-400">The devnet faucet sent test mUSDC to this wallet.</span>}
+            {faucet === 'blocked' && (
+              <span>
+                This browser could not reach the faucet; use the{' '}
+                <a href={USDC_FAUCET_URL} target="_blank" rel="noopener noreferrer" className="text-brand-400 hover:text-brand-300">pm-AMM devnet app</a>.
+              </span>
+            )}
+            {faucet !== 'idle' && faucet !== 'busy' && faucet !== 'done' && faucet !== 'blocked' && <span className="text-no-400">{faucet}</span>}
+          </>
         )}
       </div>
 
-      <div className="flex gap-2 mb-4">
-        {TOKENS.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setToken(t.id)}
-            disabled={busy}
-            className={cn(
-              'px-3 py-1.5 rounded-lg text-sm transition-colors',
-              token === t.id ? 'bg-brand-500/20 text-brand-300' : 'bg-white/[0.03] text-surface-400 hover:text-white',
-            )}
-          >
-            {t.symbol}
-          </button>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 mb-4">
-        <div className="p-4 rounded-xl bg-white/[0.02]">
-          <p className="text-sm text-surface-400 mb-1">Private</p>
-          {unlocked ? (
-            <p className="text-lg font-bold text-white" data-testid="private-balance">{formatUsdc(snap.balance)}</p>
-          ) : (
-            <Veil label="Hidden until unlocked" className="h-7 min-w-0 w-full" />
-          )}
-        </div>
-        <div className="p-4 rounded-xl bg-white/[0.02]">
-          <p className="text-sm text-surface-400 mb-1">Wallet</p>
-          <p className="text-lg font-bold text-white">{formatCredits(wallet.balance.usdcxPublic)} {tokenName}</p>
-        </div>
-      </div>
-
-      {unlocked && (
-        <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-surface-400">
-          <span>No test {tokenName}?</span>
-          <button
-            onClick={getTestUsdc}
-            disabled={faucet === 'busy' || !wallet.address}
-            className="px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.08] text-surface-200 transition-colors disabled:opacity-50"
-          >
-            {faucet === 'busy' ? 'Asking the faucet…' : 'Get test mUSDC'}
-          </button>
-          <a href={USDC_FAUCET_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-brand-400 hover:text-brand-300">
-            <span>pm-AMM devnet app</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
-          {faucet === 'done' && <span className="text-yes-400">The devnet faucet sent test mUSDC to this wallet.</span>}
-          {faucet === 'blocked' && <span className="text-surface-400">This browser could not reach the faucet; use the pm-AMM app.</span>}
-          {faucet !== 'idle' && faucet !== 'busy' && faucet !== 'done' && faucet !== 'blocked' && <span className="text-no-400">{faucet}</span>}
-        </div>
-      )}
-
-      {!unlocked ? (
-        <>
-        <button
-          onClick={() => void vault.unlock()}
-          disabled={busy || !wallet.address}
-          className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-brand-500/15 border border-brand-500/30 text-brand-300 hover:bg-brand-500/25 transition-all text-sm disabled:opacity-60"
-        >
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
-          <span>{busy ? VAULT_STEP[vault.status] : 'Unlock private balance'}</span>
-        </button>
-        <p className="mt-2 text-xs text-surface-400" data-testid="locked-note">
-          Your deposits stay in the pool. The keys that read them live only in this tab&apos;s memory, so after a reload
-          or a wallet reconnect you unlock again with one signature.
+      {multiTree && snap && (
+        <p className="mt-2 px-1 text-xs text-surface-400" data-testid="multi-tree">
+          Your notes sit in trees {snap.trees.map((t) => `#${t}`).join(' and ')}. Closed trees stay spendable; an order that
+          needs notes from more than one runs as several private actions.
         </p>
-        </>
-      ) : (
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              onClick={() => setDepositOpen(true)}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-yes-500/10 border border-yes-500/30 text-yes-400 hover:bg-yes-500/20 transition-all text-sm"
-            >
-              <ArrowDownToLine className="w-4 h-4" />
-              <span>Deposit</span>
-            </button>
-            <button
-              onClick={() => setWithdrawOpen(true)}
-              disabled={snap.balance === 0n}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white/[0.04] border border-white/10 text-surface-200 hover:bg-white/[0.08] transition-all text-sm disabled:opacity-50"
-            >
-              <ArrowUpFromLine className="w-4 h-4" />
-              <span>Withdraw</span>
-            </button>
-          </div>
-          <p className="font-mono text-xs text-surface-500">
-            key {vault.keyId} · {liveNotes} notes · {snap.leafCount} leaves scanned{snap.treeCount > 1 ? ` in ${snap.treeCount} trees` : ''}
-          </p>
-          {multiTree && (
-            <p className="text-xs text-surface-400" data-testid="multi-tree">
-              Your notes sit in trees {snap.trees.map((t) => `#${t}`).join(' and ')}. Closed trees stay spendable; an order that
-              needs notes from more than one runs as several private actions.
-            </p>
-          )}
-        </div>
       )}
 
       {vault.error && (
-        <Notice tone="error" title={vault.error.title} detail={vault.error.detail} className="mt-3">
+        <Notice tone="error" title={vault.error.title} detail={vault.error.detail} className="mt-4">
           {vault.error.next}
         </Notice>
       )}
-
-      <p className="mt-4 text-xs text-surface-500">
-        Deposits and withdrawals are public on Solana. Everything in between is private. Keys stay in this tab&apos;s memory:
-        a reload locks the balance until the same wallet signs again.
-      </p>
 
       <DepositDialog open={depositOpen} onOpenChange={closed(setDepositOpen)} />
       <WithdrawDialog open={withdrawOpen} onOpenChange={closed(setWithdrawOpen)} />

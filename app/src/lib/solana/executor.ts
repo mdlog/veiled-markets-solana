@@ -124,6 +124,33 @@ async function venueCall(action: VenueAction, market: { address: string; marketI
   return r;
 }
 
+/**
+ * Portfolio's claim of a venue position, in its row: MKT_REDEEM of every note of the winning outcome (1 USDC a share),
+ * or MKT_REFUND of a cancelled market's (pro rata), proved in this browser and relayed. The wallet signs nothing.
+ */
+export async function claimVenuePosition(
+  marketId: string,
+  outcome: number,
+  mode: 'redeem' | 'refund',
+  onStep?: (s: PrivateStep) => void,
+): Promise<ExecResult> {
+  const off = onStep ? onPrivateStep(onStep) : () => undefined;
+  try {
+    const m = await venueMarketFor(marketId);
+    if (!m) throw new DataError('not-found', 'This venue market is not on this cluster any more.');
+    const engine = await getEngine();
+    const keys = await noteKeys();
+    const snap = await engine.sync(keys, keys.wallet);
+    const held = snap.notes
+      .filter((n) => n.status !== 'spent' && n.kind === KIND.VENUE_SHARE && n.asset.toString() === m.marketId && n.sub === outcome)
+      .reduce((s, n) => s + n.amount, 0n);
+    if (held === 0n) throw new DataError('not-found', 'This position was already claimed. Refresh your positions.');
+    return await venueCall(mode, m, outcome, held);
+  } finally {
+    off();
+  }
+}
+
 /** The slippage a NEAR form allowed, from its expected and minimum outputs (10 bps to 50 %). */
 const slippageOf = (expected: bigint, min: bigint): number => {
   if (expected <= 0n || min <= 0n || min >= expected) return 100;

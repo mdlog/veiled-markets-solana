@@ -92,7 +92,7 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
 
   // The stake note (kind 4) is an Up or Down bet in Portfolio; the private balance spent the 2 USDC.
   await nav(page, 'Portfolio')
-  await expect(page.getByText('Solana Up or Down').first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('turbo-position').first()).toContainText('Solana Up or Down', { timeout: 30_000 })
   await expect(page.getByTestId('private-balance')).toHaveText('0.00 USDC', { timeout: 30_000 })
 
   // The venue admin cancels the round before its settle (Trust's demo controls play the admin).
@@ -110,27 +110,13 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
   await page.waitForTimeout(800)
   await page.screenshot({ path: `${SHOTS}turbo-refund-due.png` })
 
-  // My Bets' Refund opens the claim modal. It reads the notes once when it opens and then holds still: reading the
-  // notes signals "notes changed", and Portfolio's refresh on that signal must not make the modal read them again
-  // (it did, every second or two, so the modal flickered between "Fetching..." and its records).
-  await page.getByRole('button', { name: /^Unredeemed/ }).click()
-  await page.getByRole('button', { name: 'Refund', exact: true }).first().click({ timeout: 30_000 })
-  await expect(page.getByRole('heading', { name: 'Claim Refund' })).toBeVisible()
-  await page.waitForTimeout(2_000)
-  await page.evaluate(() => {
-    const w = window as unknown as { __fetching: number }
-    w.__fetching = 0
-    let was = document.body.innerText.includes('Fetching...')
-    new MutationObserver(() => {
-      const now = document.body.innerText.includes('Fetching...')
-      if (now && !was) w.__fetching++
-      was = now
-    }).observe(document.body, { subtree: true, childList: true, characterData: true })
-  })
-  await page.waitForTimeout(8_000)
-  expect(await page.evaluate(() => (window as unknown as { __fetching: number }).__fetching)).toBe(0)
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Claim Refund' })).toBeHidden()
+  // The refund is the one claim in Portfolio: the summary counts it, and the Claimable tab lists the same row (the
+  // page has one list of positions, so a claim no longer shows up in two places).
+  const summary = page.getByRole('region', { name: 'Portfolio summary' })
+  await expect(summary).toContainText('Claim 1 position')
+  await summary.getByRole('button', { name: 'Claim 1 position' }).click()
+  await expect(page.getByRole('tab', { name: /^Claimable/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(row).toBeVisible()
   await row.getByRole('button', { name: 'Claim refund' }).click()
   await expect
     .poll(async () => ((await row.count()) === 0 ? 'gone' : await row.getAttribute('data-state')), { timeout: 120_000 })
@@ -138,9 +124,9 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
   expect(await signCount(page)).toBe(signsAfterDeposit)
   // The stake is back in the private balance (it was 0.00 after the bet).
   await expect(page.getByTestId('private-balance')).not.toHaveText('0.00 USDC', { timeout: 60_000 })
-  // My Bets no longer offers the claim: the bet record is marked paid.
-  await page.getByRole('button', { name: /^Unredeemed/ }).click()
-  await expect(page.getByText('No unredeemed bets')).toBeVisible({ timeout: 30_000 })
+  // Nothing is left to claim.
+  await expect(page.getByText('Nothing to claim', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(summary).toContainText('Nothing to claim right now')
 
   // VerifyTurbo: a settled round's baseline and close, read on chain from the Pyth account, with both links.
   await goInApp(page, '/turbo/SOL')

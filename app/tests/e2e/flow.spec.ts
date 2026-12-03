@@ -44,7 +44,7 @@ test('unlock, deposit, buy privately, see the veil on Radar, withdraw, disclose'
 
   // F2: the first unlock asks for the signature twice and checks the wallet is deterministic.
   await unlock(page)
-  await expect(page.getByRole('heading', { name: 'Private balance' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Portfolio summary' })).toBeVisible()
   await expect(page.getByTestId('private-balance')).toHaveText('0.00 USDC')
   expect(await signCount(page)).toBe(2)
 
@@ -58,7 +58,9 @@ test('unlock, deposit, buy privately, see the veil on Radar, withdraw, disclose'
   await dialog.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect(page.getByTestId('private-balance')).toHaveText('100.00 USDC')
-  await expect(page.getByText('Deposited 100.00 USDC').first()).toBeVisible()
+  // The deposit is public: Privacy lists it under what the chain shows about this wallet.
+  await page.getByRole('tab', { name: 'Privacy' }).click()
+  await expect(page.getByRole('region', { name: 'What the chain shows about this wallet' }).getByText('Deposited 100.00 USDC')).toBeVisible()
 
   // F4: private buy with a real Groth16 proof built in the browser worker.
   await openMarket(page, UNREGISTERED)
@@ -109,6 +111,7 @@ test('unlock, deposit, buy privately, see the veil on Radar, withdraw, disclose'
   await expect(page.getByRole('table', { name: 'Your private positions' }).getByRole('row')).toHaveCount(2)
 
   // F9: download a receipt and check it on /verify.
+  await page.getByRole('tab', { name: 'Privacy' }).click()
   const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Receipt' }).first().click()])
   const receipt = readFileSync((await dl.path()) ?? '', 'utf8')
 

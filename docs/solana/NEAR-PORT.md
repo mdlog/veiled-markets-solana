@@ -566,6 +566,7 @@ modals had no step text.
 - `hooks/useAleoTransaction.ts` (poll → signature status)
 - `components/WalletBridge.tsx` (no Supabase key derivation)
 - `components/PrivateBalancePanel.tsx` → vault + FundsDialogs
+- `pages/MyBets.tsx` (Portfolio): redesigned on 3 Dec 2026 at the user's request. One summary strip (value, private cash, claimable) and the tabs Positions, Claimable, History and Privacy over one list read from the notes, each claim in its row; the NEAR stat cards, P&L chart and bet-record tabs are gone, so a claim no longer shows up twice. Moved here from "Adapt in place".
 - `components/ParlayPoolAdmin.tsx` (direct NEAR calls)
 - `components/governance/NearGovernance.tsx` → VenueGovernance
 - `components/landing/data.ts`
@@ -574,7 +575,7 @@ modals had no step text.
 
 **Adapt in place (chain-coupled, through the seams)**
 - `lib/aleo-client.ts`, `lib/store.ts`, `lib/market-store.ts`, `lib/turbo-client.ts`, `lib/parlay-store.ts`, `lib/parlay-helpers.ts`, `lib/credits-record.ts`, `lib/private-stablecoin.ts`
-- `pages/{Dashboard, MarketDetail, MyBets, MyParlays, CreateMarket, Turbo, TurboDetail, VerifyTurbo}.tsx`
+- `pages/{Dashboard, MarketDetail, MyParlays, CreateMarket, Turbo, TurboDetail, VerifyTurbo}.tsx`
 - `components/{LiquidityPanel, ResolvePanel, CreatorFeesPanel, ClaimWinningsModal, TurboMarketPanel, TurboRollingView, ParlaySlip, ParlayConfirmModal, ParlayClaimModal, DashboardHeader, TokenSelect}`
 
 **Keep (chain-agnostic)**

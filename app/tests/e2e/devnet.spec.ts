@@ -188,7 +188,7 @@ test('live devnet: unlock, deposit, private buy, sell, withdraw to origin', asyn
   // Live program: no demo banner.
   await expect(page.getByText('The Veiled program is not live here yet', { exact: false })).toHaveCount(0)
   await page.getByRole('button', { name: 'Unlock private balance' }).click()
-  await expect(page.getByRole('heading', { name: 'Private balance' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('region', { name: 'Portfolio summary' })).toBeVisible({ timeout: 60_000 })
   const before = (await page.getByTestId('private-balance').textContent()) ?? ''
   let buySig = BUY_SIG
   if (!buySig) {
@@ -291,7 +291,7 @@ test('live devnet: screenshots with a held private position', async ({ page }) =
   await installDevnetWallet(page, kp)
   await connectDevnet(page)
   await page.getByRole('button', { name: 'Unlock private balance' }).click()
-  await expect(page.getByRole('heading', { name: 'Private balance' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('region', { name: 'Portfolio summary' })).toBeVisible({ timeout: 60_000 })
 
   if (process.env.DEVNET_BUY !== '0') {
     await openMarket(page, MARKET)
@@ -350,7 +350,7 @@ test('live devnet: a wallet with no mUSDC is stopped before it signs, then gets 
   await installDevnetWallet(page, kp)
   await connectDevnet(page)
   await page.getByRole('button', { name: 'Unlock private balance' }).click()
-  await expect(page.getByRole('heading', { name: 'Private balance' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('region', { name: 'Portfolio summary' })).toBeVisible({ timeout: 60_000 })
 
   await page.getByRole('button', { name: 'Deposit', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Deposit USDC' })

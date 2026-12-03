@@ -61,7 +61,7 @@ test('live devnet parlay: two approved legs, a private buy, and the ticket in My
   await installDevnetWallet(page, kp)
   await connectDevnet(page)
   await page.getByRole('button', { name: 'Unlock private balance' }).click()
-  await expect(page.getByRole('heading', { name: 'Private balance' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('region', { name: 'Portfolio summary' })).toBeVisible({ timeout: 60_000 })
 
   // The legs: from the environment, or the first two approved ones the app read.
   await nav(page, 'Markets')
