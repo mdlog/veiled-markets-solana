@@ -11,7 +11,7 @@ import {
   Search,
   ClipboardPaste,
 } from 'lucide-react'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { type Bet, useBetsStore, useWalletStore, outcomeToIndex } from '@/lib/store'
 import { useAleoTransaction } from '@/hooks/useAleoTransaction'
 import { cn, formatCredits, getTokenSymbol } from '@/lib/utils'
@@ -180,9 +180,16 @@ export function ClaimWinningsModal({
     }
   }, [bet, expectedQuantity, isRefund, matchesCurrentBet, sortRecordsForBet, isTurboBet, markBetClaimed, onClaimSuccess, wallet.address])
 
+  // Read the records when the modal opens, or when its bet or the wallet changes: not whenever fetchRecords is rebuilt.
+  // Reading the notes signals "notes changed", Portfolio re-renders on that signal (and its onClaimSuccess is a new
+  // function each time), so re-reading on every rebuild looped and the modal flickered between "Fetching..." and its
+  // records.
+  const fetchRecordsRef = useRef(fetchRecords)
+  fetchRecordsRef.current = fetchRecords
+  const betId = bet?.id
   useEffect(() => {
-    if (isOpen && bet && wallet.connected) {
-      fetchRecords()
+    if (isOpen && betId && wallet.connected) {
+      fetchRecordsRef.current()
     }
     if (!isOpen) {
       // Reset state when modal closes
@@ -192,7 +199,7 @@ export function ClaimWinningsModal({
       setShowPasteInput(false)
       setPastedRecord('')
     }
-  }, [isOpen, bet, wallet.connected, fetchRecords])
+  }, [isOpen, betId, wallet.connected])
 
   const handleClose = () => {
     setError(null)

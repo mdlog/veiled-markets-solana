@@ -109,6 +109,28 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
   await row.scrollIntoViewIfNeeded()
   await page.waitForTimeout(800)
   await page.screenshot({ path: `${SHOTS}turbo-refund-due.png` })
+
+  // My Bets' Refund opens the claim modal. It reads the notes once when it opens and then holds still: reading the
+  // notes signals "notes changed", and Portfolio's refresh on that signal must not make the modal read them again
+  // (it did, every second or two, so the modal flickered between "Fetching..." and its records).
+  await page.getByRole('button', { name: /^Unredeemed/ }).click()
+  await page.getByRole('button', { name: 'Refund', exact: true }).first().click({ timeout: 30_000 })
+  await expect(page.getByRole('heading', { name: 'Claim Refund' })).toBeVisible()
+  await page.waitForTimeout(2_000)
+  await page.evaluate(() => {
+    const w = window as unknown as { __fetching: number }
+    w.__fetching = 0
+    let was = document.body.innerText.includes('Fetching...')
+    new MutationObserver(() => {
+      const now = document.body.innerText.includes('Fetching...')
+      if (now && !was) w.__fetching++
+      was = now
+    }).observe(document.body, { subtree: true, childList: true, characterData: true })
+  })
+  await page.waitForTimeout(8_000)
+  expect(await page.evaluate(() => (window as unknown as { __fetching: number }).__fetching)).toBe(0)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Claim Refund' })).toBeHidden()
   await row.getByRole('button', { name: 'Claim refund' }).click()
   await expect
     .poll(async () => ((await row.count()) === 0 ? 'gone' : await row.getAttribute('data-state')), { timeout: 120_000 })
