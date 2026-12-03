@@ -13,7 +13,7 @@ import {
 } from './evidence-agent.js';
 import { POT_DISCRIMINATOR, POT_JUDGE_OFFSET } from './evidence-judge.js';
 import type { Logger } from './log.js';
-import { MAX_EVIDENCE_BYTES, decodeEvidencePot, marketPda, voteOutcome, votePda } from './sdk.js';
+import { MAX_EVIDENCE_BYTES, claimVoterBond, decodeEvidencePot, marketPda, voteOutcome, votePda } from './sdk.js';
 import type { Sender } from './sender.js';
 import type { Venue } from './venue.js';
 
@@ -29,8 +29,10 @@ export class VoterState {
   readonly tried = new Map<string, number>();
   /** Markets voted on by this process (a dry run included). */
   readonly done = new Set<string>();
+  /** Markets whose bond this process claimed (or found nothing to claim on). */
+  readonly claimed = new Set<string>();
   usdcMint: PublicKey | undefined;
-  readonly counts = { voted: 0, declined: 0, failed: 0 };
+  readonly counts = { voted: 0, declined: 0, failed: 0, bondsClaimed: 0 };
 }
 
 export interface VoterDeps {
@@ -52,19 +54,8 @@ export async function voteDue(d: VoterDeps): Promise<number> {
   const now = d.now ? d.now() : Math.floor(Date.now() / 1000);
   const programId = d.venue.programId;
   const voter = d.sender.payer;
-  const ids = new Set<bigint>();
-  // Only the pots this key judges (filtered by the node, and checked again here).
-  const filters = [{ offset: 0, bytes: POT_DISCRIMINATOR }, { offset: POT_JUDGE_OFFSET, bytes: voter.toBytes() }];
-  for (const { account } of await d.chain.findAccounts(programId, filters)) {
-    try {
-      const pot = decodeEvidencePot(account.data);
-      if (pot.judge.equals(voter)) ids.add(pot.marketId);
-    } catch {
-      // Not this layout.
-    }
-  }
-  if (!ids.size) return 0;
-  const list = [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const list = await ownPotMarkets(d);
+  if (!list.length) return 0;
   const accounts = await d.chain.getAccounts(list.map((id) => marketPda(id, programId)));
   const due: MarketBrief[] = [];
   for (const acc of accounts) {
@@ -96,6 +87,81 @@ export async function voteDue(d: VoterDeps): Promise<number> {
     if (await voteOne(d, m, now)) cast++;
   }
   return cast;
+}
+
+/** The venue market ids of the pots this key judges (filtered by the node, and checked again here), ascending. */
+async function ownPotMarkets(d: VoterDeps): Promise<bigint[]> {
+  const voter = d.sender.payer;
+  const ids = new Set<bigint>();
+  const filters = [{ offset: 0, bytes: POT_DISCRIMINATOR }, { offset: POT_JUDGE_OFFSET, bytes: voter.toBytes() }];
+  for (const { account } of await d.chain.findAccounts(d.venue.programId, filters)) {
+    try {
+      const pot = decodeEvidencePot(account.data);
+      if (pot.judge.equals(voter)) ids.add(pot.marketId);
+    } catch {
+      // Not this layout.
+    }
+  }
+  return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * Takes the AI's bond back on every market of its pots that is final: resolved, cancelled, or past its dispute
+ * deadline with the votes counted (claim_voter_bond settles the market first). A winning vote is paid its bond, its
+ * share of the slashed bonds and, if it voted first, the resolver reward; a losing one gets nothing but the Vote
+ * account's rent. Once per market; returns the claims sent.
+ */
+export async function claimBondsDue(d: VoterDeps): Promise<number> {
+  const now = d.now ? d.now() : Math.floor(Date.now() / 1000);
+  const programId = d.venue.programId;
+  const voter = d.sender.payer;
+  const list = (await ownPotMarkets(d)).filter((id) => !d.state.claimed.has(id.toString()));
+  if (!list.length) return 0;
+  const accounts = await d.chain.getAccounts(list.map((id) => marketPda(id, programId)));
+  const final: MarketBrief[] = [];
+  for (const acc of accounts) {
+    if (!acc) continue;
+    let m: MarketBrief;
+    try {
+      m = decodeMarket(d.venue, acc.data);
+    } catch {
+      continue;
+    }
+    const settled = m.status === MARKET_STATUS.RESOLVED || m.status === MARKET_STATUS.CANCELLED;
+    const settles = m.status === MARKET_STATUS.PENDING_FINALIZATION && m.disputeDeadline > 0 && now >= m.disputeDeadline;
+    if (settled || settles) final.push(m);
+  }
+  if (!final.length) return 0;
+  const votes = await d.chain.getAccounts(final.map((m) => votePda(marketPda(m.id, programId), voter, programId)));
+  let sent = 0;
+  for (const [i, m] of final.entries()) {
+    const id = m.id.toString();
+    if (!votes[i]) {
+      // Never voted here, or already claimed (the claim closes the Vote account).
+      if (m.status === MARKET_STATUS.RESOLVED || m.status === MARKET_STATUS.CANCELLED) d.state.claimed.add(id);
+      continue;
+    }
+    if (!d.state.usdcMint) {
+      const [cfg] = await d.chain.getAccounts([d.venue.config]);
+      if (!cfg) throw new Error('VenueConfig not found');
+      d.state.usdcMint = d.venue.decodeConfig(cfg.data).usdcMint;
+    }
+    const res = await d.sender.send({
+      action: 'claim_bond',
+      ix: claimVoterBond({ market: m.id, voter, usdcMint: d.state.usdcMint, programId }),
+      context: { market: id },
+    });
+    if (!res.ok) {
+      d.state.counts.failed++;
+      d.log.warn('claim_voter_bond failed', { market: id, stage: res.stage, error: res.error, code: res.code });
+      continue;
+    }
+    d.state.claimed.add(id);
+    d.state.counts.bondsClaimed++;
+    sent++;
+    d.log.info(res.dryRun ? 'dry run: AI bond claim, not sent' : 'AI bond claimed', { market: id, ...(res.dryRun ? {} : { signature: res.signature }) });
+  }
+  return sent;
 }
 
 async function voteOne(d: VoterDeps, m: MarketBrief, now: number): Promise<boolean> {

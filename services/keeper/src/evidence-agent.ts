@@ -27,6 +27,8 @@ export interface MarketBrief {
   closeTs: number;
   resolutionDeadline: number;
   votingDeadline: number;
+  /** 0 until the votes are counted. */
+  disputeDeadline: number;
   metadataHash: string;
 }
 
@@ -45,6 +47,7 @@ export function decodeMarket(venue: Venue, data: Uint8Array): MarketBrief {
     closeTs: num(raw.close_ts),
     resolutionDeadline: num(raw.resolution_deadline),
     votingDeadline: num(raw.voting_deadline),
+    disputeDeadline: num(raw.dispute_deadline),
     metadataHash: Buffer.from(raw.metadata_hash as number[]).toString('hex'),
   };
 }

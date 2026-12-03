@@ -6,7 +6,7 @@
 // API (VEILED_API_URL), both with the token in AI_INTERNAL_TOKEN_FILE.
 import http from 'node:http';
 import { Keypair } from '@solana/web3.js';
-import { VoterState, voteDue } from './ai-voter.js';
+import { VoterState, claimBondsDue, voteDue } from './ai-voter.js';
 import { RpcChain } from './chain.js';
 import { ConfigError, type KeeperConfig, loadConfig, readKeypair, readTokenFile } from './config.js';
 import { HttpEvidenceAi, HttpEvidenceApi } from './evidence-agent.js';
@@ -106,7 +106,10 @@ async function main(): Promise<void> {
       if (voting) return;
       voting = true;
       try {
-        await voteDue({ chain, sender: aiSender, venue, api, ai, log, state: voterState });
+        const vd = { chain, sender: aiSender, venue, api, ai, log, state: voterState };
+        await voteDue(vd);
+        // Then its bonds back on the markets that are final.
+        await claimBondsDue(vd).catch((e: unknown) => log.warn('AI bond claims failed', { error: (e as Error).message }));
       } finally {
         voting = false;
       }

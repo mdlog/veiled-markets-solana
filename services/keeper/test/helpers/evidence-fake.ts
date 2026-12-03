@@ -88,7 +88,7 @@ function zeroStruct(idl: Idl, name: string): Record<string, unknown> {
 }
 
 export interface MarketFields {
-  id: bigint; n: number; status: number; closeTs: number; resolutionDeadline: number; votingDeadline?: number; metadataHash: Uint8Array;
+  id: bigint; n: number; status: number; closeTs: number; resolutionDeadline: number; votingDeadline?: number; disputeDeadline?: number; metadataHash: Uint8Array;
 }
 export const STATUS = { ACTIVE: 1, CLOSED: 2, RESOLVED: 3, CANCELLED: 4, PENDING_RESOLUTION: 5, PENDING_FINALIZATION: 6, DISPUTED: 7 } as const;
 
@@ -141,7 +141,7 @@ export class FakeEvidenceChain implements EvidenceChain, Sender {
     const raw = zeroStruct(venue.idl, 'Market');
     Object.assign(raw, {
       id: new BN(f.id.toString()), n: f.n, status: f.status, close_ts: new BN(f.closeTs), resolution_deadline: new BN(f.resolutionDeadline),
-      voting_deadline: new BN(f.votingDeadline ?? 0), metadata_hash: [...f.metadataHash],
+      voting_deadline: new BN(f.votingDeadline ?? 0), dispute_deadline: new BN(f.disputeDeadline ?? 0), metadata_hash: [...f.metadataHash],
     });
     const key = marketPda(f.id, PROGRAM);
     this.accounts.set(key.toBase58(), { owner: PROGRAM, data: Uint8Array.from(await venue.coder.accounts.encode('Market', raw)), lamports: 1 });
@@ -193,8 +193,12 @@ export class FakeEvidenceChain implements EvidenceChain, Sender {
     } else if (d.subarray(0, 8).equals(disc('global', 'vote_outcome'))) {
       // vote_outcome accounts: voter, config, market, vote, ...
       this.put(req.ix.keys[3]!.pubkey, Buffer.from(disc('account', 'Vote')));
+    } else if (d.subarray(0, 8).equals(disc('global', 'claim_voter_bond'))) {
+      // The claim closes the voter's Vote account.
+      const vote = req.ix.keys.find((k) => Buffer.from(this.accounts.get(k.pubkey.toBase58())?.data ?? []).subarray(0, 8).equals(disc('account', 'Vote')));
+      if (vote) this.accounts.delete(vote.pubkey.toBase58());
     } else {
-      throw new Error('the fake chain applies judge_evidence and vote_outcome only');
+      throw new Error('the fake chain applies judge_evidence, vote_outcome and claim_voter_bond only');
     }
     if (fail?.landed) return this.record(req, { ok: false, stage: fail.stage, error: fail.error, code: null, signature: null });
     return this.record(req, { ok: true, dryRun: false, signature: `sig${this.sent.length}`, computeUnitLimit: 10_000 });

@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { Keypair } from '@solana/web3.js';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { RECEIPT_BASE_URL, VoterState, voteDue, type VoterDeps } from '../src/ai-voter.js';
+import { RECEIPT_BASE_URL, VoterState, claimBondsDue, voteDue, type VoterDeps } from '../src/ai-voter.js';
 import { memoryLogger } from '../src/log.js';
 import { marketPda, votePda } from '../src/sdk.js';
 import {
@@ -170,5 +170,61 @@ describe('voteDue', () => {
     api.metadata_.clear();
     expect(await voteDue(deps())).toBe(0);
     expect(ai.voteInputs).toHaveLength(0);
+  });
+});
+
+describe('claimBondsDue: the AI takes its bond back once the market is final', () => {
+  const VOTED = T0 - 7_200;
+  const setVote = () => chain.accounts.set(votePda(marketPda(MARKET, PROGRAM), chain.payer, PROGRAM).toBase58(), { owner: PROGRAM, data: new Uint8Array(8), lamports: 1 });
+  const resolved = (status: number, disputeDeadline = 0) =>
+    chain.setMarket({ id: MARKET, n: 2, status, closeTs: CLOSE, resolutionDeadline: DEADLINE, votingDeadline: VOTED, disputeDeadline, metadataHash: META_HASH });
+
+  it('claims on a resolved market where its vote exists: claim_voter_bond, signed by the AI key, once', async () => {
+    await resolved(STATUS.RESOLVED);
+    setVote();
+    expect(await claimBondsDue(deps())).toBe(1);
+    expect(chain.sent).toHaveLength(1);
+    const ix = chain.sent[0]!.req.ix;
+    expect(ix.programId.equals(PROGRAM)).toBe(true);
+    expect(ix.keys[0]!.pubkey.equals(chain.payer)).toBe(true);
+    expect(ix.keys.some((k) => k.pubkey.equals(votePda(marketPda(MARKET, PROGRAM), chain.payer, PROGRAM)))).toBe(true);
+    expect(chain.sent[0]!.req.action).toBe('claim_bond');
+    expect(await claimBondsDue(deps())).toBe(0);
+    expect(chain.sent).toHaveLength(1);
+  });
+
+  it('claims on a cancelled market (the bond comes back whole)', async () => {
+    await resolved(STATUS.CANCELLED);
+    setVote();
+    expect(await claimBondsDue(deps())).toBe(1);
+  });
+
+  it('waits while the dispute window is open, and claims once it has passed (the claim settles the market first)', async () => {
+    await resolved(STATUS.PENDING_FINALIZATION, T0 + 600);
+    setVote();
+    expect(await claimBondsDue(deps())).toBe(0);
+    expect(chain.sent).toHaveLength(0);
+    clock.t = T0 + 601;
+    expect(await claimBondsDue(deps())).toBe(1);
+  });
+
+  it('does nothing without its vote, before the close, or on a disputed market', async () => {
+    await resolved(STATUS.RESOLVED);
+    expect(await claimBondsDue(deps())).toBe(0);
+    setVote();
+    await resolved(STATUS.DISPUTED, T0 - 1);
+    expect(await claimBondsDue(deps())).toBe(0);
+    await resolved(STATUS.CLOSED);
+    expect(await claimBondsDue(deps())).toBe(0);
+    expect(chain.sent).toHaveLength(0);
+  });
+
+  it('does not claim on a market whose pot another key judges', async () => {
+    chain.accounts.clear();
+    await chain.setConfig();
+    chain.setPot({ marketId: MARKET, cutoff: CLOSE - 600, judge: Keypair.generate().publicKey });
+    await resolved(STATUS.RESOLVED);
+    setVote();
+    expect(await claimBondsDue(deps())).toBe(0);
   });
 });
