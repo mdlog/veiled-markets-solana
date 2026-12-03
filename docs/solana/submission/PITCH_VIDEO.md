@@ -2,102 +2,96 @@
 
 - **Why 3:00.** The rules set no video length. We use the limits that the winners of the platform's previous event
   worked to: 3:00 for the pitch, 5:00 for the technical video (`docs/solana/research/01-judges-organizer.md` §4).
-- **The first 15 seconds.** Judges skim, so they must show the problem on screen, not a title card.
+- **The first 15 seconds.** Judges skim, so they must show the wedge on screen, not a title card: a settled market's
+  **Settlement report**.
 - **Where it is recorded.** Every shot comes from the live site, https://veiled.mdloglabs.org, or from the Solana
   Explorer on devnet.
+- **What it shows.** The venue-only app of 3 Dec: real-event markets, the rules locked on chain, a private trade, the
+  evidence pot, the AI's bonded vote, the AI review, the settlement report, a Portfolio refund and the For agents
+  page. pm-AMM markets are no longer listed, and Radar is hidden; neither appears.
 - **Feature status.** It comes from the README's [What works today](../../../README.md#what-works-today) table.
-  Today the app shows the private pm-AMM flow, so the venue appears on the explorer in shot 9. **TODO(ui):** once
-  `FEATURES.venueMarkets`, `turbo` or `parlays` is on at the live site, replace shot 9 with the app screens in the
-  alternative below.
 - **Pace.** About 150 words a minute. Each shot shows its word count.
 
 ## Hard rules
 
-- **Shots 5–8 must be real devnet.** That means a relayer-signed `transact` on `DUq696…Ss4i`, with real pm-AMM shares
-  moving into the pool.
-  - If the app shows the yellow DEMO banner, the take is unusable for these shots. A receipt that reads "simulated
-    (demo pool)" is unusable too.
-  - The program side is proven: the 2 Dec smoke test ran a deposit, BUY, SELL and WITHDRAW on devnet, with the relayer
-    as the only signer of the trades (`docs/solana/DEVNET.md`).
-  - That run was scripted. The app's live devnet click-through is not recorded in the repo yet (`app/PORT-REPORT.md`
-    §2). **Rehearse it in the browser before recording.** TODO(ui)
+- **Shot 5 must be real devnet.** That means a relayer-signed `transact` on `DUq696…Ss4i`. If the app shows the
+  yellow DEMO banner, or a receipt reads "simulated (demo pool)", the take is unusable. The path is proven: the app's
+  venue buy [`3bg5U5…`](https://explorer.solana.com/tx/3bg5U54q8AfxtwyVTuvrF5G5vcdsup2PzmCtyzZcotDwUXcj3u4FUpXDZhBVfQpE1Fy81UcfRNm9YaWFpan7sf8G?cluster=devnet)
+  (README "What works today").
 - **Words we never say:** "anonymous", "untraceable", "audited", "mainnet", "users" (we have none outside the team),
-  or "any market". Private BUYs are allowed only on listed markets.
+  "trustless", and "the AI decides" or "the AI resolves". The AI casts one bonded vote of the three a market needs.
 
 ## Before recording
 
 - [ ] **The live site is on the real engine.** Open https://veiled.mdloglabs.org/v1/config. It must show
   `"deployed": true` and the relayer enabled, and the app must show no DEMO banner.
 - [ ] **A recording wallet** (Phantom or Solflare) on devnet.
-  - It must not be the admin, relayer, keeper or screening key.
+  - It must not be the admin, relayer, keeper, screening or AI judge key (`2W4b5V…`).
   - It needs a little devnet SOL for the deposit fee.
-  - It needs ≥ 50 mUSDC: after unlocking, **Get test mUSDC** on Portfolio asks pm-AMM's devnet faucet (`/faq`).
-- [ ] **The market for shots 2 and 6–7.** Use the same market in both, so the Veiled pool row appears on the market
-  you just traded.
-  - **Primary:** `aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C`, "Sutli demo: SOL above $74 at 12-20 21:00 UTC?". It is
-    external and listed after vetting, and ends 20 Dec. On 2 Dec 22:41 UTC its buy cap was 75.06 mUSDC, so a 25 mUSDC
-    buy fits.
-  - **Backups:** `Dk626NyxAHitMMHDojBeLqyguhkAErf4oXbR5QgeGPAs`, "Will Bitcoin dip to $55,000 by December 31, 2026?"
-    (cap 45.56 mUSDC). `4CRMG7k2KGLTT6mLBi8iNzqqixwFvmLgkCVucJigJm27`, "SOL above $72.39 on Dec 31 4PM ET" (cap
-    25 mUSDC; buy ≤ 20).
-  - **Check on the day.** Read the listed markets and caps from `/v1/markets?listed=true` on the recording day.
-- [ ] **A Radar sample wallet with open pm-AMM positions.** Pick a holder from **By market** on the primary market. Do
-  not use a team wallet you would mind showing.
+  - It needs about 30 mUSDC: after unlocking, **Get test mUSDC** on Portfolio asks the devnet faucet (`/faq`).
+- [ ] **The settled market for shots 1, 6 and 7:** `/market/3046565608907295194`, "Will SOL be above $67 at 07:40 UTC
+  on 3 December 2026?". Its evidence texts and receipts are public since the cutoff, and the AI voted on it. Backup for
+  shot 1: `/market/3130699985079955038`, which went through a dispute and the committee (DEVNET.md).
+- [ ] **A trading market for shots 4–5.** The 10 real-event markets close between 4 and 9 Dec (DEVNET.md, "Real-event
+  markets"). Primary: the Fed market `8877569551314935789` (closes 9 Dec 18:00 UTC). Backup: the Bank of Canada market
+  `5556459122724637314` (9 Dec 13:45 UTC). Check the list on the day.
+- [ ] **Record shot 3 early.** The market list looks best while most real-event markets still trade.
+- [ ] **"Describe it to AI" for shot 8.** It shows only while the resolver has a model key (`app/.env.production`
+  notes `/ai/health`). Check `/create` on the day.
+- [ ] **The refund for shot 9.** It needs a cancelled venue market where the recording wallet holds a position.
+  MKT_REFUND has not yet run on devnet (README). If there is none on the day, cut shot 9 and give its seconds to
+  shot 6.
 - [ ] **Space the deposit and the trade.** If the pool sees no other activity, explorer timing alone links your
-  deposit to your trade, which undercuts the claim on camera. Deposit, then wait several minutes before the BUY.
+  deposit to your trade, which undercuts the claim on camera. Deposit, then wait several minutes before the buy.
 - [ ] **Warm up.** Open every route once and run one proof, so the proving key is cached.
 - [ ] **Capture setup.** 1440 × 900, browser zoom 110 %, notifications off, bookmarks bar hidden.
-- [ ] **Tabs for shot 9.** The live API page https://veiled.mdloglabs.org/v1/venue/markets (it lists the 4-outcome
-  market `F1FZPkdJbYH7rWZsmRKvkeZZfV73rg4HbSuTRmeEVQyT`), then explorer tabs, each with `?cluster=devnet`:
-  - the private MKT_CREATE `4wsCs3GykS2jptLEmKAVvnSKeAnwN6zXzY21mmQJ37VcJ1KS1wDnpvexYWcb6aevN91tg9EsR5KLwGRq7Bc2k4Zr`
-    (it created the 2-outcome market `9fjasR…`);
-  - the parlay buy `4TsygrGiqw4Zg85RRMjAu8mAE4qkaMA4yfyC137KdCohMCQXMCSFU8PqEGJGVqvPqe4EhNy5b1V6xWe64PJT6fav`;
-  - the keeper `DVss8NtavX2i5JPUYmjZqpHdvrHyGLE728vFBM6jQo3r`, whose transaction list shows the rounds it opens and
-    settles.
 - [ ] **Backup take.** Record the whole flow once as a raw screen capture before the narrated take.
 
 ## Shots
 
 | # | Time | Screen (route, exact action) | Narration (spoken) | Source |
 |---|---|---|---|---|
-| 1 | 0:00–0:14 | `/radar` → **By wallet** → paste the sample wallet → **Look up**. The dossier fills in: open positions, value at current prices, the market list. Zoom on the wallet and the position rows. | "This is someone's wallet on Solana. I didn't hack anything. Every prediction-market bet it holds, with side, size and value, is right here, read straight from the chain. Anyone can do this to you." (34) | Real devnet pm-AMM data |
-| 2 | 0:14–0:28 | **By market** → the primary market. Scroll the holder rows, each tagged **Anyone can see**. | "Same for any market: every holder, every side, every size. A known wallet gets copied, people trade against its size, and a bet on a sensitive question becomes public information about a person." (33) | Real devnet data |
-| 3 | 0:28–0:36 | `/` hero: "Predict freely. Bet privately." | "Veiled keeps the market public and your position private, through one zero-knowledge pool." (13) | — |
-| 4 | 0:36–0:47 | **Launch app** → connect the wallet. `/portfolio` → **Unlock private balance** → the wallet's sign-message popup (no transaction). | "Connect, and sign one message. No transaction, no fee. My private keys are derived in this tab and never leave it." (21) | Real wallet signature |
-| 5 | 0:47–1:02 | **Deposit** 50 → the screening step → approve in the wallet → **Deposit confirmed**. Cut to the explorer for that deposit: the wallet and the amount are visible. | "Depositing is public on purpose. The chain sees my wallet and fifty dollars going in, screened against risk lists and capped. That is the last time my wallet appears." (29) | **Real devnet**. The path was proven by the 2 Dec deposit `25D91S…` |
-| 6 | 1:02–1:27 | `/market/aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C` → **Trade privately** → Buy YES, 25. Show the quote and fee lines. Click **Buy YES privately** → the progress list: "Selecting notes … Prove in this browser … Check the proof … The relayer submits it … Confirming". Then the receipt: **What the chain shows** next to **What only you see**. | "Now a private buy on a pm-AMM market. My browser proves I own the funds, in about a second. A relayer submits it, and one Solana instruction verifies the proof, swaps on pm-AMM and records my position as an encrypted note. Left: what the chain shows. Right: what only I see." (51) | **Real devnet**. The path was proven by the 2 Dec BUY `5Bf3SW…` |
-| 7 | 1:27–1:48 | **The key beat.** Open the explorer link on the receipt. Highlight the single signer, the relayer `WryP7s…`, and scroll the account list: no user wallet. Then `/radar` → **By market** on the same market: the **Veiled pool** row → **Find the wallet** → "No wallet on chain is linked to this position." | "Here is that trade on the explorer. One signer: the relayer. My wallet isn't in it. On Radar the shares belong to the Veiled pool. Find the wallet, and the trail ends at the relayer. Try it yourself." (38) | **Real devnet**. This is the shot judges remember |
-| 8 | 1:48–1:58 | `/portfolio`: the position at live value. Open **Withdraw**: **Recipient (fixed)** shows the connected wallet. | "Only I see my position. When I withdraw, the money can only go back to the wallet it came from. The proof enforces that." (24) | Reads the user's own notes |
-| 9 | 1:58–2:22 | Three quick cuts. (a) https://veiled.mdloglabs.org/v1/venue/markets in the browser: zoom on the 4-outcome market `F1FZPk…` and its `outcomeLabels` (SOL, BTC, ETH, None). Then the MKT_CREATE `4wsCs3…` on the explorer: the relayer is the only signer. (b) The keeper `DVss8N…`: its list of turbo round transactions every 5 minutes. (c) The parlay buy `4Tsygr…`: the relayer is the only signer. Caption: "On chain on devnet; coming to the app". TODO(ui) | "The same pool runs a whole venue that we built this week. Private market creation with up to four outcomes. Five-minute turbo rounds on SOL and BTC, settled from Pyth on chain. Parlays against a house pool. Each one is relayer-signed, with no wallet in sight. They are live on devnet and arriving in the app now." (57) | Real devnet: DEVNET.md; README "What works today" |
-| 10 | 2:22–2:44 | `/trust`: the trust table, the controls A1–A5 and B1, "Ceremony complete (one party, not yet public)", **Not audited.**, and the "Devnet only" limit. | "This is private from the public, not from the law. Deposits and exits are public and screened, and value never moves between people inside the pool. And we say what isn't done: a one-party setup, no audit, devnet only, and our own keys on the dispute committee." (47) | `app/src/pages/Trust.tsx`; README "Known limits" |
-| 11 | 2:44–2:55 | End card: "Veiled. Public markets. Private positions." Below: the demo URL, the GitHub URL, "Devnet · unaudited · one-party ceremony", the program ID `DUq696…Ss4i`. | "Built on pm-AMM, on Solana. Veiled: public markets, private positions." (10) | — |
+| 1 | 0:00–0:16 | `/market/3046565608907295194` → **Settlement report** tab. Scroll the steps slowly: "Market opened, rules locked", "Evidence pot", "Trading closes", "AI resolver votes", "Bonded votes counted", "Dispute window", "Settled", "Bonds returned". Hover one transaction link. | "Who decided this market, and can you check it? Here every step is on the page: the rules it was locked to, the evidence, the AI's vote, the bonded votes and the settlement. Each one links its transaction." (38) | Real devnet; DEVNET.md "Evidence pots and the AI resolver" |
+| 2 | 0:16–0:26 | `/` hero: "Predict freely. Bet privately." | "Veiled is a prediction market on Solana. Your positions are private. How each market is decided is public, and you can check it." (23) | — |
+| 3 | 0:26–0:38 | **Launch app** → the market list. Slow pan over the real-event markets: US payrolls, Nvidia, a geomagnetic storm, Slovenia's referendum, the Rhine, the ECB, Bank of Canada and Fed rates. | "These are real events that settle within days: jobs numbers, a referendum's turnout, central-bank rates. Each opened at an AI forecast, and each has an evidence pot." (27) | DEVNET.md "Real-event markets, opened at the AI forecast" |
+| 4 | 0:38–0:55 | The trading market → **Rules** tab: the **Rules locked on chain** card, open, with the resolution schedule. | "Before I trade, my browser hashes the rules on this page and checks them against the hash stored on the market's account on Solana. If one word changed, this card would say the rules do not match the chain." (39) | README "Before a trade: the rules locked on chain"; `LockedRules.tsx` |
+| 5 | 0:55–1:17 | Connect the wallet → **Unlock private balance** (the sign-message popup, no transaction) → **Deposit** (cut the wait) → back on the market, a private buy → the proof progress → the receipt. Open its explorer link: one signer, the relayer `WryP7s…`; scroll the accounts: no user wallet. | "Connect, and sign one message: no transaction. Deposit once. That part is public on purpose, screened and capped. After that, my browser proves each trade and a relayer submits it. On the explorer the only signer is the relayer. My wallet isn't there." (43) | **Real devnet**. The path was proven by the app's buy `3bg5U5…` |
+| 6 | 1:17–1:42 | `/market/3046565608907295194` → **AI forecast and evidence**: the forecast path, then the items: "new information" (50 % → 66 %), "duplicate of #0", and the item that moved the forecast toward No (90 % → 27 %). | "Anyone, usually an AI agent, can send a dated, sourced fact. Only its hash goes on chain first, so its place in line is fixed. An AI judge moves the public forecast item by item, and the program pays each fact by how far it moved the forecast toward the real outcome. A restatement is marked duplicate and earns nothing." (60) | DEVNET.md, the four items and their claims |
+| 7 | 1:42–1:59 | The same market → **Resolve**: the AI's vote, its confidence, its reasoning and the receipt link. Open the receipt. | "When trading closed, the AI waited for the deciding price, then cast a bonded vote for No at ninety-seven percent confidence, with a public receipt of what it read. It is one of three voters, and anyone can dispute it." (40) | DEVNET.md: declined at 07:30, voted No at 0.97; README "AI resolver" row |
+| 8 | 1:59–2:19 | `/create` → **Describe it to AI** → type one sentence → the draft → the AI review: **Clarity**, **Verifiability**, **Timing**, **Source**, **Manipulation resistance**, and the duplicate check. Do not submit. | "Anyone can create a market, privately. Describe it in a sentence and the AI drafts the question, rules and source. Then it scores it on five lines, including manipulation and insider risk, and checks for duplicates. It has refused a chess market and a Swiss election market." (47) | README "AI review" row; DEVNET.md (the refused specs) |
+| 9 | 2:19–2:26 | `/portfolio`: a position on a cancelled market, "Cancelled: refund …", and its **Claim** button. Optional (see the checklist). | "If a market is cancelled, Portfolio shows what each position gets back before you claim it." (16) | README "Refunds on a cancelled market" |
+| 10 | 2:26–2:36 | `/agents`: **For agents** → **Start in one command** (the `curl` line) → **Give your agent the skill**. | "Agents get their own page: one command to read the open pots, and a skill file to send evidence and claim." (21) | README facts table, "For AI agents" |
+| 11 | 2:36–2:46 | `/trust`: the trust table, **Not audited.**, and the "Devnet only" limit. | "And we say what isn't done: devnet only, no audit, a one-party setup, and our own keys on the committee and the AI judge." (24) | `app/src/pages/Trust.tsx`; README "Known limits" |
+| 12 | 2:46–2:50 | End card: "Veiled. Private positions. Resolution you can check." Below: the demo URL, the GitHub URL, "Devnet · unaudited · one-party ceremony". | "Veiled: private positions, resolution you can check." (7) | — |
 
-**Total narration:** 357 words, about 2:23 of speech, which fits 2:55 with the pauses in shots 6–7 and 9.
+**Total narration:** 385 words, about 2:34 of speech, which fits 2:50 with short pauses and the cuts in shot 5. Without
+shot 9: 369 words. Count again after any edit.
 
-**Alternative shot 9, once the flags are on.** TODO(ui)
-- **What to record.** In the app: `/create` with a 3-outcome market, a private UP bet on `/turbo` (SOL), then the
-  parlay slip.
-- **Keep the narration.** Change only the last sentence to "All of it in the same app."
-- **Only what is live.** Use only routes whose `FEATURES` flag is on at the live site on the recording day.
+pm-AMM in one line, if a judge needs it: the app traded pm-AMM markets until 3 Dec and then put the entry on its own
+venue (README "Why the pm-AMM, and why the app sunset it"). The pitch does not mention it.
 
 ## Numbers spoken and where they come from
 
 | Spoken | Source |
 |---|---|
-| "about a second" to prove | `packages/sdk/README.md`: 823 ms for the first proof and 484 ms after that, in headless Chrome |
-| "one Solana instruction" | `solana/programs/veiled/src/instructions/transact.rs`; README "How it works" |
-| "up to four outcomes" | `solana/programs/veiled_venue/REPORT.md` (2–4 outcomes); the market `F1FZPk…` has 4 |
-| "Five-minute turbo rounds on SOL and BTC, settled from Pyth on chain" | `docs/solana/DEVNET.md` turbo feeds (300 s rounds); `services/keeper/README.md`; `/v1/venue/rounds` |
-| "our own keys on the dispute committee" | `docs/solana/DEVNET.md` (committee: 3 operator-held keys, quorum 2); NEAR-PORT R-9 |
+| "real events that settle within days" | DEVNET.md "Real-event markets, opened at the AI forecast" (closes 4–9 Dec) |
+| "the hash stored on the market's account" | README "Before a trade: the rules locked on chain"; `app/src/lib/solana/rules-lock.ts` |
+| "ninety-seven percent confidence", "one of three voters" | DEVNET.md "Evidence pots and the AI resolver" (No at 0.97; 3 voters, all No) |
+| "five lines, including manipulation and insider risk" | README "AI review before a market opens" row |
+| "refused a chess market and a Swiss election market" | DEVNET.md "Real-event markets" (the review refused both; the Swiss one twice) |
+| "a one-party setup" | `circuits/ceremony/RESULT.md` |
+| "our own keys on the committee and the AI judge" | DEVNET.md (committee: 3 operator-held keys, quorum 2); README "Known limits" (the judge is one key we run) |
 
 ## If something breaks while recording
 
 | If this breaks | Symptom | Fallback |
 |---|---|---|
-| Relayer or API down | The trade panel shows an error with a next step | Re-take later. Never switch to `?source=mock` or `?engine=mock` for shots 5–8 |
+| Relayer or API down | The trade panel shows an error with a next step | Re-take later. Never switch to `?source=mock` or `?engine=mock` for shot 5 |
 | A proof goes stale on a busy tree | Progress shows "Refreshing proof…" | Keep rolling: the app rebuilds the proof, and nothing is spent in between |
-| Public devnet RPC rate limit (429) | Radar or markets fail to load | The services use the public RPC unless `HELIUS_RPC_URL` is set (`DEVNET.md`). Wait and reload, or ask the user to set the key and restart. TODO(user) |
-| The market expired or was delisted | The buy side is disabled with a reason | Use a backup market from the checklist |
+| The AI is unavailable | `/create` shows "The AI review is unavailable: …" | Record shot 8 later. Never fake the scores |
+| Devnet RPC rate limit (429) | Balances or the deposit fail to load | The services read Helius since 3 Dec; the browser still reads the public endpoint for balances and the deposit (README "Known limits"). Wait and reload |
+| The market closed | The buy side is disabled with a reason | Use the backup market from the checklist |
+| The settled market shows no **Resolve** tab | Shot 7 has no vote panel | Use the **Settlement report**'s "AI resolver votes" step and its receipt link instead |
 | The wallet popup opens on a second screen | Dead air | Record on one screen and cut the wait in editing |
 
 ## Rehearsal log
