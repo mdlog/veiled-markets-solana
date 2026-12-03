@@ -1137,8 +1137,8 @@ export function CreateMarketPage() {
                     <h3 className="text-sm font-semibold text-white">Privacy</h3>
                   </div>
                   <p className="text-xs text-surface-400 leading-relaxed">
-                    Market creation is processed with zero-knowledge proofs on the Aleo blockchain. 
-                    Your identity as creator is encrypted on-chain.
+                    The Veiled pool creates the market from your private balance with a zero-knowledge proof, and the
+                    relayer signs it, so your wallet is never named on Solana as its creator.
                   </p>
                 </div>
               </motion.div>

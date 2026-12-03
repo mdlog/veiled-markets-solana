@@ -311,6 +311,83 @@ test('live devnet venue: deposit, create a market privately, then buy on it', as
   console.log(JSON.stringify({ market: marketPath, create: createSig, buy: buySig, lpAdd: lpSig }))
 })
 
+/**
+ * Opt-in (VENUE_DEVNET_CREATE_AI=1), against a build with aiResolver on and the resolver holding a model key: the
+ * "Describe it to AI" path. The AI drafts the question, rules, a source the resolver can read and both deadlines; the
+ * source check passes; the AI review scores it; the create is private as above. It spends the tester's private
+ * balance (20 mUSDC of liquidity, 1 mUSDC buy) and two of the resolver's daily AI calls.
+ */
+const CREATE_AI = process.env.VENUE_DEVNET_CREATE_AI === '1'
+const AI_IDEA = process.env.VENUE_DEVNET_AI_IDEA ?? 'Will SOL be above $70 at 00:00 UTC on 31 December 2026?'
+
+test('live devnet venue: describe a market to AI, create it privately, then buy on it', async ({ page }) => {
+  test.skip(!CREATE_AI, 'set VENUE_DEVNET_CREATE_AI=1 to create a devnet market from an AI draft')
+  test.setTimeout(900_000)
+  const kp = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(KEY ?? '', 'utf8')) as number[]))
+  const me = kp.publicKey.toBase58()
+  const relays: string[] = []
+  page.on('response', async (r) => {
+    if (r.request().method() !== 'POST' || !r.url().includes('/v1/relay')) return
+    if (r.status() >= 400) console.log(`relay ${r.status()}: ${(await r.text().catch(() => '')).slice(0, 500)}`)
+    const j = (await r.json().catch(() => ({}))) as { signature?: string }
+    if (j.signature) relays.push(j.signature)
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await installDevnetWallet(page, kp)
+  await connectDevnet(page)
+  await page.getByRole('button', { name: 'Unlock private balance' }).click()
+  await expect(page.getByTestId('private-balance')).toBeVisible({ timeout: 60_000 })
+  const txBefore = await txCount(page)
+
+  // The draft: one sentence in, a full market out (the AI takes ~15 s).
+  await nav(page, 'Create')
+  await page.getByRole('button', { name: /Describe it to AI/ }).click()
+  await page.getByLabel('Market idea').fill(AI_IDEA)
+  await page.getByRole('button', { name: 'Generate with AI' }).click()
+  const question = page.getByLabel('Market Question *')
+  await expect(question).not.toHaveValue('', { timeout: 120_000 })
+  const drafted = await question.inputValue()
+  // With aiResolver on the field is 'Resolution source URL *' (the resolver must be able to read it).
+  const source = await page.getByLabel(/^Resolution source/).inputValue()
+  expect(source).toMatch(/^https:\/\//)
+  // The resolver read the drafted source (SourceCheckPanel), so the market can be published.
+  await expect(page.getByText(/^(A known data source|The resolver can read this page)/)).toBeVisible({ timeout: 60_000 })
+  await shot(page, 'ai-draft')
+  await page.getByRole('button', { name: /^Continue/ }).click()
+
+  // The draft set both deadlines; only the liquidity is the creator's.
+  await expect(page.getByLabel('Betting deadline date')).not.toHaveValue('')
+  await page.getByLabel('Initial liquidity').fill('20')
+  await page.getByRole('button', { name: /^Continue/ }).click()
+
+  // The AI review: Create opens when every score is 7 or more.
+  await expect(page.getByText('Private: the Veiled pool creates it, not your wallet')).toBeVisible()
+  await page.getByRole('button', { name: 'Run AI review' }).click()
+  const create = page.getByRole('button', { name: 'Create Market' })
+  await expect(create).toBeEnabled({ timeout: 180_000 })
+  await shot(page, 'ai-review')
+  const relaysBefore = relays.length
+  await create.click()
+  await expect(page.getByText(/Market #\d+ is live\./)).toBeVisible({ timeout: 300_000 })
+  await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(relaysBefore)
+  const createSig = relays.at(-1) ?? ''
+  expect(await txCount(page)).toBe(txBefore)
+  expect(await accountsOf(createSig)).not.toContain(me)
+
+  await page.getByRole('button', { name: 'View market' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: drafted })).toBeVisible({ timeout: 120_000 })
+  await page.getByRole('button', { name: exact('Yes') }).first().click()
+  await page.getByPlaceholder('0.00').first().fill('1')
+  await page.getByRole('button', { name: 'Buy Yes Shares' }).click()
+  await expect(page.getByText('Shares Purchased!')).toBeVisible({ timeout: 300_000 })
+  await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(relaysBefore + 1)
+  const buySig = relays.at(-1) ?? ''
+  expect(await txCount(page)).toBe(txBefore)
+  expect(await accountsOf(buySig)).not.toContain(me)
+  await shot(page, 'ai-created-buy')
+  console.log(JSON.stringify({ market: new URL(page.url()).pathname, question: drafted, source, create: createSig, buy: buySig }))
+})
+
 /** LP_ADD of 11 mUSDC (the 10 mUSDC minimum counts after the relayer fee) from the market page's Liquidity tab: private, relayer-signed, the wallet not asked. */
 async function lpAdd(page: Page, relays: string[], me: string): Promise<string> {
   const txBefore = await txCount(page)
