@@ -107,13 +107,17 @@ export const GAS_MAX = 300_000_000_000_000n;
 export const PUBLIC_CALL_GAS_MICRO = 10_000n;
 
 /**
- * What the app can do on this deployment. Every NEAR feature group is false by default, so its routes, nav entries and
+ * What the app can do on this deployment. Every feature group is false by default, so its routes, nav entries and
  * tabs do not render (NEAR-PORT §4.3). A build turns a group on with VITE_FEATURES, a comma list of flag names (e.g.
  * `VITE_FEATURES=venueMarkets,create,liquidity,resolution,committee`), once its devnet e2e passes.
  */
 const DEFAULT_FEATURES = {
-  /** pm-AMM markets: the market list, market pages, private BUY/SELL/REDEEM. */
-  pmamm: true,
+  /**
+   * pm-AMM markets listed and open for private buys, and Radar. Sunset on 3 Dec 2026: the entry is Veiled's own venue.
+   * With it off, pm-AMM shares already held can still be sold on the market page (by direct link) and redeemed on
+   * Portfolio; the default e2e build turns it on to keep testing those flows.
+   */
+  pmamm: false,
   /** Venue markets (veiled_venue): decimal market ids, private venue trades, the venue's own pages. */
   venueMarkets: false,
   /** Creating a venue market (MKT_CREATE, private, with the creator's liquidity). */
@@ -145,7 +149,7 @@ export type FeatureFlag = keyof typeof DEFAULT_FEATURES;
  * the source check works without a model key; "Describe it to AI" and the AI review show only when its /health
  * reports a key (drafting not off).
  */
-export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['venueMarkets', 'create', 'liquidity', 'resolution', 'committee', 'turbo', 'parlays', 'aiResolver', 'evidence'];
+export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['pmamm', 'venueMarkets', 'create', 'liquidity', 'resolution', 'committee', 'turbo', 'parlays', 'aiResolver', 'evidence'];
 
 /** The flags for a VITE_FEATURES value: the defaults, with each listed buildable flag turned on. Unknown names are ignored. */
 export function parseFeatures(list: string | undefined | null): Readonly<Record<FeatureFlag, boolean>> {

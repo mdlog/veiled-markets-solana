@@ -10,7 +10,11 @@ import { Address } from '@/components/solana/Address';
 import { DashboardHeader } from '@/components/DashboardHeader';
 import { Footer } from '@/components/Footer';
 import { DepthChart, PriceChart } from '@/components/solana/charts';
-import { openForPrivateBuy, UNLISTED_LABEL, UNLISTED_WHY } from '@/lib/solana/listing';
+import { FEATURES } from '@/lib/solana/config';
+import { openForPrivateBuy as listedForBuy, SUNSET_LABEL, SUNSET_WHY, UNLISTED_LABEL, UNLISTED_WHY } from '@/lib/solana/listing';
+
+/** pm-AMM sunset: with FEATURES.pmamm off no pm-AMM market is open for private buys (TradePanel agrees). */
+const openForPrivateBuy = (m: Parameters<typeof listedForBuy>[0]) => FEATURES.pmamm && listedForBuy(m);
 import { Countdown, CuratedBadge, PricePair, ProbabilityBar, SideText, StatusBadge } from '@/components/solana/market-bits';
 import { Button, EmptyState, HandPanel, Notice, RecordPanel, Skeleton, Stat, Veil } from '@/components/solana/primitives';
 import { ProofProgress, TRADE_STEPS, useRun } from '@/components/solana/ProofProgress';
@@ -195,8 +199,8 @@ function MarketPage() {
           {m.demoListed && <span className="font-mono text-xs uppercase tracking-wider text-surface-400">Listed in the demo pool</span>}
           {m.tradable === false && !m.resolved && <span className="font-mono text-xs uppercase tracking-wider text-surface-400">Not tradable through Veiled</span>}
           {m.tradable !== false && !m.resolved && !openForPrivateBuy(m) && (
-            <span className="font-mono text-xs uppercase tracking-wider text-surface-400" title={UNLISTED_WHY} data-testid="unlisted-tag">
-              {UNLISTED_LABEL}
+            <span className="font-mono text-xs uppercase tracking-wider text-surface-400" title={FEATURES.pmamm ? UNLISTED_WHY : SUNSET_WHY} data-testid="unlisted-tag">
+              {FEATURES.pmamm ? UNLISTED_LABEL : SUNSET_LABEL}
             </span>
           )}
           {openForPrivateBuy(m) && !m.registered && !m.resolved && (

@@ -69,7 +69,7 @@ export function Footer() {
             {
               title: 'Protocol',
               // Turbo and Governance are venue features: listed only when their FEATURES flag is on.
-              links: ['Markets', 'Radar', 'Trust & Safety', 'Verify a disclosure', ...(FEATURES.turbo ? ['Turbo'] : []), ...(FEATURES.committee ? ['Governance'] : [])],
+              links: ['Markets', ...(FEATURES.pmamm ? ['Radar'] : []), 'Trust & Safety', 'Verify a disclosure', ...(FEATURES.turbo ? ['Turbo'] : []), ...(FEATURES.committee ? ['Governance'] : [])],
             },
             {
               title: 'Resources',

@@ -10,7 +10,8 @@ import * as Popover from '@radix-ui/react-popover';
 import * as Toggle from '@radix-ui/react-toggle-group';
 import { Settings2 } from 'lucide-react';
 import { KIND, USDC_ASSET } from '@veiled/sdk/constants';
-import { boundFee, DEFAULT_MAX_BUY_BPS, maxPrivateBuy, openForPrivateBuy, UNLISTED_LABEL, UNLISTED_WHY } from '@/lib/solana/listing';
+import { FEATURES } from '@/lib/solana/config';
+import { boundFee, DEFAULT_MAX_BUY_BPS, maxPrivateBuy, openForPrivateBuy, SUNSET_LABEL, SUNSET_WHY, UNLISTED_LABEL, UNLISTED_WHY } from '@/lib/solana/listing';
 import { minOutput } from '@/lib/solana/pmamm-math';
 import type { Market } from '@/lib/solana/types';
 import { cn } from '@/lib/solana/cn';
@@ -73,7 +74,10 @@ export function TradePanel({ market, className }: { market: Market; className?: 
   const foreign = open && market.tradable === false;
   const dry = open && !foreign && !market.pool && market.liquidity === 0;
   const tradable = open && !foreign && !dry;
-  const listed = openForPrivateBuy(market);
+  // pm-AMM sunset (FEATURES.pmamm off): no new private buys; shares already held still sell here and redeem on Portfolio.
+  const listed = FEATURES.pmamm && openForPrivateBuy(market);
+  const closedLabel = FEATURES.pmamm ? UNLISTED_LABEL : SUNSET_LABEL;
+  const closedWhy = FEATURES.pmamm ? UNLISTED_WHY : SUNSET_WHY;
   const heldHere = vault.snapshot?.positions.some((p) => p.marketId === market.marketId && p.shares > 0n) ?? false;
   const sellOnly = tradable && !listed;
   useEffect(() => {
@@ -193,7 +197,7 @@ export function TradePanel({ market, className }: { market: Market; className?: 
         </div>
       ) : foreign ? (
         <Notice tone="info" title="Veiled cannot trade this market.">
-          It settles in a token other than the pool&apos;s USDC. Its holders are still public on Radar.
+          It settles in a token other than the pool&apos;s USDC.{FEATURES.pmamm && ' Its holders are still public on Radar.'}
         </Notice>
       ) : dry ? (
         <Notice tone="info" title="This market has no liquidity in its pool.">
@@ -204,14 +208,14 @@ export function TradePanel({ market, className }: { market: Market; className?: 
           {status === 'resolved' ? 'Winning shares redeem at 1 USDC each from your Portfolio.' : 'pm-AMM accepts no trades after the end time. It will redeem once resolved.'}
         </Notice>
       ) : sellOnly && unlocked && !heldHere ? (
-        <Notice tone="info" title={UNLISTED_LABEL}>
-          <span data-testid="unlisted-notice">{UNLISTED_WHY}</span>
+        <Notice tone="info" title={closedLabel}>
+          <span data-testid="unlisted-notice">{closedWhy}</span>
         </Notice>
       ) : (
         <div className="space-y-4">
           {sellOnly && (
-            <Notice tone="info" title={UNLISTED_LABEL}>
-              <span data-testid="unlisted-notice">{UNLISTED_WHY}</span>
+            <Notice tone="info" title={closedLabel}>
+              <span data-testid="unlisted-notice">{closedWhy}</span>
             </Notice>
           )}
           <Toggle.Root type="single" value={action} onValueChange={(v) => v && setAction(v as 'buy' | 'sell')} aria-label="Buy or sell" className="flex gap-1 rounded-lg border border-white/10 p-1">

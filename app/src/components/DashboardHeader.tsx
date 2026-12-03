@@ -35,7 +35,7 @@ import { AccountAvatar } from './AccountAvatar'
 // render). Radar, Trust and Verify are web's pages, ported into this app.
 const baseNavItems = [
   { name: 'Markets', href: '/dashboard', icon: LayoutDashboard, adminOnly: false, flag: null },
-  { name: 'Radar', href: '/radar', icon: Activity, adminOnly: false, flag: null },
+  { name: 'Radar', href: '/radar', icon: Activity, adminOnly: false, flag: 'pmamm' },
   { name: 'Portfolio', href: '/portfolio', icon: TrendingUp, adminOnly: false, flag: null },
   { name: 'Parlays', href: '/my-parlays', icon: Ticket, adminOnly: false, flag: 'parlays' },
   { name: 'Create', href: '/create', icon: Plus, adminOnly: false, flag: 'create' },

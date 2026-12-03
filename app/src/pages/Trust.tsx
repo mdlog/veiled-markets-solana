@@ -37,6 +37,25 @@ const TRUST: [string, string, string, string][] = [
   ['User', 'Own notes', 'Disclose any note or full history', 'Send value to another person inside the pool'],
 ];
 
+/**
+ * The tables for this deployment. pm-AMM's curated and external markets, its pooled REDEEM and its expiry rule apply
+ * only while FEATURES.pmamm is on; a venue-only build states the venue's own rules instead.
+ */
+const VENUE_VOTERS: [string, string, string, string] = [
+  'Bonded voters, the AI resolver among them',
+  'Same as public',
+  "Vote an outcome after the close with a bond; the outcome with the most bonded wins the count, and a wrong vote's bond goes to the right ones",
+  "Change a market's rules, which are hashed on chain at creation; settle a disputed or tied count, which goes to the committee",
+];
+const trustRows = (): [string, string, string, string][] =>
+  FEATURES.pmamm
+    ? TRUST
+    : TRUST.flatMap((r) =>
+        r[0].startsWith('Market creator') ? [VENUE_VOTERS]
+          : r[0].startsWith('Admin') ? [[r[0], r[1], r[2].replace('; resolve curated markets', '; cancel a venue market, which refunds every position'), r[3]]]
+          : [r],
+      );
+
 const CONTROLS: [string, string, string][] = [
   ['A1', 'Screened deposits', 'Every deposit carries a signed screening attestation for the depositing wallet, bound to this program and cluster and checked on chain (Range risk API; a deny list on devnet).'],
   ['A2', 'Caps', 'A minimum and a maximum per deposit, a per-wallet cap over 24 hours, and a pool cap measured on the USDC the pool actually holds, all enforced on chain.'],
@@ -56,6 +75,9 @@ const REVIEW_FIXES: [string, string, string][] = [
   ['F-06', 'A pool cap that measures the pool', 'The deposit cap reads the USDC the pool holds, so trading losses and fees cannot block deposits.'],
 ];
 
+const VENUE_F05: [string, string, string] = ['F-05', 'Capped buys', "One private buy can put at most 20% of the market's liquidity into the swap (the venue's max_buy_bps on devnet). Selling, claiming and refunds never depend on listing."];
+const reviewRows = () => (FEATURES.pmamm ? REVIEW_FIXES : REVIEW_FIXES.map((r) => (r[0] === 'F-05' ? VENUE_F05 : r)));
+
 /** Known limits and residual risks. */
 const LIMITS: [string, string][] = [
   ['Small anonymity set at launch', 'Privacy grows with the number of people using the pool. With few users, a position is hidden among few.'],
@@ -67,6 +89,14 @@ const LIMITS: [string, string][] = [
   ['Counterparties can win your stake', 'Trading on any market can move value to the other side economically, as it would without Veiled. B1 holds per note: value never changes owner inside the pool.'],
   ['Screening can block an exit', "The screening service can refuse a specific wallet's attestation, and with it that wallet's withdrawal. This is the compliance trade-off of screened exits."],
 ];
+const limitRows = (): [string, string][] =>
+  FEATURES.pmamm
+    ? LIMITS
+    : LIMITS.flatMap(([k, v]): [string, string][] =>
+        k.startsWith('Pooled settlement') ? []
+          : k === 'An unresolved market locks its shares' ? [['A market nobody settles is cancelled', 'If no outcome is settled by its settlement deadline, the market is cancelled and each position is refunded its share of what its outcome took in.']]
+          : [[k, v]],
+      );
 
 interface Manifest {
   constraints: number;
@@ -342,7 +372,7 @@ export function Trust() {
                     </tr>
                   </thead>
                   <tbody>
-                    {TRUST.map(([p, sees, can, cannot]) => (
+                    {trustRows().map(([p, sees, can, cannot]) => (
                       <tr key={p} className="border-t border-white/10 align-top">
                         <th scope="row" className="px-4 py-3 font-semibold text-white">{p}</th>
                         <td className="px-4 py-3 text-surface-200">{sees}</td>
@@ -377,7 +407,7 @@ export function Trust() {
                 double-spend or drain the pool, but the fee and market paths could move value between people. These rules answer every finding.
               </p>
               <ul className="grid gap-3 md:grid-cols-2" data-testid="review-fixes">
-                {REVIEW_FIXES.map(([id, name, rule]) => (
+                {reviewRows().map(([id, name, rule]) => (
                   <li key={id} className="panel flex gap-4 p-4">
                     <span className="font-mono text-xs text-brand-300">{id}</span>
                     <div>
@@ -400,7 +430,7 @@ export function Trust() {
             <section id="limits" aria-labelledby="limits-h" className="scroll-mt-24">
               <h2 id="limits-h" className="mb-4 text-xl text-white">Known limits and residual risks</h2>
               <ul className="divide-y divide-white/10 rounded-xl border border-white/10">
-                {LIMITS.map(([k, v]) => (
+                {limitRows().map(([k, v]) => (
                   <li key={k} className="grid gap-1 p-4 sm:grid-cols-[16rem_1fr]">
                     <p className="font-semibold text-white">{k}</p>
                     <p className="text-sm text-surface-200">{v}</p>

@@ -191,9 +191,10 @@ async function parlayLegIds(): Promise<Set<string>> {
 
 /** Every pm-AMM market the API lists, then the venue's, in the store's row shape. */
 export async function fetchAllMarkets(): Promise<Row[]> {
-  if (isMockData()) return [...mockMarkets().map((m) => rowOf(apiMarketOf(m))), ...(await venueRows())];
-  const [{ markets }, venue] = await Promise.all([marketList(), venueRows()]);
-  return [...markets.map(rowOf), ...venue];
+  // pm-AMM markets are listed only while FEATURES.pmamm is on; held shares stay reachable by id (fetchMarketById).
+  if (isMockData()) return [...(FEATURES.pmamm ? mockMarkets().map((m) => rowOf(apiMarketOf(m))) : []), ...(await venueRows())];
+  const [pm, venue] = await Promise.all([FEATURES.pmamm ? marketList() : Promise.resolve({ markets: [] }), venueRows()]);
+  return [...pm.markets.map(rowOf), ...venue];
 }
 
 /** One market by address, or null when the API has no such market. */

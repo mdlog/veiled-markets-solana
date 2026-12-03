@@ -19,9 +19,10 @@ export default defineConfig({
     { name: 'mobile', use: { ...devices['Pixel 7'], channel: 'chrome' }, testMatch: /smoke\.spec\.ts/ },
   ],
   webServer: {
-    // The flag-less build: .env.production turns the venue features on for releases, and smoke.spec.ts checks that a
-    // build without VITE_FEATURES hides them (venue-flow.spec.ts builds its own flagged preview on port 4175).
-    env: { VITE_FEATURES: '' },
+    // The pm-AMM build: only the sunset pm-AMM flows (pmamm, off by default since 3 Dec) are on, so smoke.spec.ts and
+    // flow.spec.ts keep testing them and check that the venue features stay hidden. .env.production turns the venue
+    // features on for releases; the venue specs build their own flagged previews (venue-flow.spec.ts, flag-preview.ts).
+    env: { VITE_FEATURES: 'pmamm' },
     command: 'npm run build && npx vite preview --port 4174 --strictPort',
     port: 4174,
     reuseExistingServer: false,

@@ -42,13 +42,13 @@ test('send evidence privately, see it judged, then claim its share once the AI-v
   const loadedAt = Date.now()
   await connect(page)
 
-  // 1. Venue markets first, then the pm-AMM section.
+  // 1. A venue build lists Veiled's own markets only: the pm-AMM integration is sunset (FEATURES.pmamm off), so there
+  // is no pm-AMM section and no Radar.
   const venue = page.getByTestId('venue-section')
-  const amm = page.getByTestId('pm-amm-section')
   await expect(venue.getByRole('button', { name: DEMO }).first()).toBeVisible()
-  await expect(amm.getByRole('heading', { name: 'Solana pm-AMM markets: trade privately' })).toBeVisible()
-  await expect(amm.getByText('pm-AMM · Spark').first()).toBeVisible()
-  expect((await venue.boundingBox())!.y).toBeLessThan((await amm.boundingBox())!.y)
+  await expect(page.getByTestId('pm-amm-section')).toHaveCount(0)
+  await expect(page.getByText('pm-AMM · Spark')).toHaveCount(0)
+  await expect(page.getByRole('navigation').getByRole('link', { name: 'Radar' })).toHaveCount(0)
 
   // 2. The demo market: the forecast, the seeded item, the send form (it closes 3 minutes after the load, so send first).
   await openFromDashboard(page, DEMO)

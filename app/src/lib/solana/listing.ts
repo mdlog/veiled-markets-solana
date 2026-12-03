@@ -20,6 +20,11 @@ export const UNLISTED_LABEL = 'Public market · not yet open for private trading
 export const UNLISTED_WHY =
   'The creator of an external market also resolves it, so Veiled opens a market for private buys only after vetting its resolver, liquidity and time to expiry. Selling or redeeming shares you already hold always works.'
 
+/** pm-AMM sunset (FEATURES.pmamm off): what a pm-AMM market page says instead of a buy form. */
+export const SUNSET_LABEL = 'pm-AMM markets take no new private buys'
+export const SUNSET_WHY =
+  'Veiled now trades its own markets only. You can still sell pm-AMM shares you hold here, and redeem winning shares on Portfolio once the market resolves.'
+
 /** Collateral is the pool's USDC (or unknown, which the program checks). */
 export const sameCollateral = (m: Market) => m.tradable !== false || m.resolved
 

@@ -26,11 +26,8 @@ describe('solana config', () => {
 });
 
 describe('FEATURES flags (§4.3)', () => {
-  it('enables only pm-AMM on this deployment', () => {
-    expect(FEATURES.pmamm).toBe(true);
-    for (const [key, value] of Object.entries(FEATURES)) {
-      if (key !== 'pmamm') expect(value, key).toBe(false);
-    }
+  it('turns nothing on when the build lists nothing, pm-AMM included (sunset 3 Dec)', () => {
+    for (const [key, value] of Object.entries(FEATURES)) expect(value, key).toBe(false);
   });
 });
 
@@ -38,15 +35,15 @@ describe('VITE_FEATURES', () => {
   it('keeps every venue flag off when the build lists nothing', () => {
     for (const value of [undefined, null, '', ' , ']) {
       const f = parseFeatures(value);
-      expect(f.pmamm).toBe(true);
+      expect(f.pmamm).toBe(false);
       for (const flag of BUILDABLE_FEATURES) expect(f[flag], flag).toBe(false);
     }
   });
 
   it('turns on the listed venue flags, trimming spaces', () => {
-    const f = parseFeatures(' venueMarkets, create ,liquidity,resolution,committee, turbo,parlays, aiResolver, evidence');
+    const f = parseFeatures(' pmamm, venueMarkets, create ,liquidity,resolution,committee, turbo,parlays, aiResolver, evidence');
     for (const flag of BUILDABLE_FEATURES) expect(f[flag], flag).toBe(true);
-    expect(f.pmamm).toBe(true);
+    expect(parseFeatures('venueMarkets').pmamm).toBe(false);
   });
 
   it('turns on only what is listed', () => {

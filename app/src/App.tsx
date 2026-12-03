@@ -147,7 +147,7 @@ function App() {
         />
 
         {/* Radar, Trust and Verify, ported from web/ */}
-        <Route path="/radar" element={<Radar />} />
+        {FEATURES.pmamm && <Route path="/radar" element={<Radar />} />}
         <Route path="/trust" element={<Trust />} />
         <Route path="/verify" element={<Verify />} />
 
