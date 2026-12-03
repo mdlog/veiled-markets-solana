@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 const wallet = vi.hoisted(() => ({ readPublicBalances: vi.fn() }));
 vi.mock('./wallet', () => wallet);
 
-import { checkFunding, fundingFor, fundingText, FundingShortError } from './funding';
+import { checkFunding, fundingFor, fundingText, FundingShortError, oneActionFunding } from './funding';
 
 const USDC = 1_000_000n;
 
@@ -93,5 +93,48 @@ describe('checkFunding', () => {
     wallet.readPublicBalances.mockClear();
     expect((await checkFunding(USDC, 0n, null)).status).toBe('short');
     expect(wallet.readPublicBalances).not.toHaveBeenCalled();
+  });
+});
+
+// A market create is one private action, and a proof spends at most two notes of one tree. A balance spread over many
+// small notes covers the total but not the action (the live case: "would need 5 private actions" after a day of tests).
+describe('oneActionFunding', () => {
+  const note = (amount: bigint, index: number, tree = 0) => ({ tree, index, kind: 1, asset: 1n, sub: 0, amount, status: 'unspent' });
+  const five = [0, 1, 2, 3, 4].map((i) => note(5n * USDC, i));
+
+  it('is ok when one action (two notes of one tree) covers it', () => {
+    const f = oneActionFunding(20n * USDC, [note(30n * USDC, 0)], 0, 1000n * USDC);
+    expect(f.status).toBe('ok');
+    expect(f.spread).toBeUndefined();
+  });
+
+  it('sizes the deposit against the largest note when the balance is spread over small notes', () => {
+    const f = oneActionFunding(20n * USDC, five, 0, 1000n * USDC);
+    expect(f.status).toBe('deposit-first');
+    // The deposit lands as one note in the active tree; the create then spends it with the largest note (5).
+    expect(f.deposit).toBe(15n * USDC);
+    expect(f.privateBalance).toBe(5n * USDC);
+    expect(f.spread).toBe(25n * USDC);
+    expect(fundingText(f, 'mUSDC', 'creating this market')).toBe(
+      'Creating this market spends 20.00 USDC in one private action, which combines at most two notes. Your private balance holds 25.00 USDC, spread over smaller notes (the largest is 5.00 USDC). Your wallet holds 1,000.00 mUSDC (public): deposit 15.00 USDC first, then come back to creating this market.',
+    );
+  });
+
+  it('ignores spent notes, other note kinds and notes in an older tree than the active one', () => {
+    const notes = [
+      { ...note(50n * USDC, 0), status: 'spent' },
+      { ...note(50n * USDC, 1), kind: 6 },
+      note(18n * USDC, 2, 0),
+    ];
+    // Tree 1 is the active one: a deposit there cannot pair with the note in tree 0.
+    const f = oneActionFunding(20n * USDC, notes, 1, 1000n * USDC);
+    expect(f.deposit).toBe(20n * USDC);
+    expect(oneActionFunding(20n * USDC, notes, 0, 1000n * USDC).deposit).toBe(2n * USDC);
+  });
+
+  it('is short when the wallet cannot cover the deposit either', () => {
+    const f = oneActionFunding(20n * USDC, five, 0, 3n * USDC);
+    expect(f.status).toBe('short');
+    expect(fundingText(f, 'mUSDC', 'creating this market')).toMatch(/^Not enough USDC in one place for creating this market/);
   });
 });

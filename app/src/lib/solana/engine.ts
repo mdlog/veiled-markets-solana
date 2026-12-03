@@ -813,10 +813,17 @@ export class SdkEngine {
     const { action, quote: quoteName } = VENUE_ACTION[a.action];
     on({ step: 'select' });
     const cls = venueSpend(a);
-    const parts = partsFor(a.snapshot.notes, cls.kind, cls.asset, cls.sub, a.amount);
-    if (a.action === 'create' && parts.length > 1) {
-      throw new DataError('note-fragmented', 'Creating a market spends one private action, and your balance is split over more notes than one action can combine.', 'Deposit the liquidity in one go, or make a smaller trade first to combine notes.');
+    // A create is one private action (a market is created once): however far the notes are spread, it says so, with the
+    // way out (one deposit lands as one note, which the create spends with your largest).
+    const fragmented = new DataError('note-fragmented', 'Creating a market spends one private action, and your balance is split over more notes than one action can combine.', 'Deposit the liquidity in one go, then create: the deposit is one note.');
+    let parts: Part<OwnedNote>[];
+    try {
+      parts = partsFor(a.snapshot.notes, cls.kind, cls.asset, cls.sub, a.amount);
+    } catch (e) {
+      if (a.action === 'create' && e instanceof DataError && e.code === 'note-fragmented') throw fragmented;
+      throw e;
     }
+    if (a.action === 'create' && parts.length > 1) throw fragmented;
     const marketId = BigInt(a.market.marketId);
     const sent = await runParts(parts, on, async (part, index, onPart) => {
       if (index > 0) onPart({ step: 'select' });

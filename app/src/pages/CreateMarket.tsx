@@ -10,7 +10,7 @@ import { useNavigate } from 'react-router-dom'
 import { useWalletStore } from '@/lib/store'
 import { useVault } from '@/lib/solana/vault'
 import { usePrivateConfig } from '@/lib/solana/mode'
-import { useFunding } from '@/lib/solana/funding'
+import { useOneActionFunding } from '@/lib/solana/funding'
 import { FundingNotice } from '@/components/solana/FundingNotice'
 import { config } from '@/lib/config'
 import { cn, formatCredits } from '@/lib/utils'
@@ -368,12 +368,13 @@ export function CreateMarketPage() {
   const showAiReview = !templateLocked && aiEnabled && !aiFellBack
   const showTick = !templateLocked && !showAiReview
   const reviewMsg = reviewBlocker({ templateLocked, aiEnabled, state: aiReview, fingerprint, confirmed })
-  // A venue create spends the liquidity (the relayer fee comes out of it) from the private balance. Short of it, the
-  // review step says so and offers a deposit first, instead of the create failing after the proof.
+  // A venue create spends the liquidity (the relayer fee comes out of it) from the private balance, in ONE private
+  // action (two notes of one tree at most). Short of it, or spread over smaller notes, the review step says so and
+  // offers a deposit first, instead of the create failing after the proof.
   const vault = useVault()
   const privateCfg = usePrivateConfig()
   const createNeed = VENUE && step === 'review' ? BigInt(Math.floor((parseFloat(formData.initialLiquidity) || 0) * 1_000_000)) : 0n
-  const funding = useFunding(createNeed, vault.snapshot?.balance ?? null, wallet.address ?? null, BigInt(privateCfg?.minDeposit ?? 0))
+  const funding = useOneActionFunding(createNeed, vault.snapshot, wallet.address ?? null, BigInt(privateCfg?.minDeposit ?? 0))
   const fundingShort = funding !== null && funding.status !== 'ok'
   const checkedSource = sourceCheck.result && sourceCheck.result.url === formData.resolutionSource.trim() ? sourceCheck.result : null
 
