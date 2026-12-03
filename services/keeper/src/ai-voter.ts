@@ -1,4 +1,5 @@
-// The AI resolver vote (EVIDENCE-DESIGN §5): for each venue market WITH an evidence pot, past close_ts, within its
+// The AI resolver vote (EVIDENCE-DESIGN §5): for each venue market WITH an evidence pot judged by this key (so it has
+// read that pot's evidence; a pot with another judge is not its business), past close_ts, within its
 // resolution deadline and still open to votes, that this key has not voted on, ask the resolver
 // (POST /internal/vote-decision: the resolution source and the revealed evidence) and cast an ordinary bonded
 // vote_outcome only at confidence ≥ VOTE_MIN_CONFIDENCE. The evidence string is the receipt's link
@@ -10,9 +11,9 @@ import type { PublicKey } from '@solana/web3.js';
 import {
   type EvidenceAi, type EvidenceApi, type EvidenceChain, MARKET_STATUS, type MarketBrief, aiMarket, decodeMarket, receipt,
 } from './evidence-agent.js';
-import { EVIDENCE_POT_DISCRIMINATOR, decodeEvidencePot } from './evidence-sdk-shim.js';
+import { POT_DISCRIMINATOR, POT_JUDGE_OFFSET } from './evidence-judge.js';
 import type { Logger } from './log.js';
-import { MAX_EVIDENCE_BYTES, marketPda, voteOutcome, votePda } from './sdk.js';
+import { MAX_EVIDENCE_BYTES, decodeEvidencePot, marketPda, voteOutcome, votePda } from './sdk.js';
 import type { Sender } from './sender.js';
 import type { Venue } from './venue.js';
 
@@ -52,9 +53,12 @@ export async function voteDue(d: VoterDeps): Promise<number> {
   const programId = d.venue.programId;
   const voter = d.sender.payer;
   const ids = new Set<bigint>();
-  for (const { account } of await d.chain.findAccounts(programId, [{ offset: 0, bytes: EVIDENCE_POT_DISCRIMINATOR }])) {
+  // Only the pots this key judges (filtered by the node, and checked again here).
+  const filters = [{ offset: 0, bytes: POT_DISCRIMINATOR }, { offset: POT_JUDGE_OFFSET, bytes: voter.toBytes() }];
+  for (const { account } of await d.chain.findAccounts(programId, filters)) {
     try {
-      ids.add(decodeEvidencePot(account.data).marketId);
+      const pot = decodeEvidencePot(account.data);
+      if (pot.judge.equals(voter)) ids.add(pot.marketId);
     } catch {
       // Not this layout.
     }

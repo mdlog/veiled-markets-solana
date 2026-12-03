@@ -20,7 +20,8 @@ import { readFileSync } from 'node:fs';
 import type { Idl } from '@anchor-lang/core';
 import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, sendAndConfirmTransaction } from '@solana/web3.js';
-import { EVIDENCE_POT_DISCRIMINATOR, decodeEvidencePot, evidencePotAddress, openEvidencePotIx } from './evidence-sdk-shim.mjs';
+import { decodeEvidencePot, evidenceAccountDiscriminator, evidencePotAddress } from '../../packages/sdk/src/venue/evidence.js';
+import { openEvidencePotIx } from '../../packages/sdk/src/venue/instructions.js';
 import { patientConnection } from './rpc.mjs';
 
 const KEYS = process.env.DEVNET_KEYS ?? '/media/mdlog/mdlog/build-cache/veiled-solana/keys';
@@ -72,7 +73,7 @@ async function readMarket(id: bigint): Promise<MarketView | null> {
 async function status() {
   const list = await conn.getProgramAccounts(VENUE, {
     commitment: 'confirmed',
-    filters: [{ memcmp: { offset: 0, encoding: 'base64', bytes: Buffer.from(EVIDENCE_POT_DISCRIMINATOR).toString('base64') } }],
+    filters: [{ memcmp: { offset: 0, encoding: 'base64', bytes: Buffer.from(evidenceAccountDiscriminator('EvidencePot')).toString('base64') } }],
   });
   if (!list.length) {
     console.log('no evidence pots');

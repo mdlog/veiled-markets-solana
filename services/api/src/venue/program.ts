@@ -11,16 +11,16 @@ import {
 import { hex } from '../util/bytes.js';
 
 /**
- * Private venue actions (I-2, NEAR-PORT §2.2). 1–4 are `veiled`'s pm-AMM actions. One row per action in
+ * Private venue actions (I-2, NEAR-PORT §2.2; 16–17 evidence pots, EVIDENCE-DESIGN §3.4). 1–4 are `veiled`'s pm-AMM actions. One row per action in
  * VENUE_ACTION_SPECS below, plus its relay checks (relayer/venue.ts).
  */
 export const VENUE_ACTION = {
   MKT_BUY: 5, MKT_SELL: 6, MKT_REDEEM: 7, MKT_REFUND: 8, LP_ADD: 9, LP_WITHDRAW: 10, MKT_CREATE: 11, TURBO_BET: 12, TURBO_CLAIM: 13,
-  PARLAY_BUY: 14, PARLAY_CLAIM: 15,
+  PARLAY_BUY: 14, PARLAY_CLAIM: 15, EVIDENCE_COMMIT: 16, EVIDENCE_CLAIM: 17,
 } as const;
 export type VenueActionName =
   | 'mkt_buy' | 'mkt_sell' | 'mkt_redeem' | 'mkt_refund' | 'lp_add' | 'lp_withdraw' | 'mkt_create' | 'turbo_bet' | 'turbo_claim'
-  | 'parlay_buy' | 'parlay_claim';
+  | 'parlay_buy' | 'parlay_claim' | 'evidence_commit' | 'evidence_claim';
 
 /** What the relayer needs to know about one venue action. */
 export interface VenueActionSpec {
@@ -34,9 +34,10 @@ export interface VenueActionSpec {
   spendsUsdc: boolean;
   /**
    * The venue account `veiled` passes as `venue_market`: a Market, the new Market's PDA, a TurboRound, the new
-   * Ticket's PDA (PARLAY_BUY) or a Ticket (PARLAY_CLAIM).
+   * Ticket's PDA (PARLAY_BUY), a Ticket (PARLAY_CLAIM), the new EvidenceItem's PDA (EVIDENCE_COMMIT) or an
+   * EvidenceItem (EVIDENCE_CLAIM).
    */
-  account: 'market' | 'new_market' | 'round' | 'new_ticket' | 'ticket';
+  account: 'market' | 'new_market' | 'round' | 'new_ticket' | 'ticket' | 'new_item' | 'item';
 }
 
 export const VENUE_ACTION_SPECS: readonly VenueActionSpec[] = [
@@ -51,6 +52,8 @@ export const VENUE_ACTION_SPECS: readonly VenueActionSpec[] = [
   { code: 13, name: 'turbo_claim', spendsUsdc: false, account: 'round' },
   { code: 14, name: 'parlay_buy', spendsUsdc: true, account: 'new_ticket' },
   { code: 15, name: 'parlay_claim', spendsUsdc: false, account: 'ticket' },
+  { code: 16, name: 'evidence_commit', spendsUsdc: true, account: 'new_item' },
+  { code: 17, name: 'evidence_claim', spendsUsdc: false, account: 'item' },
 ];
 const SPEC_BY_CODE = new Map(VENUE_ACTION_SPECS.map((s) => [s.code, s]));
 export const venueActionSpec = (a: number): VenueActionSpec | undefined => SPEC_BY_CODE.get(a);
@@ -66,6 +69,11 @@ export const isTurboAction = (a: number): boolean => SPEC_BY_CODE.get(a)?.accoun
 export const isParlayAction = (a: number): boolean => {
   const k = SPEC_BY_CODE.get(a)?.account;
   return k === 'new_ticket' || k === 'ticket';
+};
+/** Actions whose venue account is an EvidenceItem (16 creates it, 17 claims it). */
+export const isEvidenceAction = (a: number): boolean => {
+  const k = SPEC_BY_CODE.get(a)?.account;
+  return k === 'new_item' || k === 'item';
 };
 
 /** Market status (constants.rs STATUS_*). */

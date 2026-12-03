@@ -1,20 +1,25 @@
-// Relay checks for the venue actions 5–15 (NEAR-PORT §2.2): the market actions 5–11, turbo 12–13 and parlays 14–15. The proof binds action, side, amounts, fee, market and
+// Relay checks for the venue actions 5–17 (NEAR-PORT §2.2): the market actions 5–11, turbo 12–13, parlays 14–15 and
+// evidence pots 16–17 (EVIDENCE-DESIGN §3.4). The proof binds action, side, amounts, fee, market and
 // recipient, so the relayer cannot change a request: it refuses early, with a stable code, whatever `veiled`'s precheck
 // (instructions/transact.rs) or `veiled_venue::execute` (execute.rs, market_ops.rs) would refuse, before any SOL is
 // spent. Simulation stays the last line: a rule missed here still costs nothing.
 import { PublicKey, SystemProgram } from '@solana/web3.js';
-import { assetIdFromHash, parlayAssetId, parlayTicketId, turboMath, unpackCreateTimes } from '../sdk.js';
+import {
+  assetIdFromHash, evidenceItemAddress, evidenceItemId, evidenceItemPayout, parlayAssetId, parlayTicketId, transactRemainingAccounts, turboMath,
+  unpackCreateTimes, type EvidenceItem, type EvidencePot,
+} from '../sdk.js';
 import { hex } from '../util/bytes.js';
 import { ApiError, badRequest, unavailable } from '../util/errors.js';
 import { be32ToBig } from '../veiled/ext.js';
 import {
-  CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, isParlayAction, isTurboAction, PARLAY, PARLAY_STATUS_NAMES,
+  CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, isEvidenceAction, isParlayAction, isTurboAction, PARLAY, PARLAY_STATUS_NAMES,
   ROUND_STATUS_NAMES, TURBO, VENUE_ACTION, VENUE_PAUSE, VENUE_STATUS, VENUE_STATUS_NAMES, venueSpendsUsdc, type ParlayGlobalsAccount,
   type ParlayTicketAccount, type TurboRoundAccount, type VenueConfigInfo, type VenueMarket, type VenueProgram,
 } from '../venue/program.js';
 import { checkClaim, checkSlip, PARLAY_ERRORS, type ParlayErrorName, type SlipCheck } from '../venue/parlay.js';
 import { quoteVenue, VenueQuoteError, withSlippage, type VenueQuote, type VenueQuoteAction } from '../venue/quote.js';
-import type { GlobalsRead, MarketRead, VenueState } from '../venue/state.js';
+import { advanceMarket } from '../venue/advance.js';
+import type { GlobalsRead, ItemRead, MarketRead, PotRead, VenueState } from '../venue/state.js';
 import type { RelayInput } from './request.js';
 
 export interface VenueRelayDeps {
@@ -33,27 +38,28 @@ const KIND_VENUE_LP = 3n;
 const KIND_TURBO = 4n;
 const KIND_PARLAY = 5n;
 const KIND_VENUE_SHARES = 6n;
+const KIND_EVIDENCE = 7n;
 const USDC_ASSET = 1n;
 
 /** What a checked venue relay needs to build and verify its transaction. */
 export interface VenuePlan {
   action: number;
   /**
-   * The venue account `veiled` passes: the Market PDA (for MKT_CREATE, the new market's), the TurboRound (12, 13), or
-   * the Ticket (14 creates it at this PDA, 15 claims it).
+   * The venue account `veiled` passes: the Market PDA (for MKT_CREATE, the new market's), the TurboRound (12, 13), the
+   * Ticket (14 creates it at this PDA, 15 claims it), or the EvidenceItem (16 creates it at this PDA, 17 claims it).
    */
   market: PublicKey;
-  /** The market id, or the round's or the ticket's asset id. */
+  /** The market id, or the round's, the ticket's or the item's asset id. */
   marketId: bigint;
   /** The spent note's class, as the program derives it (V1). */
   kind: bigint;
   asset: bigint;
   sub: bigint;
-  /** extDataHash `recipient`: the metadata hash for MKT_CREATE, the outcomes for PARLAY_BUY, else none. */
+  /** extDataHash `recipient`: the metadata hash for MKT_CREATE, the outcomes for PARLAY_BUY, the content hash for EVIDENCE_COMMIT, else none. */
   extRecipient: PublicKey | null;
-  /** Rent of the account the action creates (MKT_CREATE's Market, PARLAY_BUY's Ticket; lamports, from the cluster); 0 otherwise. */
+  /** Rent of the account the action creates (MKT_CREATE's Market, PARLAY_BUY's Ticket, EVIDENCE_COMMIT's item; lamports, from the cluster); 0 otherwise. */
   marketRentLamports: number;
-  /** The accounts after `transact`'s own: `[ParlayGlobals (w), legs …]` for 14–15, none otherwise. */
+  /** The accounts after `transact`'s own: `[ParlayGlobals (w), legs …]` for 14–15, `[EvidencePot (w), Market]` for 16–17, none otherwise. */
   remaining: { pubkey: PublicKey; isWritable: boolean }[];
 }
 
@@ -99,6 +105,21 @@ export function checkVenueShape(input: RelayInput): void {
     if (!isZero(a.recipient)) throw badRequest('unexpected_recipient', 'only withdrawals, MKT_CREATE and PARLAY_BUY have a recipient');
     if (a.minOutput !== 0n) throw badRequest('bad_min_output', 'min_output must be 0 for PARLAY_CLAIM');
     if (!input.market) throw badRequest('market_required', 'market (the Ticket account) is required');
+  } else if (isEvidenceAction(act)) {
+    // `veiled` precheck (side 0; a recipient only for the commit, its content hash) and the venue's `commit` / `claim`
+    // (side 0 and min_output 0, else BadExtra; a zero content hash is EvidenceBadContentHash).
+    const name = act === VENUE_ACTION.EVIDENCE_COMMIT ? 'EVIDENCE_COMMIT' : 'EVIDENCE_CLAIM';
+    if (a.side !== 0) throw badRequest('bad_side', `side must be 0 for ${name}`);
+    if (a.minOutput !== 0n) throw badRequest('bad_min_output', `min_output must be 0 for ${name}`);
+    if (act === VENUE_ACTION.EVIDENCE_COMMIT) {
+      if (isZero(a.recipient)) throw badRequest('content_hash_required', 'EVIDENCE_COMMIT carries the content hash as recipient: it must not be zero');
+    } else if (!isZero(a.recipient)) {
+      throw badRequest('unexpected_recipient', 'only withdrawals, MKT_CREATE, PARLAY_BUY and EVIDENCE_COMMIT have a recipient');
+    }
+    if (input.evidenceMarketId === null) {
+      throw badRequest('evidence_market_id_required', `evidence_market_id (the venue market id of the pot, a decimal string) is required for ${name}`);
+    }
+    if (!input.market) throw badRequest('market_required', `market (the EvidenceItem${act === VENUE_ACTION.EVIDENCE_COMMIT ? ' PDA of evidence_market_id and nf1' : ' account'}) is required`);
   } else if (isTurboAction(act)) {
     // `veiled` precheck and `execute_turbo`: UP or DOWN, no recipient, min_output 0 (the venue refuses anything else).
     if (a.side !== TURBO.UP && a.side !== TURBO.DOWN) throw badRequest('bad_side', 'side must be 1 (UP) or 2 (DOWN) for TURBO_BET and TURBO_CLAIM');
@@ -116,6 +137,9 @@ export function checkVenueShape(input: RelayInput): void {
   }
   // The relayer takes a claim's legs from its ticket; only a buy names them.
   if (input.legs && act !== VENUE_ACTION.PARLAY_BUY) throw badRequest('unexpected_legs', 'only PARLAY_BUY carries legs');
+  if (input.evidenceMarketId !== null && !isEvidenceAction(act)) {
+    throw badRequest('unexpected_evidence_market_id', 'only EVIDENCE_COMMIT and EVIDENCE_CLAIM carry evidence_market_id');
+  }
   // §2.2: REDEEM and REFUND pay a fixed amount; their min_output is 0.
   if ((act === VENUE_ACTION.MKT_REDEEM || act === VENUE_ACTION.MKT_REFUND) && a.minOutput !== 0n) {
     throw badRequest('bad_min_output', 'min_output must be 0 for MKT_REDEEM and MKT_REFUND');
@@ -148,13 +172,14 @@ export async function checkVenueChain(
   const a = input.args;
   const act = a.action;
   // A relay acts on accounts read now, never cached: VenueConfig, and (5–10) the Market in the same batch.
-  const generic = act !== VENUE_ACTION.MKT_CREATE && !isTurboAction(act) && !isParlayAction(act);
+  const generic = act !== VENUE_ACTION.MKT_CREATE && !isTurboAction(act) && !isParlayAction(act) && !isEvidenceAction(act);
   const [cfg, read] = await Promise.all([deps.state.getConfig(true), generic ? deps.state.readMarket(input.market!) : null]);
   if (!cfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
 
   if (act === VENUE_ACTION.MKT_CREATE) return checkCreate(deps, cfg, input, o);
   if (isTurboAction(act)) return checkTurboRelay(deps, cfg, input, o);
   if (isParlayAction(act)) return act === VENUE_ACTION.PARLAY_BUY ? checkParlayBuyRelay(deps, cfg, input, o) : checkParlayClaimRelay(deps, cfg, input, o);
+  if (isEvidenceAction(act)) return act === VENUE_ACTION.EVIDENCE_COMMIT ? checkEvidenceCommitRelay(deps, input, o) : checkEvidenceClaimRelay(deps, cfg, input, o);
 
   const market = input.market!;
   if (read === null) throw new Error('internal: the market of a venue trade was not read');
@@ -553,6 +578,153 @@ async function checkParlayClaimRelay(
   };
 }
 
+// ---- evidence pots (16–17) ----
+
+/** A pot read, or the error a client acts on (the venue's `load_pot`: EvidenceBadPot). */
+export function requirePot(r: PotRead): EvidencePot & { address: PublicKey } {
+  if (r.kind === 'missing') throw badRequest('evidence_pot_not_found', 'this market has no evidence pot');
+  if (r.kind === 'foreign') throw badRequest('not_an_evidence_pot', `this account is not an evidence pot (${r.reason})`, { owner: r.owner });
+  return { ...r.pot, address: r.address };
+}
+
+/** An item read, or the error a client acts on (the venue's `load_item`: EvidenceBadItem). */
+export function requireItem(r: ItemRead): EvidenceItem {
+  if (r.kind === 'missing') throw badRequest('evidence_item_not_found', 'no evidence item at this address');
+  if (r.kind === 'foreign') throw badRequest('not_an_evidence_item', `this account is not an evidence item (${r.reason})`, { owner: r.owner });
+  return r.item;
+}
+
+/** The pot's Market (`load_pot_market`: a venue Market at the PDA of the pot's market id). */
+export function requirePotMarket(r: MarketRead): VenueMarket {
+  if (r.kind !== 'market') throw badRequest('not_an_evidence_pot', "the pot's market is not a venue market");
+  return r.market;
+}
+
+/**
+ * The venue's `commit` gate: the pot not closed, now before its cutoff, and its market still trading (ACTIVE, before
+ * close_ts), each with the relayer's margin (the transaction lands a few seconds after this check).
+ */
+export function checkEvidenceOpen(pot: EvidencePot, m: VenueMarket, now: number, marginSec: number): void {
+  if (pot.closed) throw badRequest('evidence_cutoff_passed', 'this evidence pot is closed');
+  if (BigInt(now + marginSec) >= pot.cutoff) {
+    throw badRequest('evidence_cutoff_passed', "commits ended at the pot's cutoff", { cutoff: Number(pot.cutoff) });
+  }
+  if (m.status !== VENUE_STATUS.ACTIVE || now >= m.closeTs - marginSec) {
+    throw badRequest('evidence_cutoff_passed', 'the market has stopped trading: no more commits', { status: m.status, close_ts: m.closeTs });
+  }
+}
+
+/** EvidenceWrongStake: a commit pays exactly the pot's stake (out_amount − fee); a claim spends the whole note. */
+export const evidenceWrongStake = (stake: bigint, what: string, details: Record<string, unknown> = {}) =>
+  badRequest('evidence_wrong_stake', `${what} (the pot's stake is ${stake} micro-USDC)`, { stake: stake.toString(), ...details });
+
+/**
+ * What EVIDENCE_CLAIM of `item` pays now (execute.rs `claim`, in its order): the item of this pot, unclaimed, the
+ * whole note spent (`amount` = the item's stake), the market settled on use (advance) and final, then the score-scaled
+ * amount (judged, resolved), else the stake back. Throws the program's refusal; a payout of 0 (a fully lost item)
+ * is refused as `veiled` does (AmountTooSmall).
+ */
+export function evaluateEvidenceClaim(
+  cfg: VenueConfigInfo,
+  pot: EvidencePot,
+  item: EvidenceItem,
+  m: VenueMarket,
+  amount: bigint,
+  now: number,
+): { paid: bigint; winner: number; status: number } {
+  if (item.marketId !== pot.marketId) {
+    throw badRequest('evidence_item_mismatch', 'this item belongs to another market (evidence_market_id)', { market_id: item.marketId.toString() });
+  }
+  if (item.claimed) throw badRequest('evidence_already_claimed', 'this evidence item was already claimed');
+  if (amount !== item.stake) throw evidenceWrongStake(item.stake, 'a claim spends the whole evidence note: out_amount must be the item\'s stake');
+  const a = advanceMarket(m, cfg, now);
+  if (a.error) throw badRequest(...VENUE_ERRORS[a.error]!);
+  if (a.status !== VENUE_STATUS.RESOLVED && a.status !== VENUE_STATUS.CANCELLED) {
+    throw badRequest('market_not_final', 'the market is not resolved or cancelled yet: claim once it is final', {
+      status: VENUE_STATUS_NAMES[a.status] ?? a.status,
+    });
+  }
+  const winner = a.status === VENUE_STATUS.RESOLVED ? a.winner : 0;
+  const paid = evidenceItemPayout(pot, item, winner);
+  if (paid === 0n) throw badRequest('evidence_lost', 'this item lost its whole stake: there is nothing to claim');
+  return { paid, winner, status: a.status };
+}
+
+/** `[EvidencePot (w), Market]` (the Market writable for a claim: settled on use), as the SDK's transact builder passes them. */
+function evidenceRemaining(deps: Pick<VenueRelayDeps, 'program'>, action: number, item: PublicKey, marketId: bigint): VenuePlan['remaining'] {
+  const args = { action } as Parameters<typeof transactRemainingAccounts>[0]['args'];
+  return transactRemainingAccounts({ args, venue: { market: item, programId: deps.program.programId, evidenceMarketId: marketId } }).map((k) => ({
+    pubkey: new PublicKey(k.pubkey.toBytes()),
+    isWritable: k.isWritable,
+  }));
+}
+
+/**
+ * EVIDENCE_COMMIT: the item (`market`) is the PDA of `evidenceItemId(evidence_market_id, nf1)` and does not exist yet
+ * (`veiled`'s `evidence_binding`, the venue's EvidenceItemExists); the pot exists and is open (not closed, before its
+ * cutoff, its market trading); out_amount − fee is exactly the pot's stake. The relayer pays the item's rent.
+ */
+async function checkEvidenceCommitRelay(deps: VenueRelayDeps, input: RelayInput, o: { now: number; marginSec: number }): Promise<VenuePlan> {
+  const a = input.args;
+  const marketId = input.evidenceMarketId!;
+  const itemId = evidenceItemId(marketId, input.nf1);
+  const item = evidenceItemAddress(itemId, deps.program.programId);
+  if (!item.equals(input.market!)) {
+    throw badRequest('evidence_item_mismatch', 'market must be the EvidenceItem PDA of evidence_market_id and nf1 (evidenceItemId)', { expected: item.toBase58() });
+  }
+  const read = await deps.state.readEvidence(marketId, item);
+  const pot = requirePot(read.pot);
+  checkEvidenceOpen(pot, requirePotMarket(read.market), o.now, o.marginSec);
+  if (a.outAmount - a.fee !== pot.stake) {
+    throw evidenceWrongStake(pot.stake, 'a commit pays exactly the stake: out_amount must be the stake plus the relayer fee', {
+      out_amount: (pot.stake + a.fee).toString(),
+    });
+  }
+  if (read.item?.kind !== 'missing') throw badRequest('evidence_item_exists', 'this note already committed an item (the item account exists)');
+  return {
+    action: a.action,
+    market: item,
+    marketId: itemId,
+    // The spent note is USDC; the commit mints the kind-7 note (7, item id, 0) of the stake.
+    kind: KIND_USDC,
+    asset: USDC_ASSET,
+    sub: 0n,
+    // The proof binds the content hash through ext.recipient (as PARLAY_BUY binds its outcomes).
+    extRecipient: a.recipient,
+    marketRentLamports: await deps.state.itemRentLamports(),
+    remaining: evidenceRemaining(deps, a.action, item, marketId),
+  };
+}
+
+/**
+ * EVIDENCE_CLAIM: the item (owner, layout, PDA) of evidence_market_id's pot, unclaimed, the whole note spent
+ * (out_amount = the item's stake), the market final once settled on use, and a payment above the relayer fee (F4).
+ */
+async function checkEvidenceClaimRelay(deps: VenueRelayDeps, cfg: VenueConfigInfo, input: RelayInput, o: { now: number }): Promise<VenuePlan> {
+  const a = input.args;
+  const marketId = input.evidenceMarketId!;
+  const read = await deps.state.readEvidence(marketId, input.market!);
+  const item = requireItem(read.item!);
+  if (item.marketId !== marketId) {
+    throw badRequest('evidence_item_mismatch', 'this item belongs to another market (evidence_market_id)', { market_id: item.marketId.toString() });
+  }
+  const pot = requirePot(read.pot);
+  const c = evaluateEvidenceClaim(cfg, pot, item, requirePotMarket(read.market), a.outAmount, o.now);
+  if (c.paid <= a.fee) throw proceedsBelowFee(c.paid, a.fee);
+  return {
+    action: a.action,
+    market: input.market!,
+    marketId: item.itemId,
+    // The spent note is the kind-7 item note (7, item id, 0); the claim mints USDC.
+    kind: KIND_EVIDENCE,
+    asset: item.itemId,
+    sub: 0n,
+    extRecipient: null,
+    marketRentLamports: 0,
+    remaining: evidenceRemaining(deps, a.action, input.market!, marketId),
+  };
+}
+
 /** Venue program errors (execute.rs, market_ops.rs) and `veiled`'s venue errors a client acts on, by Anchor name. */
 export const VENUE_ERRORS: Record<string, [string, string]> = {
   MarketNotActive: ['market_closed', 'the market is not open for this action'],
@@ -586,7 +758,17 @@ export const VENUE_ERRORS: Record<string, [string, string]> = {
   TurboNotSettled: ['round_not_settled', 'the round is not settled or cancelled yet'],
   TurboNotWinner: ['losing_side', 'only the winning side of a settled round is paid'],
   TurboOverclaim: ['turbo_overclaim', 'the claim exceeds the stake this side still owes'],
-  BadExtra: ['bad_min_output', 'the side, min_output or extra bytes are not the action\'s (turbo: min_output 0; parlay claim: side and min_output 0)'],
+  BadExtra: ['bad_min_output', 'the side, min_output or extra bytes are not the action\'s (turbo: min_output 0; parlay claim, evidence: side and min_output 0)'],
+  // Evidence pots (evidence/execute.rs) and `veiled`'s EvidenceItemMismatch.
+  EvidenceBadPot: ['not_an_evidence_pot', 'not this market\'s evidence pot (accounts: [pot, market])'],
+  EvidenceBadItem: ['evidence_item_mismatch', 'not an item of this pot'],
+  EvidenceItemMismatch: ['evidence_item_mismatch', 'the item is not the PDA of the market id and nf1'],
+  EvidenceItemExists: ['evidence_item_exists', 'the item already exists'],
+  EvidenceCutoffPassed: ['evidence_cutoff_passed', 'commits ended at the pot\'s cutoff (or the market stopped trading)'],
+  EvidenceWrongStake: ['evidence_wrong_stake', 'the amount must be the pot\'s stake (a claim spends the whole note)'],
+  EvidenceBadContentHash: ['content_hash_required', 'the content hash must not be zero'],
+  EvidenceAlreadyClaimed: ['evidence_already_claimed', 'the item was already claimed'],
+  NotFinal: ['market_not_final', 'the market is not resolved or cancelled yet'],
   // Parlays (parlay/execute.rs) and `veiled`'s ParlayTicketMismatch.
   ...Object.fromEntries(Object.entries(PARLAY_ERRORS).filter(([k]) => !['Paused', 'BadOutcome', 'Slippage', 'MarketMismatch', 'BelowMinTrade', 'Overflow'].includes(k))),
 };

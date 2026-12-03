@@ -1,11 +1,11 @@
-// Evidence pots for the API tests: EvidencePot and EvidenceItem accounts written in the layout of EVIDENCE-DESIGN.md
-// §4.2 (what the shim's decoders read), venue transactions carrying open_evidence_pot / refresh_forecast /
+// Evidence pots for the API tests: EvidencePot and EvidenceItem accounts written in the program's layout (EVIDENCE-
+// DESIGN.md §4.2, the item's bump last: what the SDK's decoders read), venue transactions carrying open_evidence_pot / refresh_forecast /
 // judge_evidence (instruction data as Task 2 lays out the arguments), and a fake RPC serving them with
 // getSignaturesForAddress (newest first, `until` honoured) and getTransaction. No network.
 import { createHash } from 'node:crypto';
 import bs58 from 'bs58';
 import { Keypair, PublicKey, TransactionInstruction, TransactionMessage, type VersionedTransactionResponse } from '@solana/web3.js';
-import { evidenceItemAddress, evidencePotAddress } from '../../src/evidence-sdk-shim.js';
+import { evidenceItemAddress, evidencePotAddress } from '../../src/sdk.js';
 import { DEFAULT_VENUE_PROGRAM_ID } from '../../src/config.js';
 
 export const VENUE = new PublicKey(DEFAULT_VENUE_PROGRAM_ID);
@@ -61,7 +61,8 @@ export function encodeItem(f: ItemFields): Buffer {
   quadBig(f.delta).forEach((x) => w.i64(x));
   quad(f.pRefresh).forEach((x) => w.u16(x));
   quad(f.pAfter).forEach((x) => w.u16(x));
-  return w.bytes(f.receiptHash).bool(f.claimed).done();
+  // The bump is the program's last field (168 bytes in all).
+  return w.bytes(f.receiptHash).bool(f.claimed).u8(254).done();
 }
 
 /** Venue instruction data: sha256("global:<name>")[..8] ‖ Borsh args (Task 2 signatures). */

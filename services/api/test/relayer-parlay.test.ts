@@ -463,10 +463,11 @@ describe('relay: parlay_claim refusals', () => {
     await rejects(buy.relay(bodyOf('parlay_buy')), 'parlay_ticket_mismatch', 422);
   });
 
-  it('action codes: 12–15 relay with 300k CU; 16 is not an action', () => {
+  it('action codes: 12–17 relay with 300k CU; 18 is not an action', () => {
     expect([VENUE_ACTION.PARLAY_BUY, VENUE_ACTION.PARLAY_CLAIM]).toEqual([14, 15]);
     expect(VENUE_CU_LIMITS[14]).toBe(300_000);
     expect(VENUE_CU_LIMITS[15]).toBe(300_000);
-    expect(VENUE_CU_LIMITS[16]).toBeUndefined();
+    // 16–17 are the evidence actions (relayer-evidence.test.ts).
+    expect(VENUE_CU_LIMITS[18]).toBeUndefined();
   });
 });

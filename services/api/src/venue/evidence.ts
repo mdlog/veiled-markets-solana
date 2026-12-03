@@ -15,8 +15,9 @@ import bs58 from 'bs58';
 import { PublicKey, type Connection, type VersionedTransactionResponse } from '@solana/web3.js';
 import type { EvidenceContentRow, EvidenceHistoryRow, Repository } from '../db/repository.js';
 import {
-  decodeEvidenceItem, decodeEvidencePot, evidenceContentHash, evidencePotAddress, type EvidenceItem, type EvidencePot,
-} from '../evidence-sdk-shim.js';
+  decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceContentHash, evidencePotAddress, type EvidenceItem,
+  type EvidencePot,
+} from '../sdk.js';
 import { badRequest, notFound } from '../util/errors.js';
 import { hex, InputError } from '../util/bytes.js';
 
@@ -27,9 +28,10 @@ const ITEM_MARKET_OFFSET = 16;
 const U63_MAX = (1n << 63n) - 1n;
 
 const sha256 = (b: Uint8Array | string) => new Uint8Array(createHash('sha256').update(b).digest());
-const anchorDisc = (kind: 'account' | 'global', name: string) => sha256(`${kind}:${name}`).slice(0, 8);
-const ITEM_DISC = anchorDisc('account', 'EvidenceItem');
-const IX = { open: anchorDisc('global', 'open_evidence_pot'), refresh: anchorDisc('global', 'refresh_forecast'), judge: anchorDisc('global', 'judge_evidence') };
+/** Anchor's instruction discriminator, sha256("global:<name>")[0..8]. */
+const ixDisc = (name: string) => sha256(`global:${name}`).slice(0, 8);
+const ITEM_DISC = evidenceAccountDiscriminator('EvidenceItem');
+const IX = { open: ixDisc('open_evidence_pot'), refresh: ixDisc('refresh_forecast'), judge: ixDisc('judge_evidence') };
 
 export type EvidenceRpc = Pick<Connection, 'getMultipleAccountsInfoAndContext' | 'getProgramAccounts' | 'getSignaturesForAddress' | 'getTransaction'>;
 
@@ -164,7 +166,7 @@ export class EvidenceState {
 
   /** The pot of `marketId`, or null when there is none (or the account is not this program's pot). */
   async pot(marketId: bigint): Promise<PotRead | null> {
-    const address = evidencePotAddress(marketId);
+    const address = evidencePotAddress(marketId, this.programId);
     const info = (await this.rpc.getMultipleAccountsInfoAndContext([address], 'confirmed')).value[0];
     if (!info || !info.owner.equals(this.programId)) return null;
     try {

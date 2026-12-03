@@ -18,12 +18,11 @@ import {
   type ApiContent, type EvidenceAi, type EvidenceApi, type EvidenceChain, type MarketBrief, type MarketMetadata, aiMarket, decodeMarket,
   receipt,
 } from './evidence-agent.js';
-import {
-  EVIDENCE_ITEM_DISCRIMINATOR, EVIDENCE_ITEM_MARKET_OFFSET, EVIDENCE_POT_DISCRIMINATOR, type EvidenceItem, type EvidencePot, decodeEvidenceItem,
-  decodeEvidencePot, evidenceContentHash, judgeEvidenceIx,
-} from './evidence-sdk-shim.js';
 import type { Logger } from './log.js';
-import { marketPda } from './sdk.js';
+import {
+  type EvidenceItem, type EvidencePot, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceContentHash, judgeEvidenceIx,
+  marketPda,
+} from './sdk.js';
 import type { Sender } from './sender.js';
 import { Venue } from './venue.js';
 
@@ -35,7 +34,11 @@ export const MAX_COOLDOWN_SEC = 3_600;
 const HOUR = 3_600;
 const BPS = 10_000;
 /** EvidencePot: the judge key after the discriminator, market_id u64, bump u8 and n u8. */
-const POT_JUDGE_OFFSET = 8 + 8 + 1 + 1;
+export const POT_JUDGE_OFFSET = 8 + 8 + 1 + 1;
+/** EvidenceItem: market_id after the discriminator and item_id u64. */
+const ITEM_MARKET_OFFSET = 8 + 8;
+export const POT_DISCRIMINATOR = evidenceAccountDiscriminator('EvidencePot');
+const ITEM_DISCRIMINATOR = evidenceAccountDiscriminator('EvidenceItem');
 const VERDICT_NEW = 1;
 const VERDICT_UNVERIFIABLE = 3;
 
@@ -121,7 +124,7 @@ export async function judgeNext(d: JudgeDeps): Promise<JudgeResult> {
   const judge = d.sender.payer;
   const venue = (d.state.venue ??= new Venue(d.programId));
   const found = await d.chain.findAccounts(d.programId, [
-    { offset: 0, bytes: EVIDENCE_POT_DISCRIMINATOR },
+    { offset: 0, bytes: POT_DISCRIMINATOR },
     { offset: POT_JUDGE_OFFSET, bytes: judge.toBytes() },
   ]);
   const pots: Array<{ address: PublicKey; pot: EvidencePot }> = [];
@@ -174,8 +177,8 @@ async function judgePot(
   const ctx = { market: marketId, index };
   try {
     const found = await d.chain.findAccounts(d.programId, [
-      { offset: 0, bytes: EVIDENCE_ITEM_DISCRIMINATOR },
-      { offset: EVIDENCE_ITEM_MARKET_OFFSET, bytes: u64le(pot.marketId) },
+      { offset: 0, bytes: ITEM_DISCRIMINATOR },
+      { offset: ITEM_MARKET_OFFSET, bytes: u64le(pot.marketId) },
     ]);
     const items = new Map<number, { address: PublicKey; item: EvidenceItem }>();
     for (const { pubkey, account } of found) {
@@ -264,7 +267,7 @@ async function judgePot(
     d.state.pending.set(itemKey, now);
     const res = await d.sender.send({
       action: 'judge',
-      ix: judgeEvidenceIx({ judge: d.sender.payer, market: pot.marketId, item: target.address, index, pRefresh, pAfter, verdict, receiptHash: rec.bytes, programId: d.programId }),
+      ix: judgeEvidenceIx({ judge: d.sender.payer, marketId: pot.marketId, item: target.address, index, pRefresh, pAfter, verdict, receiptHash: rec.bytes, programId: d.programId }),
       deadline: market.closeTs,
       context: { ...ctx, verdict, receipt: rec.hash },
     });

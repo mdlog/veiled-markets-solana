@@ -1,7 +1,7 @@
 // On-chain state of the venue program, read directly (authoritative, independent of the indexer): VenueConfig, single
 // Market accounts and the list of every Market (cached, for /v1/venue/markets); turbo rounds and feeds, the committee,
 // and the Pyth prices the feeds name; the parlay pool, its approved legs and tickets, with the slot they were read at
-// (K-1 prices on that slot).
+// (K-1 prices on that slot); evidence pots and items (actions 16–17).
 //
 // Every single-account read goes through one AccountCache (wave 4): batched getMultipleAccounts calls, a short-lived
 // cache, and concurrent reads of the same account joined. Each read says how it may be served:
@@ -10,9 +10,12 @@
 // - 'view': display reads (market detail, votes, history, rounds, parlay pool and tickets, /v1/config). They may be
 //   served an account read up to `accountMs` ago (VENUE_ACCOUNT_CACHE_MS; VenueConfig and the committee up to
 //   `configMs`).
-import { PublicKey, type AccountInfo, type Connection } from '@solana/web3.js';
+import { PublicKey, SystemProgram, type AccountInfo, type Connection } from '@solana/web3.js';
 import { AccountCache, type AccountCacheStats, type CachedInfo } from '../chain/account-cache.js';
-import { assetIdFromHash, base58 } from '../sdk.js';
+import {
+  assetIdFromHash, base58, decodeEvidenceItem, decodeEvidencePot, EVIDENCE_ITEM_BYTES, evidenceItemAddress, evidencePotAddress, type EvidenceItem,
+  type EvidencePot,
+} from '../sdk.js';
 import { unhex } from '../util/bytes.js';
 import {
   accountFieldOffset, MARKET_ACCOUNT_BYTES, PARLAY, PYTH_RECEIVER, type CommitteeAccount, type ParlayGlobalsAccount, type ParlayTicketAccount,
@@ -71,6 +74,28 @@ export type TicketRead =
   | { kind: 'ticket'; ticket: ParlayTicketAccount };
 
 /** The parlay accounts of one slip, read in one call at one slot (K-1 prices the legs on that slot). */
+/** What an EvidencePot address holds (load_pot: owner, layout, the PDA of its stored market id). */
+export type PotRead =
+  | { kind: 'missing' }
+  | { kind: 'foreign'; owner: string; reason: string }
+  | { kind: 'pot'; address: PublicKey; pot: EvidencePot };
+
+/**
+ * What an EvidenceItem address holds (load_item: owner, layout, the PDA of its stored item id). 'missing' includes an
+ * empty system-owned (pre-funded) account: EVIDENCE_COMMIT creates the item there all the same.
+ */
+export type ItemRead =
+  | { kind: 'missing' }
+  | { kind: 'foreign'; owner: string; reason: string }
+  | { kind: 'item'; address: PublicKey; item: EvidenceItem };
+
+/** A pot, its market and (optionally) an item, read in one call. */
+export interface EvidenceRead {
+  pot: PotRead;
+  market: MarketRead;
+  item: ItemRead | null;
+}
+
 export interface SlipRead {
   slot: number;
   globals: GlobalsRead;
@@ -119,6 +144,7 @@ export class VenueState {
   private readonly feeds: Cached<TurboFeedAccount[]>;
   private readonly rent: Cached<number>;
   private readonly ticketRent: Cached<number>;
+  private readonly itemRent: Cached<number>;
   private readonly parlayLegs: Cached<ParlayLegsRead>;
   private readonly configMs: number;
   private readonly parlayMs: number;
@@ -166,6 +192,8 @@ export class VenueState {
     this.rent = new Cached(3_600_000, () => this.rpc.getMinimumBalanceForRentExemption(MARKET_ACCOUNT_BYTES, 'confirmed'));
     // Rent of a new Ticket (PARLAY_BUY: the relayer pays it, `close_ticket` returns it once the ticket is finished).
     this.ticketRent = new Cached(3_600_000, () => this.rpc.getMinimumBalanceForRentExemption(PARLAY.TICKET_BYTES, 'confirmed'));
+    // Rent of a new EvidenceItem (EVIDENCE_COMMIT: the relayer pays it; items are never closed).
+    this.itemRent = new Cached(3_600_000, () => this.rpc.getMinimumBalanceForRentExemption(EVIDENCE_ITEM_BYTES, 'confirmed'));
     // Approved legs only: the discriminator and `Market.parlay_leg` = 1, filtered by the RPC node.
     this.parlayLegs = new Cached(this.parlayMs, async () => {
       const at = Date.now();
@@ -315,6 +343,69 @@ export class VenueState {
     if (!this.program.ticketPda(id).equals(address)) return { kind: 'foreign', owner, reason: 'not the PDA of its ticket id' };
     if (assetIdFromHash(id) !== ticket.assetId) return { kind: 'foreign', owner, reason: 'its asset id is not the one of its ticket id' };
     return { kind: 'ticket', ticket };
+  }
+
+  /** Lamports a new EvidenceItem locks (the relayer pays them on EVIDENCE_COMMIT). */
+  itemRentLamports(): Promise<number> {
+    return this.itemRent.get();
+  }
+
+  /** One EvidencePot account, read now (a quote names the pot). */
+  async readEvidencePot(address: PublicKey): Promise<PotRead> {
+    const info = (await this.read([address], 'fresh')).infos[0] ?? null;
+    return this.classifyPot(address, info, null);
+  }
+
+  /** One EvidenceItem account, read now (a claim names the item). */
+  async readEvidenceItem(address: PublicKey): Promise<ItemRead> {
+    const info = (await this.read([address], 'fresh')).infos[0] ?? null;
+    return this.classifyItem(address, info);
+  }
+
+  /**
+   * The pot of `marketId`, its Market and (when given) an item, read now in one call: what EVIDENCE_COMMIT and
+   * EVIDENCE_CLAIM depend on.
+   */
+  async readEvidence(marketId: bigint, item: PublicKey | null): Promise<EvidenceRead> {
+    const pot = evidencePotAddress(marketId, this.program.programId);
+    const market = this.program.marketPda(marketId);
+    const keys = [pot, market, ...(item ? [item] : [])];
+    const infos = (await this.read(keys, 'fresh')).infos;
+    const m = infos[1] ?? null;
+    return {
+      pot: this.classifyPot(pot, infos[0] ?? null, marketId),
+      market: m ? this.classify(market, m) : { kind: 'missing' },
+      item: item ? this.classifyItem(item, infos[2] ?? null) : null,
+    };
+  }
+
+  private classifyPot(address: PublicKey, info: Info | null, marketId: bigint | null): PotRead {
+    if (!info) return { kind: 'missing' };
+    const owner = info.owner.toBase58();
+    if (!info.owner.equals(this.program.programId)) return { kind: 'foreign', owner, reason: 'not owned by the venue program' };
+    let pot: EvidencePot;
+    try {
+      pot = decodeEvidencePot(Uint8Array.from(info.data));
+    } catch {
+      return { kind: 'foreign', owner, reason: 'not an EvidencePot account' };
+    }
+    if (marketId !== null && pot.marketId !== marketId) return { kind: 'foreign', owner, reason: 'not the pot of this market' };
+    if (!evidencePotAddress(pot.marketId, this.program.programId).equals(address)) return { kind: 'foreign', owner, reason: 'not the PDA of its market id' };
+    return { kind: 'pot', address, pot };
+  }
+
+  private classifyItem(address: PublicKey, info: Info | null): ItemRead {
+    if (!info || (info.owner.equals(SystemProgram.programId) && info.data.length === 0)) return { kind: 'missing' };
+    const owner = info.owner.toBase58();
+    if (!info.owner.equals(this.program.programId)) return { kind: 'foreign', owner, reason: 'not owned by the venue program' };
+    let item: EvidenceItem;
+    try {
+      item = decodeEvidenceItem(Uint8Array.from(info.data));
+    } catch {
+      return { kind: 'foreign', owner, reason: 'not an EvidenceItem account' };
+    }
+    if (!evidenceItemAddress(item.itemId, this.program.programId).equals(address)) return { kind: 'foreign', owner, reason: 'not the PDA of its item id' };
+    return { kind: 'item', address, item };
   }
 
   /** Lamports a new Market account locks (the relayer pays them on MKT_CREATE). */

@@ -264,8 +264,8 @@ describe('relay: rejected before anything is sent', () => {
     await expect(env.relay(body(T.BUY, { nf1: 'zz' }))).rejects.toThrow(/nf1/);
     await expect(env.relay(body(T.BUY, {}, { proof: '00' }))).rejects.toThrow(/proof/);
     await expect(env.relay(body(T.BUY, {}, { new_memo: 'ab'.repeat(97) }))).rejects.toThrow(/new_memo/);
-    // 5–15 are the venue actions (relayer-venue, relayer-turbo and relayer-parlay tests); 16+ are not actions.
-    await expect(env.relay(body(T.BUY, {}, { action: 16 }))).rejects.toThrow(/action/);
+    // 5–17 are the venue actions (relayer-venue, relayer-turbo, relayer-parlay and relayer-evidence tests); 18+ are not.
+    await expect(env.relay(body(T.BUY, {}, { action: 18 }))).rejects.toThrow(/action/);
     await expect(env.relay(body(T.BUY, {}, { action: 0 }))).rejects.toThrow(/action/);
     await expect(env.relay(body(T.BUY, {}, { side: 5 }))).rejects.toThrow(/side/);
   });

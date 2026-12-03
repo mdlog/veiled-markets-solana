@@ -115,6 +115,15 @@ describe('voteDue', () => {
     expect(await voteDue(deps())).toBe(1);
   });
 
+  it('only markets whose pot this key judges (it has read that evidence): another judge\'s pot is not voted on', async () => {
+    chain.setPot({ marketId: MARKET, cutoff: CLOSE - 600, judge: Keypair.generate().publicKey });
+    expect(await voteDue(deps())).toBe(0);
+    expect(ai.voteInputs).toHaveLength(0);
+    expect(chain.sent).toHaveLength(0);
+    chain.setPot({ marketId: MARKET, cutoff: CLOSE - 600, judge: chain.payer });
+    expect(await voteDue(deps())).toBe(1);
+  });
+
   it('skips a market its key already voted on', async () => {
     const market = marketPda(MARKET, PROGRAM);
     chain.accounts.set(votePda(market, chain.payer, PROGRAM).toBase58(), { owner: PROGRAM, data: new Uint8Array(8), lamports: 1 });

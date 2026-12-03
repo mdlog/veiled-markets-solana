@@ -100,7 +100,7 @@ export interface AppDeps {
 
 const ACTIONS = new Set([
   'buy', 'sell', 'redeem', 'withdraw', 'mkt_buy', 'mkt_sell', 'mkt_redeem', 'mkt_refund', 'lp_add', 'lp_withdraw', 'mkt_create', 'turbo_bet', 'turbo_claim',
-  'parlay_buy', 'parlay_claim',
+  'parlay_buy', 'parlay_claim', 'evidence_commit', 'evidence_claim',
 ]);
 const METADATA_PATH = '/v1/venue/metadata';
 /** The relay action (5–10) of each venue quote action. */

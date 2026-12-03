@@ -569,6 +569,11 @@ export async function proveVenue(p: {
   create?: { metadataHash: Uint8Array; closeTs: bigint; resolutionDeadline: bigint };
   /** PARLAY_BUY: the slip; the planner derives the ticket (`market`, `marketId` null) and the body carries the legs. */
   parlay?: { legs: { marketId: bigint; outcome: number }[] };
+  /**
+   * EVIDENCE_COMMIT / EVIDENCE_CLAIM: the pot's market id (and the commit's content hash and stake). The planner
+   * derives the commit's item (`market`, `marketId` null); the body carries `evidence_market_id`.
+   */
+  evidence?: { marketId: bigint; contentHash?: Uint8Array; stake?: bigint };
 }): Promise<Proven> {
   const { note, tree } = craftedNote(p.noteKind, p.noteAsset, p.noteSub, p.noteAmount);
   const plan = planTransact({
@@ -591,11 +596,15 @@ export async function proveVenue(p: {
     recipient: null,
     ...(p.create ? { create: p.create } : {}),
     ...(p.parlay ? { parlay: p.parlay } : {}),
+    ...(p.evidence ? { evidence: p.evidence } : {}),
   });
   const proof = await proveSpend(plan.built.inputs, { wasmUrl: WASM, zkeyUrl: ZKEY, singleThread: true });
-  const market = plan.parlay?.ticket ?? p.market;
+  const market = plan.parlay?.ticket ?? plan.evidence?.item ?? p.market;
   const legs = plan.parlay ? plan.parlay.remaining.slice(1) : null;
-  return { plan, body: toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, market, legs), rootHex: bytesToHex(plan.args.root) };
+  const body = toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, market, legs);
+  // The relay body's evidence field (the SDK's RelayRequest does not carry it yet).
+  if (plan.evidence) Object.assign(body, { evidence_market_id: plan.evidence.marketId.toString() });
+  return { plan, body, rootHex: bytesToHex(plan.args.root) };
 }
 
 export { KIND };

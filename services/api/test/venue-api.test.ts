@@ -12,12 +12,14 @@ import { buildApp, type AppDeps } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { ScreeningSigner } from '../src/screening/attestation.js';
 import { DenylistProvider, ScreeningService } from '../src/screening/screening.js';
+import { evidencePotAddress } from '../src/sdk.js';
 import { hex } from '../src/util/bytes.js';
 import { METADATA_MAX_BYTES } from '../src/venue/metadata.js';
 import { stopProofWorkers } from '../src/veiled/ext.js';
 import { program } from './helpers/program.js';
 import { USDC } from './helpers/relay-env.js';
 import { configFields, makeVenueEnv, MARKET, MARKET_ID, marketFields, venueProgram, type VenueEnv } from './helpers/venue-env.js';
+import { encodePot, potFields } from './helpers/evidence-env.js';
 
 afterAll(() => stopProofWorkers());
 
@@ -277,6 +279,26 @@ describe('/v1/config, /v1/quote and the venue lookup table', () => {
     const bad = (await get('/v1/quote?action=parlay_settle&amount=5000000')).json();
     expect(bad.error.code).toBe('bad_action');
     expect(bad.error.message).toContain('parlay_claim');
+  });
+
+  it('/v1/quote takes evidence_commit (market = the pot, amount = its stake) and evidence_claim (market = the item)', async () => {
+    const pot = evidencePotAddress(MARKET_ID, venueProgram.programId);
+    env.chain.accounts.set(pot.toBase58(), { owner: venueProgram.programId, data: encodePot(potFields({ marketId: MARKET_ID, n: 3, stake: 5_000_000n, cutoff: NOW + 3_600 })) });
+    try {
+      const r = await get(`/v1/quote?action=evidence_commit&market=${pot.toBase58()}&amount=5000000`);
+      expect(r.statusCode).toBe(200);
+      const q = r.json();
+      expect(q).toMatchObject({
+        action: 'evidence_commit', market: pot.toBase58(), side: 0, expected_output: '5000000', min_output: '0', cu_limit: 300_000,
+        evidence: { market_id: MARKET_ID.toString(), pot: pot.toBase58(), item: null, stake: '5000000', cutoff: NOW + 3_600, creates_item_account: true },
+      });
+      // `amount` in the answer is the out_amount to prove: the stake plus the relayer fee.
+      expect(BigInt(q.amount)).toBe(5_000_000n + BigInt(q.relayer_fee));
+      const claim = (await get(`/v1/quote?action=evidence_claim&market=${Keypair.generate().publicKey.toBase58()}&amount=5000000`)).json();
+      expect(claim.error.code).toBe('evidence_item_not_found');
+    } finally {
+      env.chain.accounts.delete(pot.toBase58());
+    }
   });
 
   it('POST /v1/admin/alts/venue needs the admin token and puts the venue entries in the relayer table', async () => {

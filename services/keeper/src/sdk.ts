@@ -10,3 +10,9 @@ export {
   TURBO_ACTIVE, TURBO_CANCELLED, TURBO_DOWN, TURBO_RESOLVED, TURBO_UP, bettingDeadline,
 } from '../../../packages/sdk/src/venue/turbo.js';
 export { VENUE_PROGRAM_ID } from '../../../packages/sdk/src/constants.js';
+// Evidence pots (the AI judge and voter): PDAs, decoders, the content hash and the judge's instruction.
+export {
+  decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceContentHash, evidenceItemAddress, evidencePotAddress,
+  type EvidenceItem, type EvidencePot,
+} from '../../../packages/sdk/src/venue/evidence.js';
+export { judgeEvidenceIx } from '../../../packages/sdk/src/venue/instructions.js';

@@ -12,11 +12,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { Repository } from '../src/db/repository.js';
-import { evidenceContentHash, evidenceItemAddress, evidencePotAddress } from '../src/evidence-sdk-shim.js';
+import {
+  EVIDENCE_ITEM_BYTES, EVIDENCE_POT_BYTES, decodeEvidenceItem, decodeEvidencePot, evidenceContentHash, evidenceItemAddress, evidencePotAddress,
+} from '../src/sdk.js';
 import { ScreeningSigner } from '../src/screening/attestation.js';
 import { DenylistProvider, ScreeningService } from '../src/screening/screening.js';
 import { EvidenceService, EvidenceState } from '../src/venue/evidence.js';
-import { EvidenceChain, ixData, itemFields, potFields, VENUE } from './helpers/evidence-env.js';
+import { EvidenceChain, encodeItem, encodePot, ixData, itemFields, potFields, VENUE } from './helpers/evidence-env.js';
 
 const TOKEN = 'evidence-internal-token-0123456789abcdef';
 const MARKET_ID = 424_242n;
@@ -273,3 +275,14 @@ describe('internal routes (x-evidence-token)', () => {
   });
 });
 
+
+describe('test fixtures', () => {
+  it('write accounts of the program\'s sizes that the SDK decoders read back (the item\'s bump last)', () => {
+    const pot = encodePot(potFields({ judge: JUDGE }));
+    const item = encodeItem(itemFields({ itemId: 5n, verdict: 1, judged: true }));
+    expect(pot.length).toBe(EVIDENCE_POT_BYTES);
+    expect(item.length).toBe(EVIDENCE_ITEM_BYTES);
+    expect(decodeEvidencePot(pot).judge.equals(JUDGE)).toBe(true);
+    expect(decodeEvidenceItem(item)).toMatchObject({ itemId: 5n, verdict: 1, judged: true, claimed: false, bump: 254 });
+  });
+});

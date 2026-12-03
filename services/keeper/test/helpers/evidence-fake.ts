@@ -1,5 +1,5 @@
 // Fakes for the AI judge and voter tests: an in-memory chain holding EvidencePot / EvidenceItem accounts (the layout of
-// EVIDENCE-DESIGN.md §4.2, what the shim's decoders read), venue Market and VenueConfig accounts (encoded with the
+// EVIDENCE-DESIGN.md §4.2, the item's bump last: what the SDK's decoders read), venue Market and VenueConfig accounts (encoded with the
 // venue IDL's coder, so the keeper's decoders run), a Sender that applies judge_evidence and vote_outcome, a fake API
 // (content, receipts, metadata, evidence views) and a fake AI. Every side effect is appended to one `events` list so
 // tests can check the order (receipt stored before the transaction). No network, no model.
@@ -11,9 +11,8 @@ import type {
   ApiContent, ApiEvidenceView, EvidenceAi, EvidenceApi, EvidenceChain, JudgeDecision, JudgeInput, MarketMetadata, ReceiptPost,
   VoteDecision, VoteInput,
 } from '../../src/evidence-agent.js';
-import { evidenceContentHash, evidenceItemAddress, evidencePotAddress } from '../../src/evidence-sdk-shim.js';
 import type { SendRequest, SendResult, Sender } from '../../src/sender.js';
-import { marketPda, venueConfigPda } from '../../src/sdk.js';
+import { evidenceContentHash, evidenceItemAddress, evidencePotAddress, marketPda, venueConfigPda } from '../../src/sdk.js';
 import { Venue } from '../../src/venue.js';
 
 const { BN } = anchor as unknown as { BN: new (v: string | number) => unknown };
@@ -61,7 +60,8 @@ function encodeItem(f: ItemFields): Buffer {
   quadBig(f.delta).forEach((x) => w.i64(x));
   quad(f.pRefresh).forEach((x) => w.u16(x));
   quad(f.pAfter).forEach((x) => w.u16(x));
-  return w.bytes(f.receiptHash).bool(f.claimed).done();
+  // The bump is the program's last field (168 bytes in all).
+  return w.bytes(f.receiptHash).bool(f.claimed).u8(254).done();
 }
 
 // A zeroed value of any IDL type, so a Market or VenueConfig can be encoded with a few fields set.
