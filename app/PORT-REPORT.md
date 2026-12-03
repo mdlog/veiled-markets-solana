@@ -547,22 +547,19 @@ reads `phase: resolved`, resolved by the committee (No), with the resolver rewar
 | Simulate and confirm of public venue instructions (vote, dispute, committee, claims of bonds) | `venue-public.ts` | Wallet-signed public transactions. |
 | Faucet confirmation | `FundsDialogs` → `confirmSignature` | Waits for the faucet's transfer before re-reading the balance. |
 | A signature's status (`getSignatureStatuses`) | `store.ts`, `market-extras.ts diagnoseTransaction` | "Did my transaction land?" for a signature this browser sent. |
-| The veiled program's scheduled config change (timelock) | `scheduled.ts` (Trust) | `/v1/config` does not carry the pending change (API need 3). |
 
 Nothing reads venue accounts any more (`venue-accounts.ts` keeps only the decoder and its test). `rpc.ts`'s
 `fetchMarketAccounts`, `fetchMintHolders` and `fetchWalletTokenBalances` have no callers left.
 
-### S3.3 Needed API changes
+### S3.3 Needed API changes (all met since)
 
-1. **Market `resolution`:** `bond_pool`, `resolver_reward`, `win_claimed` and `dispute_claimed`. The app recovers the
-   resolver reward from the protocol fees (`resolverRewardOf`: fees after × 10,000 / (10,000 − reward bps)) and
-   shows the bond pool and claim flags as 0.
-2. **Committee members in the `/v1/config` `venue` block.** Today only a market's `/votes` names them, so the
-   committee desk needs a market to read them from.
-3. **The veiled program's pending config change in `/v1/config`** (eta and new values), so Trust stops reading the
-   config account.
-4. Optional: a turbo stake lookup by round that does not need the notes (for a "your bets on this round" list without
-   unlocking). Not needed for the flows above.
+Written at the W8 merge; since then the API serves each of them and the app reads it:
+1. **Market `resolution`** carries `bond_pool`, `resolver_reward`, `win_claimed` and `dispute_claimed`
+   (`venue-resolution.ts` reads them as the account stores them; `resolverRewardOf` is gone from the read path).
+2. **The committee** is in `/v1/config` `venue` (the committee desk no longer needs a market).
+3. **The veiled program's pending config change** is `/v1/config` `pending_change` (`scheduled.ts`; Trust no longer
+   reads the config account, and an API without the field is an error, not "none").
+4. Optional, still not built: a turbo stake lookup by round that does not need the notes.
 
 ### S3.4 Copy (coordinator 1)
 
@@ -773,3 +770,29 @@ checks that My Bets' Unredeemed tab is then empty.
 Gates on this tree (after `git merge solana` 7d56c76, merge commit 0ec868b): tsc clean, vitest 233 passed in 38 files,
 build ok, parity 96 files and 0 violations, `flow smoke venue-flow turbo-flow parlay-flow` 42 passed (run once the
 api3 worktree's own e2e had released ports 4174–4177).
+
+## Stage 4: evidence pots and the AI resolver's vote (3 Dec, branch `ev/app`)
+
+Design and plan: `docs/solana/EVIDENCE-DESIGN.md`, `docs/solana/EVIDENCE-PLAN.md` (Task 7). Flag `evidence`, on in
+`.env.production` with `VITE_AI_VOTER` (the AI resolver's public key).
+- **Market page:** "AI forecast and evidence": the AI forecast next to the market price over time, each item's
+  verdict and move with its transaction and the judge's receipt, a duplicate naming the earlier item ("#0 was
+  first", from its receipt), the text once the pot's cutoff has passed (the sender sees their own text before), and
+  "Send evidence" (stake, relayer fee from the `evidence_commit` quote, the deposit-first notice). The client hashes
+  the content, commits it (EVIDENCE_COMMIT 16, relayed, no wallet signature), and posts the text only after the
+  relayer returned the commit (retried while the index catches up).
+- **Portfolio:** evidence rows with the payout per outcome, then "Claim X" (the `evidence_claim` quote) or "Lost:
+  nothing to claim"; EVIDENCE_CLAIM (17) relayed, no wallet signature. History and Disclose know kind 7.
+- **Resolve panel:** the AI resolver's bonded vote with its confidence, reasoning and receipt link.
+- **Markets:** venue markets first; the pm-AMM markets follow in their own section, "Solana pm-AMM markets: trade
+  privately".
+- **Relay body:** `{nf1, nf2, args, market: the EvidenceItem, evidence_market_id}` with no `legs` (the relayer
+  refuses legs on 16–17); the demo relayer checks bodies the same way.
+- **Fix on the way:** `MarketDetail` keys `CryptoPriceChart` by market (a hooks-order crash when moving between
+  markets through "Other markets").
+
+Gates (solana 410bf30): SDK 217, app unit 281 in 43 files, tsc clean, parity 96 files / 0 violations, mock e2e
+`evidence-flow smoke venue-flow` 37 passed. Devnet through the UI (`evidence-devnet.spec.ts`, 3 Dec 06:33 UTC): a
+send from the market page on market 3046565608907295194, no wallet signature, the relayed commit
+`5gkMx8…Vxx1` not naming the wallet, judged new information (70 % → 91 %)
+(`docs/port-screens/evidence-devnet-*.png`).
