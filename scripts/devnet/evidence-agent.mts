@@ -123,8 +123,8 @@ async function ensureNote(amount: bigint, deposit: bigint) {
 /** Relays a planned action, checks the agent's wallet is not in it, and waits until the indexer serves its leaves. */
 async function relay(plan: ReturnType<typeof planTransact>, market: PublicKey, evidenceMarketId: bigint) {
   const proof = await proveSpend(plan.built.inputs, ARTIFACTS);
-  const body = { ...toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, market), evidence_market_id: evidenceMarketId.toString() };
-  const res = await api.relay(body as Parameters<typeof api.relay>[0]);
+  // No legs: the relayer derives [EvidencePot, Market] from evidence_market_id and refuses legs on 16–17.
+  const res = await api.relay(toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, market, null, evidenceMarketId));
   if (res.status !== 'confirmed') throw new Error(`relay ${res.status}`);
   const tx = await waitFor(`transaction ${res.signature}`, () => conn.getTransaction(res.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }));
   if (tx.meta?.err) throw new Error(`failed on chain: ${JSON.stringify(tx.meta.err)}`);
@@ -184,7 +184,7 @@ async function send(marketId: bigint, note: string, links: string[]) {
   const content = { market: marketId.toString(), note, links, salt: bytesToHex(randomBytes(32)) };
   const contentHash = evidenceContentHash(content);
 
-  const q = await api.quote({ action: 'evidence_commit' as never, amount: stake, market: pot.toBase58() });
+  const q = await api.quote({ action: 'evidence_commit', amount: stake, market: pot.toBase58() });
   const outAmount = BigInt(q.amount);
   const fee = BigInt(q.relayer_fee);
   if (outAmount - fee !== stake) throw new Error(`the quote's amount ${q.amount} less its fee ${q.relayer_fee} is not the stake ${stake}`);
@@ -232,7 +232,7 @@ async function claim(only: bigint | null) {
     const marketId = BigInt(sent.marketId);
     if (only !== null && marketId !== only) continue;
     const item = evidenceItemAddress(n.asset);
-    const q = await api.quote({ action: 'evidence_claim' as never, amount: n.amount, market: item.toBase58() }).catch((e: unknown) => e as Error);
+    const q = await api.quote({ action: 'evidence_claim', amount: n.amount, market: item.toBase58() }).catch((e: unknown) => e as Error);
     if (q instanceof Error) { console.log(`item ${n.asset} (market ${marketId}): not claimable yet (${q.message.slice(0, 160)})`); continue; }
     const plan = planTransact({
       keys, tree: trees.get(n.tree), notes: [n], action: ACTION.EVIDENCE_CLAIM, side: 0, market: item, marketId: n.asset, outAmount: n.amount,
