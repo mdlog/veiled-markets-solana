@@ -363,7 +363,22 @@ test('live devnet venue: describe a market to AI, create it privately, then buy 
   // The AI review: Create opens when every score is 7 or more.
   await expect(page.getByText('Private: the Veiled pool creates it, not your wallet')).toBeVisible()
   await page.getByRole('button', { name: 'Run AI review' }).click()
+  // Create opens once the review passes, unless the private balance is short: then the review step offers the deposit
+  // (public, one wallet signature) and Create opens after it.
   const create = page.getByRole('button', { name: 'Create Market' })
+  const short = page.getByTestId('funding-notice')
+  await expect.poll(async () => (await short.isVisible()) || (await create.isEnabled()), { timeout: 180_000 }).toBe(true)
+  let deposits = 0
+  if (await short.isVisible()) {
+    await short.getByRole('button', { name: /privately first/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Deposit USDC' })
+    await dialog.getByRole('button', { name: 'Deposit', exact: true }).click()
+    await expect(dialog.getByText('Deposit confirmed')).toBeVisible({ timeout: 300_000 })
+    await dialog.getByRole('button', { name: 'Close', exact: true }).first().click()
+    await expect(short).toBeHidden({ timeout: 120_000 })
+    deposits = 1
+  }
+  expect(await txCount(page)).toBe(txBefore + deposits)
   await expect(create).toBeEnabled({ timeout: 180_000 })
   await shot(page, 'ai-review')
   const relaysBefore = relays.length
@@ -371,7 +386,7 @@ test('live devnet venue: describe a market to AI, create it privately, then buy 
   await expect(page.getByText(/Market #\d+ is live\./)).toBeVisible({ timeout: 300_000 })
   await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(relaysBefore)
   const createSig = relays.at(-1) ?? ''
-  expect(await txCount(page)).toBe(txBefore)
+  expect(await txCount(page)).toBe(txBefore + deposits)
   expect(await accountsOf(createSig)).not.toContain(me)
 
   await page.getByRole('button', { name: 'View market' }).click()
@@ -382,7 +397,7 @@ test('live devnet venue: describe a market to AI, create it privately, then buy 
   await expect(page.getByText('Shares Purchased!')).toBeVisible({ timeout: 300_000 })
   await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(relaysBefore + 1)
   const buySig = relays.at(-1) ?? ''
-  expect(await txCount(page)).toBe(txBefore)
+  expect(await txCount(page)).toBe(txBefore + deposits)
   expect(await accountsOf(buySig)).not.toContain(me)
   await shot(page, 'ai-created-buy')
   console.log(JSON.stringify({ market: new URL(page.url()).pathname, question: drafted, source, create: createSig, buy: buySig }))
