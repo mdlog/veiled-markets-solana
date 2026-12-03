@@ -26,7 +26,8 @@ export const LEG_LOST = 2;
 export const LEG_CANCELLED = 3;
 
 export type ParlayErrorCode =
-  | 'LegCount' | 'DuplicateLeg' | 'LegOdds' | 'CombinedOdds' | 'MaxPayout' | 'PoolCapacity' | 'LegLiquidity' | 'MinStake' | 'BadOutcome' | 'Slippage';
+  | 'LegCount' | 'DuplicateLeg' | 'LegOdds' | 'CombinedOdds' | 'MaxPayout' | 'PoolCapacity' | 'LegLiquidity' | 'MinStake' | 'BadOutcome' | 'Slippage'
+  | 'Overflow';
 export class ParlayError extends Error {
   readonly code: ParlayErrorCode;
   constructor(code: ParlayErrorCode) {
@@ -36,6 +37,8 @@ export class ParlayError extends Error {
   }
 }
 const fail = (code: ParlayErrorCode): never => { throw new ParlayError(code); };
+/** The ticket's payout is a u64 on chain (math.rs `payout_of`). */
+const U64_MAX = (1n << 64n) - 1n;
 
 /** NEAR ParlayGlobals::default(): min stake, max single payout, 2% fee on wins, 1000x combined cap. */
 export interface ParlayConfig {
@@ -165,6 +168,8 @@ export function quoteParlay(input: QuoteParlayInput): ParlayQuote {
   const combined = combineOdds(legs.map((l) => l.oddsBps));
   if (combined > cfg.maxCombinedOddsBps) fail('CombinedOdds');
   const payout = (input.stake * combined) / ODDS_PRECISION;
+  // math.rs `payout_of`: a payout above u64 is refused here, in the quote, so before slippage and max_payout.
+  if (payout > U64_MAX) fail('Overflow');
   const fee = (payout * cfg.feeBps) / FEE_DENOMINATOR;
   const bound = legBound(input.legs, legs, cfg);
   // Largest s with (exposure + s*c) * 1.1 <= pool + s (NEAR quote_parlay comment).
