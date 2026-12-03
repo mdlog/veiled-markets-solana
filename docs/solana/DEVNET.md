@@ -208,9 +208,9 @@ the close, judge `2W4b5V…`.
 Slovenia's turnout market opened at 5.4 % rather than the 4 % forecast: the opening planner clamps every target to at least
 5 % (an extreme price costs without bound) and stops within its tolerance of that target.
 
-The review refused four specs, and they were not created. A GitHub release-tag market for Agave and one for Kubernetes
-were dropped when the tag API answered 404 to the source check, and the SOL market above took their place. A chess
-market (the 2026 World Championship) and a Swiss Federal Council election market were refused twice. The first time,
+Four specs were not created. A GitHub release-tag market for Agave and one for Kubernetes
+were dropped when the tag API answered 404 to the source check, and the SOL market above took their place. The review
+refused a chess market (the 2026 World Championship) and a Swiss Federal Council election market twice. The first time,
 the sources were news index pages the resolver could not read for the result. The second time, the source was a
 Wikipedia article, which anyone can edit and which the resolver could not check against the official result. Both
 specs stay in the script, and the script skips them while they are not ready.

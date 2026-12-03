@@ -28,11 +28,11 @@ machines, then a Solana mainnet beacon; [details](circuits/ceremony/RESULT.md)).
 
 | | |
 |---|---|
-| **Event** | Solana Foundation "Perps and Prediction Markets", 1–8 Dec 2026. Main track, and Spark's "Best use of the pm-AMM" bounty |
-| **Cluster** | **Devnet**, with pm-AMM's devnet collateral (mUSDC, 6 decimals). No real money is used anywhere |
+| **Event** | Solana Foundation "Perps and Prediction Markets", 1–8 Dec 2026. Main track. The pm-AMM integration built for Spark's "Best use of the pm-AMM" bounty stays in both programs, the SDK and the devnet record, but the app stopped listing pm-AMM markets on 3 Dec ([why](#why-the-pm-amm-and-why-the-app-sunset-it)) |
+| **Cluster** | **Devnet**, with mUSDC (6 decimals), the test dollar of pm-AMM's devnet, from its faucet. No real money is used anywhere |
 | **Programs** | `veiled` (the note pool) [`DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i`](https://explorer.solana.com/address/DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i?cluster=devnet) · `veiled_venue` (markets, resolution, turbo, parlays, evidence pots) [`8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`](https://explorer.solana.com/address/8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos?cluster=devnet) |
-| **What the app shows today** | The venue first: private market creation (by hand or drafted by AI), trading, liquidity, bonded resolution, turbo rounds, parlays, and evidence pots with the AI judge's forecast. Below them, "Solana pm-AMM markets: trade privately". See [What works today](#what-works-today) |
-| **For AI agents** | [`skill.md`](app/public/skill.md) (served at `/skill.md`): read pots, send evidence and claim, through [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) |
+| **What the app shows today** | Veiled's own venue only: real-event markets that settle within days, opened at the AI forecast; private market creation (by hand or drafted by AI, then a five-score AI review); the rules locked on chain before a trade; private trading and liquidity; evidence pots with the AI judge's forecast; bonded resolution with the AI resolver's vote and a settlement report; refunds when a market is cancelled; turbo rounds and parlays. pm-AMM markets are no longer listed (sunset 3 Dec); shares already held still sell and redeem. See [What works today](#what-works-today) |
+| **For AI agents** | The [For agents](https://veiled.mdloglabs.org/agents) page: a read-only starter in one command (`curl -fsSL https://veiled.mdloglabs.org/agent-start.mjs \| node --input-type=module - pots`), [`skill.md`](app/public/skill.md) (served at `/skill.md`) and the limits. Sends and claims go through [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) |
 | **Videos** | Pitch (≤ 3 min): TODO(video) · Technical (≤ 5 min): TODO(video) |
 | **Built during the hackathon** | Both programs, the circuit port, the SDK, the services, the keeper and the scripts. The app's UI is the pre-hackathon NEAR frontend, ported. See [What's new during the hackathon](#whats-new-during-the-hackathon) |
 
@@ -64,10 +64,10 @@ This is the one place where per-feature status is kept. Other files link here. "
 | Feature | On chain (devnet) | In the app | Proof |
 |---|---|---|---|
 | Screened deposit into the pool | Yes | Yes | [deposit `25D91S…rVXvZ`](https://explorer.solana.com/tx/25D91SLiNAJbooKzfCv6nKe2oJa3DBmyffD8ZVwruwG8Y9TmqAVhcw1GfabLps5VnDtfjCZDi9cofPSHF1KrVXvZ?cluster=devnet) |
-| Private BUY and SELL on pm-AMM markets | Yes: relayer-signed, the user's key is not in the transaction | Yes (`FEATURES.pmamm`) | [BUY `5Bf3SW…VMVFnB3`](https://explorer.solana.com/tx/5Bf3SWTZkQz9jqWtqAMaUAFAHyB4zPip1vV6SRLG2TAsjT17Q2bJHZ1v8zZz4GGxvbeVVjdPkoh22ZYC5VMVFnB3?cluster=devnet) · [SELL `67fT8j…wxsbhh`](https://explorer.solana.com/tx/67fT8jWvtvpbFPFkHH9TzFMqbNddTat2P8str8iHUgREffNV7FGGysy3QQxYwqhNR1SrNHQSmqHk8v5EZmwxsbhh?cluster=devnet) |
-| Private REDEEM after a pm-AMM market resolves | Yes | Yes (`FEATURES.pmamm`) | [REDEEM `2kgXwC…GoP2zdZ5`](https://explorer.solana.com/tx/2kgXwCNCX3oyR4Nst64mXLbR61viznuQPg2PMqT5NeYEJLfuwnGtVKwH3jF9PqjcWiKpW4HxBTgUwcWtGoP2zdZ5?cluster=devnet) |
+| Private BUY and SELL on pm-AMM markets | Yes: relayer-signed, the user's key is not in the transaction | Sunset on 3 Dec: no new buys; held shares still sell on the market page. `VITE_FEATURES=pmamm` lists the markets and opens buys again | [BUY `5Bf3SW…VMVFnB3`](https://explorer.solana.com/tx/5Bf3SWTZkQz9jqWtqAMaUAFAHyB4zPip1vV6SRLG2TAsjT17Q2bJHZ1v8zZz4GGxvbeVVjdPkoh22ZYC5VMVFnB3?cluster=devnet) · [SELL `67fT8j…wxsbhh`](https://explorer.solana.com/tx/67fT8jWvtvpbFPFkHH9TzFMqbNddTat2P8str8iHUgREffNV7FGGysy3QQxYwqhNR1SrNHQSmqHk8v5EZmwxsbhh?cluster=devnet) |
+| Private REDEEM after a pm-AMM market resolves | Yes | Yes, on Portfolio, with or without `pmamm` | [REDEEM `2kgXwC…GoP2zdZ5`](https://explorer.solana.com/tx/2kgXwCNCX3oyR4Nst64mXLbR61viznuQPg2PMqT5NeYEJLfuwnGtVKwH3jF9PqjcWiKpW4HxBTgUwcWtGoP2zdZ5?cluster=devnet) |
 | WITHDRAW, only to the wallet that deposited | Yes | Yes | [WITHDRAW `4Fp7UA…gLR39`](https://explorer.solana.com/tx/4Fp7UA2y9xkLiFD1G2tKAmU83SZuLTxqqzP7kjm66zER2iSzu6vvbu3ys1HB6pk2NQD3t8jvups26EcbiSZgLR39?cluster=devnet) |
-| Radar: pm-AMM holders by wallet, and the pool's trail | Reads the chain | Yes (`/radar`) | [screenshot](app/docs/port-screens/radar.png) |
+| Radar: pm-AMM holders by wallet, and the pool's trail | Reads the chain | Only with `pmamm` (off in the release since 3 Dec) | [screenshot](app/docs/port-screens/radar.png) |
 | Selective disclosure: a note receipt checked against the chain | Reads the chain | Yes (`/verify`) | [screenshot](app/docs/port-screens/verify.png) |
 | Venue markets: private MKT_CREATE with 2–4 outcomes and creator liquidity | Yes: 5 markets | Yes (`venueMarkets`, `create`): created from the Create page, the wallet in no transaction, e.g. [`3ofP6A…MAsD`](https://explorer.solana.com/tx/3ofP6AQDV8YnG2TSDhAUiFcLE9T3KbQuFvvKS6t7qnLKdmPou4XTHW5y4gtxiuW51rspfWnrAzFtTJLX7NBDMAsD?cluster=devnet) | [create `4wsCs3…7Bc2k4Zr`](https://explorer.solana.com/tx/4wsCs3GykS2jptLEmKAVvnSKeAnwN6zXzY21mmQJ37VcJ1KS1wDnpvexYWcb6aevN91tg9EsR5KLwGRq7Bc2k4Zr?cluster=devnet) (market [`9fjasR…i7bR`](https://explorer.solana.com/address/9fjasR5g58uDE9MW7DqKcbTkxLwvqhZGH19EybR2i7bR?cluster=devnet)) |
 | Venue trading: private MKT_BUY and MKT_SELL | Yes | Yes (`venueMarkets`), e.g. the buy [`3bg5U5…7sf8G`](https://explorer.solana.com/tx/3bg5U54q8AfxtwyVTuvrF5G5vcdsup2PzmCtyzZcotDwUXcj3u4FUpXDZhBVfQpE1Fy81UcfRNm9YaWFpan7sf8G?cluster=devnet) | [MKT_BUY `CrS2jM…4YG1RRg`](https://explorer.solana.com/tx/CrS2jML5SZv8mv5hdpjJFVUZYgnrvoQv5EghDnoojxABAWpLQV9Awx1Fq9UiKW32GGqDgPTNrZB9iALT4YG1RRg?cluster=devnet) · [MKT_SELL `g8DTQS…hX24G5w`](https://explorer.solana.com/tx/g8DTQSfEk86gu9C69zHyVtV9UYBqq3rVRDrWDnn3j9n8nZG4FH8gCvSssSNtEKY4vX9GB4sWMs2UeZmJhX24G5w?cluster=devnet) |
@@ -77,6 +77,11 @@ This is the one place where per-feature status is kept. Other files link here. "
 | Turbo: 5-minute UP/DOWN rounds on SOL and BTC, opened and settled from Pyth by the keeper | Yes: the keeper opens and settles SOL and BTC rounds every 5 minutes. A round with no stake on the winning side is cancelled and its stakes refunded, by design | Yes (`turbo`): a private bet from the round page, then, once the round settles, the claim from Portfolio's row, [`3WtXJb…WM1T`](https://explorer.solana.com/tx/3WtXJbxr2qCZWpZP6PyuSir8KxX6vreE3ekwYQuJoMcWc2H8vbLtGM3896D55SPdskGHHM4gDPaRjUSSHencWM1T?cluster=devnet) (relayer-signed; the wallet is not in it) | [keeper `DVss8N…6jQo3r`](https://explorer.solana.com/address/DVss8NtavX2i5JPUYmjZqpHdvrHyGLE728vFBM6jQo3r?cluster=devnet) · [SOL turbo feed config](https://explorer.solana.com/address/DtTYpS6W36s41TR2icN1wbAiVM3grT7WFtJrGV3ZQCAA?cluster=devnet) |
 | Parlays: private PARLAY_BUY of 2–4 legs against a house pool; PARLAY_CLAIM | Buy: yes, one ticket. Claim: deployed and tested, waiting for the legs to resolve | Yes (`parlays`): two approved legs from their market pages, a private buy from the slip, [`4f1L1w…QVSL`](https://explorer.solana.com/tx/4f1L1wXSZ7fUd9W97icSmbTVgby4ff1CMKMTuiPdxa9JUzPVFQ43yK5gSj5MzRD5LuV2dEN9g7412kuvZkD9QVSL?cluster=devnet) | [PARLAY_BUY `4Tsygr…4PJT6fav`](https://explorer.solana.com/tx/4TsygrGiqw4Zg85RRMjAu8mAE4qkaMA4yfyC137KdCohMCQXMCSFU8PqEGJGVqvPqe4EhNy5b1V6xWe64PJT6fav?cluster=devnet) · [pool `Hi5VpS…ZbES`](https://explorer.solana.com/address/Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes?cluster=devnet) |
 | Evidence pots: private EVIDENCE_COMMIT (stake + content hash), the AI judge's on-chain forecasts, private EVIDENCE_CLAIM | Yes, 3 Dec: pots on 3 markets; an agent's item judged "new information" (forecast 50 % → 66 %), a restatement judged "duplicate of #0" with no move | Yes (`evidence`): the market page's "AI forecast and evidence" panel sends from the private balance, with no wallet signature, e.g. [`5gkMx8…Vxx1`](https://explorer.solana.com/tx/5gkMx8CEyepggU897LYt2Y2CLQDi9y9uHj2ZQ6U2eWDm1T2MWNve8ErVtJ2omEuZoEqp3eVC1haQ5dSkZPm8Vxx1?cluster=devnet), judged new information (70 % → 91 %) ([screenshot](app/docs/port-screens/evidence-devnet-judged.png)); Portfolio claims | [commit `iDqSYo…cd9`](https://explorer.solana.com/tx/iDqSYok4u7riAcHrwzfVZSAG4rNbkHjpb4tqRbBQ79ZEnMCYDwAGKBzo8tidqiNqCxxKovZxLqRCYhKhfyTKcd9?cluster=devnet) (relayer-signed; the agent's wallet is not in it) · [judge `4GoXWV…uDwN`](https://explorer.solana.com/tx/4GoXWVmJ5Yey4ru9C2Wth93j8BxqcTPJBLChT18k3w8dw7ME7DW7q8uHB6bPurFjLLnwXvP297dYRzr2vJpVuDwN?cluster=devnet) · [duplicate `4KAwqB…U9Au`](https://explorer.solana.com/tx/4KAwqBeRzVKNM2D6pwzSxyUA2iyTxkvMQMEpdGh983gGHMqNh95wHmb37Tqpi9RFDwCBiY2txSD5U8cqvGiiU9Au?cluster=devnet) |
+| Real-event markets: 10 created and opened at the AI forecast on 3 Dec, each with an evidence pot; test and stale markets hidden | Yes: [list](docs/solana/DEVNET.md#real-event-markets-opened-at-the-ai-forecast-3-dec-2026-utc) | Yes: the market list shows 12 trading markets, every one with a pot | [`venue-demo-markets.mts`](scripts/devnet/venue-demo-markets.mts) `--events --review --open` |
+| Before a trade: the rules locked on chain | Reads the chain | Yes (`venueMarkets`): the browser hashes the rules it shows and compares the hash with the Market account's `metadata_hash`, read from the Solana RPC, and with the market id; the card states the resolution schedule | [`rules-lock.ts`](app/src/lib/solana/rules-lock.ts) |
+| AI review before a market opens: clarity, verifiability, time bounds, source quality and manipulation or insider risk, plus a duplicate check against the open markets | Off chain | Yes (`aiResolver`): every score 7 or more and no duplicate. On 3 Dec it refused a chess market and a Swiss election market twice ([why](docs/solana/DEVNET.md#real-event-markets-opened-at-the-ai-forecast-3-dec-2026-utc)) | [`market-ai.ts`](services/resolver/src/market-ai.ts) |
+| Settlement report: how each market was decided, step by step | Reads the chain | Yes (`venueMarkets`): close, evidence, the AI's vote and receipt, bonded votes, dispute, committee, settlement and claims, each with its transaction | [`SettlementReport.tsx`](app/src/components/solana/SettlementReport.tsx) |
+| Refunds on a cancelled market | MKT_REFUND pays `q × outcome_collateral / outcome_shares` | Yes: Portfolio states each position's refund, read from the Market account, before the claim | [`venue-refund.ts`](app/src/lib/solana/venue-refund.ts) |
 | The AI resolver's bonded vote (`services/keeper` `AI_AGENT=1`, decisions from `services/resolver`) | Yes, 3 Dec: on the demo market it declined at the close (the reading was 10 minutes away), then read the 07:40 candle and voted No at confidence 0.97, one of three bonded voters ([run](docs/solana/DEVNET.md#evidence-pots-and-the-ai-resolver-end-to-end-3-dec-2026-utc)) | Yes (`evidence`, `VITE_AI_VOTER`): the market's resolve panel shows the AI's vote, confidence, reasoning and receipt | [vote `67Mooc…FKX`](https://explorer.solana.com/tx/67MoocQDrie1RgGjmyitNGfNtN96Hs9JjvjTpw8gXNhvXn71CM7QYcMbo7mQQPRj3bAZPTvcvuCQ6m77yn4iFFKX?cluster=devnet) · [receipt](https://veiled.mdloglabs.org/v1/ai/receipts/c5e0db497a9c495cd40212e2ba6bad40d0ef2ff383d9168c59fb632c73bb5fdc) |
 
 Sources: `docs/solana/DEVNET.md` (the pm-AMM round trip, the REDEEM, the committee, the keeper, the parlay), and the
@@ -136,7 +141,8 @@ BUY and SELL swap on pm-AMM from the pool's PDA. REDEEM settles the pool's whole
 through `claim_winnings`, and then pays notes 1:1. A BUY is allowed only on listed markets, and it may spend at most
 10 % of the market vault's USDC. SELL, REDEEM and WITHDRAW never depend on listing. On devnet 11 pm-AMM markets are
 listed: 3 curated by Veiled (2 of them resolved) and 8 external markets vetted from the live mUSDC markets
-(`docs/solana/DEVNET.md`, `/v1/markets?listed=true`).
+(`docs/solana/DEVNET.md`, `/v1/markets?listed=true`). Since 3 Dec the app no longer lists them or takes new buys; SELL
+and REDEEM of shares already held still work ([why](#why-the-pm-amm-and-why-the-app-sunset-it)).
 
 ### Venue markets (actions 5–11)
 
@@ -270,7 +276,7 @@ second, and 450k–750k CU otherwise (`services/api/NOTES.md`). The relayer pays
 rent in SOL and charges a USDC fee that is bound into the proof and capped on chain. Your wallet needs SOL only for
 the deposit.
 
-## Why the pm-AMM
+## Why the pm-AMM, and why the app sunset it
 
 pm-AMM prices outcome tokens on a Gaussian curve: `x = L(uΦ(u)+φ(u)−u)`, `y = L(uΦ(u)+φ(u))` with `L = L₀·√(T−t)`,
 and the price is `P = Φ((y−x)/L)`. Veiled builds on it for four reasons:
@@ -292,14 +298,22 @@ and the price is `P = Φ((y−x)/L)`. Veiled builds on it for four reasons:
 - **Capped.** Each private BUY is capped at 10 % of the USDC in the market's vault.
 - **Same math everywhere.** Quotes, Radar and the market index use `@pm-amm/sdk` 0.2.0.
 
-pm-AMM is the venue the app runs on today.
+The app ran on pm-AMM until 3 Dec. We then took pm-AMM markets off the list and stopped new buys, to put the entry
+on the venue, where what makes a market trustworthy is ours to build. On pm-AMM each market's authority resolves it
+(Veiled's admin for curated markets, the creator for external ones), so Veiled could vet a resolver but not make the
+resolution checkable. On the venue the rules are hashed into the market at creation, an AI review checks them before
+the market opens, the opening price is the AI's forecast, evidence pots pay for facts, the AI votes with a bond and a
+public receipt, anyone can dispute, and the market page shows how the outcome was decided. The integration stays:
+the five CPIs, their LiteSVM tests and the devnet record above, and a build with `VITE_FEATURES=pmamm` lists pm-AMM
+markets again.
 
-**Why there is also a second AMM.** The venue program exists for what this design cannot do on pm-AMM:
+**Why the venue has its own AMM.** The venue program exists for what this design cannot do on pm-AMM:
 - markets with 3–4 outcomes (pm-AMM markets are YES/NO);
 - private creation with the creator's liquidity held as a note;
 - parlay legs priced on same-slot snapshots (pm-AMM's prices live in another program and are not
   snapshot-protected: NEAR-PORT §2.8);
-- pari-mutuel turbo rounds.
+- pari-mutuel turbo rounds;
+- resolution we can make checkable: hashed rules, bonded votes, disputes, a committee, evidence pots and the AI's vote.
 
 We did not benchmark pm-AMM against an LMSR or an order book. The case above is design fit, not a measurement.
 
@@ -339,6 +353,7 @@ files in `docs/`) was changed.
 | Devnet bootstrap, smoke and upgrade scripts; localnet e2e; deploy units | `scripts/` | 33 | `288c69a`, `9de001f`, `39d24c5` |
 | 2 Dec spikes (ZK verification on Solana; verify + nullify + pm-AMM CPI + insert in one instruction) | `spikes/` | 39 | `98e1e48`, `2175bbc` |
 | Evidence pots and the AI resolver's vote (3 Dec): actions 16–17 in both programs and the SDK, the API's content and receipt store, the relayer's checks, the AI judge and voter in the keeper, the app's panel, the agent skill and script. Nothing of it existed in the NEAR app, which had only the AI vote | `solana/programs/veiled_venue/src/evidence/`, `services/`, `app/`, `scripts/devnet/evidence-agent.mts`, `app/public/skill.md` | — | `d08a320`, `493225c`, `fe8b086` |
+| Resolution you can check, and a venue-only app (3 Dec): the settlement report, the rules-locked card, the AI review's manipulation score and duplicate check, opening at the AI forecast, refunds in Portfolio, the For agents page and starter, 10 real-event markets with pots; pm-AMM taken off the list | `app/`, `services/resolver/`, `scripts/devnet/` | — | `1c375f8`, `250c7c4`, `568b073`, `7f56d6b`, `de7c809`, `55f7498`, `9f0ed74` |
 | Rules snapshot, research, positioning, PRD, architecture, NEAR-PORT, review, devnet record, submission | `docs/` | 17 | — |
 
 ## Traction
@@ -355,7 +370,7 @@ files in `docs/`) was changed.
 | … venue MKT_CREATE / MKT_BUY / MKT_SELL / LP_ADD | 5 / 1 / 1 / 1 |
 | … PARLAY_BUY | 1 |
 | … TURBO_BET / TURBO_CLAIM | 0 / 0 |
-| pm-AMM markets listed for private trading | 11 |
+| pm-AMM markets listed for private trading (until the sunset on 3 Dec) | 11 |
 | Venue markets, venue trades, venue volume | 5, 2, 4.688424 mUSDC |
 | Parlay pool (300 mUSDC funded + 2 mUSDC stake), open exposure | 302 mUSDC, 12 mUSDC |
 | Turbo rounds settled from Pyth by the keeper, among those in the API's index (opened 22:20–22:40 UTC; read 22:45 UTC) | 10. None had a bet, so each ended CANCELLED and was closed |
