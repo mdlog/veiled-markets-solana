@@ -23,11 +23,13 @@ import {
   EVIDENCE_NOTE_MAX,
   VERDICT_LABEL,
   checkEvidenceInput,
+  duplicateOfReceipt,
   evidenceOpen,
   evidenceReceiptUrl,
   ownEvidence,
   ownItemIds,
   readEvidenceFee,
+  readEvidenceReceipt,
   sendEvidence,
   useEvidence,
   type EvidenceItem,
@@ -156,6 +158,16 @@ function ItemRow({ item, outcome, label, mine, revealed }: { item: EvidenceItem;
   const before = item.pRefresh?.[outcome]
   const after = item.pAfter?.[outcome]
   const moved = before !== undefined && after !== undefined
+  // A duplicate names the earlier item (in its receipt): the chain's commit order is what proves who was first.
+  const [firstIndex, setFirstIndex] = useState<number | null>(null)
+  useEffect(() => {
+    if (item.verdict !== 2 || !item.receiptHash) return
+    let live = true
+    readEvidenceReceipt(item.receiptHash)
+      .then((r) => { if (live) setFirstIndex(duplicateOfReceipt(r)) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [item.verdict, item.receiptHash])
   return (
     <li className="py-3.5" data-testid="evidence-item" data-index={item.index} data-verdict={item.verdict}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -164,7 +176,12 @@ function ItemRow({ item, outcome, label, mine, revealed }: { item: EvidenceItem;
           {item.verdict === 0 && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-300" aria-hidden />}
           {VERDICT_LABEL[item.verdict]}
         </span>
-        {mine && <span className="rounded-full border border-white/[0.08] px-2 py-0.5 text-2xs text-surface-300">Yours</span>}
+        {firstIndex !== null && (
+          <span className="text-2xs text-surface-400" data-testid="evidence-duplicate-of" title="The earlier item was committed on chain first: its slot is the proof">
+            #{firstIndex} was first
+          </span>
+        )}
+        {mine &&<span className="rounded-full border border-white/[0.08] px-2 py-0.5 text-2xs text-surface-300">Yours</span>}
         <span className="ml-auto flex items-center gap-3">
           {moved ? (
             <span className="flex items-center gap-2" title={`${label}: ${pct(before)} before, ${pct(after)} after`}>

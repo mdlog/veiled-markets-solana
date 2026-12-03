@@ -320,6 +320,12 @@ export async function readEvidenceReceipt(hash: string): Promise<EvidenceReceipt
   return (await getJson(`/v1/evidence/receipts/${hash}`)) as EvidenceReceipt | null;
 }
 
+/** The earlier item a "duplicate" verdict names (the receipt has it before and after the cutoff), or null. */
+export function duplicateOfReceipt(r: EvidenceReceipt | null): number | null {
+  if (!r) return null;
+  return (r.redacted ? r.duplicateOf : r.receipt.answer.duplicateOf) ?? null;
+}
+
 /** A vote receipt of the AI resolver (mock: the demo AI's), or null when the API has none. */
 export async function readAiReceipt(hash: string): Promise<AiReceipt | null> {
   if (isMockData()) return mockEvidenceReceipt(hash) as AiReceipt | null;

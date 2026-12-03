@@ -38,6 +38,7 @@ import { evidenceContentHash, evidenceDeltas } from '@veiled/sdk/venue/evidence'
 import {
   EVIDENCE_NOTE_MAX,
   checkEvidenceInput,
+  duplicateOfReceipt,
   evidenceDue,
   evidenceMarketOf,
   invalidateEvidence,
@@ -282,5 +283,20 @@ describe('the AI resolver’s vote', () => {
     };
     expect(aiReceiptSummary(r)).toEqual({ confidence: 0.97, reasoning: 'Unchanged.', sources: ['https://a.example'] });
     expect(aiReceiptSummary(null)).toEqual({ confidence: null, reasoning: null, sources: [] });
+  });
+});
+
+describe('duplicateOfReceipt names the earlier item', () => {
+  const head = { hash: 'ab'.repeat(32), kind: 'evidence' as const, marketId: '3046565608907295194', revealAt: 1_796_283_000 };
+  it('reads it from a receipt still redacted (before the cutoff)', () => {
+    expect(duplicateOfReceipt({ ...head, redacted: true, index: 1, verdict: 2, pRefresh: [7300, 2700], pAfter: [7300, 2700], duplicateOf: 0 })).toBe(0);
+  });
+  it('reads it from a whole receipt (after the cutoff)', () => {
+    const answer = { verdict: 2, pRefresh: [7300, 2700], pAfter: [7300, 2700], duplicateOf: 3, contentStatus: 'ok', refresh: { reasoning: 'r' }, item: { reasoning: 'i' } };
+    expect(duplicateOfReceipt({ ...head, redacted: false, receipt: { v: 1, kind: 'evidence', market: head.marketId, index: 4, model: 'm', promptSha256: [], sources: [], answer, revealAt: head.revealAt } })).toBe(3);
+  });
+  it('is null for no receipt, or a verdict that names none', () => {
+    expect(duplicateOfReceipt(null)).toBeNull();
+    expect(duplicateOfReceipt({ ...head, redacted: true, index: 0, verdict: 1, pRefresh: [5000, 5000], pAfter: [6600, 3400], duplicateOf: null })).toBeNull();
   });
 });
