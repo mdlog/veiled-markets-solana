@@ -13,6 +13,7 @@ import { type BuildSpendRequest, type BuiltSpend, type SpendCircuitInputs, type 
 import type { IncrementalTree } from './tree.js';
 import { PublicKey } from '@solana/web3.js';
 import { assetIdFromHash, marketPda, packCreateTimes, parlayGlobalsPda, roundId, ticketId, ticketPda, turboRoundPda } from './venue/ids.js';
+import { evidenceItemAddress, evidenceItemId, evidencePotAddress } from './venue/evidence.js';
 import { TURBO_MIN_TRADE } from './venue/turbo.js';
 
 /** What a memo holder can see: decrypt memos and rebuild commitments, but not spend or compute nullifiers. */
@@ -324,6 +325,17 @@ export interface TransactRequest {
    * The transaction must pass `[parlayGlobalsPda(), marketPda(leg 1), …]` after transact's accounts (`remaining`).
    */
   parlay?: { legs: readonly { marketId: bigint; outcome: number }[] };
+  /**
+   * EVIDENCE_COMMIT / EVIDENCE_CLAIM only (docs/solana/EVIDENCE-DESIGN.md §3.4): `marketId` is the venue market of
+   * the item's pot. EVIDENCE_COMMIT: the item id is `evidenceItemId(marketId, nf1)` with nf1 the first input's
+   * nullifier, so the planner derives it: `market` becomes the EvidenceItem PDA and the request's `marketId` the item
+   * id (pass null, or exactly those); `contentHash` (sha256 of the canonical content JSON, `evidenceContentHash`)
+   * goes in `recipient`; `side` and `minOutput` are 0. `stake`, when given, is checked against `outAmount - fee`
+   * (the venue takes exactly the pot's stake). EVIDENCE_CLAIM: the request's `marketId` is the kind-7 note's asset
+   * (the item id) and `market` its EvidenceItem PDA; the whole note is spent.
+   * The transaction passes `[evidencePotAddress(marketId), marketPda(marketId)]` after transact's accounts.
+   */
+  evidence?: { marketId: bigint; contentHash?: Uint8Array; stake?: bigint };
 }
 
 /** PARLAY_BUY's ticket, as the planner derived it (TransactPlan.parlay). */
@@ -336,6 +348,19 @@ export interface PlannedTicket {
   assetId: bigint;
   legs: { marketId: bigint; outcome: number }[];
   /** The remaining accounts `transact` needs: the parlay globals, then each leg market in order. */
+  remaining: PublicKey[];
+}
+
+/** EVIDENCE_COMMIT / EVIDENCE_CLAIM's item, as the planner derived or checked it (TransactPlan.evidence). */
+export interface PlannedEvidence {
+  /** The kind-7 note's asset: evidenceItemId(marketId, nf1 of the commit). */
+  itemId: bigint;
+  /** The EvidenceItem PDA (`ext.market`; created by the commit). */
+  item: PublicKey;
+  /** The venue market of the pot. */
+  marketId: bigint;
+  pot: PublicKey;
+  /** The remaining accounts `transact` needs: the EvidencePot, then the venue Market. */
   remaining: PublicKey[];
 }
 
@@ -354,7 +379,10 @@ export interface TransactArgsDraft {
   revealOrigin: number;
   originOut: Uint8Array;
   validUntil: bigint;
-  /** 32 bytes; all zero unless WITHDRAW (the wallet), MKT_CREATE (the metadata hash) or PARLAY_BUY (the outcomes). */
+  /**
+   * 32 bytes; all zero unless WITHDRAW (the wallet), MKT_CREATE (the metadata hash), PARLAY_BUY (the outcomes) or
+   * EVIDENCE_COMMIT (the content hash).
+   */
   recipient: Uint8Array;
   newMemo: Uint8Array;
   changeMemo: Uint8Array;
@@ -379,6 +407,8 @@ export interface TransactPlan {
   mint: { kind: number; asset: bigint; sub: number; blinding: bigint; ownerBlind: bigint } | null;
   /** PARLAY_BUY: the ticket the legs and nf1 derive. */
   parlay?: PlannedTicket;
+  /** EVIDENCE_COMMIT / EVIDENCE_CLAIM: the item and its pot. */
+  evidence?: PlannedEvidence;
 }
 
 /** What rebasePlan needs to re-prove a plan: only planTransact creates entries (review I-02, see rebasePlan). */
@@ -388,7 +418,7 @@ interface PlanState {
 }
 const planStates = new WeakMap<TransactPlan, PlanState>();
 
-/** A known action code the planner does not plan. Every action 1–15 is planned now; kept for callers that catch it. */
+/** A known action code the planner does not plan. Every action 1–17 is planned now; kept for callers that catch it. */
 export class UnsupportedAction extends Error {
   readonly code = 'UnsupportedAction' as const;
   constructor(readonly action: number) {
@@ -402,6 +432,8 @@ const VENUE_MARKET_ACTIONS: readonly number[] = [ACTION.MKT_BUY, ACTION.MKT_SELL
 const TURBO_ACTIONS: readonly number[] = [ACTION.TURBO_BET, ACTION.TURBO_CLAIM];
 /** Parlays (§2.2): PARLAY_BUY spends USDC for a kind-5 ticket note `(5, ticket asset id, 0)`; PARLAY_CLAIM spends it. */
 const PARLAY_ACTIONS: readonly number[] = [ACTION.PARLAY_BUY, ACTION.PARLAY_CLAIM];
+/** Evidence pots: EVIDENCE_COMMIT spends USDC (the stake) for a kind-7 note `(7, item id, 0)`; EVIDENCE_CLAIM spends it. */
+const EVIDENCE_ACTIONS: readonly number[] = [ACTION.EVIDENCE_COMMIT, ACTION.EVIDENCE_CLAIM];
 const UNSUPPORTED_ACTIONS: readonly number[] = [];
 
 const nowSeconds = (): bigint => BigInt(Math.floor(Date.now() / 1000));
@@ -414,14 +446,28 @@ export function planTransact(req: TransactRequest): TransactPlan {
   const { keys, action } = req;
   const withdraw = action === ACTION.WITHDRAW;
   if (UNSUPPORTED_ACTIONS.includes(action)) throw new UnsupportedAction(action);
-  if (![ACTION.BUY, ACTION.SELL, ACTION.REDEEM, ACTION.WITHDRAW, ...VENUE_MARKET_ACTIONS, ...TURBO_ACTIONS, ...PARLAY_ACTIONS].includes(action as 1)) {
+  if (![ACTION.BUY, ACTION.SELL, ACTION.REDEEM, ACTION.WITHDRAW, ...VENUE_MARKET_ACTIONS, ...TURBO_ACTIONS, ...PARLAY_ACTIONS, ...EVIDENCE_ACTIONS].includes(action as 1)) {
     throw new Error(`unknown action ${action}`);
   }
   const turbo = TURBO_ACTIONS.includes(action);
   const venue = VENUE_MARKET_ACTIONS.includes(action);
   const parlayBuy = action === ACTION.PARLAY_BUY;
   const parlayClaim = action === ACTION.PARLAY_CLAIM;
+  const evidenceCommit = action === ACTION.EVIDENCE_COMMIT;
+  const evidenceClaim = action === ACTION.EVIDENCE_CLAIM;
   if (req.parlay !== undefined && !parlayBuy) throw new Error('`parlay` is only for PARLAY_BUY');
+  if (req.evidence !== undefined && !evidenceCommit && !evidenceClaim) throw new Error('`evidence` is only for EVIDENCE_COMMIT / EVIDENCE_CLAIM');
+  if (evidenceCommit || evidenceClaim) {
+    const e = req.evidence;
+    if (!e) throw new Error(`${evidenceCommit ? 'EVIDENCE_COMMIT' : 'EVIDENCE_CLAIM'} needs \`evidence\` (the pot's market id)`);
+    if (e.marketId < 0n || e.marketId > U64_MAX) throw new Error('evidence.marketId must be a u64');
+    if (evidenceClaim && e.contentHash !== undefined) throw new Error('`evidence.contentHash` is only for EVIDENCE_COMMIT');
+    if (evidenceCommit && (e.contentHash === undefined || e.contentHash.length !== 32 || e.contentHash.every((b) => b === 0))) {
+      throw new Error('EVIDENCE_COMMIT needs `evidence.contentHash`: the content hash, 32 non-zero bytes');
+    }
+    if (req.side !== 0) throw new Error('side must be 0 for EVIDENCE_COMMIT / EVIDENCE_CLAIM');
+    if (req.minOutput !== 0n) throw new Error('minOutput must be 0 for EVIDENCE_COMMIT / EVIDENCE_CLAIM');
+  }
   const legs = parlayBuy ? (req.parlay?.legs ?? null) : null;
   if (parlayBuy) {
     if (legs === null) throw new Error('PARLAY_BUY needs `parlay` (the legs)');
@@ -445,12 +491,14 @@ export function planTransact(req: TransactRequest): TransactPlan {
     // checked above with the legs
   } else if (parlayClaim) {
     if (req.side !== 0) throw new Error('side must be 0 for PARLAY_CLAIM');
+  } else if (evidenceCommit || evidenceClaim) {
+    // checked above with `evidence`
   } else if (venue) {
     if (!Number.isInteger(req.side) || req.side < 1 || req.side > 4) throw new Error('side must be an outcome (1..4) for this venue action');
   } else if (req.side !== 1 && req.side !== 2) {
     throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
   }
-  if (!withdraw && !parlayBuy && (req.marketId === null || req.marketId < 0n || req.marketId > U64_MAX)) throw new Error('marketId (u64) required');
+  if (!withdraw && !parlayBuy && !evidenceCommit && (req.marketId === null || req.marketId < 0n || req.marketId > U64_MAX)) throw new Error('marketId (u64) required');
   // Amount rule (ARCHITECTURE §12). BUY/REDEEM/WITHDRAW: out_amount > fee (same unit). SELL: out_amount > 0 (shares)
   // and the proceeds must exceed the fee; the program checks the real proceeds, here min_output > fee guards it.
   // Either way at least one real input is spent, which binds pk and origin (circuits/NOTES.md #1).
@@ -485,12 +533,21 @@ export function planTransact(req: TransactRequest): TransactPlan {
     if (req.minOutput !== 0n) throw new Error('minOutput must be 0 for PARLAY_CLAIM');
     const total = req.notes.reduce((a, n) => a + n.amount, 0n);
     if (req.outAmount !== total) throw new Error('PARLAY_CLAIM spends the whole ticket note (outAmount = the notes\' total)');
+  } else if (evidenceClaim) {
+    // A claim spends the whole kind-7 note: the venue pays only `amount_in = the item's stake`. The USDC paid (the
+    // score-scaled amount, or the stake back) must exceed the relayer fee; the program checks it (AmountTooSmall).
+    if (req.outAmount <= 0n) throw new Error('outAmount must be positive');
+    const total = req.notes.reduce((a, n) => a + n.amount, 0n);
+    if (req.outAmount !== total) throw new Error('EVIDENCE_CLAIM spends the whole evidence note (outAmount = the notes\' total)');
   } else if (action === ACTION.TURBO_BET) {
     // The relayer fee comes off first; the venue then needs at least its minimum trade (TURBO_MIN_TRADE).
     if (req.outAmount - req.fee < TURBO_MIN_TRADE) throw new Error(`outAmount less the fee must be at least ${TURBO_MIN_TRADE} (the venue's minimum bet)`);
     if (req.minOutput !== 0n) throw new Error('minOutput must be 0 for TURBO_BET / TURBO_CLAIM');
   } else if (req.outAmount <= req.fee) {
     throw new Error('outAmount must exceed the fee');
+  }
+  if (evidenceCommit && req.evidence?.stake !== undefined && req.outAmount - req.fee !== req.evidence.stake) {
+    throw new Error(`outAmount less the fee must be the pot's stake (${req.evidence.stake}) for EVIDENCE_COMMIT`);
   }
   let marketId = req.marketId ?? 0n;
   let market = req.market;
@@ -521,10 +578,12 @@ export function planTransact(req: TransactRequest): TransactPlan {
   }
   const usdcClass: NoteClass = { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
   const spends: NoteClass =
-    action === ACTION.BUY || withdraw || action === ACTION.MKT_BUY || action === ACTION.LP_ADD || action === ACTION.MKT_CREATE || action === ACTION.TURBO_BET || parlayBuy
+    action === ACTION.BUY || withdraw || action === ACTION.MKT_BUY || action === ACTION.LP_ADD || action === ACTION.MKT_CREATE || action === ACTION.TURBO_BET || parlayBuy || evidenceCommit
       ? usdcClass
       : parlayClaim
         ? { kind: KIND.PARLAY, asset: marketId, sub: 0 }
+      : evidenceClaim
+        ? { kind: KIND.EVIDENCE, asset: marketId, sub: 0 }
       : action === ACTION.TURBO_CLAIM
         ? { kind: KIND.TURBO, asset: marketId, sub: req.side }
         : action === ACTION.LP_WITHDRAW
@@ -573,10 +632,34 @@ export function planTransact(req: TransactRequest): TransactPlan {
       remaining: [parlayGlobalsPda(), ...legs.map((l) => marketPda(l.marketId))],
     };
   }
+  // EVIDENCE_COMMIT: the item id is the low 63 bits of sha256("veiled-evidence" ‖ market id ‖ nf1), nf1 = P(sk,
+  // commitment) of the first input, so it is known now. EVIDENCE_CLAIM: the note's asset is the item id.
+  let evidence: PlannedEvidence | undefined;
+  let evidenceRecipient: Uint8Array | null = null;
+  if ((evidenceCommit || evidenceClaim) && req.evidence) {
+    const potMarket = req.evidence.marketId;
+    let itemId = marketId;
+    if (evidenceCommit) {
+      itemId = evidenceItemId(potMarket, bigIntToBytes(nullifier(keys.sk, req.notes[0]!.commitment), 32));
+      if (req.marketId !== null && req.marketId !== itemId) throw new Error('marketId must be the item id (or null) for EVIDENCE_COMMIT');
+      evidenceRecipient = req.evidence.contentHash!.slice();
+    }
+    const item = evidenceItemAddress(itemId);
+    if (req.market !== null && !item.equals(new PublicKey(pubkeyBytes(req.market)))) {
+      throw new Error(`market must be the item PDA${evidenceCommit ? ' (or null)' : ''} for ${evidenceCommit ? 'EVIDENCE_COMMIT' : 'EVIDENCE_CLAIM'}`);
+    }
+    if (evidenceClaim && req.market === null) throw new Error('market must be the item PDA for EVIDENCE_CLAIM');
+    marketId = itemId;
+    market = item;
+    const pot = evidencePotAddress(potMarket);
+    evidence = { itemId, item, marketId: potMarket, pot, remaining: [pot, marketPda(potMarket)] };
+  }
   const side = parlayBuy && legs !== null ? legs.length : req.side;
   const mintClass: NoteClass | null =
     parlayBuy
       ? { kind: KIND.PARLAY, asset: marketId, sub: 0 }
+      : evidenceCommit
+      ? { kind: KIND.EVIDENCE, asset: marketId, sub: 0 }
       : action === ACTION.BUY
       ? { kind: KIND.SHARES, asset: marketId, sub: req.side }
       : action === ACTION.MKT_BUY
@@ -607,7 +690,7 @@ export function planTransact(req: TransactRequest): TransactPlan {
     minOutput,
     fee: req.fee,
     feeRecipient: req.feeRecipient,
-    recipient: withdraw ? req.recipient : createRecipient ?? parlayRecipient,
+    recipient: withdraw ? req.recipient : createRecipient ?? parlayRecipient ?? evidenceRecipient,
     validUntil,
     newMemo,
     changeMemo,
@@ -630,8 +713,8 @@ export function planTransact(req: TransactRequest): TransactPlan {
   };
   const built = buildSpendCore(request, blindings);
   const b32 = (x: bigint) => bigIntToBytes(x, 32);
-  if (parlay && built.nullifiers[0] !== nullifier(keys.sk, req.notes[0]!.commitment)) {
-    throw new Error('internal: the spend\'s nf1 is not the one the ticket id was derived from');
+  if ((parlay || (evidence && evidenceCommit)) && built.nullifiers[0] !== nullifier(keys.sk, req.notes[0]!.commitment)) {
+    throw new Error('internal: the spend\'s nf1 is not the one the ticket or item id was derived from');
   }
   const plan: TransactPlan = {
     built,
@@ -652,13 +735,14 @@ export function planTransact(req: TransactRequest): TransactPlan {
       revealOrigin: withdraw ? 1 : 0,
       originOut: b32(built.inputs.originOut),
       validUntil,
-      recipient: withdraw && req.recipient !== null ? pubkeyBytes(req.recipient) : createRecipient ?? parlayRecipient ?? new Uint8Array(32),
+      recipient: withdraw && req.recipient !== null ? pubkeyBytes(req.recipient) : createRecipient ?? parlayRecipient ?? evidenceRecipient ?? new Uint8Array(32),
       newMemo,
       changeMemo,
     },
     change: { ...spends, amount: changeAmount, blinding: cb, commitment: built.changeCommitment },
     mint: mintClass ? { ...mintClass, blinding: mb, ownerBlind: built.mintOwnerBlind } : null,
     ...(parlay ? { parlay } : {}),
+    ...(evidence ? { evidence } : {}),
   };
   planStates.set(plan, { request, blindings });
   return plan;

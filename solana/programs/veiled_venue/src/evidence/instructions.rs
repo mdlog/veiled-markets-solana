@@ -1,0 +1,261 @@
+//! The public evidence instructions (design §4.2): `open_evidence_pot` and `close_evidence_pot` (admin),
+//! `refresh_forecast` and `judge_evidence` (the pot's judge). The private actions are in `execute.rs`.
+use anchor_lang::prelude::*;
+
+use super::execute::{slot_of, winner_of};
+use super::math;
+use super::state::{EvidenceItem, EvidencePot};
+use crate::constants::{
+    CONFIG_SEED, EVIDENCE_ITEM_SEED, EVIDENCE_POT_SEED, MARKET_SEED, TOKEN_PROGRAM_ID, VERDICT_IRRELEVANT, VERDICT_NEW,
+};
+use crate::errors::VenueError;
+use crate::events::{EvidenceJudged, EvidencePotClosed, EvidencePotOpened, ForecastRefreshed};
+use crate::instructions::resolution::{pay_from_vault, pull_bond, require_usdc_of, settle};
+use crate::state::{Market, VenueConfig};
+
+#[derive(Accounts)]
+pub struct OpenEvidencePot<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ VenueError::NotAdmin)]
+    pub config: Box<Account<'info, VenueConfig>>,
+    #[account(seeds = [MARKET_SEED, market.id.to_le_bytes().as_ref()], bump = market.bump)]
+    pub market: Box<Account<'info, Market>>,
+    #[account(
+        init,
+        payer = admin,
+        space = 8 + EvidencePot::INIT_SPACE,
+        seeds = [EVIDENCE_POT_SEED, market.id.to_le_bytes().as_ref()],
+        bump
+    )]
+    pub pot: Box<Account<'info, EvidencePot>>,
+    /// CHECK: the admin's USDC token account (owner = admin, the venue's mint), checked by `pull_bond`.
+    #[account(mut)]
+    pub admin_usdc: UncheckedAccount<'info>,
+    /// CHECK: the venue's vault, checked against the config and read as a token account.
+    #[account(mut, address = config.vault @ VenueError::BadVault)]
+    pub vault: UncheckedAccount<'info>,
+    /// CHECK: SPL Token.
+    #[account(address = TOKEN_PROGRAM_ID)]
+    pub token_program: UncheckedAccount<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+/// Admin, once per market: opens its pot with the terms of design §3.1 and moves the subsidy from the admin's USDC
+/// into the vault (the vault must rise by exactly it). The market must still be open for trading; the cutoff is
+/// after now and no later than its close time; `p0` covers its n outcomes.
+pub fn handle_open_evidence_pot(
+    ctx: Context<OpenEvidencePot>,
+    stake: u64,
+    subsidy: u64,
+    cutoff: i64,
+    judge: Pubkey,
+    p0: [u16; 4],
+) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let a = &ctx.accounts;
+    let (market_id, n) = (a.market.id, a.market.n);
+    require!(!a.market.trading_over(now) && now < cutoff && cutoff <= a.market.close_ts, VenueError::EvidenceBadCutoff);
+    math::validate_forecast(&p0, n)?;
+    require!(stake > 0 && subsidy > 0 && judge != Pubkey::default(), VenueError::EvidenceBadParams);
+    pull_bond(
+        &a.token_program.to_account_info(),
+        &a.admin_usdc.to_account_info(),
+        &a.vault.to_account_info(),
+        &a.admin.to_account_info(),
+        &a.config,
+        subsidy,
+    )?;
+    let funder = a.admin.key();
+    let key = a.pot.key();
+    ctx.accounts.pot.set_inner(EvidencePot {
+        market_id,
+        bump: ctx.bumps.pot,
+        n,
+        judge,
+        funder,
+        stake,
+        subsidy,
+        balance: subsidy,
+        cutoff,
+        items: 0,
+        judged: 0,
+        forecast: p0,
+        pos: [0; 4],
+        neg: [0; 4],
+        claimed: 0,
+        closed: false,
+    });
+    emit!(EvidencePotOpened { pot: key, market_id, n, judge, funder, stake, subsidy, cutoff, forecast: p0 });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct RefreshForecast<'info> {
+    pub judge: Signer<'info>,
+    #[account(seeds = [MARKET_SEED, market.id.to_le_bytes().as_ref()], bump = market.bump)]
+    pub market: Box<Account<'info, Market>>,
+    #[account(
+        mut,
+        seeds = [EVIDENCE_POT_SEED, market.id.to_le_bytes().as_ref()],
+        bump = pot.bump,
+        constraint = pot.judge == judge.key() @ VenueError::EvidenceNotJudge
+    )]
+    pub pot: Box<Account<'info, EvidencePot>>,
+}
+
+/// The judge, between items only (every committed item judged) and before the market's close time: moves the
+/// forecast on public information (the "house" move, which no item is credited with).
+pub fn handle_refresh_forecast(ctx: Context<RefreshForecast>, p: [u16; 4], receipt_hash: [u8; 32]) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    require!(!ctx.accounts.market.trading_over(now), VenueError::EvidenceJudgingOver);
+    let key = ctx.accounts.pot.key();
+    let pot = &mut ctx.accounts.pot;
+    require!(pot.items == pot.judged, VenueError::EvidenceItemPending);
+    math::validate_forecast(&p, pot.n)?;
+    pot.forecast = p;
+    emit!(ForecastRefreshed { pot: key, market_id: pot.market_id, forecast: p, receipt_hash, judged: pot.judged });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct JudgeEvidence<'info> {
+    pub judge: Signer<'info>,
+    #[account(seeds = [MARKET_SEED, market.id.to_le_bytes().as_ref()], bump = market.bump)]
+    pub market: Box<Account<'info, Market>>,
+    #[account(
+        mut,
+        seeds = [EVIDENCE_POT_SEED, market.id.to_le_bytes().as_ref()],
+        bump = pot.bump,
+        constraint = pot.judge == judge.key() @ VenueError::EvidenceNotJudge
+    )]
+    pub pot: Box<Account<'info, EvidencePot>>,
+    #[account(mut, seeds = [EVIDENCE_ITEM_SEED, item.item_id.to_le_bytes().as_ref()], bump = item.bump)]
+    pub item: Box<Account<'info, EvidenceItem>>,
+}
+
+/// The judge, strictly in commit order (`index == pot.judged`) and before the market's close time: posts the
+/// forecast from public information as of now (`p_refresh`) and the forecast once the item is read (`p_after`).
+/// The item's credit is Δ(o) = Q(p_after, o) − Q(p_refresh, o); any verdict but NEW must leave `p_after ==
+/// p_refresh` (Δ = 0). An item the judge never reaches before the close time is refunded at claim.
+pub fn handle_judge_evidence(
+    mut ctx: Context<JudgeEvidence>,
+    index: u32,
+    p_refresh: [u16; 4],
+    p_after: [u16; 4],
+    verdict: u8,
+    receipt_hash: [u8; 32],
+) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    require!(!ctx.accounts.market.trading_over(now), VenueError::EvidenceJudgingOver);
+    let (pot_key, item_key) = (ctx.accounts.pot.key(), ctx.accounts.item.key());
+    let a = &mut ctx.accounts;
+    let pot = &mut a.pot;
+    let item = &mut a.item;
+    require!(index == pot.judged && index < pot.items, VenueError::EvidenceOutOfOrder);
+    require!(item.market_id == pot.market_id && item.index == index && !item.judged, VenueError::EvidenceBadItem);
+    require!((VERDICT_NEW..=VERDICT_IRRELEVANT).contains(&verdict), VenueError::EvidenceBadVerdict);
+    math::validate_forecast(&p_refresh, pot.n)?;
+    math::validate_forecast(&p_after, pot.n)?;
+    require!(verdict == VERDICT_NEW || p_after == p_refresh, VenueError::EvidenceBadVerdict);
+
+    let delta = math::deltas(&p_refresh, &p_after, pot.n);
+    let ovf = || error!(VenueError::Overflow);
+    for (k, &d) in delta.iter().enumerate().take(pot.n as usize) {
+        if d > 0 {
+            pot.pos[k] = pot.pos[k].checked_add(d.unsigned_abs()).ok_or_else(ovf)?;
+        } else {
+            pot.neg[k] = pot.neg[k].checked_add(d.unsigned_abs()).ok_or_else(ovf)?;
+        }
+    }
+    pot.forecast = p_after;
+    pot.judged = pot.judged.checked_add(1).ok_or_else(ovf)?;
+    item.verdict = verdict;
+    item.judged = true;
+    item.delta = delta;
+    item.p_refresh = p_refresh;
+    item.p_after = p_after;
+    item.receipt_hash = receipt_hash;
+    emit!(EvidenceJudged {
+        pot: pot_key,
+        item: item_key,
+        item_id: item.item_id,
+        index,
+        verdict,
+        p_refresh,
+        p_after,
+        delta,
+        receipt_hash,
+        pos: pot.pos,
+        neg: pot.neg,
+    });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct CloseEvidencePot<'info> {
+    pub admin: Signer<'info>,
+    /// The venue PDA: signs the vault transfer.
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ VenueError::NotAdmin)]
+    pub config: Box<Account<'info, VenueConfig>>,
+    /// Settled on use (N-22), so a market past its resolution deadline closes without a crank first.
+    #[account(mut, seeds = [MARKET_SEED, market.id.to_le_bytes().as_ref()], bump = market.bump)]
+    pub market: Box<Account<'info, Market>>,
+    #[account(mut, seeds = [EVIDENCE_POT_SEED, market.id.to_le_bytes().as_ref()], bump = pot.bump)]
+    pub pot: Box<Account<'info, EvidencePot>>,
+    /// CHECK: a USDC token account of the pot's funder (checked in the handler).
+    #[account(mut)]
+    pub funder_usdc: UncheckedAccount<'info>,
+    /// CHECK: the venue's vault, checked against the config and read as a token account.
+    #[account(mut, address = config.vault @ VenueError::BadVault)]
+    pub vault: UncheckedAccount<'info>,
+    /// CHECK: SPL Token.
+    #[account(address = TOKEN_PROGRAM_ID)]
+    pub token_program: UncheckedAccount<'info>,
+}
+
+/// Admin, once the market is final: pays the funder `subsidy − G`, G = the gains the items can still claim
+/// (`math::gains_owed` for the winner; 0 on a cancelled market, where every stake refunds), and marks the pot
+/// closed. What stays covers every claim; a forfeited part of a stake stays with it (nothing moves it). Claims
+/// keep working after this.
+pub fn handle_close_evidence_pot(mut ctx: Context<CloseEvidencePot>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let actor = ctx.accounts.admin.key();
+    let (market_key, pot_key) = (ctx.accounts.market.key(), ctx.accounts.pot.key());
+    require!(!ctx.accounts.pot.closed, VenueError::EvidencePotClosed);
+    {
+        let a = &mut ctx.accounts;
+        settle(&mut a.market, &a.config, now, actor, market_key)?;
+    }
+    let a = &ctx.accounts;
+    require!(a.market.is_final(), VenueError::NotFinal);
+    let pot = &a.pot;
+    let (winner, gains) = match winner_of(&a.market) {
+        Some(w) => (w, math::gains_owed(pot.stake, pot.subsidy, pot.pos[slot_of(w)?])),
+        None => (0, 0),
+    };
+    let refund = pot.subsidy.checked_sub(gains).ok_or(error!(VenueError::Overflow))?;
+    require_usdc_of(&a.funder_usdc.to_account_info(), &pot.funder, &a.config)?;
+    pay_from_vault(
+        &a.token_program.to_account_info(),
+        &a.vault.to_account_info(),
+        &a.funder_usdc.to_account_info(),
+        &a.config.to_account_info(),
+        &pot.funder,
+        &a.config,
+        refund,
+    )?;
+    let pot = &mut ctx.accounts.pot;
+    pot.balance = pot.balance.checked_sub(refund).ok_or(error!(VenueError::Overflow))?;
+    pot.closed = true;
+    emit!(EvidencePotClosed {
+        pot: pot_key,
+        market_id: pot.market_id,
+        winner,
+        gains_owed: gains,
+        refunded: refund,
+        funder: pot.funder,
+        balance: pot.balance,
+    });
+    Ok(())
+}

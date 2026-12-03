@@ -113,7 +113,23 @@ export const VeiledVenueErrorCode = {
   ParlayAlreadySettled: 6110,
   ParlayWrongAmount: 6111,
   ParlayPoolReserved: 6112,
-  ParlayTicketOpen: 6113
+  ParlayTicketOpen: 6113,
+  EvidenceBadForecast: 6114,
+  EvidenceBadParams: 6115,
+  EvidenceBadCutoff: 6116,
+  EvidenceBadPot: 6117,
+  EvidenceBadItem: 6118,
+  EvidenceItemExists: 6119,
+  EvidenceNotJudge: 6120,
+  EvidenceItemPending: 6121,
+  EvidenceOutOfOrder: 6122,
+  EvidenceBadVerdict: 6123,
+  EvidenceJudgingOver: 6124,
+  EvidenceCutoffPassed: 6125,
+  EvidenceWrongStake: 6126,
+  EvidenceBadContentHash: 6127,
+  EvidenceAlreadyClaimed: 6128,
+  EvidencePotClosed: 6129
 };
 
 export type VeiledVenueErrorName = keyof typeof VeiledVenueErrorCode;

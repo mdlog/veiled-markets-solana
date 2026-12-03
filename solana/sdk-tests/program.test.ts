@@ -10,6 +10,9 @@ import {
 } from '@solana/web3.js';
 import { describe, expect, it } from 'vitest';
 import type { TransactArgs } from '../../packages/sdk/src/wallet.js';
+import { VENUE_PROGRAM_ID } from '../../packages/sdk/src/constants.js';
+import { decodeEvidenceItem, decodeEvidencePot, evidenceItemAddress, evidenceItemId, evidencePotAddress } from '../../packages/sdk/src/venue/evidence.js';
+import { marketPda as venueMarketPda, vaultPda as venueVaultPda, venueConfigPda } from '../../packages/sdk/src/venue/ids.js';
 import {
   ERRORS, EVENT_IX_TAG, IDL, INSTRUCTIONS_SYSVAR_ID, PACKET_BYTES, PMAMM_PROGRAM_ID, PROGRAM_ID, SYSTEM_PROGRAM_ID,
   TOKEN_PROGRAM_ID, acceptedScreeningSigners, associatedTokenAddress, authorityPda, configPda, decodeConfig, decodeDepositor, decodeEvent,
@@ -17,6 +20,7 @@ import {
   eventsFromTransaction, globalLookupTableAddresses, ix, marketAccounts, marketLookupTableAddresses, marketRecordPda,
   nullifierPda, parseCpiEvents, parseEvents, pmammMarketPda, poolUsdcPda, positionPda, screenMessage,
   screeningInstruction, transactInstructions, transactTransaction, transactionSize, treasuryPda, treePda,
+  VENUE_IDL, venueLookupTableAddresses,
 } from '../../packages/sdk/src/program/index.js';
 
 const fixtures = JSON.parse(readFileSync(new URL('../../circuits/fixtures/v2.json', import.meta.url), 'utf8'));
@@ -168,6 +172,7 @@ describe('instruction builders match Anchor (IDL) encoding and account resolutio
         daoUsdc: withdraw ? null : daoUsdc, creatorUsdc: withdraw ? null : creatorUsdc,
         recipientUsdc: withdraw ? associatedTokenAddress(args.recipient, usdc) : null,
         instructions: withdraw ? INSTRUCTIONS_SYSVAR_ID : null,
+        venueMarket: null, venueProgram: null, venueConfig: null, venueVault: null,
         eventAuthority: eventAuthorityPda(), program: PROG,
       };
       const theirs = await anchor.methods.transact!(arr(nf1), arr(nf2), anchorArgs(args)).accountsStrict(accounts as never).instruction();
@@ -177,7 +182,7 @@ describe('instruction builders match Anchor (IDL) encoding and account resolutio
         .accountsPartial({ ...accounts, nullifier1: undefined, nullifier2: undefined } as never)
         .instruction();
       sameIx(ours, resolved);
-      expect(ours.keys.length).toBe(26);
+      expect(ours.keys.length).toBe(30);
       // tree_id (u32 LE) follows root: data = disc 8 | nf1 32 | nf2 32 | proof 128 | root 32 | tree_id 4.
       expect(Buffer.from(ours.data).readUInt32LE(8 + 64 + 128 + 32)).toBe(args.treeId);
     }
@@ -399,8 +404,8 @@ describe('relayer transaction: v0 + lookup tables', () => {
         .sort();
       expect(statics).toEqual(expected);
     }
-    // 128-byte compressed proof (§12): 131 B of headroom for the largest (WITHDRAW, input tree ≠ active tree).
-    expect(sizes).toEqual({ BUY: 954, SELL: 954, REDEEM: 954, WITHDRAW: 1100, 'BUY/1': 955, 'WITHDRAW/1': 1101 });
+    // 128-byte compressed proof (§12): 127 B of headroom for the largest (WITHDRAW, input tree ≠ active tree).
+    expect(sizes).toEqual({ BUY: 958, SELL: 958, REDEEM: 958, WITHDRAW: 1104, 'BUY/1': 959, 'WITHDRAW/1': 1105 });
   });
 
   it('instruction list: compute budget, attestation only for WITHDRAW', () => {
@@ -547,5 +552,100 @@ describe('accounts and events', () => {
     expect(t.recentRoots.map((x) => x[0])).toEqual([0xa2, 0xa1, 0xa0, 0xaf]);
     // A tree still being created (advance_tree steps pending) has no discriminator yet.
     expect(() => decodeTree(new Uint8Array(30_720))).toThrow(/Tree/);
+  });
+});
+
+// Evidence pots (docs/solana/EVIDENCE-DESIGN.md §4): EVIDENCE_COMMIT (16) and EVIDENCE_CLAIM (17) through `transact`,
+// with the item as `venue_market` and `[EvidencePot (w), Market]` after the named accounts; the pot and item decoders
+// against Anchor's coder over the venue IDL.
+describe('evidence pots (actions 16-17)', () => {
+  const marketId = 6_900_538_206_191_021_275n;
+  const contentHash = hex('5a'.repeat(32));
+  const evidenceArgs = (action: 16 | 17, memoBytes?: number) => {
+    const { nf1, nf2, args } = fixtureArgs('BUY', memoBytes);
+    const item = evidenceItemAddress(evidenceItemId(marketId, nf1));
+    return { nf1, nf2, item, args: { ...args, action, side: 0, minOutput: 0n, recipient: action === 16 ? contentHash : new Uint8Array(32) } };
+  };
+
+  it('transact: Anchor encodes the same instruction, the pot and market as remaining accounts', async () => {
+    for (const action of [16, 17] as const) {
+      const { nf1, nf2, item, args } = evidenceArgs(action);
+      const ours = ix.transact({ relayer, usdcMint: usdc, activeTree: 0, nf1, nf2, args, venue: { market: item, evidenceMarketId: marketId } });
+      const accounts = {
+        relayer, config: configPda(), tree: treePda(0), inputTree: treePda(args.treeId), nullifier1: nullifierPda(nf1),
+        nullifier2: nullifierPda(nf2), authority: authorityPda(), poolUsdc: poolUsdcPda(), treasuryUsdc: treasuryPda(),
+        tokenProgram: TOKEN_PROGRAM_ID, systemProgram: SYSTEM_PROGRAM_ID,
+        record: null, poolYes: null, poolNo: null, pmAmmProgram: null, market: null, collateralMint: null, yesMint: null,
+        noMint: null, marketVault: null, daoUsdc: null, creatorUsdc: null, recipientUsdc: null, instructions: null,
+        venueMarket: item, venueProgram: new PublicKey(VENUE_PROGRAM_ID), venueConfig: venueConfigPda(), venueVault: venueVaultPda(),
+        eventAuthority: eventAuthorityPda(), program: PROG,
+      };
+      const theirs = await anchor.methods.transact!(arr(nf1), arr(nf2), anchorArgs(args))
+        .accountsStrict(accounts as never)
+        .remainingAccounts([
+          { pubkey: evidencePotAddress(marketId), isSigner: false, isWritable: true },
+          // Read-only for a commit (an open market is only read), writable for a claim (settled on use).
+          { pubkey: venueMarketPda(marketId), isSigner: false, isWritable: action === 17 },
+        ])
+        .instruction();
+      sameIx(ours, theirs);
+      expect(ours.keys.length).toBe(32);
+    }
+  });
+
+  it('a commit and a claim fit one packet with the global and venue tables (the LiteSVM measurement)', () => {
+    const table = (i: number, addresses: PublicKey[]) =>
+      new AddressLookupTableAccount({ key: key(110 + i), state: { deactivationSlot: 2n ** 64n - 1n, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, addresses } });
+    const tables = [table(0, globalLookupTableAddresses({ usdcMint: usdc, daoUsdc, treeIds: [0] })), table(1, venueLookupTableAddresses())];
+    for (const action of [16, 17] as const) {
+      const { nf1, nf2, item, args } = evidenceArgs(action, 79);
+      const tx = transactTransaction({
+        relayer, usdcMint: usdc, activeTree: 0, nf1, nf2, args, recentBlockhash: key(200).toBase58(), lookupTables: tables,
+        venue: { market: item, evidenceMarketId: marketId },
+      });
+      const size = transactionSize(tx);
+      expect(size).toBe(tx.serialize().length);
+      // solana/tests/tests/evidence.rs `evidence_actions_fit_one_packet_with_alts`: 1,048 B for both.
+      expect(size).toBe(1048);
+      expect(size).toBeLessThanOrEqual(PACKET_BYTES);
+      // The item, pot and market stay static keys (one per item or market), as do the nullifier PDAs.
+      const statics = tx.message.staticAccountKeys.map((k) => k.toBase58()).sort();
+      const want = [relayer, nullifierPda(nf1), nullifierPda(nf2), new PublicKey('ComputeBudget111111111111111111111111111111'), PROG, item,
+        evidencePotAddress(marketId), venueMarketPda(marketId)];
+      expect(statics).toEqual(want.map((k) => k.toBase58()).sort());
+    }
+  });
+
+  it('decodes EvidencePot and EvidenceItem as Anchor encodes them', async () => {
+    const venueCoder = new BorshCoder(VENUE_IDL as unknown as Idl);
+    const pot = await venueCoder.accounts.encode('EvidencePot', {
+      market_id: bn(marketId), bump: 254, n: 3, judge: key(20), funder: key(21), stake: bn(5_000_000n), subsidy: bn(50_000_000n),
+      balance: bn(18_446_744_073_709_551_615n), cutoff: new BN(-5), items: 4_000_000_000, judged: 3, forecast: [5000, 3000, 2000, 0],
+      pos: [bn(1n), bn(2n ** 63n), bn(0n), bn(4n)], neg: [bn(5n), bn(0n), bn(7n), bn(8n)], claimed: 2, closed: true,
+    });
+    expect(pot.length).toBe(199);
+    const p = decodeEvidencePot(pot);
+    expect(p).toMatchObject({
+      marketId, bump: 254, n: 3, stake: 5_000_000n, subsidy: 50_000_000n, balance: 18_446_744_073_709_551_615n, cutoff: -5n,
+      items: 4_000_000_000, judged: 3, forecast: [5000, 3000, 2000, 0], pos: [1n, 2n ** 63n, 0n, 4n], neg: [5n, 0n, 7n, 8n], claimed: 2,
+      closed: true,
+    });
+    expect([p.judge.toBase58(), p.funder.toBase58()]).toEqual([key(20).toBase58(), key(21).toBase58()]);
+    const receipt = Array.from({ length: 32 }, (_, i) => i);
+    const item = await venueCoder.accounts.encode('EvidenceItem', {
+      item_id: bn(2n ** 63n - 1n), market_id: bn(marketId), index: 7, content_hash: Array.from(contentHash), committed_slot: bn(123n),
+      committed_at: new BN(1_900_000_000), stake: bn(5_000_000n), verdict: 1, judged: true,
+      delta: [new BN(-100_000_000), new BN(2), new BN(0), new BN('-9223372036854775808')], p_refresh: [5000, 5000, 0, 0],
+      p_after: [7000, 3000, 0, 0], receipt_hash: receipt, claimed: false, bump: 251,
+    });
+    expect(item.length).toBe(168);
+    const it2 = decodeEvidenceItem(item);
+    expect(it2).toMatchObject({
+      itemId: 2n ** 63n - 1n, marketId, index: 7, committedSlot: 123n, committedAt: 1_900_000_000n, stake: 5_000_000n, verdict: 1,
+      judged: true, delta: [-100_000_000n, 2n, 0n, -(2n ** 63n)], pRefresh: [5000, 5000, 0, 0], pAfter: [7000, 3000, 0, 0], claimed: false,
+      bump: 251,
+    });
+    expect(Array.from(it2.contentHash)).toEqual(Array.from(contentHash));
+    expect(Array.from(it2.receiptHash)).toEqual(receipt);
   });
 });

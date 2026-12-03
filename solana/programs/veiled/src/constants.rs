@@ -37,6 +37,8 @@ pub const KIND_VENUE_LP: u64 = 3;
 pub const KIND_TURBO: u64 = 4;
 pub const KIND_PARLAY: u64 = 5;
 pub const KIND_VENUE_SHARES: u64 = 6;
+/// An evidence item's stake: `(7, item_id, 0)` (docs/solana/EVIDENCE-DESIGN.md §3.4).
+pub const KIND_EVIDENCE: u64 = 7;
 pub const USDC_ASSET: u64 = 1;
 pub const YES: u8 = 1;
 pub const NO: u8 = 2;
@@ -66,18 +68,26 @@ pub const ACTION_PARLAY_CLAIM: u8 = 15;
 /// Legs per parlay ticket.
 pub const PARLAY_MIN_LEGS: usize = 2;
 pub const PARLAY_MAX_LEGS: usize = 4;
+/// Evidence pots: USDC → a kind-7 note `(7, item_id, 0)` of the pot's stake, and back (EVIDENCE-DESIGN §4.1).
+/// EVIDENCE_COMMIT's `recipient` is the content hash; the item id is derived from the market id and `nf1`.
+pub const ACTION_EVIDENCE_COMMIT: u8 = 16;
+pub const ACTION_EVIDENCE_CLAIM: u8 = 17;
 
 /// The venue program (V5: the CPI target is this constant, never an account).
 pub const VENUE_PROGRAM_ID: Pubkey = pubkey!("8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos");
 
-/// True for the private actions `veiled_venue` executes (markets 5–11, turbo 12–13, parlays 14–15).
+/// True for the private actions `veiled_venue` executes (markets 5–11, turbo 12–13, parlays 14–15, evidence
+/// 16–17).
 pub fn is_venue_action(action: u8) -> bool {
-    (ACTION_MKT_BUY..=ACTION_PARLAY_CLAIM).contains(&action)
+    (ACTION_MKT_BUY..=ACTION_EVIDENCE_CLAIM).contains(&action)
 }
 
 /// True for a venue action that spends USDC from the pool (V4).
 pub fn venue_spends_usdc(action: u8) -> bool {
-    matches!(action, ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET | ACTION_PARLAY_BUY)
+    matches!(
+        action,
+        ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET | ACTION_PARLAY_BUY | ACTION_EVIDENCE_COMMIT
+    )
 }
 
 /// Cluster tags bound into extDataHash and screening attestations (ARCHITECTURE §6, §7).

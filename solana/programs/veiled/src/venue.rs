@@ -1,4 +1,4 @@
-//! The venue CPI (NEAR-PORT §2.2, I-1): `transact` calls `veiled_venue::execute` for actions 5–15 with the
+//! The venue CPI (NEAR-PORT §2.2, I-1): `transact` calls `veiled_venue::execute` for actions 5–17 with the
 //! Authority PDA signing. The invariants this file enforces:
 //!
 //! - **V1** the spent `(kind, asset, sub)` comes from the action and the venue account passed (whose owner must be
@@ -67,8 +67,8 @@ pub struct VenueAccs<'a, 'info> {
     pub fee_to: &'a AccountInfo<'info>,
     pub token_program: &'a AccountInfo<'info>,
     pub system_program: &'a AccountInfo<'info>,
-    /// Parlays (14–15) only: `[ParlayGlobals, leg market 1 … n]`, forwarded after the fixed nine with their own
-    /// writable flag and never as signers. Empty for every other action.
+    /// Parlays (14–15): `[ParlayGlobals, leg market 1 … n]`; evidence (16–17): `[EvidencePot, Market]`. Forwarded
+    /// after the fixed nine with their own writable flag and never as signers. Empty for every other action.
     pub extra_accounts: &'a [AccountInfo<'info>],
 }
 
@@ -77,8 +77,9 @@ pub fn cpi_execute(a: &VenueAccs<'_, '_>, call: &VenueCall) -> Result<VenueResul
     // V1 / V5: the account the caller passed is a market of the venue program, and that program is the constant.
     // MKT_CREATE's market does not exist yet (empty and system-owned; the venue creates it and checks the PDA).
     let owner = *a.venue_account.owner;
-    // A parlay ticket does not exist before PARLAY_BUY either (the venue creates it at the PDA `veiled` checked).
-    let fresh = (call.action == ACTION_MKT_CREATE || call.action == ACTION_PARLAY_BUY)
+    // A parlay ticket does not exist before PARLAY_BUY either, nor an evidence item before EVIDENCE_COMMIT (the
+    // venue creates each at the PDA `veiled` checked).
+    let fresh = creates_venue_account(call.action)
         && owner == anchor_lang::system_program::ID
         && a.venue_account.data_is_empty();
     require!(owner == VENUE_PROGRAM_ID || fresh, VeiledError::BadVenueAccount);
@@ -123,6 +124,12 @@ pub fn cpi_execute(a: &VenueAccs<'_, '_>, call: &VenueCall) -> Result<VenueResul
     let (program, bytes) = get_return_data().ok_or(error!(VeiledError::BadVenueReturn))?;
     require_keys_eq!(program, VENUE_PROGRAM_ID, VeiledError::BadVenueReturn);
     VenueResult::decode(&bytes).ok_or(error!(VeiledError::BadVenueReturn))
+}
+
+/// The actions whose venue account does not exist yet (the venue creates it): MKT_CREATE's market, PARLAY_BUY's
+/// ticket, EVIDENCE_COMMIT's item.
+pub fn creates_venue_account(action: u8) -> bool {
+    matches!(action, ACTION_MKT_CREATE | ACTION_PARLAY_BUY | ACTION_EVIDENCE_COMMIT)
 }
 
 /// The venue market id a market account stands for, from its own bytes: `Market` is `[id u64 LE, ...]` after the
@@ -190,4 +197,34 @@ pub fn parlay_binding(ticket: &AccountInfo, recipient: &Pubkey, side: u8, nf1: &
     let key = Pubkey::find_program_address(&[b"ticket", &tid], &VENUE_PROGRAM_ID).0;
     require_keys_eq!(ticket.key(), key, VeiledError::ParlayTicketMismatch);
     Ok(ticket_asset_id(&tid))
+}
+
+/// The evidence accounts after `transact`'s own (remaining accounts): exactly `[EvidencePot, Market]`, both owned by
+/// the venue program (V1). The venue checks the pot's PDA, that the market is the pot's, and the item's binding.
+pub fn evidence_accounts<'a, 'info>(rem: &'a [AccountInfo<'info>]) -> Result<&'a [AccountInfo<'info>]> {
+    require!(rem.len() == 2, VeiledError::MissingMarketAccounts);
+    for acc in rem {
+        require_keys_eq!(*acc.owner, VENUE_PROGRAM_ID, VeiledError::BadVenueAccount);
+    }
+    Ok(rem)
+}
+
+/// An evidence item's id (the kind-7 note's asset): the low 63 bits of the big-endian bytes 24..32 of
+/// `sha256("veiled-evidence" ‖ market_id u64 LE ‖ nf1)` (the venue's `evidence::math::item_id`, the SDK's
+/// `evidenceItemId`).
+pub fn evidence_item_id(market_id: u64, nf1: &[u8; 32]) -> u64 {
+    let h = solana_sha256_hasher::hashv(&[b"veiled-evidence", &market_id.to_le_bytes(), nf1]).to_bytes();
+    u64::from_be_bytes(h[24..32].try_into().unwrap_or([0; 8])) & ((1u64 << 63) - 1)
+}
+
+/// EVIDENCE_COMMIT's item binding, checked before the proof: the remaining accounts are `[pot, market]`, and the item
+/// account must be `["evidence_item", item_id LE]` of the venue program for the market account's id and `nf1`. The
+/// proof binds the item account (`ext.market`) and `nf1`, so a relayer can swap neither the market nor the item (the
+/// venue checks the pot is that market's). Returns the item id (the minted note's asset).
+pub fn evidence_binding(item: &AccountInfo, nf1: &[u8; 32], rem: &[AccountInfo]) -> Result<u64> {
+    let rem = evidence_accounts(rem)?;
+    let id = evidence_item_id(market_id_of(&rem[1])?, nf1);
+    let key = Pubkey::find_program_address(&[b"evidence_item", &id.to_le_bytes()], &VENUE_PROGRAM_ID).0;
+    require_keys_eq!(item.key(), key, VeiledError::EvidenceItemMismatch);
+    Ok(id)
 }

@@ -17,12 +17,14 @@ pub mod state;
 pub mod token;
 pub mod turbo;
 pub mod parlay;
+pub mod evidence;
 
 pub use constants::*;
 pub use errors::VenueError;
 pub use instructions::*;
 pub use turbo::instructions::*;
 pub use parlay::instructions::*;
+pub use evidence::instructions::*;
 pub use state::{Committee, CommitteeVote, Market, TimelockedUpdate, VenueConfig, Vote};
 
 declare_id!("8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos");
@@ -248,5 +250,41 @@ pub mod veiled_venue {
     /// Anyone: close a claimed or lost ticket, the rent back to its payer.
     pub fn close_ticket(ctx: Context<CloseTicket>) -> Result<()> {
         parlay::instructions::handle_close_ticket(ctx)
+    }
+
+    // ---- evidence pots (src/evidence; the private EVIDENCE_COMMIT / EVIDENCE_CLAIM run through `execute`) ----
+
+    /// Admin, once per open market: create its evidence pot `["evidence_pot", market_id]`, the subsidy into the vault.
+    pub fn open_evidence_pot(
+        ctx: Context<OpenEvidencePot>,
+        stake: u64,
+        subsidy: u64,
+        cutoff: i64,
+        judge: Pubkey,
+        p0: [u16; 4],
+    ) -> Result<()> {
+        evidence::instructions::handle_open_evidence_pot(ctx, stake, subsidy, cutoff, judge, p0)
+    }
+
+    /// The pot's judge, with no item pending and before the close time: move the forecast on public information.
+    pub fn refresh_forecast(ctx: Context<RefreshForecast>, p: [u16; 4], receipt_hash: [u8; 32]) -> Result<()> {
+        evidence::instructions::handle_refresh_forecast(ctx, p, receipt_hash)
+    }
+
+    /// The pot's judge, in commit order and before the close time: judge item `index` (forecasts before and after).
+    pub fn judge_evidence(
+        ctx: Context<JudgeEvidence>,
+        index: u32,
+        p_refresh: [u16; 4],
+        p_after: [u16; 4],
+        verdict: u8,
+        receipt_hash: [u8; 32],
+    ) -> Result<()> {
+        evidence::instructions::handle_judge_evidence(ctx, index, p_refresh, p_after, verdict, receipt_hash)
+    }
+
+    /// Admin, once the market is final: the unearned subsidy back to the funder; claims keep working.
+    pub fn close_evidence_pot(ctx: Context<CloseEvidencePot>) -> Result<()> {
+        evidence::instructions::handle_close_evidence_pot(ctx)
     }
 }

@@ -1,0 +1,249 @@
+// Evidence pots (docs/solana/EVIDENCE-DESIGN.md §3, §4.2): the scoring and payout twin of veiled_venue
+// `src/evidence/math.rs`, integer for integer, plus the item id and the canonical content hash. Pure bigint, no I/O.
+//   score(p, o)   = (1e8 + 2e4·p_o − Σ p_k²) / 2            (p in bps over the n outcomes, o 1-based)
+//   Δ(o)          = score(after, o) − score(before, o)
+//   payout        = S·(1 + Δ) for Δ ≤ 0 (the loss floored), S·(1 + r·Δ) for Δ > 0 with r = min(1, B / (S·P_w)), floored
+//   gains owed    = ceil(min(S·P_w, B·1e8) / 1e8)             (what the funder's close leaves in the pot)
+//   item id       = low 63 bits of sha256("veiled-evidence" ‖ market_id u64 LE ‖ nf1)[24..32]
+//   content hash  = sha256(UTF-8 JSON {"v":1,"market":"<id>","note":…,"links":[…],"salt":"<hex>"}, keys in that order)
+import { sha256 } from '@noble/hashes/sha256';
+import { PublicKey } from '@solana/web3.js';
+import { type PublicKeyLike, bytesToBigInt, concatBytes, equalBytes, pubkeyBytes, u64ToLeBytes } from '../bytes.js';
+import { VENUE_PROGRAM_ID } from '../constants.js';
+import { Reader } from '../program/borsh.js';
+
+/** Scores and deltas are scaled by this (1e8 = a score of 1). */
+export const EVIDENCE_SCORE_ONE = 100_000_000n;
+/** A forecast's first n slots (basis points) sum to this. */
+export const FORECAST_TOTAL = 10_000;
+/** Verdicts (`EvidenceItem.verdict`); 0 while unjudged. Any verdict but NEW leaves the forecast unchanged. */
+export const VERDICT = { NEW: 1, DUPLICATE: 2, UNVERIFIABLE: 3, IRRELEVANT: 4 } as const;
+export type Verdict = (typeof VERDICT)[keyof typeof VERDICT];
+/** The item id's domain (program `EVIDENCE_ITEM_DOMAIN`). */
+export const EVIDENCE_ITEM_DOMAIN = 'veiled-evidence';
+
+const LOW63 = (1n << 63n) - 1n;
+const U64_MAX = (1n << 64n) - 1n;
+const abs = (x: bigint): bigint => (x < 0n ? -x : x);
+const minBig = (a: bigint, b: bigint): bigint => (a < b ? a : b);
+
+/** True for a forecast the program accepts over `n` outcomes: 2 ≤ n ≤ 4, the first n sum to 10,000, the rest 0. */
+export function isValidForecast(p: readonly number[], n: number): boolean {
+  if (!Number.isInteger(n) || n < 2 || n > 4 || p.length < n || p.length > 4) return false;
+  if (!p.every((v) => Number.isInteger(v) && v >= 0 && v <= 0xffff)) return false;
+  return p.slice(0, n).reduce((a, b) => a + b, 0) === FORECAST_TOTAL && p.slice(n).every((v) => v === 0);
+}
+
+/** The rescaled quadratic score of forecast `p` (bps, one slot per outcome) when outcome `o` (1-based) wins, × 1e8. */
+export function evidenceScore(p: readonly number[], o: number): bigint {
+  const squares = p.reduce((a, v) => a + BigInt(v) * BigInt(v), 0n);
+  const po = Number.isInteger(o) && o >= 1 && o <= p.length ? BigInt(p[o - 1]!) : 0n;
+  return (EVIDENCE_SCORE_ONE + 2n * BigInt(FORECAST_TOTAL) * po - squares) / 2n;
+}
+
+/**
+ * An item's credit for each possible winner, slot o−1 = `score(after, o) − score(before, o)`. `n` defaults to
+ * `before.length`; pass it with the on-chain `[u16; 4]` layout (the result then has n entries, as the program's
+ * slots past n are 0).
+ */
+export function evidenceDeltas(before: readonly number[], after: readonly number[], n: number = before.length): bigint[] {
+  const b = before.slice(0, n);
+  const a = after.slice(0, n);
+  return Array.from({ length: n }, (_, k) => evidenceScore(a, k + 1) - evidenceScore(b, k + 1));
+}
+
+/**
+ * What an item of stake `stake` with credit `delta` (for the winner) is paid at resolution (math.rs `payout`):
+ * the stake less `floor(stake·|Δ| / 1e8)` when Δ ≤ 0; the stake plus `floor(stake·Δ / 1e8)` while the subsidy
+ * covers every gain (stake·pos ≤ subsidy·1e8, or pos = 0), else plus `floor(Δ·subsidy / pos)`. `neg` is unused
+ * (gains come from the subsidy only) and kept for the record.
+ */
+export function evidencePayout(stake: bigint, delta: bigint, subsidy: bigint, pos: bigint, _neg: bigint): bigint {
+  if (delta <= 0n) {
+    const loss = minBig((stake * abs(delta)) / EVIDENCE_SCORE_ONE, stake);
+    return stake - loss;
+  }
+  const gain = stake * pos <= subsidy * EVIDENCE_SCORE_ONE ? (stake * delta) / EVIDENCE_SCORE_ONE : (delta * subsidy) / pos;
+  return minBig(stake + gain, U64_MAX);
+}
+
+/** The gains the items can still claim once the winner is known: `ceil(min(stake·pos, subsidy·1e8) / 1e8)`. */
+export function evidenceGainsOwed(stake: bigint, subsidy: bigint, pos: bigint): bigint {
+  const covered = minBig(stake * pos, subsidy * EVIDENCE_SCORE_ONE);
+  return (covered + EVIDENCE_SCORE_ONE - 1n) / EVIDENCE_SCORE_ONE;
+}
+
+/** The item id (also the kind-7 note's `asset`): low 63 bits of sha256("veiled-evidence" ‖ market_id LE ‖ nf1)[24..32]. */
+export function evidenceItemId(marketId: bigint, nf1: Uint8Array): bigint {
+  if (nf1.length !== 32) throw new RangeError('nf1 must be 32 bytes');
+  const h = sha256(concatBytes(new TextEncoder().encode(EVIDENCE_ITEM_DOMAIN), u64ToLeBytes(marketId), nf1));
+  return bytesToBigInt(h.subarray(24, 32)) & LOW63;
+}
+
+/** One item's content, as the sender writes it and the API publishes it at the cutoff. */
+export interface EvidenceContent {
+  /** The venue market id, decimal. */
+  market: string;
+  note: string;
+  links: string[];
+  /** 32 random bytes, lowercase hex. */
+  salt: string;
+}
+
+/** The canonical JSON whose sha256 is committed (EVIDENCE_COMMIT's `recipient`). */
+export function evidenceContentJson(c: EvidenceContent): string {
+  return JSON.stringify({ v: 1, market: c.market, note: c.note, links: [...c.links], salt: c.salt });
+}
+
+/** sha256 of the canonical content JSON, UTF-8. */
+export function evidenceContentHash(c: EvidenceContent): Uint8Array {
+  return sha256(new TextEncoder().encode(evidenceContentJson(c)));
+}
+
+// ------------------------------------------------------------------ accounts (design §4.2)
+
+/** PDA seeds (program `EVIDENCE_POT_SEED`, `EVIDENCE_ITEM_SEED`). */
+export const EVIDENCE_SEEDS = { pot: 'evidence_pot', item: 'evidence_item' } as const;
+/** Account sizes, discriminator included. */
+export const EVIDENCE_POT_BYTES = 199;
+export const EVIDENCE_ITEM_BYTES = 168;
+
+const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+const programKey = (p: PublicKeyLike): PublicKey => (p instanceof PublicKey ? p : new PublicKey(pubkeyBytes(p)));
+
+/** The market's EvidencePot: `["evidence_pot", market_id u64 LE]` of the venue program. */
+export function evidencePotAddress(marketId: bigint, programId: PublicKeyLike = VENUE_PROGRAM_ID): PublicKey {
+  return PublicKey.findProgramAddressSync([enc(EVIDENCE_SEEDS.pot), u64ToLeBytes(marketId)], programKey(programId))[0];
+}
+
+/** An EvidenceItem: `["evidence_item", item_id u64 LE]` (the item id of `evidenceItemId`). */
+export function evidenceItemAddress(itemId: bigint, programId: PublicKeyLike = VENUE_PROGRAM_ID): PublicKey {
+  return PublicKey.findProgramAddressSync([enc(EVIDENCE_SEEDS.item), u64ToLeBytes(itemId)], programKey(programId))[0];
+}
+
+/** One pot per venue market (program `EvidencePot`, fields in the program's order). */
+export interface EvidencePot {
+  marketId: bigint;
+  bump: number;
+  /** The market's outcome count: the forecasts' length. */
+  n: number;
+  /** The only key that may post forecasts. */
+  judge: PublicKey;
+  /** Gets back what the items did not earn at close. */
+  funder: PublicKey;
+  /** Every commit is exactly this (micro-USDC). */
+  stake: bigint;
+  /** B: the most the pot pays beyond the stakes. */
+  subsidy: bigint;
+  /** USDC the vault holds for this pot. */
+  balance: bigint;
+  /** Commits are taken while now < cutoff (Unix seconds). */
+  cutoff: bigint;
+  items: number;
+  /** The judge's next index. */
+  judged: number;
+  /** The judge's current forecast, bps over the first n slots. */
+  forecast: number[];
+  /** Per outcome (slot o−1): Σ max(Δ, 0) and Σ max(−Δ, 0) over the judged items, ×1e8. */
+  pos: bigint[];
+  neg: bigint[];
+  claimed: number;
+  closed: boolean;
+}
+
+/** One committed item (program `EvidenceItem`; `bump` is last, after the design's fields). */
+export interface EvidenceItem {
+  /** At byte offset 8; also the kind-7 note's asset. */
+  itemId: bigint;
+  marketId: bigint;
+  /** Commit order within the pot. */
+  index: number;
+  /** sha256 of the canonical content JSON. */
+  contentHash: Uint8Array;
+  committedSlot: bigint;
+  committedAt: bigint;
+  stake: bigint;
+  /** 0 until judged, then a VERDICT. */
+  verdict: number;
+  judged: boolean;
+  /** Δ(o) per outcome (slot o−1), ×1e8. */
+  delta: bigint[];
+  pRefresh: number[];
+  pAfter: number[];
+  /** sha256 of the judge's published reasoning. */
+  receiptHash: Uint8Array;
+  claimed: boolean;
+  bump: number;
+}
+
+/**
+ * Anchor's account discriminator, sha256("account:<Name>")[0..8] (the IDL's `accounts[].discriminator`; computed
+ * here so the wallet's import graph does not carry the venue IDL).
+ */
+export const evidenceAccountDiscriminator = (name: 'EvidencePot' | 'EvidenceItem'): Uint8Array => sha256(enc(`account:${name}`)).slice(0, 8);
+function reader(data: Uint8Array, name: 'EvidencePot' | 'EvidenceItem'): Reader {
+  if (data.length < 8 || !equalBytes(data.subarray(0, 8), evidenceAccountDiscriminator(name))) throw new Error(`not an ${name} account`);
+  return new Reader(data, 8);
+}
+const four = <T>(f: () => T): T[] => [f(), f(), f(), f()];
+
+/** Decodes an EvidencePot account's data (discriminator checked; bytes after the known fields are ignored). */
+export function decodeEvidencePot(data: Uint8Array): EvidencePot {
+  const r = reader(data, 'EvidencePot');
+  return {
+    marketId: r.u64(),
+    bump: r.u8(),
+    n: r.u8(),
+    judge: new PublicKey(r.fixed(32)),
+    funder: new PublicKey(r.fixed(32)),
+    stake: r.u64(),
+    subsidy: r.u64(),
+    balance: r.u64(),
+    cutoff: r.i64(),
+    items: r.u32(),
+    judged: r.u32(),
+    forecast: four(() => r.u16()),
+    pos: four(() => r.u64()),
+    neg: four(() => r.u64()),
+    claimed: r.u32(),
+    closed: r.bool(),
+  };
+}
+
+/** Decodes an EvidenceItem account's data (discriminator checked; bytes after the known fields are ignored). */
+export function decodeEvidenceItem(data: Uint8Array): EvidenceItem {
+  const r = reader(data, 'EvidenceItem');
+  return {
+    itemId: r.u64(),
+    marketId: r.u64(),
+    index: r.u32(),
+    contentHash: r.fixed(32),
+    committedSlot: r.u64(),
+    committedAt: r.i64(),
+    stake: r.u64(),
+    verdict: r.u8(),
+    judged: r.bool(),
+    delta: four(() => r.i64()),
+    pRefresh: four(() => r.u16()),
+    pAfter: four(() => r.u16()),
+    receiptHash: r.fixed(32),
+    claimed: r.bool(),
+    bump: r.u8(),
+  };
+}
+
+/**
+ * What EVIDENCE_CLAIM pays an item once its market is final (program `execute::claim`): `winner` is the resolved
+ * outcome (1-based), 0 for a cancelled market. A judged item on a resolved market gets `evidencePayout` for the
+ * winner's slot; an unjudged item or a cancelled market gets its stake back.
+ */
+export function evidenceItemPayout(
+  pot: Pick<EvidencePot, 'subsidy' | 'pos' | 'neg'>,
+  item: Pick<EvidenceItem, 'stake' | 'judged' | 'delta'>,
+  winner: number,
+): bigint {
+  if (!Number.isInteger(winner) || winner < 0 || winner > 4) throw new RangeError('winner must be 1..4, or 0 for a cancelled market');
+  if (winner === 0 || !item.judged) return item.stake;
+  const k = winner - 1;
+  return evidencePayout(item.stake, item.delta[k] ?? 0n, pot.subsidy, pot.pos[k] ?? 0n, pot.neg[k] ?? 0n);
+}
