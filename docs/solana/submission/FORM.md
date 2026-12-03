@@ -28,9 +28,9 @@ Veiled Markets
 Private prediction markets on Solana with resolution you can check. Your browser checks the rules hashed on chain before a trade, new markets pass an AI review and open at its forecast, evidence pots pay agents for facts, and each market shows how it settled. Devnet.
 ```
 
-### Full Description (Markdown; 4,899 / 5,000 as drafted)
+### Full Description (Markdown; 4,922 / 5,000 as drafted)
 
-The `TODO(traction)` line has 101 characters of room. Count again after replacing it.
+The `TODO(traction)` line has 78 characters of room. Count again after replacing it.
 
 ```markdown
 **Every prediction-market position on Solana is public, and you cannot always check how a market was decided.** Veiled is a prediction-market venue on Solana that answers both. You deposit once; every trade, market, liquidity position and piece of evidence then goes through one zero-knowledge note pool, so the chain shows the pool, not your wallet. Money only returns to the wallet it came from. The resolution stays public, and you can check it.
@@ -41,7 +41,7 @@ Status: **devnet only, unaudited, trusted setup from a one-party ceremony** (3 c
 Traders whose wallet is known, so each position gets copied or traded against; people whose bet could become news because their wallet is public; agents that find facts.
 
 ### What works today (devnet, in the app)
-- **Real-event markets.** 10 markets that settle within days (US payrolls, a referendum's turnout, central-bank rates and more), each opened at the AI's forecast with an evidence pot.
+- **Real-event markets.** 14 markets (US payrolls, a referendum's turnout, central-bank rates, crypto closes and more), 4 of them open through judging, each opened at the AI's forecast with an evidence pot.
 - **Rules locked.** Before a trade, your browser hashes the rules it shows and checks them against the hash on the market's account, read from the Solana RPC.
 - **AI review.** The app creates a market, written by hand or described to the AI, only if five scores (clarity, verifiability, time bounds, source quality, manipulation or insider risk) are all 7 or more and no open market asks the same. On 3 Dec it refused a chess market, and a Swiss election market twice.
 - **Evidence pots.** Anyone, typically an agent, stakes on a sourced fact; its hash goes on chain first, which fixes its place in line. An AI judge moves a public forecast in that order, and the program pays each item by how far it moved the forecast toward the real outcome. A duplicate gets only its stake back.
@@ -91,7 +91,7 @@ README's "Open-source components", but the app no longer lists pm-AMM markets.
 **Sources for each line of the text fields.**
 - README: the lead, "The problem and the user", "What works today", "How it works", "Why Solana", "Why the pm-AMM,
   and why the app sunset it", "What's new during the hackathon", "Traction", "Security status", "Known limits".
-- `docs/solana/DEVNET.md`: "Real-event markets, opened at the AI forecast" (the 10 markets, the refused specs), the
+- `docs/solana/DEVNET.md`: "Real-event markets, opened at the AI forecast" (the 14 markets, the refused specs), the
   evidence and resolution runs (the AI's vote at 0.97), and "Service" (the Helius RPC).
 - "10 screened deposits and 29 relayed private actions" are the README's "Traction" counts from `/v1/tree` on 2 Dec
   about 22:30 UTC. Recount on the day.
@@ -161,8 +161,9 @@ Helius RPC on its free plan (README "Known limits"; DEVNET.md "Service"); the Fu
 - [ ] **Invite teammates** and set the team lead.
 - [ ] Upload the **pitch video** (≤ 3:00) and the **technical video** (≤ 5:00), and paste both URLs. TODO(video)
 - [ ] Open the GitHub link and the demo in a logged-out browser and check that both load.
-- [ ] Open the demo's market list. The 10 real-event markets close between 4 and 9 Dec (DEVNET.md), and judging runs
-  to 15 Dec. Check what a judge sees on a closed market, including its **Settlement report** tab.
+- [ ] Open the demo's market list. Ten real-event markets close between 4 and 9 Dec and four between 19 and 31 Dec
+  (DEVNET.md); judging runs to 15 Dec. Check what a judge sees on a closed market, including its **Settlement report**
+  tab, and vote, finalize and settle each closed one.
 - [ ] Replace every placeholder: `grep -rn 'TODO(' README.md docs/solana/submission/`.
 - [ ] Recount the Full Description after the traction line goes in (≤ 5,000).
 - [ ] Leave **Bounty Tracks** empty (Step 4).

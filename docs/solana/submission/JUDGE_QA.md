@@ -230,7 +230,7 @@ Every deposit and trade on devnet is our own testing, and we count none of it as
 
 **If pressed.**
 - **Counts.** On 2 Dec about 22:30 UTC: 10 screened deposits and 29 relayed private actions, 15 of them on pm-AMM
-  before the sunset. On 3 Dec we opened 10 real-event markets, each with a pot. TODO(traction): recount at
+  before the sunset. On 3 Dec we opened 14 real-event markets, each with a pot; 4 stay open through judging. TODO(traction): recount at
   submission, team wallets left out.
 - **The need is shown elsewhere** (`research/02` §1):
   - StarkWare's OffMarket puts a ZK pool in front of Polymarket. It has been public since 14 Oct 2026, is capped at
@@ -372,7 +372,7 @@ aggregate, and we list that as a limit.
 - the `spend_v2` circuit port and its ceremony;
 - the SDK, the relayer, indexer and API, and the keeper with the AI judge and voter;
 - on 3 Dec: the rules-locked check, the settlement report, the review's manipulation score and duplicate check,
-  opening at the AI forecast, refunds in Portfolio, the For agents page and 10 real-event markets.
+  opening at the AI forecast, refunds in Portfolio, the For agents page and 14 real-event markets.
 
 Reused, and disclosed:
 - **The app's UI** is our pre-hackathon NEAR frontend, copied verbatim in one commit and then ported.
