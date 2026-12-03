@@ -27,6 +27,7 @@ import {
   RefreshCw,
   ChevronDown,
   Ticket,
+  ScrollText,
 } from 'lucide-react'
 import { useEffect, useState, useMemo, useRef } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -94,6 +95,7 @@ import { PrivateStepText } from '@/components/PrivateStepText'
 import { FundingNotice } from '@/components/solana/FundingNotice'
 import { VenueTrades } from '@/components/solana/VenueTrades'
 import { OpeningBanner } from '@/components/solana/OpeningPrice'
+import { SettlementReport } from '@/components/solana/SettlementReport'
 import { parseOpenTarget } from '@/lib/solana/opening'
 import { EvidencePanel } from '@/components/EvidencePanel'
 import { checkFunding, FundingShortError, useFunding, type Funding } from '@/lib/solana/funding'
@@ -359,7 +361,7 @@ export function MarketDetail() {
   const [createdTimestamp, setCreatedTimestamp] = useState<string | null>(null)
 
   // The tabs card: chart/activity/discussion/rules, then the liquidity, resolve and creator-fee panels
-  const [contentTab, setContentTab] = useState<'chart' | 'activity' | 'discussion' | 'rules' | 'liquidity' | 'resolve' | 'fees'>('chart')
+  const [contentTab, setContentTab] = useState<'chart' | 'activity' | 'discussion' | 'rules' | 'report' | 'liquidity' | 'resolve' | 'fees'>('chart')
 
   // Sell shares state
   const [tradeMode, setTradeMode] = useState<'buy' | 'sell'>('buy')
@@ -1089,6 +1091,7 @@ export function MarketDetail() {
     { id: 'activity' as const, label: 'Activity', icon: Zap },
     { id: 'discussion' as const, label: 'Discussion', icon: MessageSquare },
     { id: 'rules' as const, label: 'Rules', icon: FileText },
+    ...(FEATURES.venueMarkets && market.venue ? [{ id: 'report' as const, label: 'Settlement report', icon: ScrollText }] : []),
     ...(showLiquidity && FEATURES.liquidity ? [{ id: 'liquidity' as const, label: canTrade ? 'Liquidity' : 'Withdraw LP', icon: Droplets }] : []),
     ...(showResolve && FEATURES.resolution ? [{ id: 'resolve' as const, label: 'Resolve', icon: CheckCircle2 }] : []),
     ...(showCreatorFees && FEATURES.resolution ? [{ id: 'fees' as const, label: 'Creator Fees', icon: Coins }] : []),
@@ -1460,6 +1463,9 @@ export function MarketDetail() {
                       <p className="text-xs text-surface-500">Community comments and analysis will appear here</p>
                     </div>
                   )}
+
+                  {/* Settlement report tab (venue markets): the decision as a timeline, with its transactions and receipts */}
+                  {shownTab === 'report' && <SettlementReport marketId={market.id} labels={outcomeLabels} />}
 
                   {/* Rules tab */}
                   {shownTab === 'rules' && (

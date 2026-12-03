@@ -261,6 +261,18 @@ test('vote, dispute, claim a bond and decide a dispute as the committee', async 
   await page.getByRole('button', { name: /^Claim 1 USDC Bond/ }).click()
   await submitted(page)
 
+  // The settlement report: the same decision as a timeline, each step with its state.
+  await openTab(page, 'Settlement report')
+  const report = page.getByTestId('settlement-report')
+  await expect(report.getByTestId('report-opened')).toHaveAttribute('data-state', 'done')
+  await expect(report.getByTestId('report-close')).toHaveAttribute('data-state', 'done')
+  await expect(report.getByTestId('report-votes')).toHaveAttribute('data-state', 'done')
+  await expect(report.getByTestId('report-votes')).toContainText('the count gave $200 to $250')
+  await expect(report.getByTestId('report-dispute')).toContainText('No one disputed the count.')
+  await expect(report.getByTestId('report-committee')).toHaveAttribute('data-state', 'skipped')
+  await expect(report.getByTestId('report-settled')).toContainText('Settled $200 to $250 by the bonded votes')
+  await page.screenshot({ path: `${SHOTS}venue-settlement-report.png` })
+
   // A counted vote can be disputed for another outcome, with twice the bonds posted.
   const LOL = /Which team wins the 2026 League of Legends World Championship final\?/
   await openMarket(page, LOL)

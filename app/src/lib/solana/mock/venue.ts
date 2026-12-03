@@ -536,8 +536,23 @@ export function mockVenueVotes(key: string): VenueVotesResponse | null {
     dispute: m.disputer ? { disputer: m.disputer, original_outcome: m.votedOutcome, proposed_outcome: m.disputeOutcome, bond: String(m.disputeBond), disputed_at: m.disputedAt, signature: seededSignature(m.disputedAt) } : null,
     committee: { members: committee.members, quorum: committee.quorum, votes: cvotes, outcome: resolution.committee_outcome, deadline: resolution.committee_deadline },
     bond_claims: [],
-    timeline: [],
+    timeline: mockTimeline(resolution, m.winner),
   };
+}
+
+/** The demo's state changes, derived from its resolution (the demo keeps no event log). */
+function mockTimeline(r: VenueVotesResponse['resolution'], winner: number): VenueVotesResponse['timeline'] {
+  const ev = (event: string, t: number, extra: Partial<VenueVotesResponse['timeline'][number]> = {}) => ({
+    event, outcome: null, code: null, actor: null, at_ts: null, deadline: null, signature: seededSignature(t), slot: mockChain.get().slot, block_time: t, ...extra,
+  });
+  const out: VenueVotesResponse['timeline'] = [];
+  if (r.voted_outcome !== null && r.dispute_deadline !== null) {
+    out.push(ev('VotesCounted', r.voting_deadline ?? r.dispute_deadline, { outcome: r.voted_outcome, deadline: r.dispute_deadline }));
+  }
+  if (r.escalated_at !== null) out.push(ev('Escalated', r.escalated_at, { at_ts: r.escalated_at, deadline: r.committee_deadline }));
+  if (r.status === 'resolved') out.push(ev('Resolved', r.dispute_deadline ?? now(), { outcome: winner || null }));
+  if (r.status === 'cancelled') out.push(ev('Cancelled', now()));
+  return out;
 }
 
 /** The demo's /v1/venue/markets/:id/trades: its trades, newest first (the demo does not record LP rows here). */
