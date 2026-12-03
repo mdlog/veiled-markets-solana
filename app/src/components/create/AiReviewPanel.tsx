@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, CheckCircle2, Loader2, RotateCw, Sparkles } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { AlertCircle, CheckCircle2, Copy, Loader2, RotateCw, Sparkles } from 'lucide-react'
 import { afterReviewFailure, reviewFingerprint, reviewRequestOf, type MarketFormData, type ReviewState } from '@/lib/create/form'
-import { AiBadRequest, AiUnavailable, requestReview, type ReviewScores } from '@/lib/create/market-ai-client'
+import { AiBadRequest, AiUnavailable, requestReview, type ExistingMarket, type ReviewScores } from '@/lib/create/market-ai-client'
+import { FEATURES } from '@/lib/solana/config'
+import { listVenueMarkets, venueDisplay } from '@/lib/solana/venue'
 import { cn } from '@/lib/utils'
 
 const SCALES: { key: keyof ReviewScores; label: string; hint: string }[] = [
@@ -9,14 +12,27 @@ const SCALES: { key: keyof ReviewScores; label: string; hint: string }[] = [
   { key: 'verifiability', label: 'Verifiability', hint: 'Anyone can check the result' },
   { key: 'time_bounds', label: 'Timing', hint: 'Trading closes before the result is known, with time to publish it' },
   { key: 'source_quality', label: 'Source', hint: 'The resolver will find the deciding value in the source text' },
+  { key: 'manipulation_resistance', label: 'Manipulation resistance', hint: 'No trader, insider or the creator can steer the result or learn it first' },
 ]
+
+/** The venue's open markets, for the review's duplicate check (none when the venue is off or unreachable). */
+async function openMarkets(): Promise<ExistingMarket[] | undefined> {
+  if (!FEATURES.venueMarkets) return undefined
+  try {
+    const listed = await listVenueMarkets({ phase: 'trading' })
+    return listed.slice(0, 80).map((m) => ({ id: m.market_id, question: venueDisplay(m).question.slice(0, 500) })).filter((m) => m.question)
+  } catch {
+    return undefined
+  }
+}
 
 const tone = (score: number) => (score >= 7 ? 'yes' : score >= 4 ? 'mid' : 'no')
 
 /**
- * The review step's AI review. "Run AI review" sends the market to Claude, which scores it 1–10 on four scales with
+ * The review step's AI review. "Run AI review" sends the market to Claude, which scores it 1–10 on five scales with
  * the text the resolver reads from the source today (for a catalog API, the same API for a recent past date, since it
- * shows nothing before the moment that counts). The page keeps the result with the fingerprint of what was
+ * shows nothing before the moment that counts), and checks it against the venue's open markets for a duplicate. The
+ * page keeps the result with the fingerprint of what was
  * reviewed, so any later edit makes it out of date. When the AI cannot review this version, the panel reports a fall
  * back and the page shows the creator's tick instead; a failed re-run of a market the AI already judged keeps that
  * verdict, and a request the service refuses (400) is shown as something to fix.
@@ -42,7 +58,8 @@ export function AiReviewPanel({ form, state, onState }: { form: MarketFormData; 
     setBusy(true)
     setFailure(null)
     try {
-      const review = await requestReview(input, controller.signal)
+      const existing = await openMarkets()
+      const review = await requestReview(existing?.length ? { ...input, existing } : input, controller.signal)
       if (!controller.signal.aborted) onState({ fingerprint, review })
     } catch (e) {
       if (controller.signal.aborted) return
@@ -64,8 +81,9 @@ export function AiReviewPanel({ form, state, onState }: { form: MarketFormData; 
           <p className="text-sm font-semibold text-white">AI review</p>
           <p className="text-xs text-surface-400 mt-1 leading-relaxed">
             Claude reads the market and the text the AI resolver gets from the source (for a known data API, the same
-            API for a recent past date), and scores clarity, verifiability, timing and the source from 1 to 10. Create
-            opens when every score is 7 or more.
+            API for a recent past date). It scores clarity, verifiability, timing, the source and how hard the result is
+            to steer or learn early, from 1 to 10, and checks that no open market already asks the same thing. Create
+            opens when every score is 7 or more and the market is not a duplicate.
           </p>
         </div>
       </div>
@@ -95,6 +113,16 @@ export function AiReviewPanel({ form, state, onState }: { form: MarketFormData; 
               )
             })}
           </div>
+          {current.duplicate_of && (
+            <div className="p-3 rounded-lg flex items-start gap-2 border bg-no-500/[0.05] border-no-500/[0.18]" data-testid="ai-review-duplicate">
+              <Copy className="w-4 h-4 text-no-400 flex-shrink-0 mt-0.5" aria-hidden />
+              <p className="text-xs leading-relaxed text-no-200">
+                Market #{current.duplicate_of} already asks this.{' '}
+                <Link to={`/market/${current.duplicate_of}`} className="underline underline-offset-2 hover:text-white">Open it</Link>
+                {' '}to trade there, or change the event, threshold or date this one asks about.
+              </p>
+            </div>
+          )}
           {current.critiques.length > 0 && (
             <div>
               <p className="text-xs font-medium text-surface-300 mb-1.5">What to improve</p>
@@ -114,7 +142,9 @@ export function AiReviewPanel({ form, state, onState }: { form: MarketFormData; 
             <p className={cn('text-xs leading-relaxed', current.ready ? 'text-yes-200' : 'text-no-200')}>
               {current.ready
                 ? 'Ready to publish: every score is 7 or more.'
-                : 'Not ready: every score must be 7 or more. Go back, fix what the review says, then run it again.'}
+                : current.duplicate_of
+                  ? 'Not ready: an open market already asks this.'
+                  : 'Not ready: every score must be 7 or more. Go back, fix what the review says, then run it again.'}
             </p>
           </div>
         </>

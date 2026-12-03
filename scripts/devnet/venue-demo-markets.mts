@@ -402,7 +402,7 @@ async function create(spec: Spec) {
   return { key: spec.key, question: spec.question, outcomes: spec.outcomeLabels, market: market.toBase58(), marketId: marketId.toString(), signature: res.signature };
 }
 
-interface Review { scores: Record<string, number>; critiques: string[]; ready: boolean }
+interface Review { scores: Record<string, number>; critiques: string[]; duplicate_of?: string | null; ready: boolean }
 /** Reviews already paid for (the resolver allows a client ten AI calls an hour), keyed by spec key + a hash of its text. */
 const REVIEWS = `${DIR}/venue-event-reviews.json`;
 const specHash = (s: Spec) =>
@@ -410,13 +410,31 @@ const specHash = (s: Spec) =>
 function cachedReviews(): Record<string, Review & { hash: string }> {
   return existsSync(REVIEWS) ? JSON.parse(readFileSync(REVIEWS, 'utf8')) : {};
 }
-/** The create page's AI review of a spec (services/resolver POST /review): four 1-10 scores, critiques, ready = all ≥ 7. */
+/** The venue's open markets, sent with each review for its duplicate check (as the create page sends them). */
+let openMarkets: { id: string; question: string }[] | null = null;
+async function existingMarkets(): Promise<{ id: string; question: string }[]> {
+  if (openMarkets) return openMarkets;
+  const listed = await api.venueMarkets({ phase: 'trading', limit: 80 }).catch(() => null);
+  openMarkets = (listed?.markets ?? [])
+    .map((m) => ({ id: m.market_id, question: (m.metadata?.question ?? '').slice(0, 500) }))
+    .filter((m) => m.question);
+  return openMarkets;
+}
+
+/**
+ * The create page's AI review of a spec (services/resolver POST /review): five 1-10 scores (the fifth: manipulation and
+ * insider risk), critiques, the open market it duplicates if any; ready = all ≥ 7 and no duplicate.
+ */
 async function review(spec: Spec): Promise<Review> {
   const iso = (t: bigint) => new Date(Number(t) * 1000).toISOString();
+  const existing = await existingMarkets();
   const r = await fetch(`${RESOLVER_URL}/review`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ question: spec.question, rules: spec.description, source: spec.resolutionSource, closes_at: iso(spec.closeTs), resolution_deadline_at: iso(spec.resolutionDeadline) }),
+    body: JSON.stringify({
+      question: spec.question, rules: spec.description, source: spec.resolutionSource, closes_at: iso(spec.closeTs), resolution_deadline_at: iso(spec.resolutionDeadline),
+      ...(existing.length ? { existing } : {}),
+    }),
   });
   const j = (await r.json()) as Review & { error?: string };
   if (!r.ok || !j.scores) throw new Error(`${spec.key}: review answered ${r.status}${j.error ? `: ${j.error}` : ''}`);
@@ -530,7 +548,7 @@ async function main() {
       if (!hit) writeFileSync(REVIEWS, JSON.stringify({ ...cache, [s.key]: { ...r, hash: specHash(s) } }, null, 2));
       if (!hit) cache[s.key] = { ...r, hash: specHash(s) };
       reviews.set(s.key, r);
-      const sc = Object.entries(r.scores).map(([k, v]) => `${k} ${v}`).join(', ');
+      const sc = Object.entries(r.scores).map(([k, v]) => `${k} ${v}`).join(', ') + (r.duplicate_of ? `, duplicates market ${r.duplicate_of}` : '');
       console.log(`${r.ready ? 'READY' : 'NOT READY'} ${s.key}: ${sc}${r.critiques.length ? `\n    - ${r.critiques.join('\n    - ')}` : ''}`);
     }
     if (REVIEW) return;

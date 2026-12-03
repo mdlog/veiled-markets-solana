@@ -137,12 +137,28 @@ describe('AI drafting and review', () => {
   });
 
   it('requestReview posts the market and returns the scores', async () => {
-    const review: MarketReview = { scores: { clarity: 9, verifiability: 10, time_bounds: 8, source_quality: 9 }, critiques: [], ready: true };
+    const review: MarketReview = { scores: { clarity: 9, verifiability: 10, time_bounds: 8, source_quality: 9, manipulation_resistance: 9 }, critiques: [], duplicate_of: null, ready: true };
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => json(review));
     vi.stubGlobal('fetch', fetchMock);
     await expect(requestReview(reviewInput)).resolves.toEqual(review);
     expect(fetchMock.mock.calls[0][0]).toBe(`${AI_RESOLVER_URL}/review`);
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual(reviewInput);
+  });
+
+  it('requestReview sends the open markets and reads the duplicate it names; a review without the fifth score is unreadable', async () => {
+    const dup: MarketReview = {
+      scores: { clarity: 9, verifiability: 9, time_bounds: 9, source_quality: 9, manipulation_resistance: 8 },
+      critiques: ['Market #42 already asks this.'], duplicate_of: '42', ready: false,
+    };
+    const existing = [{ id: '42', question: 'Will it rain in Jakarta on 5 December 2026?' }];
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => json(dup));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(requestReview({ ...reviewInput, existing })).resolves.toEqual(dup);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).existing).toEqual(existing);
+
+    const four = { ...dup, scores: { clarity: 9, verifiability: 9, time_bounds: 9, source_quality: 9 } };
+    vi.stubGlobal('fetch', vi.fn(async () => json(four)));
+    await expect(requestReview(reviewInput)).rejects.toBeInstanceOf(AiUnavailable);
   });
 
   it('requestForecast posts the published market and returns the opening forecast; a malformed answer is a failure', async () => {

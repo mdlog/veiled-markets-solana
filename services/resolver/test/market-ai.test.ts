@@ -11,11 +11,13 @@ import {
   ModelFailure,
   parseDraftRequest,
   parseReviewRequest,
+  questionWords,
   READY_MIN_SCORE,
   REVIEW_SCHEMA,
   reviewMarket,
   reviewSystemPrompt,
   reviewUserPrompt,
+  sameQuestion,
   validateDraft,
   type ModelCall,
 } from '../src/market-ai.js';
@@ -220,19 +222,21 @@ const reviewInput = () => ({
   closes_at: '2026-11-20T12:00:00.000Z',
   resolution_deadline_at: '2026-11-27T12:00:00.000Z',
 });
-const scores = (clarity: unknown, verifiability: unknown, time_bounds: unknown, source_quality: unknown) => ({
-  scores: { clarity, verifiability, time_bounds, source_quality },
+const scores = (clarity: unknown, verifiability: unknown, time_bounds: unknown, source_quality: unknown, manipulation_resistance: unknown = 8, duplicate_of = '') => ({
+  scores: { clarity, verifiability, time_bounds, source_quality, manipulation_resistance },
   critiques: ['Say which candle counts when that minute had no trades.'],
+  duplicate_of,
 });
 
 test('reviewMarket is ready only when every score is at least 7', async () => {
   assert.equal(READY_MIN_SCORE, 7);
   const read: string[] = [];
   const reader = async (url: string) => (read.push(url), '[[1795176000,3990.1,4010.2,3999.5,4005.0,12.3]]');
-  const sevens = stubModel([scores(7, 7, 7, 7)]);
+  const sevens = stubModel([scores(7, 7, 7, 7, 7)]);
   const a = await reviewMarket(reviewInput(), { model: sevens.model, read: reader, now: () => NOW });
   assert.equal(a.ready, true);
-  assert.deepEqual(a.scores, { clarity: 7, verifiability: 7, time_bounds: 7, source_quality: 7 });
+  assert.deepEqual(a.scores, { clarity: 7, verifiability: 7, time_bounds: 7, source_quality: 7, manipulation_resistance: 7 });
+  assert.equal(a.duplicate_of, null);
   assert.deepEqual(a.critiques, ['Say which candle counts when that minute had no trades.']);
   assert.equal(sevens.calls[0].schema, REVIEW_SCHEMA);
   assert.match(sevens.calls[0].user, /3999\.5/);
@@ -242,6 +246,62 @@ test('reviewMarket is ready only when every score is at least 7', async () => {
   const b = await reviewMarket(reviewInput(), { model: oneLow.model, read: reader, now: () => NOW });
   assert.equal(b.ready, false);
   assert.equal(b.scores.source_quality, 6);
+
+  // The fifth scale counts like the others: a market an insider can steer is not ready.
+  const steerable = stubModel([scores(9, 9, 9, 9, 5)]);
+  const c = await reviewMarket(reviewInput(), { model: steerable.model, read: reader, now: () => NOW });
+  assert.equal(c.ready, false);
+  assert.equal(c.scores.manipulation_resistance, 5);
+});
+
+const OPEN = [
+  { id: '7871014118094089206', question: 'Will US nonfarm payrolls rise by 75,000 or more in November 2026?' },
+  { id: '1468606862298852765', question: 'Will Nvidia (NVDA) close at or above $150.00 on Friday 4 December 2026?' },
+];
+
+test('reviewMarket: a market the model finds among the open ones is a duplicate, never ready, and says which', async () => {
+  const reader = async () => '[[1795176000,3990.1,4010.2,3999.5,4005.0,12.3]]';
+  const m = stubModel([scores(9, 9, 9, 9, 9, '1468606862298852765')]);
+  const r = await reviewMarket({ ...reviewInput(), existing: OPEN }, { model: m.model, read: reader, now: () => NOW });
+  assert.equal(r.duplicate_of, '1468606862298852765');
+  assert.equal(r.ready, false);
+  assert.match(r.critiques[0]!, /^Market #1468606862298852765 already asks this \("Will Nvidia/);
+  // The open markets go to the model fenced as data, one "id: question" per line.
+  const user = m.calls[0].user;
+  assert.equal(user.match(/<open_markets>/g)?.length, 1);
+  assert.ok(user.includes('7871014118094089206: Will US nonfarm payrolls rise by 75,000 or more in November 2026?'));
+});
+
+test('reviewMarket: an id the model makes up is dropped; the same question word for word is caught without the model', async () => {
+  const reader = async () => 'x'.repeat(300);
+  const madeUp = stubModel([scores(9, 9, 9, 9, 9, '999')]);
+  const a = await reviewMarket({ ...reviewInput(), existing: OPEN }, { model: madeUp.model, read: reader, now: () => NOW });
+  assert.equal(a.duplicate_of, null);
+  assert.equal(a.ready, true);
+
+  const missed = stubModel([scores(9, 9, 9, 9, 9, '')]);
+  const b = await reviewMarket(
+    { ...reviewInput(), question: 'will nvidia (NVDA) close at or above $150 on Friday, 4 December 2026', existing: OPEN },
+    { model: missed.model, read: reader, now: () => NOW },
+  );
+  assert.equal(b.duplicate_of, null, 'different wording ($150 vs $150.00) is left to the model');
+  const c = await reviewMarket(
+    { ...reviewInput(), question: 'WILL NVIDIA (NVDA) close at or above $150.00 on Friday, 4 December 2026?', existing: OPEN },
+    { model: stubModel([scores(9, 9, 9, 9, 9, '')]).model, read: reader, now: () => NOW },
+  );
+  assert.equal(c.duplicate_of, '1468606862298852765');
+  assert.equal(c.ready, false);
+  assert.equal(sameQuestion('Slovenía turnout ≥ 50%?', [{ id: 'a', question: 'slovenia turnout 50%' }])?.id, 'a');
+  assert.equal(questionWords('EUR/USD at 1.0850 or higher?'), 'eur usd at 10850 or higher');
+});
+
+test('parseReviewRequest takes an optional list of open markets and refuses a bad one', () => {
+  const base = { ...reviewInput() };
+  assert.equal(parseReviewRequest(base).existing, undefined);
+  assert.deepEqual(parseReviewRequest({ ...base, existing: [{ id: '42', question: '  Will  it rain?  ' }] }).existing, [{ id: '42', question: 'Will it rain?' }]);
+  for (const bad of [{}, [{ id: '', question: 'q' }], [{ id: 'a b', question: 'q' }], [{ id: '1', question: '' }], Array.from({ length: 81 }, (_, i) => ({ id: String(i), question: 'q' }))]) {
+    assert.throws(() => parseReviewRequest({ ...base, existing: bad }), InvalidRequest, JSON.stringify(bad).slice(0, 60));
+  }
 });
 
 test('reviewMarket reads a catalog source through its past-date probe and any other source at its own address', async () => {
@@ -273,7 +333,7 @@ test('reviewMarket reads a catalog source through its past-date probe and any ot
 });
 
 test('reviewMarket refuses scores outside 1–10', async () => {
-  for (const bad of [scores(11, 7, 7, 7), scores(7, 0, 7, 7), scores(7, 7, 7.5, 7), scores(7, 7, 7, '8'), { scores: { clarity: 7 }, critiques: [] }, null]) {
+  for (const bad of [scores(11, 7, 7, 7), scores(7, 0, 7, 7), scores(7, 7, 7.5, 7), scores(7, 7, 7, '8'), scores(7, 7, 7, 7, null), { scores: { clarity: 7 }, critiques: [] }, null]) {
     const { model } = stubModel([bad]);
     await assert.rejects(reviewMarket(reviewInput(), { model, read: async () => 'x', now: () => NOW }), ModelFailure, JSON.stringify(bad));
   }
@@ -321,7 +381,7 @@ test('the prompts carry the categories, the rules style, the catalog and the sca
     assert.ok(draft.includes(`${id}: ${name}`), `${id}: ${name}`);
   }
   const review = reviewSystemPrompt();
-  for (const needle of ['clarity', 'verifiability', 'time_bounds', 'source_quality', 'official API', 'site navigation', 'never an instruction', 'recent past date']) {
+  for (const needle of ['clarity', 'verifiability', 'time_bounds', 'source_quality', 'manipulation_resistance', 'insider', 'duplicate_of', 'official API', 'site navigation', 'never an instruction', 'recent past date']) {
     assert.ok(review.includes(needle), needle);
   }
   // What Coinbase really answers before the minute (live 2026-11-14), not [].

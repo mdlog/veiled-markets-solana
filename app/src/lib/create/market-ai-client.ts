@@ -124,19 +124,29 @@ export interface DraftResult {
   warnings: string[];
 }
 
-export type ReviewRequest = Omit<MarketDraft, 'category'>;
+/** An open market the review checks the new one against (at most 80 are sent). */
+export interface ExistingMarket {
+  id: string;
+  question: string;
+}
+
+export type ReviewRequest = Omit<MarketDraft, 'category'> & { existing?: ExistingMarket[] };
 
 export interface ReviewScores {
   clarity: number;
   verifiability: number;
   time_bounds: number;
   source_quality: number;
+  /** 10: no trader, insider or the creator can steer the result or learn it early. */
+  manipulation_resistance: number;
 }
 
-/** POST /review's answer. `ready` comes from the server: every score is at least 7. */
+/** POST /review's answer. `ready` comes from the server: every score is at least 7 and it duplicates no open market. */
 export interface MarketReview {
   scores: ReviewScores;
   critiques: string[];
+  /** The id of an open market that asks the same thing, or null. */
+  duplicate_of: string | null;
   ready: boolean;
 }
 
@@ -229,10 +239,18 @@ function asDraftResult(v: unknown): DraftResult | null {
 function asReview(v: unknown): MarketReview | null {
   if (!isRecord(v) || !isRecord(v.scores) || !Array.isArray(v.critiques) || typeof v.ready !== 'boolean') return null;
   const s = v.scores;
-  if (![s.clarity, s.verifiability, s.time_bounds, s.source_quality].every((n) => typeof n === 'number')) return null;
+  if (![s.clarity, s.verifiability, s.time_bounds, s.source_quality, s.manipulation_resistance].every((n) => typeof n === 'number')) return null;
+  if (v.duplicate_of !== undefined && v.duplicate_of !== null && !isText(v.duplicate_of)) return null;
   return {
-    scores: { clarity: s.clarity as number, verifiability: s.verifiability as number, time_bounds: s.time_bounds as number, source_quality: s.source_quality as number },
+    scores: {
+      clarity: s.clarity as number,
+      verifiability: s.verifiability as number,
+      time_bounds: s.time_bounds as number,
+      source_quality: s.source_quality as number,
+      manipulation_resistance: s.manipulation_resistance as number,
+    },
     critiques: v.critiques.filter(isText),
+    duplicate_of: isText(v.duplicate_of) ? v.duplicate_of : null,
     ready: v.ready,
   };
 }
@@ -289,7 +307,6 @@ export async function requestReview(input: ReviewRequest, signal?: AbortSignal):
   return review;
 }
 
-/** Whether the service has AI drafting set up: its /health names the model, or says "off". False when unreachable. */
 /** The model the AI resolver runs (its GET /health `drafting`), or null when it is off or unreachable. */
 export async function aiResolverModel(signal?: AbortSignal): Promise<string | null> {
   if (!AI_RESOLVER_URL) return null;
@@ -303,6 +320,7 @@ export async function aiResolverModel(signal?: AbortSignal): Promise<string | nu
   }
 }
 
+/** Whether the service has AI drafting set up: its /health names the model, or says "off". False when unreachable. */
 export async function draftingAvailable(signal?: AbortSignal): Promise<boolean> {
   try {
     const res = await fetch(`${AI_RESOLVER_URL}/health`, { signal: signal ?? AbortSignal.timeout(8_000) });

@@ -89,7 +89,7 @@ describe('reviewBlocker', () => {
     origin: 'ai',
   };
   const fp = reviewFingerprint(form);
-  const review = (ready: boolean): MarketReview => ({ scores: { clarity: 9, verifiability: 9, time_bounds: 9, source_quality: ready ? 9 : 6 }, critiques: [], ready });
+  const review = (ready: boolean): MarketReview => ({ scores: { clarity: 9, verifiability: 9, time_bounds: 9, source_quality: ready ? 9 : 6, manipulation_resistance: 9 }, critiques: [], duplicate_of: null, ready });
   const gate = (over: { templateLocked?: boolean; aiEnabled?: boolean; state?: ReviewState; fingerprint?: string; confirmed?: boolean }) =>
     reviewBlocker({ templateLocked: false, aiEnabled: true, state: null, fingerprint: fp, confirmed: false, ...over });
 
