@@ -138,6 +138,7 @@ export function PrivateBalancePanel({ className }: { className?: string } = {}) 
       )}
 
       {!unlocked ? (
+        <>
         <button
           onClick={() => void vault.unlock()}
           disabled={busy || !wallet.address}
@@ -146,6 +147,11 @@ export function PrivateBalancePanel({ className }: { className?: string } = {}) 
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
           <span>{busy ? VAULT_STEP[vault.status] : 'Unlock private balance'}</span>
         </button>
+        <p className="mt-2 text-xs text-surface-400" data-testid="locked-note">
+          Your deposits stay in the pool. The keys that read them live only in this tab&apos;s memory, so after a reload
+          or a wallet reconnect you unlock again with one signature.
+        </p>
+        </>
       ) : (
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">

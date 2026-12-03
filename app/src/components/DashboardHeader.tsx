@@ -27,6 +27,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useWallet } from '@/lib/solana/wallet-react'
 import { useWalletStore } from '@/lib/store'
 import { FEATURES } from '@/lib/solana/config'
+import { useVault } from '@/lib/solana/vault'
 import { cn, shortenAddress, formatCredits } from '@/lib/utils'
 import { AccountAvatar } from './AccountAvatar'
 
@@ -47,6 +48,8 @@ export function DashboardHeader() {
   const navigate = useNavigate()
   const location = useLocation()
   const { wallet, refreshBalance, balanceStatus, balanceError, lastBalanceRefreshAt } = useWalletStore()
+  // Locked (after a reload or a reconnect): the private balance is unknown, not 0.
+  const vaultReady = useVault().status === 'ready'
   const { disconnect: providerDisconnect, wallet: providerWallet } = useWallet()
   const [showDropdown, setShowDropdown] = useState(false)
   const [showMobileMenu, setShowMobileMenu] = useState(false)
@@ -349,7 +352,7 @@ export function DashboardHeader() {
                         </div>
                         <div className="flex justify-between items-center">
                           <p className="text-xs text-surface-500">USDC (Private)</p>
-                          <p className="text-sm font-medium text-surface-200 tabular-nums">{formatCredits(wallet.balance.usdcxPrivate)} <img src="/usdc-logo.svg" alt="" className="w-3.5 h-3.5 rounded-full inline-block ml-0.5" /></p>
+                          <p className="text-sm font-medium text-surface-200 tabular-nums">{vaultReady ? formatCredits(wallet.balance.usdcxPrivate) : 'Locked'} <img src="/usdc-logo.svg" alt="" className="w-3.5 h-3.5 rounded-full inline-block ml-0.5" /></p>
                         </div>
                       </div>
                     </div>

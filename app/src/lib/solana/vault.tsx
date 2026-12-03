@@ -14,6 +14,13 @@ import { notifyNotesChanged } from './notes-store';
 
 export type VaultStatus = 'no-wallet' | 'locked' | 'unlocking' | 'syncing' | 'ready' | 'error';
 
+/** How often an unlocked session rescans the pool (reads the API only: the tree and the nullifiers). */
+const RESCAN_MS = 20_000;
+/** How long, after an action, the session keeps rescanning for the indexer to serve its leaves. */
+const INDEXER_WAIT_MS = 90_000;
+/** What changes when this session's notes change: a new note, a spent one, or the balance. */
+const fingerprint = (s: PrivateSnapshot) => `${s.balance}|${s.notes.length}|${s.notes.filter((n) => n.status === 'spent').length}`;
+
 export interface VaultContext {
   status: VaultStatus;
   wallet: string | null;
@@ -59,11 +66,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => () => lock(), [lock]);
 
-  const sync = useCallback(async () => {
+  const sync = useCallback(async (): Promise<PrivateSnapshot | null> => {
     const k = keys.current;
-    if (!k) return;
+    if (!k) return null;
     const snap = await engine.sync(k, k.wallet);
     if (keys.current === k) setSnapshot(snap);
+    return snap;
   }, [engine]);
 
   const refresh = useCallback(async () => {
@@ -103,18 +111,49 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     [refresh],
   );
 
+  // While unlocked, rescan now and then: notes made in another tab, and leaves the indexer served after the last scan.
+  useEffect(() => {
+    if (status !== 'ready') return;
+    const t = setInterval(() => void refresh(), RESCAN_MS);
+    return () => clearInterval(t);
+  }, [status, refresh]);
+
+  // The indexer serves a new leaf a few seconds after its transaction confirms, so one scan right after an action
+  // often misses it and the balance looked unchanged until some later scan. Rescan until this session's notes change.
+  const settle = useCallback(
+    async (before: string) => {
+      const until = Date.now() + INDEXER_WAIT_MS;
+      while (keys.current && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 2_000));
+        const snap = await sync().catch(() => null);
+        if (snap && fingerprint(snap) !== before) {
+          setError(null);
+          notifyNotesChanged();
+          return;
+        }
+      }
+    },
+    [sync],
+  );
+
   const run = useCallback(
     async <T,>(fn: (k: NoteKeys, snap: PrivateSnapshot) => Promise<T>): Promise<T> => {
       const k = keys.current;
       if (!k || !snapshot) throw new Error('Unlock first.');
+      const before = fingerprint(snapshot);
+      let done = false;
       try {
-        return await fn(k, snapshot);
+        const r = await fn(k, snapshot);
+        done = true;
+        return r;
       } finally {
         await refresh();
         notifyNotesChanged();
+        // In the background: the action's receipt shows now, the balance follows when the indexer has the leaf.
+        if (done && keys.current === k) void settle(before);
       }
     },
-    [snapshot, refresh],
+    [snapshot, refresh, settle],
   );
 
   const value = useMemo<VaultContext>(
