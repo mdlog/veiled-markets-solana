@@ -14,7 +14,7 @@ import { useMarkets } from '@/lib/solana/market-hooks';
 import { allTreeLeaves, treeLeafAt } from '@/lib/solana/tree';
 import { encodeBase58 } from '@/lib/solana/base58';
 import { formatShares, formatUsdc } from '@/lib/solana/format';
-import { fromBase64, fromHex } from '@/lib/solana/hex';
+import { fromHex } from '@/lib/solana/hex';
 
 type Outcome =
   | { kind: 'receipt'; ok: boolean; receipt: NoteReceipt; reason?: string }
@@ -74,7 +74,7 @@ export function Verify() {
             tree: l.tree ?? 0,
             index: l.index,
             commitment: BigInt('0x' + l.commitment),
-            memo: l.memo ? fromBase64(l.memo) : new Uint8Array(),
+            memo: l.memo ? fromHex(l.memo) : new Uint8Array(),
             mintedAmount: l.mintedAmount > 0 ? BigInt(l.mintedAmount) : null,
           })),
         );

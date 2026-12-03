@@ -42,4 +42,5 @@ public/zk/MANIFEST.json
 
 # Playwright
 test-results
+test-results-devnet
 playwright-report

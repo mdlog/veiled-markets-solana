@@ -532,6 +532,7 @@ export function LiquidityPanel({ market }: LiquidityPanelProps) {
                   <div className="relative">
                     <input
                       type="number"
+                      aria-label="Liquidity amount"
                       value={amount}
                       onChange={(e) => setAmount(e.target.value)}
                       placeholder="0.00"
