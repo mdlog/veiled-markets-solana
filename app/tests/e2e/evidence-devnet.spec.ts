@@ -18,6 +18,7 @@
  *   EVIDENCE_DEVNET_JUDGE=1       wait (up to EVIDENCE_DEVNET_JUDGE_MINUTES, default 10) for the judge's verdict;
  *   EVIDENCE_DEVNET_VOTE_MARKET   a venue market the AI resolver has voted on: its vote card and receipt link;
  *   EVIDENCE_DEVNET_CLAIM=1       claim, from Portfolio, the first evidence stake whose market has resolved
+ *   EVIDENCE_DEVNET_SEND=0        skip the send (claim or check the vote card only)
  *                                 (EVIDENCE_CLAIM 17: no wallet signature, the wallet not named).
  */
 import { readFileSync } from 'node:fs'
@@ -33,6 +34,8 @@ const JUDGE = process.env.EVIDENCE_DEVNET_JUDGE === '1'
 const JUDGE_MINUTES = Number(process.env.EVIDENCE_DEVNET_JUDGE_MINUTES ?? 10)
 const VOTE_MARKET = process.env.EVIDENCE_DEVNET_VOTE_MARKET ?? ''
 const CLAIM = process.env.EVIDENCE_DEVNET_CLAIM === '1'
+/** EVIDENCE_DEVNET_SEND=0 skips the send (e.g. to claim, or to check the vote card, on a market already resolved). */
+const SEND = process.env.EVIDENCE_DEVNET_SEND !== '0'
 const NOTE =
   process.env.EVIDENCE_DEVNET_NOTE ??
   'The Pyth SOL/USD feed on devnet published a price at the time of this test; the linked page shows the live value.'
@@ -69,6 +72,7 @@ test('live devnet evidence: a private send to a pot, its verdict, the AI vote ca
   await page.getByRole('button', { name: 'Unlock private balance' }).click()
   await expect(page.getByRole('heading', { name: 'Private balance' })).toBeVisible({ timeout: 60_000 })
 
+  if (SEND) {
   // The pot's panel: the AI forecast next to the market price, the evidence so far, and the form while it is open.
   await goInApp(page, `/market/${MARKET}`)
   const panel = page.getByTestId('evidence-panel')
@@ -113,6 +117,7 @@ test('live devnet evidence: a private send to a pot, its verdict, the AI vote ca
   // Portfolio: the stake is a private position with what it would pay for each outcome.
   await nav(page, 'Portfolio')
   await expect(page.getByTestId('evidence-position').first()).toBeVisible({ timeout: 120_000 })
+  }
 
   if (VOTE_MARKET) {
     await goInApp(page, `/market/${VOTE_MARKET}`)
@@ -134,8 +139,12 @@ test('live devnet evidence: a private send to a pot, its verdict, the AI vote ca
   const row = page.locator('[data-testid="evidence-position"][data-state="claim"], [data-testid="evidence-position"][data-state="refund"]').first()
   await expect(row).toBeVisible({ timeout: 180_000 })
   const relaysBefore = relays.length
+  // Pin the row by its item: once claimed it reads "claimed" or leaves Portfolio (the spent note leaves the snapshot).
+  const pinned = page.locator(`[data-testid="evidence-position"][data-item="${await row.getAttribute('data-item')}"]`)
   await row.getByRole('button', { name: /^Claim [\d.,]+ USDC$/ }).click()
-  await expect(row).toHaveAttribute('data-state', 'claimed', { timeout: 300_000 })
+  await expect
+    .poll(async () => (await pinned.count()) === 0 || (await pinned.first().getAttribute('data-state')) === 'claimed', { timeout: 300_000 })
+    .toBe(true)
   await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(relaysBefore)
   const claimSig = relays.at(-1) ?? ''
   expect(await txCount(page)).toBe(txBefore)
