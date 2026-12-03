@@ -17,7 +17,7 @@ export function FundingNotice({ funding, what = 'this trade', unit = 'mUSDC', cl
       data-status={funding.status}
       className={cn('rounded-lg border px-3 py-2 text-xs', first ? 'border-amber-500/25 bg-amber-500/10 text-amber-200' : 'border-rose-500/25 bg-rose-500/10 text-rose-300', className)}
     >
-      <p>{fundingText(funding, unit)}</p>
+      <p>{fundingText(funding, unit, what)}</p>
       {first && (
         <button
           type="button"

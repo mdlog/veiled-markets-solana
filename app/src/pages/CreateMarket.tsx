@@ -8,6 +8,10 @@ import {
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useWalletStore } from '@/lib/store'
+import { useVault } from '@/lib/solana/vault'
+import { usePrivateConfig } from '@/lib/solana/mode'
+import { useFunding } from '@/lib/solana/funding'
+import { FundingNotice } from '@/components/solana/FundingNotice'
 import { config } from '@/lib/config'
 import { cn, formatCredits } from '@/lib/utils'
 import { useAleoTransaction } from '@/hooks/useAleoTransaction'
@@ -364,6 +368,13 @@ export function CreateMarketPage() {
   const showAiReview = !templateLocked && aiEnabled && !aiFellBack
   const showTick = !templateLocked && !showAiReview
   const reviewMsg = reviewBlocker({ templateLocked, aiEnabled, state: aiReview, fingerprint, confirmed })
+  // A venue create spends the liquidity (the relayer fee comes out of it) from the private balance. Short of it, the
+  // review step says so and offers a deposit first, instead of the create failing after the proof.
+  const vault = useVault()
+  const privateCfg = usePrivateConfig()
+  const createNeed = VENUE && step === 'review' ? BigInt(Math.floor((parseFloat(formData.initialLiquidity) || 0) * 1_000_000)) : 0n
+  const funding = useFunding(createNeed, vault.snapshot?.balance ?? null, wallet.address ?? null, BigInt(privateCfg?.minDeposit ?? 0))
+  const fundingShort = funding !== null && funding.status !== 'ok'
   const checkedSource = sourceCheck.result && sourceCheck.result.url === formData.resolutionSource.trim() ? sourceCheck.result : null
 
   const startWith = (kind: StartKind) => {
@@ -968,6 +979,7 @@ export function CreateMarketPage() {
                           </p>
                         </div>
                       )}
+                      {VENUE && <FundingNotice funding={funding} what="creating this market" />}
                       <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-brand-400/[0.04] border border-brand-400/[0.08]">
                         <Coins className="w-4 h-4 text-brand-400 flex-shrink-0" />
                         <p className="text-xs text-surface-300">As creator, you earn <strong className="text-brand-400">0.5%</strong> of all trading volume. Total fee: 2% per trade.</p>
@@ -1081,7 +1093,7 @@ export function CreateMarketPage() {
                   {step === 'start' ? null : step !== 'review' ? (
                     <button onClick={handleNext} className="btn-primary flex items-center gap-2">Continue <ArrowRight className="w-4 h-4" /></button>
                   ) : (
-                    <button onClick={handleCreate} disabled={isSubmitting || reviewMsg !== null} title={reviewMsg ?? undefined} className="btn-primary flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
+                    <button onClick={handleCreate} disabled={isSubmitting || reviewMsg !== null || fundingShort} title={reviewMsg ?? (fundingShort ? 'Deposit to your private balance first.' : undefined)} className="btn-primary flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
                       <Shield className="w-4 h-4" />Create Market
                     </button>
                   )}

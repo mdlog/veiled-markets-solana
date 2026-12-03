@@ -43,14 +43,15 @@ export function fundingFor(need: bigint, privateBalance: bigint, publicBalance: 
   return { ...base, status: 'deposit-first', deposit: publicBalance >= suggested ? suggested : min };
 }
 
-/** The ticket's words for a short private balance (status 'deposit-first' or 'short'). */
-export function fundingText(f: Funding, unit = 'mUSDC'): string {
+/** The ticket's words for a short private balance (status 'deposit-first' or 'short'); `what` names the action. */
+export function fundingText(f: Funding, unit = 'mUSDC', what = 'this trade'): string {
   if (f.status === 'ok') return '';
   const pub = f.publicBalance === null ? 'an unknown amount of' : `${formatUsdc(f.publicBalance, { unit: false })}`;
   if (f.status === 'deposit-first') {
-    return `This trade spends ${formatUsdc(f.need)} from your private balance, which holds ${formatUsdc(f.privateBalance)}. Your wallet holds ${pub} ${unit} (public): deposit ${formatUsdc(f.deposit ?? 0n)} first, then come back to this trade.`;
+    const subject = what.charAt(0).toUpperCase() + what.slice(1);
+    return `${subject} spends ${formatUsdc(f.need)} from your private balance, which holds ${formatUsdc(f.privateBalance)}. Your wallet holds ${pub} ${unit} (public): deposit ${formatUsdc(f.deposit ?? 0n)} first, then come back to ${what}.`;
   }
-  return `Not enough USDC for this trade: it needs ${formatUsdc(f.need)}. You hold ${formatUsdc(f.privateBalance)} private and ${pub} ${unit} in your wallet (public).`;
+  return `Not enough USDC for ${what}: it needs ${formatUsdc(f.need)}. You hold ${formatUsdc(f.privateBalance)} private and ${pub} ${unit} in your wallet (public).`;
 }
 
 /** Thrown by a ticket that is short, so nothing is proved or sent; the ticket shows `funding`. */

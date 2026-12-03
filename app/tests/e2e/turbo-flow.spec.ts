@@ -58,7 +58,7 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
   await page.getByLabel('Amount (USDC)').fill('2000')
   const notice = page.getByTestId('funding-notice')
   await expect(notice).toHaveAttribute('data-status', 'short')
-  await expect(notice).toContainText('Not enough USDC for this trade: it needs 2,000.00 USDC. You hold 0.00 USDC private and 1,000.00 mUSDC in your wallet (public).')
+  await expect(notice).toContainText('Not enough USDC for this bet: it needs 2,000.00 USDC. You hold 0.00 USDC private and 1,000.00 mUSDC in your wallet (public).')
   await expect(notice.getByRole('button')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Bet UP privately' })).toBeDisabled()
 

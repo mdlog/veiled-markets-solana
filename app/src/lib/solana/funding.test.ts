@@ -47,6 +47,15 @@ describe('fundingFor', () => {
     expect(fundingText(f)).toBe('Not enough USDC for this trade: it needs 5.00 USDC. You hold 0.20 USDC private and 0.50 mUSDC in your wallet (public).');
   });
 
+  it('names the action it funds: a market create, not a trade', () => {
+    const first = fundingFor(20n * USDC, 5n * USDC, 50n * USDC);
+    expect(fundingText(first, 'mUSDC', 'creating this market')).toBe(
+      'Creating this market spends 20.00 USDC from your private balance, which holds 5.00 USDC. Your wallet holds 50.00 mUSDC (public): deposit 15.00 USDC first, then come back to creating this market.',
+    );
+    const short = fundingFor(20n * USDC, 5n * USDC, 0n);
+    expect(fundingText(short, 'mUSDC', 'creating this market')).toMatch(/^Not enough USDC for creating this market: it needs 20\.00 USDC\./);
+  });
+
   it('is short when the wallet balance could not be read', () => {
     const f = fundingFor(5n * USDC, 0n, null);
     expect(f.status).toBe('short');
