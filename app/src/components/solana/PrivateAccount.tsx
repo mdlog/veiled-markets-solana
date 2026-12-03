@@ -16,6 +16,10 @@ import type { Market } from '@/lib/solana/types'
 import { useVault } from '@/lib/solana/vault'
 import { FEATURES, KIND } from '@/lib/solana/config'
 import { listVenueMarkets, venueDisplay } from '@/lib/solana/venue'
+import { claimTurbo, readTurboRound, sideName, turboDue, type TurboDue } from '@/lib/solana/turbo'
+import { explainError } from '@/lib/solana/errors'
+import type { PrivateStep } from '@/lib/solana/private'
+import { useBetsStore } from '@/lib/store'
 import { Dialog } from './Dialog'
 import { SideText } from './market-bits'
 import { Skeleton } from './primitives'
@@ -100,17 +104,17 @@ function Positions({ positions, byId, venues }: { positions: PositionView[]; byI
         </thead>
         <tbody>
           {positions.map((p) => {
-            if (p.kind === KIND.TURBO || p.kind === KIND.PARLAY) {
-              const turbo = p.kind === KIND.TURBO
+            if (p.kind === KIND.TURBO) return <TurboRow key={`${p.kind}:${p.marketId}:${p.outcome}`} p={p} />
+            if (p.kind === KIND.PARLAY) {
               return (
                 <tr key={`${p.kind}:${p.marketId}:${p.outcome}`} className="border-b border-white/[0.04] align-top">
                   <th scope="row" className="py-3 pr-3 font-normal">
-                    <Link to={turbo ? `/verify/turbo/${p.market ?? ''}` : '/my-parlays'} className="text-sm text-white hover:text-brand-300">
-                      {turbo ? `Turbo round ${(p.market ?? '').slice(0, 6)}…` : `Parlay ticket ${(p.market ?? '').slice(0, 6)}…`}
+                    <Link to="/my-parlays" className="text-sm text-white hover:text-brand-300">
+                      Parlay ticket {(p.market ?? '').slice(0, 6)}…
                     </Link>
-                    <p className="mt-1 text-xs text-surface-500">{turbo ? 'Claim or refund it from My Bets once the round settles.' : 'Claim it from My Parlays once every leg is final.'}</p>
+                    <p className="mt-1 text-xs text-surface-500">Claim it from My Parlays once every leg is final.</p>
                   </th>
-                  <td className="py-3 pr-3 text-sm text-surface-200">{turbo ? turboSide(p.outcome) : 'Ticket'}</td>
+                  <td className="py-3 pr-3 text-sm text-surface-200">Ticket</td>
                   <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-white">{formatUsdc(p.shares)}</td>
                   <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-surface-300">n/a</td>
                   <td className="py-3 text-right font-mono text-sm tabular-nums text-surface-300">n/a</td>
@@ -172,6 +176,100 @@ const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
 const TRADE_KINDS: readonly HistoryEntry['kind'][] = ['buy', 'sell', 'redeem', 'refund', 'lp_add', 'lp_withdraw', 'create', 'turbo_bet', 'turbo_claim', 'parlay_buy', 'parlay_claim']
 const PAID_IN: readonly HistoryEntry['kind'][] = ['buy', 'lp_add', 'create', 'turbo_bet', 'parlay_buy']
 const turboSide = (outcome: number | undefined) => (outcome === 2 ? 'DOWN' : 'UP')
+
+const CLAIM_STEP: Record<PrivateStep, string> = {
+  unlocking: 'Unlocking your notes…', syncing: 'Reading your notes…', merging: 'Merging notes…',
+  proving: 'Proving in this browser…', relaying: 'Relaying (the wallet signs nothing)…', done: 'Confirmed.',
+}
+
+/** What the row says a stake is owed, in words. */
+function dueText(due: TurboDue, closeTs: number | null): string {
+  switch (due.state) {
+    case 'won': return `Won: claim ${formatUsdc(due.amount ?? 0n)}.`
+    case 'refund': return `Refunded: claim the stake back (${formatUsdc(due.amount ?? 0n)}).`
+    case 'lost': return 'Lost: this side pays nothing.'
+    case 'open': return closeTs ? `Open: the round settles after its close at ${new Date(closeTs * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : 'Open: the round settles after its close.'
+    default: return 'Reading the round…'
+  }
+}
+
+/**
+ * A turbo stake (kind 4) in the private positions: what the round owes it now (won, refunded, lost or still open),
+ * and the private claim right here (TURBO_CLAIM 13, proved in this browser and relayed) once it is settled.
+ */
+function TurboRow({ p }: { p: PositionView }) {
+  const vault = useVault()
+  const round = p.market ?? ''
+  const side = p.outcome === 2 ? 2 : 1
+  const [r, setR] = useState<Awaited<ReturnType<typeof readTurboRound>>>(null)
+  const [step, setStep] = useState<PrivateStep | null>(null)
+  const [claimed, setClaimed] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const due = turboDue(r, side, p.shares)
+  const settled = due.state !== 'open' && due.state !== 'unknown'
+  useEffect(() => {
+    if (!round || settled) return
+    let live = true
+    const read = () => void readTurboRound(round).then((x) => live && setR(x)).catch(() => undefined)
+    read()
+    // Until the round settles: its close is at most a few minutes away.
+    const t = setInterval(read, 20_000)
+    return () => { live = false; clearInterval(t) }
+  }, [round, settled])
+
+  const claim = async () => {
+    setError(null)
+    setStep('unlocking')
+    try {
+      const res = await claimTurbo({ round, side: sideName(side), onStep: setStep })
+      setClaimed(res.txHash)
+      // The bet records of this side are paid: My Bets stops offering the claim.
+      const bets = useBetsStore.getState()
+      for (const b of bets.userBets) {
+        if (b.marketId === round && b.outcome === (side === 2 ? 'down' : 'up') && !b.claimed) bets.markBetClaimed(b.id)
+      }
+      void vault.refresh()
+    } catch (e) {
+      const x = explainError(e)
+      setError([x.title, x.next].filter(Boolean).join(' '))
+    } finally {
+      setStep(null)
+    }
+  }
+
+  return (
+    <tr className="border-b border-white/[0.04] align-top" data-testid="turbo-position" data-round={round} data-state={claimed ? 'claimed' : due.state}>
+      <th scope="row" className="py-3 pr-3 font-normal">
+        <Link to={`/verify/turbo/${round}`} className="text-sm text-white hover:text-brand-300">
+          {r ? `${r.symbol} turbo round` : 'Turbo round'} {round.slice(0, 6)}…
+        </Link>
+        <p className={cn('mt-1 text-xs', due.state === 'won' ? 'text-yes-400' : due.state === 'refund' ? 'text-orange-300' : 'text-surface-500')}>
+          {claimed ? 'Claimed: the USDC is in your private balance.' : dueText(due, r?.close_ts ?? null)}
+        </p>
+        {!claimed && (due.state === 'won' || due.state === 'refund') && (
+          <button
+            type="button"
+            onClick={claim}
+            disabled={step !== null}
+            className="mt-2 rounded-lg bg-yes-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-yes-400 disabled:opacity-60"
+          >
+            {step ? CLAIM_STEP[step] : due.state === 'won' ? `Claim ${formatUsdc(due.amount ?? 0n)}` : 'Claim refund'}
+          </button>
+        )}
+        {claimed && (
+          <a href={explorerTx(claimed)} target="_blank" rel="noopener noreferrer" className="mt-1 block text-xs text-brand-400 hover:text-brand-300">
+            View the relayed claim
+          </a>
+        )}
+        {error && <p role="alert" className="mt-1 text-xs text-no-400">{error}</p>}
+      </th>
+      <td className="py-3 pr-3 text-sm text-surface-200">{turboSide(p.outcome)}</td>
+      <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-white">{formatUsdc(p.shares)}</td>
+      <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-surface-300">n/a</td>
+      <td className="py-3 text-right font-mono text-sm tabular-nums text-surface-300">{due.amount === null ? 'n/a' : formatUsdc(due.amount)}</td>
+    </tr>
+  )
+}
 
 function History({ history, byId, multiTree, venues }: { history: HistoryEntry[]; byId: Map<string, Market>; multiTree: boolean; venues: Map<string, VenueName> }) {
   if (history.length === 0) return <p className="text-sm text-surface-400">Nothing yet. Your deposits and trades will be listed here, read from your own notes.</p>

@@ -5,7 +5,8 @@
 //      the Deposit dialog prefilled (the one wallet-signed step);
 //   3. TURBO_BET (12) is proved in the browser and relayed: the wallet signs nothing; the stake note (kind 4) shows in
 //      Portfolio as an Up or Down bet;
-//   4. the venue admin cancels the round (Trust's demo controls) and TURBO_CLAIM (13) refunds the stake, privately;
+//   4. the venue admin cancels the round (Trust's demo controls); the stake's row in Portfolio says "Refunded: claim
+//      the stake back" and TURBO_CLAIM (13) refunds it there, privately;
 //   5. VerifyTurbo shows a settled round's two Pyth prices, read on chain, with the round and Pyth account links.
 //
 // Demo rounds last 90 s and take bets until 18 s before their close; the test waits for a fresh round before it bets.
@@ -99,14 +100,25 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
   await page.getByTestId('turbo-admin-cancel').filter({ hasText: 'SOL round' }).getByRole('button', { name: 'Cancel round (venue admin)' }).click()
   await expect(page.getByTestId('turbo-admin-cancel')).toHaveCount(0)
 
-  // TURBO_CLAIM refunds the stake (less the 0.5 % venue fee and the relayer fee it was placed with), privately.
+  // TURBO_CLAIM refunds the stake (less the 0.5 % venue fee and the relayer fee it was placed with), privately, from
+  // the stake's row in Portfolio's private positions, which says what is due.
   await nav(page, 'Portfolio')
-  await page.getByRole('button', { name: /^Unredeemed/ }).click()
-  await page.getByRole('button', { name: 'Refund', exact: true }).first().click({ timeout: 60_000 })
-  await page.getByRole('button', { name: 'Claim Refund' }).click({ timeout: 30_000 })
-  await expect(page.getByText(/Refund Submitted|Transaction Submitted/)).toBeVisible({ timeout: 120_000 })
+  const row = page.getByTestId('turbo-position').first()
+  await expect(row).toHaveAttribute('data-state', 'refund', { timeout: 60_000 })
+  await expect(row).toContainText(/Refunded: claim the stake back \(\d+\.\d\d USDC\)\./)
+  await row.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(800)
+  await page.screenshot({ path: `${SHOTS}turbo-refund-due.png` })
+  await row.getByRole('button', { name: 'Claim refund' }).click()
+  await expect
+    .poll(async () => ((await row.count()) === 0 ? 'gone' : await row.getAttribute('data-state')), { timeout: 120_000 })
+    .toMatch(/^(claimed|gone)$/)
   expect(await signCount(page)).toBe(signsAfterDeposit)
-  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  // The stake is back in the private balance (it was 0.00 after the bet).
+  await expect(page.getByTestId('private-balance')).not.toHaveText('0.00 USDC', { timeout: 60_000 })
+  // My Bets no longer offers the claim: the bet record is marked paid.
+  await page.getByRole('button', { name: /^Unredeemed/ }).click()
+  await expect(page.getByText('No unredeemed bets')).toBeVisible({ timeout: 30_000 })
 
   // VerifyTurbo: a settled round's baseline and close, read on chain from the Pyth account, with both links.
   await goInApp(page, '/turbo/SOL')

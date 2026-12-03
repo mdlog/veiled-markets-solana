@@ -157,6 +157,22 @@ export function turboClaimable(r: TurboRound, side: number, stake: bigint): bigi
   }
 }
 
+/** What a stake is owed now, as Portfolio says it: open, won (the payout), lost, or refund (the stake back). */
+export interface TurboDue {
+  state: 'unknown' | 'open' | 'won' | 'lost' | 'refund';
+  /** USDC micro-units claimable now (won or refund), else null. */
+  amount: bigint | null;
+}
+
+/** `stake` on `side` (1 UP, 2 DOWN) of round `r`: what it is owed now (null round: the API does not have it yet). */
+export function turboDue(r: TurboRound | null, side: number, stake: bigint): TurboDue {
+  if (!r) return { state: 'unknown', amount: null };
+  if (r.status === 'active') return { state: 'open', amount: null };
+  const amount = turboClaimable(r, side, stake);
+  if (r.status === 'cancelled') return { state: 'refund', amount: amount ?? stake };
+  return amount === null ? { state: 'lost', amount: null } : { state: 'won', amount };
+}
+
 /** What a winning side pays per unit of stake if the round closed now with these pools (before any new bet). */
 export function turboOdds(r: Pick<TurboRound, 'pools'>, side: number, extra = 0n): number {
   const up = BigInt(r.pools.up) + (side === 1 ? extra : 0n);
