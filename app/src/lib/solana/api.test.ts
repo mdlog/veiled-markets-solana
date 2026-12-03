@@ -48,3 +48,13 @@ describe('adaptQuote and adaptRadarMarket', () => {
     expect(r.holders.find((h) => h.owner === 'b')?.label).toBe('veiled-pool');
   });
 });
+
+describe('toDataError names the venue quote refusals', () => {
+  it('below_min_liquidity says the minimum counts after the fee, not "the API answered 400"', async () => {
+    const { toDataError } = await import('./api');
+    const { ApiClientError } = await import('@veiled/sdk/api/client');
+    const e = toDataError(new ApiClientError(400, 'below_min_liquidity', 'liquidity must be at least 10000000 micro-USDC'), '/v1/quote');
+    expect(e.message).toMatch(/after the relayer fee/);
+    expect(e.message).not.toMatch(/answered 400/);
+  });
+});

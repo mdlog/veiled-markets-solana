@@ -8,13 +8,14 @@
  */
 import type { PoolState, PublicPoolEvent, PublicTrade, ScheduledChange, TreeLeaf } from '../types'
 
-const STORAGE_KEY = 'veiled:mock-chain:v3'
+// v4: leaf memos in hex, the services API's wire format (v3 kept base64 and is dropped, not migrated: demo data).
+const STORAGE_KEY = 'veiled:mock-chain:v4'
 
 /** Roots each tree keeps (ARCHITECTURE §12, F-03). */
 export const ROOT_RING = 2_048
 
 export interface MockChainState {
-  version: 3
+  version: 4
   /** Every leaf of every tree; `tree` says which, `index` is the position inside that tree. */
   leaves: TreeLeaf[]
   nullifiers: string[]
@@ -46,7 +47,7 @@ export interface MockChainState {
 }
 
 const empty = (): MockChainState => ({
-  version: 3,
+  version: 4,
   leaves: [],
   nullifiers: [],
   poolEvents: [],
@@ -84,7 +85,7 @@ function load(): MockChainState {
     const raw = s.getItem(STORAGE_KEY)
     if (!raw) return empty()
     const parsed = JSON.parse(raw) as MockChainState
-    return parsed.version === 3 ? { ...empty(), ...parsed } : empty()
+    return parsed.version === 4 ? { ...empty(), ...parsed } : empty()
   } catch {
     return empty()
   }

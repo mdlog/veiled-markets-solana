@@ -368,8 +368,11 @@ The service listens on `http://127.0.0.1:18790`, detached:
   `$DEVNET_DIR/admin-token` (mode 600).
 - **Health.** `ok`. The indexer had indexed 8 leaves with no lag, and the relayer balance was 1.0077 SOL.
 
-**RPC.** The public endpoint is used, because `HELIUS_RPC_URL` was unset. It rate-limits hard: "429 Connection rate
-limits exceeded" appeared while the market index scanned the 315 live markets.
+**RPC.** At the bootstrap the public endpoint was used, and it rate-limits hard: "429 Connection rate limits
+exceeded" appeared while the market index scanned the 315 live markets. Since 3 Dec the service reads Helius's devnet
+RPC (free plan) when `$DEVNET_KEYS/helius.env` (mode 600) holds `HELIUS_API_KEY`: `env.sh` builds
+`DEVNET_SERVICE_RPC` from it, and the service logs only the host. The keeper and the scripts keep the public
+endpoint, which saves the plan's credits for the service. The pm-AMM market index now refreshes every 180 s.
 
 **Rate-limit fixes made during the bootstrap.**
 - `TxSender` now retries `getLatestBlockhash` and `simulateTransaction` (4 attempts, 0.5/1/2 s apart).

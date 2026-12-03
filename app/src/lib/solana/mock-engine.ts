@@ -21,7 +21,7 @@ import type { ApiConfig } from './api'
 import type { Market, PoolState, Side } from './types'
 import { encodeBase58 } from './base58'
 import { formatShares, formatUsdc, shortAddress } from './format'
-import { toBase64, toHex } from './hex'
+import { toHex } from './hex'
 import {
   type ActionResult,
   type OnStep,
@@ -99,7 +99,8 @@ function insertPair(
     tree,
     index: i,
     commitment: hex32(c),
-    memo: memo.length ? toBase64(memo) : '',
+    // Hex, as the services API serves /v1/tree.
+    memo: memo.length ? toHex(memo) : '',
     mintedAmount: minted,
     ...meta,
     slot: s.slot,

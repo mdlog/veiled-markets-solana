@@ -150,7 +150,9 @@ export interface ApiRadarWallet {
 export interface ApiTreeLeaf {
   tree?: number;
   index: number;
+  /** Hex, 32 bytes. */
   commitment: string;
+  /** Hex, as /v1/tree serves it ('' for none). */
   memo: string;
   mintedAmount: number;
   action: number;
@@ -215,6 +217,13 @@ const CODES: Record<string, [DataError['code'], string]> = {
   market_not_registered: ['market-not-registered', 'This market is not registered with Veiled yet.'],
   wrong_collateral: ['market-delisted', 'This market does not settle in the pool USDC.'],
   registration_budget_exhausted: ['rate-limited', 'The relayer has registered many markets just now.'],
+  // Venue quotes and relays (services/api venue/quote.ts, relayer/venue.ts).
+  below_min_liquidity: ['relayer-refused', 'Add a little more: the minimum liquidity counts after the relayer fee.'],
+  amount_too_small: ['relayer-refused', 'This amount is too small for the market to take.'],
+  insufficient_collateral: ['relayer-refused', 'The market does not hold enough to pay this.'],
+  nothing_to_withdraw: ['relayer-refused', 'There is no liquidity to withdraw here.'],
+  market_not_cancelled: ['relayer-refused', 'Refunds open only on a cancelled market.'],
+  metadata_hash_required: ['relayer-refused', "The market's description was not attached to the create."],
   markets_unavailable: ['network', 'The market list is still loading on the server.'],
 };
 

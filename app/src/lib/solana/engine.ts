@@ -33,6 +33,7 @@ import { partOf, MAX_PARTS, type Part, type Selection } from './selection';
 import { depositTransaction, confirmSignature, latestBlockhash, simulateDeposit, walletFunds, checkWalletFunds, checkDeposit } from './deposit-tx';
 import { sendWalletTransaction } from './wallet-store';
 import type { NoteKeys } from './private';
+import { fromHex } from './hex';
 
 export type { Part, Selection };
 
@@ -382,19 +383,14 @@ function scanTree(keys: NoteKeys, tree: number, list: ApiTreeLeaf[], spent: Read
       tree,
       index: l.index,
       commitment: BigInt('0x' + l.commitment),
-      memo: l.memo ? fromBase64(l.memo) : new Uint8Array(),
+      // /v1/tree serves the memo in hex, like the commitment (services/api indexer: hex(e.memo)).
+      memo: l.memo ? fromHex(l.memo) : new Uint8Array(),
       mintedAmount: l.mintedAmount > 0 ? BigInt(l.mintedAmount) : null,
     })),
     { spent: (nf) => spent.has(hex32(nf)) },
   );
 }
 
-function fromBase64(s: string): Uint8Array {
-  const bin = atob(s);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
 
 // ------------------------------------------------------------------ selection (SDK, with the app's fee fitting)
 
@@ -487,13 +483,12 @@ export function toRelayArgs(a: TransactArgs): WireRelayRequest['args'] {
     reveal_origin: a.revealOrigin,
     origin_out: toHex(a.originOut),
     valid_until: Number(a.validUntil),
-    recipient: a.revealOrigin ? encodeBase58(a.recipient) : SYSTEM_PROGRAM,
+    // As the SDK planned it: the payee of a WITHDRAW, MKT_CREATE's metadata hash, else 32 zero bytes (the system program).
+    recipient: encodeBase58(a.recipient),
     new_memo: toHex(a.newMemo),
     change_memo: toHex(a.changeMemo),
   };
 }
-
-const SYSTEM_PROGRAM = '11111111111111111111111111111111';
 
 export function toHex(b: Uint8Array): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');

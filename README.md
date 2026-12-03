@@ -405,9 +405,10 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys (`
   1 USDC fee ceiling, the relayer refuses to create markets once SOL is above about $164.47
   (`create_fee_above_max`). PARLAY_BUY, whose fee includes the ticket rent, has the same rule. On devnet the relayer
   charges only its floors.
-- **Public RPC rate limits on devnet.** Unless `HELIUS_RPC_URL` is set, the services read the public devnet RPC. It
-  answered "429 Connection rate limits exceeded" during the bootstrap. The services retry with backoff, and the keeper
-  budgets its requests.
+- **RPC on devnet.** Since 3 Dec the service (indexer, relayer, venue reads) reads Helius's devnet RPC on its free
+  plan (1M credits a month). The keeper and the devnet scripts still read the public endpoint, which rate-limits hard
+  ("429 Connection rate limits exceeded"); both retry with backoff, and the keeper budgets its requests. Browsers read
+  the public endpoint directly for the wallet's balances, the deposit and some chain reads.
 - **Pyth on devnet.** The ETH price account is stale, so turbo runs SOL and BTC only. BTC updates every 62–89 s, so
   the keeper sometimes skips a boundary.
 - **Each action's nullifier rent (2 × 946,560 lamports) is not recovered.**

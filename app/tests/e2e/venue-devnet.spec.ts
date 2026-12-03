@@ -204,13 +204,149 @@ test('live devnet venue: private buy and sell on a venue market, then an optiona
   expect(await accountsOf(sellSig)).not.toContain(me)
 
   if (!VOTE_MARKET) return
-  // vote_outcome: public, bonded, signed by the wallet (one transaction).
+  // close_market (when no one has closed it since its deadline), then vote_outcome: public, signed by the wallet,
+  // one transaction each; the vote is bonded.
   await openMarket(page, VOTE_MARKET)
   await page.getByRole('button', { name: 'Resolve', exact: true }).click()
   await expect(page.getByTestId('venue-public-notice')).toContainText('public and bonded')
-  await page.getByRole('button', { name: exact(VOTE_OUTCOME) }).last().click()
+  let signed = 0
+  const close = page.getByRole('button', { name: 'Close Market', exact: true })
+  if (await close.isVisible()) {
+    await close.click()
+    await expect(page.getByText('Transaction Submitted')).toBeVisible({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Continue', exact: true }).click()
+    signed++
+  }
+  await page.getByRole('button', { name: exact(VOTE_OUTCOME) }).last().click({ timeout: 180_000 })
   await page.getByRole('button', { name: new RegExp(`^Vote: ${exact(VOTE_OUTCOME).source.slice(1)} Wins`) }).click()
   await expect(page.getByText('Transaction Submitted')).toBeVisible({ timeout: 120_000 })
-  expect(await txCount(page)).toBe(txBefore + 1)
+  expect(await txCount(page)).toBe(txBefore + signed + 1)
   await shot(page, 'vote')
+})
+
+/**
+ * Opt-in as well (VENUE_DEVNET_CREATE=1): what a new user does on the live site. A public deposit, signed by the wallet,
+ * then a private MKT_CREATE from the Create page and a private buy on the new market. Only the deposit asks the wallet
+ * to sign; the create and the buy are relayer-signed and never name the wallet. It creates a real devnet market, so
+ * its question comes from VENUE_DEVNET_CREATE_QUESTION (with a default worth trading).
+ */
+const CREATE = process.env.VENUE_DEVNET_CREATE === '1'
+const CREATE_QUESTION =
+  process.env.VENUE_DEVNET_CREATE_QUESTION ?? 'Will the Pyth SOL/USD price published closest to 00:00 UTC on 31 Dec 2026 be above $80?'
+const CREATE_DEPOSIT = process.env.VENUE_DEVNET_CREATE_DEPOSIT ?? '40'
+
+test('live devnet venue: deposit, create a market privately, then buy on it', async ({ page }) => {
+  test.skip(!CREATE, 'set VENUE_DEVNET_CREATE=1 to create a devnet market through the UI')
+  test.setTimeout(900_000)
+  const kp = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(KEY ?? '', 'utf8')) as number[]))
+  const me = kp.publicKey.toBase58()
+  const relays: string[] = []
+  page.on('response', async (r) => {
+    if (r.request().method() !== 'POST' || !r.url().includes('/v1/relay')) return
+    // A refused relay says why in its body; the UI shows only "The relayer refused this transaction".
+    if (r.status() >= 400) console.log(`relay ${r.status()}: ${(await r.text().catch(() => '')).slice(0, 500)}`)
+    const j = (await r.json().catch(() => ({}))) as { signature?: string }
+    if (j.signature) relays.push(j.signature)
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await installDevnetWallet(page, kp)
+  await connectDevnet(page)
+  await page.getByRole('button', { name: 'Unlock private balance' }).click()
+  const balance = page.getByTestId('private-balance')
+  await expect(balance).toBeVisible({ timeout: 60_000 })
+  const before = await balance.innerText()
+
+  // Deposit: public, one wallet-signed transaction. The balance follows once the indexer serves the leaf.
+  const txBeforeDeposit = await txCount(page)
+  await page.getByRole('button', { name: 'Deposit', exact: true }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Deposit USDC' })
+  await dialog.getByLabel('Amount').fill(CREATE_DEPOSIT)
+  await dialog.getByRole('button', { name: 'Deposit', exact: true }).click()
+  await expect(dialog.getByText('Deposit confirmed')).toBeVisible({ timeout: 300_000 })
+  expect(await txCount(page)).toBe(txBeforeDeposit + 1)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).first().click()
+  await expect(balance).not.toHaveText(before, { timeout: 120_000 })
+  const txAfterDeposit = await txCount(page)
+
+  // MKT_CREATE: proven here, relayer-signed, with 20 mUSDC of the creator's liquidity.
+  const date = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
+  await nav(page, 'Create')
+  await page.getByRole('button', { name: /Write it yourself/ }).click()
+  await page.getByLabel('Market Question *').fill(CREATE_QUESTION)
+  await page
+    .getByLabel('Rules')
+    .fill('Resolves Yes if the Pyth SOL/USD price published closest to the stated time is above the stated level, read on chain from the Pyth price account; otherwise No.')
+  await page.getByRole('button', { name: /Crypto/ }).click()
+  await page.getByLabel('Resolution source *').fill('https://www.pyth.network/price-feeds/crypto-sol-usd')
+  await page.getByRole('button', { name: /^Continue/ }).click()
+  await page.getByLabel('Betting deadline date').fill(process.env.VENUE_DEVNET_CREATE_CLOSE ?? date(27))
+  await page.getByLabel('Resolution deadline date').fill(process.env.VENUE_DEVNET_CREATE_RESOLVE ?? date(30))
+  await page.getByLabel('Initial liquidity').fill('20')
+  await page.getByRole('button', { name: /^Continue/ }).click()
+  await expect(page.getByText('Private: the Veiled pool creates it, not your wallet')).toBeVisible()
+  await page.getByRole('checkbox').check()
+  const relaysBeforeCreate = relays.length
+  await page.getByRole('button', { name: 'Create Market' }).click()
+  await expect(page.getByText(/Market #\d+ is live\./)).toBeVisible({ timeout: 300_000 })
+  await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(relaysBeforeCreate)
+  const createSig = relays.at(-1) ?? ''
+  expect(await txCount(page)).toBe(txAfterDeposit)
+  expect(await accountsOf(createSig)).not.toContain(me)
+  await shot(page, 'created')
+
+  // The new market's page, and a private 1 mUSDC buy of Yes on it.
+  await page.getByRole('button', { name: 'View market' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: CREATE_QUESTION })).toBeVisible({ timeout: 120_000 })
+  await page.getByRole('button', { name: exact('Yes') }).first().click()
+  await page.getByPlaceholder('0.00').first().fill('1')
+  await page.getByRole('button', { name: 'Buy Yes Shares' }).click()
+  await expect(page.getByText('Shares Purchased!')).toBeVisible({ timeout: 300_000 })
+  await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(relaysBeforeCreate + 1)
+  const buySig = relays.at(-1) ?? ''
+  expect(await txCount(page)).toBe(txAfterDeposit)
+  expect(await accountsOf(buySig)).not.toContain(me)
+  await shot(page, 'created-buy')
+  const marketPath = new URL(page.url()).pathname
+  const lpSig = await lpAdd(page, relays, me)
+  console.log(JSON.stringify({ market: marketPath, create: createSig, buy: buySig, lpAdd: lpSig }))
+})
+
+/** LP_ADD of 11 mUSDC (the 10 mUSDC minimum counts after the relayer fee) from the market page's Liquidity tab: private, relayer-signed, the wallet not asked. */
+async function lpAdd(page: Page, relays: string[], me: string): Promise<string> {
+  const txBefore = await txCount(page)
+  const before = relays.length
+  await page.getByRole('button', { name: 'Liquidity', exact: true }).first().click()
+  await expect(page.getByTestId('venue-pool-fees')).toBeVisible({ timeout: 60_000 })
+  await page.getByLabel('Liquidity amount').fill('11')
+  await page.getByRole('button', { name: /^Add .*Liquidity|^Add 10/ }).last().click()
+  await expect(page.getByText('Liquidity Added')).toBeVisible({ timeout: 300_000 })
+  await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(before)
+  const sig = relays.at(-1) ?? ''
+  expect(await txCount(page)).toBe(txBefore)
+  expect(await accountsOf(sig)).not.toContain(me)
+  await shot(page, 'lp-add')
+  return sig
+}
+
+/** Opt-in (VENUE_DEVNET_LP_MARKET=<id>): LP_ADD alone, on a venue market that is open for trading. */
+test('live devnet venue: private LP add on a venue market', async ({ page }) => {
+  const market = process.env.VENUE_DEVNET_LP_MARKET ?? ''
+  test.skip(!market, 'set VENUE_DEVNET_LP_MARKET to add liquidity to a devnet venue market')
+  test.setTimeout(600_000)
+  const kp = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(KEY ?? '', 'utf8')) as number[]))
+  const relays: string[] = []
+  page.on('response', async (r) => {
+    if (r.request().method() !== 'POST' || !r.url().includes('/v1/relay')) return
+    if (r.status() >= 400) console.log(`relay ${r.status()}: ${(await r.text().catch(() => '')).slice(0, 500)}`)
+    const j = (await r.json().catch(() => ({}))) as { signature?: string }
+    if (j.signature) relays.push(j.signature)
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await installDevnetWallet(page, kp)
+  await connectDevnet(page)
+  await page.getByRole('button', { name: 'Unlock private balance' }).click()
+  await expect(page.getByTestId('private-balance')).toBeVisible({ timeout: 60_000 })
+  await openMarket(page, market)
+  await expect(page.getByRole('heading', { level: 1 }).filter({ hasNotText: 'Veiled Markets' }).first()).toBeVisible({ timeout: 60_000 })
+  console.log(JSON.stringify({ market, lpAdd: await lpAdd(page, relays, kp.publicKey.toBase58()) }))
 })
