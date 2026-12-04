@@ -49,7 +49,7 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
   },
 ]
 
-const linkClass = 'text-[14px] text-[#8b919e] transition-colors hover:text-[#f3efe6]'
+const linkClass = 'text-[14px] text-vl-muted transition-colors hover:text-vl-ivory'
 
 export function LandingFooter() {
   return (
@@ -59,7 +59,7 @@ export function LandingFooter() {
         <div className="grid gap-12 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)]">
           <Reveal from="fade">
             <Wordmark />
-            <p className="mt-5 max-w-xs text-[14px] leading-relaxed text-[#8b919e]">
+            <p className="mt-5 max-w-xs text-[14px] leading-relaxed text-vl-muted">
               Private prediction markets on Solana. Predict freely, bet privately.
             </p>
           </Reveal>
@@ -67,7 +67,7 @@ export function LandingFooter() {
             <Stagger gap={0.08} className="grid grid-cols-2 gap-8 sm:grid-cols-4">
             {COLUMNS.map((col) => (
               <StaggerItem key={col.title}>
-                <p className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-[#c4c8d0]">{col.title}</p>
+                <p className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-vl-text">{col.title}</p>
                 <ul className="mt-4 space-y-3">
                   {col.links.map((l) => (
                     <li key={l.label}>
@@ -93,7 +93,7 @@ export function LandingFooter() {
           </nav>
         </div>
 
-        <div className="mt-14 flex flex-col gap-3 border-t border-white/[0.06] pt-6 text-[13px] text-[#8b919e] sm:flex-row sm:items-center sm:justify-between">
+        <div className="mt-14 flex flex-col gap-3 border-t border-white/[0.06] pt-6 text-[13px] text-vl-muted sm:flex-row sm:items-center sm:justify-between">
           <p>© 2026 Veiled Markets. Built on Solana.</p>
           <p className="font-mono text-[11px] uppercase tracking-[0.16em]">Solana devnet · test tokens only</p>
         </div>

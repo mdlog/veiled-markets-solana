@@ -19,7 +19,7 @@ export function Landing() {
   if (app.isConnected) return null
 
   return (
-    <div id="top" className="vl relative min-h-screen overflow-x-clip bg-[#07080b] font-sans text-[#c4c8d0] antialiased">
+    <div id="top" className="vl relative min-h-screen overflow-x-clip bg-vl-ink font-sans text-vl-text antialiased">
       <div aria-hidden className="vl-grain" />
       <LandingNav app={app} />
       <main id="main" tabIndex={-1} className="outline-none">

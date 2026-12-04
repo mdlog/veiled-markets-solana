@@ -173,9 +173,9 @@ function variables(i) {
 }
 
 /**
- * The base CSS: light on :root (the default), dark under html.dark. The landing page (.vl) keeps the dark palette in
- * both themes for now: its glow, beams and orrery are drawn for a dark page.
+ * The base CSS: light on :root (the default), dark under html.dark. The landing page (.vl) follows the theme too; its
+ * own colours (page, panels, ivory text, glow and orrery) are in src/styles/landing.css and HeroOrrery.tsx.
  */
 export function themeVariables() {
-  return { ':root': variables(1), 'html.dark, .vl': variables(0) }
+  return { ':root': variables(1), 'html.dark': variables(0) }
 }

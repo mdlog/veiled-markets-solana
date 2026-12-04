@@ -85,10 +85,10 @@ export function Verify() {
         <Stagger as="ul" gap={0.1} className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {ITEMS.map((item) => (
             <StaggerItem as="li" key={item.label}>
-              <div className="flex h-full flex-col rounded-2xl border border-white/[0.08] bg-[#0c0e13] p-6 transition-colors duration-300 hover:border-brand-400/30">
+              <div className="flex h-full flex-col rounded-2xl border border-white/[0.08] bg-vl-panel p-6 transition-colors duration-300 hover:border-brand-400/30">
                 <p className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-brand-300">{item.label}</p>
-                <p className="mt-3 break-all font-mono text-[13px] text-[#f3efe6]">{item.id}</p>
-                <p className="mt-3 text-[14px] leading-relaxed text-[#c4c8d0]">{item.text}</p>
+                <p className="mt-3 break-all font-mono text-[13px] text-vl-ivory">{item.id}</p>
+                <p className="mt-3 text-[14px] leading-relaxed text-vl-text">{item.text}</p>
                 <div className="mt-auto flex flex-wrap gap-x-5 gap-y-2 pt-6">
                   {item.links.map((l) => (
                     <a
@@ -111,9 +111,9 @@ export function Verify() {
 
         <Reveal from="scale" delay={0.1}>
           <div className="mt-5 flex gap-4 rounded-2xl border border-[#ffa502]/25 bg-[#ffa502]/[0.04] p-6">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#ffb733]" aria-hidden />
-            <div className="text-[14.5px] leading-relaxed text-[#c4c8d0]">
-              <p className="font-semibold text-[#f3efe6]">Devnet beta. Test tokens only.</p>
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-vl-warn" aria-hidden />
+            <div className="text-[14.5px] leading-relaxed text-vl-text">
+              <p className="font-semibold text-vl-ivory">Devnet beta. Test tokens only.</p>
               <p className="mt-1">
                 The program, circuit and relayer have not had an external audit. The proving key comes from a phase-2
                 ceremony whose three contributions came from one party; mainnet waits on independent contributors and an audit.

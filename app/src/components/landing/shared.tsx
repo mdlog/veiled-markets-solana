@@ -13,7 +13,7 @@ export const btnPrimary =
   'transition-colors duration-200 hover:bg-brand-300 active:translate-y-px disabled:cursor-wait disabled:opacity-60'
 
 export const btnSecondary =
-  'inline-flex items-center justify-center gap-2 rounded-full border border-white/15 font-medium text-[#f3efe6] ' +
+  'inline-flex items-center justify-center gap-2 rounded-full border border-white/15 font-medium text-vl-ivory ' +
   'transition-colors duration-200 hover:border-white/35 hover:bg-white/[0.04]'
 
 export const btnLg = 'h-12 px-6 text-[15px]'
@@ -173,7 +173,7 @@ export function CountUp({ to, format = (n) => String(Math.round(n)) }: { to: num
 export function Eyebrow({ index, children }: { index?: string; children: ReactNode }) {
   return (
     <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-brand-300">
-      {index && <span className="text-[#8b919e]">{index} / </span>}
+      {index && <span className="text-vl-muted">{index} / </span>}
       {children}
     </p>
   )
@@ -211,13 +211,13 @@ export function SectionHeading({
         <motion.h2
           id={id}
           variants={TITLE_REVEAL}
-          className="mt-4 font-display text-[clamp(2.1rem,4.4vw,3.4rem)] leading-[1.04] tracking-[-0.02em] text-[#f3efe6]"
+          className="mt-4 font-display text-[clamp(2.1rem,4.4vw,3.4rem)] leading-[1.04] tracking-[-0.02em] text-vl-ivory"
         >
           {title}
         </motion.h2>
         {lead && (
           <StaggerItem>
-            <p className="mt-5 text-[17px] leading-[1.65] text-[#8b919e]">{lead}</p>
+            <p className="mt-5 text-[17px] leading-[1.65] text-vl-muted">{lead}</p>
           </StaggerItem>
         )}
       </div>
@@ -258,7 +258,7 @@ export function Tag({ tone, children }: { tone: 'public' | 'private'; children: 
         'inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em]',
         tone === 'private'
           ? 'bg-brand-400/[0.12] text-brand-300 ring-1 ring-inset ring-brand-400/30'
-          : 'bg-white/[0.04] text-[#8b919e] ring-1 ring-inset ring-white/10',
+          : 'bg-white/[0.04] text-vl-muted ring-1 ring-inset ring-white/10',
       )}
     >
       {children}

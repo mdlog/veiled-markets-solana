@@ -29,12 +29,21 @@ vi.mock('@/lib/solana/config', async (importOriginal) => {
     }),
   };
 });
+// The theme, as the art reads it. A server render reads a zustand store's initial state, so the tests set it here.
+const theme = vi.hoisted(() => ({ value: 'light' as 'light' | 'dark' }));
+vi.mock('@/lib/theme', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/theme')>();
+  return {
+    ...real,
+    useThemeStore: <T,>(select: (s: { theme: 'light' | 'dark' }) => T) => select({ theme: theme.value }),
+  };
+});
 // The countdown is not under test (and its global ticker has no server snapshot).
 vi.mock('@/hooks/useGlobalTicker', () => ({
   useLiveCountdown: (_deadline?: number, fallback?: string) => fallback ?? '1d 0h 0m',
 }));
 
-import { HeroOrrery, ODDS_GAP_DEG, ORRERY, oddsArcs, spiral } from './HeroOrrery';
+import { HeroOrrery, ODDS_GAP_DEG, ORRERY, ORRERY_INK, oddsArcs, spiral } from './HeroOrrery';
 
 const market = (o: Partial<Market> = {}): Market => ({
   // A pm-AMM market: the UI id is its base58 address.
@@ -132,8 +141,29 @@ describe('HeroOrrery', () => {
   it('draws the prices ring in the outcome colours and keeps the art out of the accessibility tree', () => {
     const html = render(market());
     expect(html).toMatch(/<svg[^>]*aria-hidden="true"/);
-    expect(html).toContain('stroke="#00dc82"');
-    expect(html).toContain('stroke="#ff4757"');
+    // Light is the default theme: the darker outcome colours its text uses, and a deeper gold.
+    expect(html).toContain('stroke="#047857"');
+    expect(html).toContain('stroke="#be123c"');
+    expect(html).toContain('stroke="#9a7424"');
+    expect(html).not.toContain('stroke="#00dc82"');
+  });
+
+  it('in the dark theme, draws in the colours the art was designed in', () => {
+    theme.value = 'dark';
+    try {
+      const html = render(market());
+      expect(html).toContain('stroke="#00dc82"');
+      expect(html).toContain('stroke="#ff4757"');
+      expect(html).toContain('stroke="#e7bf63"');
+      expect(html).not.toContain('stroke="#047857"');
+    } finally {
+      theme.value = 'light';
+    }
+  });
+
+  it('has the same parts in both themes', () => {
+    const shape = (o: object) => Object.entries(o).map(([k, v]) => [k, Array.isArray(v) ? v.length : typeof v]);
+    expect(shape(ORRERY_INK.light)).toEqual(shape(ORRERY_INK.dark));
   });
 
   it('offers the live Turbo round when there is no market to show', () => {

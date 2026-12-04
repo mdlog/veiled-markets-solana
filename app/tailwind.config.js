@@ -39,6 +39,17 @@ export default {
         panel: { DEFAULT: v('panel'), hi: v('panel-hi'), lo: v('panel-lo') },
         card: { DEFAULT: v('card'), hi: v('card-hi') },
         sheet: v('sheet'),
+        // The landing page's own colours (src/styles/landing.css): dark as designed, and light under the default theme.
+        vl: {
+          ink: v('vl-ink'),
+          panel: v('vl-panel'),
+          raised: v('vl-raised'),
+          tile: v('vl-tile'),
+          ivory: v('vl-ivory'),
+          text: v('vl-text'),
+          muted: v('vl-muted'),
+          warn: v('vl-warn'),
+        },
         // The app's scales (theme-palette.js): brand, accent and gold are one gold; Yes green, No coral. Their
         // backgrounds are the same in both themes; their text shades follow the theme (palette.textColor).
         brand: SCALES.brand,

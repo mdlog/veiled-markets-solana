@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { btnPrimary, btnSm, Container } from './shared'
 import type { LaunchApp } from './data'
 import { FEATURES } from '@/lib/solana/config'
+import { ThemeToggle } from '@/components/ThemeToggle'
 
 // Turbo is a venue feature: its entry shows only when FEATURES.turbo is on (NEAR-PORT §4.3).
 const NAV: { label: string; href: string; route?: boolean }[] = [
@@ -21,7 +22,7 @@ export function Wordmark({ className }: { className?: string }) {
   return (
     <span className={cn('flex items-center gap-2.5', className)}>
       <img src="/logo.png" alt="" width={34} height={34} className="h-[34px] w-[34px] rounded-[10px] object-cover" />
-      <span className="font-display text-[19px] tracking-[-0.01em] text-[#f3efe6]">
+      <span className="font-display text-[19px] tracking-[-0.01em] text-vl-ivory">
         <span className="text-brand-300">Veiled</span> Markets
       </span>
     </span>
@@ -64,7 +65,7 @@ export function LandingNav({ app }: { app: LaunchApp }) {
       className={cn(
         'fixed inset-x-0 top-0 z-50 transition-[background-color,border-color] duration-300',
         scrolled || open
-          ? 'border-b border-white/[0.06] bg-[#07080b]/85 backdrop-blur-xl'
+          ? 'border-b border-white/[0.06] bg-vl-ink/85 backdrop-blur-xl'
           : 'border-b border-transparent bg-transparent',
       )}
     >
@@ -84,12 +85,14 @@ export function LandingNav({ app }: { app: LaunchApp }) {
             <NavLink
               key={item.label}
               item={item}
-              className="text-[14px] text-[#c4c8d0] transition-colors hover:text-[#f3efe6]"
+              className="text-[14px] text-vl-text transition-colors hover:text-vl-ivory"
             />
           ))}
         </nav>
 
         <div className="flex items-center gap-2">
+          {/* The same light/dark switch as the app's top bar; the choice carries over to the app. */}
+          <ThemeToggle className="inline-flex h-10 w-10 items-center justify-center rounded-full p-0 text-vl-text hover:bg-white/[0.06] hover:text-vl-ivory" />
           <button
             type="button"
             onClick={app.launch}
@@ -101,7 +104,7 @@ export function LandingNav({ app }: { app: LaunchApp }) {
           </button>
           <button
             type="button"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-[#f3efe6] hover:bg-white/[0.06] lg:hidden"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-vl-ivory hover:bg-white/[0.06] lg:hidden"
             aria-expanded={open}
             aria-controls="landing-menu"
             aria-label={open ? 'Close menu' : 'Open menu'}
@@ -127,7 +130,7 @@ export function LandingNav({ app }: { app: LaunchApp }) {
                 key={item.label}
                 item={item}
                 onClick={() => setOpen(false)}
-                className="rounded-lg px-2 py-3 text-[16px] text-[#c4c8d0] hover:bg-white/[0.04] hover:text-[#f3efe6]"
+                className="rounded-lg px-2 py-3 text-[16px] text-vl-text hover:bg-white/[0.04] hover:text-vl-ivory"
               />
             ))}
             <button

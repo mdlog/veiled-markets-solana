@@ -75,11 +75,11 @@ export function Faq() {
           <Eyebrow index="06">FAQ</Eyebrow>
           <h2
             id="faq-title"
-            className="mt-4 font-display text-[clamp(2.1rem,4.4vw,3.4rem)] leading-[1.04] tracking-[-0.02em] text-[#f3efe6]"
+            className="mt-4 font-display text-[clamp(2.1rem,4.4vw,3.4rem)] leading-[1.04] tracking-[-0.02em] text-vl-ivory"
           >
             Questions, answered.
           </h2>
-          <p className="mt-5 max-w-sm text-[16px] leading-relaxed text-[#8b919e]">
+          <p className="mt-5 max-w-sm text-[16px] leading-relaxed text-vl-muted">
             The docs cover the contract, the circuit and the relayer in detail.
           </p>
           <Link to="/docs" className="mt-6 inline-flex items-center gap-1.5 text-[15px] font-medium text-brand-300 hover:text-brand-200">
@@ -91,11 +91,11 @@ export function Faq() {
           {items.map((item) => (
             <StaggerItem key={item.q}>
             <details className="group">
-              <summary className="flex items-center justify-between gap-6 py-5 text-left text-[17px] font-medium text-[#f3efe6] transition-colors hover:text-brand-200">
+              <summary className="flex items-center justify-between gap-6 py-5 text-left text-[17px] font-medium text-vl-ivory transition-colors hover:text-brand-200">
                 {item.q}
                 <Plus className="vl-faq-icon h-5 w-5 shrink-0 text-brand-300" aria-hidden />
               </summary>
-              <p className="max-w-[60ch] pb-6 pr-10 text-[15.5px] leading-relaxed text-[#c4c8d0]">{item.a}</p>
+              <p className="max-w-[60ch] pb-6 pr-10 text-[15.5px] leading-relaxed text-vl-text">{item.a}</p>
             </details>
             </StaggerItem>
           ))}

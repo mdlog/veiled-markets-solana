@@ -43,16 +43,16 @@ export function PrivacyModel() {
 
         <div className="mt-14 grid gap-5 md:grid-cols-2">
           <Reveal from="left">
-            <div className="h-full rounded-2xl border border-white/[0.08] bg-[#0c0e13] p-6 sm:p-8">
+            <div className="h-full rounded-2xl border border-white/[0.08] bg-vl-panel p-6 sm:p-8">
               <div className="flex items-center gap-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.05] text-[#c4c8d0]">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.05] text-vl-text">
                   <Eye className="h-[18px] w-[18px]" aria-hidden />
                 </span>
-                <h3 className="text-[18px] font-semibold text-[#f3efe6]">Anyone on Solana can see</h3>
+                <h3 className="text-[18px] font-semibold text-vl-ivory">Anyone on Solana can see</h3>
               </div>
               <Stagger as="ul" gap={0.08} delay={0.25} className="mt-6 divide-y divide-white/[0.06]">
                 {PUBLIC_ITEMS.map((item) => (
-                  <StaggerItem as="li" from="fade" key={item} className="py-3.5 text-[15px] text-[#c4c8d0]">
+                  <StaggerItem as="li" from="fade" key={item} className="py-3.5 text-[15px] text-vl-text">
                     {item}
                   </StaggerItem>
                 ))}
@@ -61,12 +61,12 @@ export function PrivacyModel() {
           </Reveal>
 
           <Reveal from="right" delay={0.08}>
-            <div className="h-full rounded-2xl border border-brand-400/25 bg-[linear-gradient(180deg,rgba(201,168,76,0.07),rgba(12,14,19,0.95)_55%)] p-6 sm:p-8">
+            <div className="h-full rounded-2xl border border-brand-400/25 bg-[linear-gradient(180deg,rgba(201,168,76,0.07),rgb(var(--vl-panel)/0.95)_55%)] p-6 sm:p-8">
               <div className="flex items-center gap-3">
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-400/[0.14] text-brand-300">
                   <EyeOff className="h-[18px] w-[18px]" aria-hidden />
                 </span>
-                <h3 className="text-[18px] font-semibold text-[#f3efe6]">Only you can see</h3>
+                <h3 className="text-[18px] font-semibold text-vl-ivory">Only you can see</h3>
               </div>
               <Stagger as="ul" gap={0.08} delay={0.33} className="mt-6 divide-y divide-white/[0.06]">
                 {PRIVATE_ITEMS.map((item, i) => (
@@ -74,7 +74,7 @@ export function PrivacyModel() {
                     as="li"
                     from="fade"
                     key={item}
-                    className="flex items-center justify-between gap-4 py-3.5 text-[15px] text-[#f3efe6]"
+                    className="flex items-center justify-between gap-4 py-3.5 text-[15px] text-vl-ivory"
                   >
                     {item}
                     <VeilDraw label="Hidden from the chain" className={i % 2 ? 'w-[3.5em]' : 'w-[5em]'} delay={0.5 + i * 0.12} />
@@ -86,10 +86,10 @@ export function PrivacyModel() {
         </div>
 
         <Reveal from="scale" delay={0.1}>
-          <div className="mt-5 flex gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5 text-[14.5px] leading-relaxed text-[#c4c8d0] sm:p-6">
+          <div className="mt-5 flex gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5 text-[14.5px] leading-relaxed text-vl-text sm:p-6">
             <Info className="mt-0.5 h-[18px] w-[18px] shrink-0 text-brand-300" aria-hidden />
             <p>
-              <span className="font-semibold text-[#f3efe6]">Deposit before you trade.</span> If your private balance is
+              <span className="font-semibold text-vl-ivory">Deposit before you trade.</span> If your private balance is
               too small, the trade stops and asks you to deposit first. A deposit made right before a trade is public, and that
               timing can link the trade to you.
             </p>

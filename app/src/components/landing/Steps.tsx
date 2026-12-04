@@ -58,8 +58,8 @@ export function Steps() {
                   className={cn(
                     'relative flex h-full flex-col rounded-2xl border p-6 sm:p-7',
                     s.tone === 'private'
-                      ? 'border-brand-400/30 bg-[linear-gradient(180deg,#17150f,#0c0e13_60%)]'
-                      : 'border-white/[0.08] bg-[#0c0e13]',
+                      ? 'border-brand-400/30 bg-[linear-gradient(180deg,rgb(var(--vl-warm)),rgb(var(--vl-panel))_60%)]'
+                      : 'border-white/[0.08] bg-vl-panel',
                   )}
                 >
                   <div className="flex items-center justify-between">
@@ -69,17 +69,17 @@ export function Steps() {
                         show: { scale: 1, opacity: 1, transition: { type: 'spring', stiffness: 260, damping: 18, delay: 0.15 } },
                       }}
                       className={cn(
-                        'flex h-11 w-11 items-center justify-center rounded-full border bg-[#07080b]',
-                        s.tone === 'private' ? 'border-brand-400/50 text-brand-300' : 'border-white/15 text-[#c4c8d0]',
+                        'flex h-11 w-11 items-center justify-center rounded-full border bg-vl-ink',
+                        s.tone === 'private' ? 'border-brand-400/50 text-brand-300' : 'border-white/15 text-vl-text',
                       )}
                     >
                       <s.icon className="h-5 w-5" aria-hidden />
                     </motion.span>
                     <Tag tone={s.tone}>{s.tone === 'private' ? 'Private' : 'Public'}</Tag>
                   </div>
-                  <p className="mt-6 font-mono text-[11px] uppercase tracking-[0.2em] text-[#8b919e]">Step {s.n}</p>
-                  <h3 className="mt-2 font-display text-[28px] leading-tight text-[#f3efe6]">{s.title}</h3>
-                  <p className="mt-3 text-[15px] leading-relaxed text-[#c4c8d0]">{s.text}</p>
+                  <p className="mt-6 font-mono text-[11px] uppercase tracking-[0.2em] text-vl-muted">Step {s.n}</p>
+                  <h3 className="mt-2 font-display text-[28px] leading-tight text-vl-ivory">{s.title}</h3>
+                  <p className="mt-3 text-[15px] leading-relaxed text-vl-text">{s.text}</p>
                 </div>
             </StaggerItem>
           ))}
@@ -87,7 +87,7 @@ export function Steps() {
         </div>
 
         <Reveal from="fade" delay={0.2}>
-          <p className="mt-8 font-mono text-[12px] leading-relaxed text-[#8b919e]">
+          <p className="mt-8 font-mono text-[12px] leading-relaxed text-vl-muted">
             Under the hood: a depth-20 Poseidon Merkle tree of notes · nullifiers stop double spends · Groth16 proofs
             built in a web worker in your browser · the Veiled program holds the pool and trades the markets by CPI
           </p>

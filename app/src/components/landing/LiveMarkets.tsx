@@ -69,7 +69,7 @@ export function LiveMarkets({
               </div>
             ) : failed ? (
               <div className="flex h-full min-h-[232px] flex-col items-start justify-center rounded-2xl border border-white/[0.08] bg-white/[0.02] p-8">
-                <p className="text-[16px] text-[#f3efe6]">We could not reach Solana devnet just now.</p>
+                <p className="text-[16px] text-vl-ivory">We could not reach Solana devnet just now.</p>
                 <button
                   type="button"
                   onClick={() => void retry()}
@@ -80,8 +80,8 @@ export function LiveMarkets({
               </div>
             ) : shown.length === 0 ? (
               <div className="flex h-full min-h-[232px] flex-col items-start justify-center rounded-2xl border border-white/[0.08] bg-white/[0.02] p-8">
-                <p className="text-[16px] text-[#f3efe6]">No market is open right now.</p>
-                {FEATURES.turbo && <p className="mt-2 text-[14px] text-[#8b919e]">Turbo rounds open every five minutes. Try one on the right.</p>}
+                <p className="text-[16px] text-vl-ivory">No market is open right now.</p>
+                {FEATURES.turbo && <p className="mt-2 text-[14px] text-vl-muted">Turbo rounds open every five minutes. Try one on the right.</p>}
               </div>
             ) : (
               <Stagger as="ul" gap={0.1} className="grid gap-4 sm:grid-cols-2">
@@ -123,19 +123,19 @@ function MarketTile({ market }: { market: Market }) {
   return (
     <Link
       to={marketHref(market.id)}
-      className="group flex h-full flex-col rounded-2xl border border-white/[0.08] bg-[#0c0e13] p-5 transition-[border-color,transform] duration-300 hover:-translate-y-0.5 hover:border-brand-400/35 sm:p-6"
+      className="group flex h-full flex-col rounded-2xl border border-white/[0.08] bg-vl-panel p-5 transition-[border-color,transform] duration-300 hover:-translate-y-0.5 hover:border-brand-400/35 sm:p-6"
     >
       <div className="flex items-center justify-between font-mono text-[10.5px] uppercase tracking-[0.18em]">
         <span className="text-brand-300">{getCategoryName(market.category)}</span>
-        <span className="text-[#8b919e]">{token}</span>
+        <span className="text-vl-muted">{token}</span>
       </div>
 
-      <h3 className="mt-3 line-clamp-3 text-[17px] font-semibold leading-snug text-[#f3efe6]">{market.question}</h3>
+      <h3 className="mt-3 line-clamp-3 text-[17px] font-semibold leading-snug text-vl-ivory">{market.question}</h3>
 
       <div className="mt-5 space-y-2.5">
         {outcomes.map((o) => (
           <div key={o.outcome} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3">
-            <span className="truncate text-[13.5px] text-[#c4c8d0]">{o.label}</span>
+            <span className="truncate text-[13.5px] text-vl-text">{o.label}</span>
             <span className={cn('font-mono text-[13px] tabular-nums', o.styles.text)}>
               {formatPct(Math.round(o.percentage * 10) / 10)}
             </span>
@@ -146,14 +146,14 @@ function MarketTile({ market }: { market: Market }) {
         ))}
       </div>
 
-      <div className="mt-auto flex items-center justify-between pt-6 font-mono text-[12px] text-[#8b919e]">
+      <div className="mt-auto flex items-center justify-between pt-6 font-mono text-[12px] text-vl-muted">
         <span className="tabular-nums">
           Vol {formatCredits(market.totalVolume, 2)} {token}
         </span>
         <span className="inline-flex items-center gap-1.5 tabular-nums">
           {timeLeft === 'Ended' ? 'Closed' : timeLeft}
           <ArrowRight
-            className="h-3.5 w-3.5 text-[#c4c8d0] transition-transform duration-300 group-hover:translate-x-0.5"
+            className="h-3.5 w-3.5 text-vl-text transition-transform duration-300 group-hover:translate-x-0.5"
             aria-hidden
           />
         </span>
@@ -174,26 +174,26 @@ function PoolBoard() {
   ]
 
   return (
-    <div className="flex h-full flex-col rounded-2xl border border-brand-400/20 bg-[linear-gradient(180deg,rgba(201,168,76,0.06),rgba(12,14,19,0.9)_45%)] p-5 sm:p-6">
+    <div className="flex h-full flex-col rounded-2xl border border-brand-400/20 bg-[linear-gradient(180deg,rgba(201,168,76,0.06),rgb(var(--vl-panel)/0.9)_45%)] p-5 sm:p-6">
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-brand-300">Veiled pool</p>
-          <h3 className="mt-2 text-[19px] font-semibold text-[#f3efe6]">The pool every private trade uses</h3>
+          <h3 className="mt-2 text-[19px] font-semibold text-vl-ivory">The pool every private trade uses</h3>
         </div>
-        <span className="mt-0.5 shrink-0 rounded-full border border-white/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[#8b919e]">
+        <span className="mt-0.5 shrink-0 rounded-full border border-white/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-vl-muted">
           {cfg?.cluster ?? 'devnet'}
         </span>
       </div>
       <dl className="mt-5 divide-y divide-white/[0.06] border-y border-white/[0.06]">
         {rows.map(([k, v]) => (
           <div key={k} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3.5">
-            <dt className="text-[13.5px] text-[#c4c8d0]">{k}</dt>
-            <dd className="text-right font-mono text-[13px] tabular-nums text-[#f3efe6]">{v}</dd>
+            <dt className="text-[13.5px] text-vl-text">{k}</dt>
+            <dd className="text-right font-mono text-[13px] tabular-nums text-vl-ivory">{v}</dd>
           </div>
         ))}
       </dl>
 
-      <ol className="mt-6 space-y-3 text-[14px] leading-snug text-[#c4c8d0]">
+      <ol className="mt-6 space-y-3 text-[14px] leading-snug text-vl-text">
         {POOL_STEPS.map((step, i) => (
           <li key={step} className="flex gap-3">
             <span className="pt-px font-mono text-[11px] text-brand-300">0{i + 1}</span>
@@ -217,13 +217,13 @@ function TurboBoard() {
   const source = useTurboPriceSource()
 
   return (
-    <div className="flex h-full flex-col rounded-2xl border border-brand-400/20 bg-[linear-gradient(180deg,rgba(201,168,76,0.06),rgba(12,14,19,0.9)_45%)] p-5 sm:p-6">
+    <div className="flex h-full flex-col rounded-2xl border border-brand-400/20 bg-[linear-gradient(180deg,rgba(201,168,76,0.06),rgb(var(--vl-panel)/0.9)_45%)] p-5 sm:p-6">
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-brand-300">Turbo</p>
-          <h3 className="mt-2 text-[19px] font-semibold text-[#f3efe6]">Up or down in five minutes</h3>
+          <h3 className="mt-2 text-[19px] font-semibold text-vl-ivory">Up or down in five minutes</h3>
         </div>
-        <span className="mt-0.5 shrink-0 rounded-full border border-white/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[#8b919e]">
+        <span className="mt-0.5 shrink-0 rounded-full border border-white/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-vl-muted">
           {source.short} prices
         </span>
       </div>
@@ -236,10 +236,10 @@ function TurboBoard() {
       </ul>
 
       {offline && (
-        <p className="mt-3 text-[13px] text-[#8b919e]">Live prices are unavailable right now. Rounds keep running on chain.</p>
+        <p className="mt-3 text-[13px] text-vl-muted">Live prices are unavailable right now. Rounds keep running on chain.</p>
       )}
 
-      <ol className="mt-6 space-y-3 text-[14px] leading-snug text-[#c4c8d0]">
+      <ol className="mt-6 space-y-3 text-[14px] leading-snug text-vl-text">
         {TURBO_STEPS.map((step, i) => (
           <li key={step} className="flex gap-3">
             <span className="pt-px font-mono text-[11px] text-brand-300">0{i + 1}</span>
@@ -271,12 +271,12 @@ function TurboRowView({ row }: { row: TurboRow }) {
       className="group grid grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-3 py-3.5 transition-colors hover:bg-white/[0.02]"
       aria-label={`${row.symbol} Turbo round`}
     >
-      <span className="font-mono text-[13px] font-semibold text-[#f3efe6]">{row.symbol}</span>
+      <span className="font-mono text-[13px] font-semibold text-vl-ivory">{row.symbol}</span>
       <span className="min-w-0">
-        <span className={cn('block rounded font-mono text-[14px] tabular-nums text-[#f3efe6]', flash)}>
+        <span className={cn('block rounded font-mono text-[14px] tabular-nums text-vl-ivory', flash)}>
           {row.price === null ? '—' : formatUsd(row.price)}
         </span>
-        <span className="mt-0.5 flex items-center gap-1 font-mono text-[11px] tabular-nums text-[#8b919e]">
+        <span className="mt-0.5 flex items-center gap-1 font-mono text-[11px] tabular-nums text-vl-muted">
           {delta === null ? (
             'Waiting for the round price'
           ) : (
@@ -290,9 +290,9 @@ function TurboRowView({ row }: { row: TurboRow }) {
           )}
         </span>
       </span>
-      <span className="text-right font-mono text-[12px] tabular-nums text-[#c4c8d0]">
-        {clock ?? <span className="text-[#8b919e]">Settling</span>}
-        <span className="block text-[10px] uppercase tracking-[0.14em] text-[#8b919e]">{clock ? 'left' : 'next soon'}</span>
+      <span className="text-right font-mono text-[12px] tabular-nums text-vl-text">
+        {clock ?? <span className="text-vl-muted">Settling</span>}
+        <span className="block text-[10px] uppercase tracking-[0.14em] text-vl-muted">{clock ? 'left' : 'next soon'}</span>
       </span>
     </Link>
   )

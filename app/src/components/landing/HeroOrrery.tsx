@@ -8,6 +8,7 @@ import { useLiveCountdown } from '@/hooks/useGlobalTicker'
 import { useMarketPath } from '@/lib/solana/market-tx'
 import { FEATURES } from '@/lib/solana/config'
 import type { Market } from '@/lib/store'
+import { useThemeStore, type Theme } from '@/lib/theme'
 import { EASE } from './shared'
 import { formatPct } from './data'
 
@@ -18,9 +19,53 @@ export const ORRERY = { c: 300, ticks: 274, text: 250, odds: 224, veil: 166, cor
 export const ODDS_GAP_DEG = 5
 
 const { c } = ORRERY
-const GOLD = '#e7bf63'
-/** The same order as the outcome styles: Yes, No, then the third and fourth outcomes. */
-const OUTCOME_COLORS = ['#00dc82', '#ff4757', '#a78bfa', '#facc15']
+
+/** The art's colours in one theme. */
+export interface OrreryInk {
+  /** Engraved lines, the veil, private notes and the callouts' titles. */
+  gold: string
+  /** The soft gold light behind the art, on the veil and around the core. */
+  glow: string
+  /** The same order as the outcome styles: Yes, No, then the third and fourth outcomes. */
+  outcomes: readonly string[]
+  star: string
+  /** The prices ring's empty track. */
+  track: string
+  /** The core's fill, from its lit edge to its dark one, and the letter on it. */
+  core: readonly [string, string, string]
+  letter: readonly [string, string, string]
+  leader: string
+  caption: string
+}
+
+/**
+ * Bright gold and ivory on the dark page, as the art was drawn; on the light page a deeper gold, dark ink and the
+ * outcome colours the light theme uses for text (theme-palette.js), so thin lines and small labels stay readable.
+ */
+export const ORRERY_INK: Record<Theme, OrreryInk> = {
+  dark: {
+    gold: '#e7bf63',
+    glow: '#e7bf63',
+    outcomes: ['#00dc82', '#ff4757', '#a78bfa', '#facc15'],
+    star: '#f3efe6',
+    track: '#ffffff',
+    core: ['#4a3d18', '#1a160d', '#0b0c10'],
+    letter: ['#f8edd0', '#e7bf63', '#9a7424'],
+    leader: '#8b919e',
+    caption: '#c4c8d0',
+  },
+  light: {
+    gold: '#9a7424',
+    glow: '#e7bf63',
+    outcomes: ['#047857', '#be123c', '#6d28d9', '#a16207'],
+    star: '#7a5720',
+    track: '#111827',
+    core: ['#fffdf6', '#f6ead0', '#e8d29c'],
+    letter: ['#c9a84c', '#9a7424', '#583e21'],
+    leader: '#5c6370',
+    caption: '#374151',
+  },
+}
 const RING_TEXT = 'PUBLIC PRICES · PUBLIC POOLS · PRIVATE POSITIONS · ZERO-KNOWLEDGE PROOFS · '
 /** One trade's loop, in seconds, and the share of it spent travelling (the rest it is out of sight). */
 const TRADE_LOOP = 9
@@ -49,8 +94,8 @@ export interface OddsArc {
 }
 
 /** The prices ring: one arc per outcome, sized by its share, starting at 12 o'clock with a gap between outcomes.
- *  An outcome with no share gets no arc. */
-export function oddsArcs(percentages: number[]): OddsArc[] {
+ *  An outcome with no share gets no arc. Colours are the theme's (`ink`, dark unless given). */
+export function oddsArcs(percentages: number[], ink: OrreryInk = ORRERY_INK.dark): OddsArc[] {
   const shown = percentages.map((p, index) => ({ p: Math.max(p, 0), index })).filter((o) => o.p > 0)
   const total = shown.reduce((sum, o) => sum + o.p, 0)
   if (total <= 0) return []
@@ -58,7 +103,7 @@ export function oddsArcs(percentages: number[]): OddsArc[] {
   let at = -90 + ODDS_GAP_DEG / 2
   return shown.map(({ p, index }) => {
     const span = (free * p) / total
-    const arc = { index, start: at, end: at + span, color: OUTCOME_COLORS[index] ?? GOLD }
+    const arc = { index, start: at, end: at + span, color: ink.outcomes[index] ?? ink.gold }
     at += span + ODDS_GAP_DEG
     return arc
   })
@@ -139,9 +184,11 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
   const wrap = useRef<HTMLDivElement>(null)
   const art = useRef<SVGSVGElement>(null)
   const onScreen = useInView(wrap, { margin: '0px 0px -10% 0px' })
+  const ink = ORRERY_INK[useThemeStore((s) => s.theme)]
+  const gold = ink.gold
   const outcomes = useMemo(() => (market ? getMarketOutcomeSummaries(market) : []), [market])
-  const arcs = useMemo(() => oddsArcs(outcomes.map((o) => o.percentage)), [outcomes])
-  const tradeColors = arcs.length > 1 ? arcs.map((a) => a.color) : OUTCOME_COLORS.slice(0, 2)
+  const arcs = useMemo(() => oddsArcs(outcomes.map((o) => o.percentage), ink), [outcomes, ink])
+  const tradeColors = arcs.length > 1 ? arcs.map((a) => a.color) : ink.outcomes.slice(0, 2)
 
   // SMIL keeps running off screen unless told otherwise.
   useEffect(() => {
@@ -167,29 +214,29 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
       <svg ref={art} viewBox="0 0 600 600" className="h-auto w-full overflow-visible" aria-hidden="true" focusable="false">
         <defs>
           <radialGradient id="vl-orrery-bg">
-            <stop offset="0" stopColor={GOLD} stopOpacity="0.13" />
-            <stop offset="0.55" stopColor={GOLD} stopOpacity="0.04" />
-            <stop offset="1" stopColor={GOLD} stopOpacity="0" />
+            <stop offset="0" stopColor={ink.glow} stopOpacity="0.13" />
+            <stop offset="0.55" stopColor={ink.glow} stopOpacity="0.04" />
+            <stop offset="1" stopColor={ink.glow} stopOpacity="0" />
           </radialGradient>
           {/* A soft band on the veil's radius, drawn with a gradient so nothing needs a blur filter. */}
           <radialGradient id="vl-orrery-veil-band" gradientUnits="userSpaceOnUse" cx={c} cy={c} r={ORRERY.veil + 22}>
-            <stop offset={(ORRERY.veil - 22) / (ORRERY.veil + 22)} stopColor={GOLD} stopOpacity="0" />
-            <stop offset={ORRERY.veil / (ORRERY.veil + 22)} stopColor={GOLD} stopOpacity="0.11" />
-            <stop offset="1" stopColor={GOLD} stopOpacity="0" />
+            <stop offset={(ORRERY.veil - 22) / (ORRERY.veil + 22)} stopColor={ink.glow} stopOpacity="0" />
+            <stop offset={ORRERY.veil / (ORRERY.veil + 22)} stopColor={ink.glow} stopOpacity="0.11" />
+            <stop offset="1" stopColor={ink.glow} stopOpacity="0" />
           </radialGradient>
           <radialGradient id="vl-orrery-halo">
-            <stop offset="0.55" stopColor={GOLD} stopOpacity="0.28" />
-            <stop offset="1" stopColor={GOLD} stopOpacity="0" />
+            <stop offset="0.55" stopColor={ink.glow} stopOpacity="0.28" />
+            <stop offset="1" stopColor={ink.glow} stopOpacity="0" />
           </radialGradient>
           <radialGradient id="vl-orrery-core" cx="0.38" cy="0.32" r="0.75">
-            <stop offset="0" stopColor="#4a3d18" />
-            <stop offset="0.55" stopColor="#1a160d" />
-            <stop offset="1" stopColor="#0b0c10" />
+            <stop offset="0" stopColor={ink.core[0]} />
+            <stop offset="0.55" stopColor={ink.core[1]} />
+            <stop offset="1" stopColor={ink.core[2]} />
           </radialGradient>
           <linearGradient id="vl-orrery-gold" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#f8edd0" />
-            <stop offset="0.55" stopColor="#e7bf63" />
-            <stop offset="1" stopColor="#9a7424" />
+            <stop offset="0" stopColor={ink.letter[0]} />
+            <stop offset="0.55" stopColor={ink.letter[1]} />
+            <stop offset="1" stopColor={ink.letter[2]} />
           </linearGradient>
           <path id="vl-orrery-text-path" d={circlePath(ORRERY.text)} fill="none" />
         </defs>
@@ -202,7 +249,7 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
               cx={fix(s.x)}
               cy={fix(s.y)}
               r={s.r.toFixed(2)}
-              fill="#f3efe6"
+              fill={ink.star}
               opacity={s.twinkle ? 0.45 : 0.3}
               className={s.twinkle ? 'vl-orrery-twinkle' : undefined}
               style={s.twinkle ? { animationDelay: `${s.delay.toFixed(2)}s` } : undefined}
@@ -213,8 +260,8 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
         {/* The engraved dial, turning one way, and its legend, turning the other. */}
         <motion.g {...appear(0.15)}>
           <g className="vl-orrery-spin">
-            <circle cx={c} cy={c} r={ORRERY.ticks} fill="none" stroke={GOLD} strokeOpacity="0.3" strokeWidth="0.8" />
-            <circle cx={c} cy={c} r={ORRERY.ticks - 19} fill="none" stroke={GOLD} strokeOpacity="0.1" strokeWidth="0.6" />
+            <circle cx={c} cy={c} r={ORRERY.ticks} fill="none" stroke={gold} strokeOpacity="0.3" strokeWidth="0.8" />
+            <circle cx={c} cy={c} r={ORRERY.ticks - 19} fill="none" stroke={gold} strokeOpacity="0.1" strokeWidth="0.6" />
             {TICKS.map((t, i) => (
               <line
                 key={i}
@@ -222,14 +269,14 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
                 y1={fix(t.y1)}
                 x2={fix(t.x2)}
                 y2={fix(t.y2)}
-                stroke={GOLD}
+                stroke={gold}
                 strokeOpacity={t.strong ? 0.65 : 0.26}
                 strokeWidth={t.strong ? 1.1 : 0.7}
               />
             ))}
           </g>
           <g className="vl-orrery-spin-rev">
-            <text className="font-mono" fontSize="9.6" letterSpacing="4.2" fill={GOLD} fillOpacity="0.5">
+            <text className="font-mono" fontSize="9.6" letterSpacing="4.2" fill={gold} fillOpacity="0.5">
               <textPath href="#vl-orrery-text-path" textLength={Math.round(2 * Math.PI * ORRERY.text) - 8} lengthAdjust="spacing">
                 {RING_TEXT.repeat(2)}
               </textPath>
@@ -239,7 +286,7 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
 
         {/* Public prices: the featured market's outcomes, in their colours. */}
         <motion.g {...appear(0.4)}>
-          <circle cx={c} cy={c} r={ORRERY.odds} fill="none" stroke="#ffffff" strokeOpacity="0.06" strokeWidth="2" />
+          <circle cx={c} cy={c} r={ORRERY.odds} fill="none" stroke={ink.track} strokeOpacity="0.06" strokeWidth="2" />
           {arcs.map((a, i) => {
             const d = arcPath(ORRERY.odds, a.start, a.end)
             return (
@@ -289,7 +336,7 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
               cy={c}
               r={ORRERY.veil}
               fill="none"
-              stroke={GOLD}
+              stroke={gold}
               strokeOpacity="0.6"
               strokeWidth="1.1"
               strokeDasharray="1.2 5.6"
@@ -302,13 +349,13 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
               cy={c}
               r={ORRERY.veil + 12}
               fill="none"
-              stroke={GOLD}
+              stroke={gold}
               strokeOpacity="0.22"
               strokeWidth="0.7"
               strokeDasharray="46 12 3 12"
             />
           </g>
-          <circle cx={c} cy={c} r={ORRERY.veil - 12} fill="none" stroke={GOLD} strokeOpacity="0.09" strokeWidth="0.6" />
+          <circle cx={c} cy={c} r={ORRERY.veil - 12} fill="none" stroke={gold} strokeOpacity="0.09" strokeWidth="0.6" />
         </motion.g>
 
         {/* Private notes in orbit. */}
@@ -318,7 +365,7 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
               const path = ellipsePath(o.rx, o.ry)
               return (
                 <g key={o.tilt} transform={`rotate(${o.tilt} ${c} ${c})`}>
-                  <path d={path} fill="none" stroke={GOLD} strokeOpacity="0.17" strokeWidth="0.8" />
+                  <path d={path} fill="none" stroke={gold} strokeOpacity="0.17" strokeWidth="0.8" />
                   {Array.from({ length: o.notes }, (_, n) => {
                     // With reduced motion each note rests at its own place on the orbit.
                     const angle = n * Math.PI + 0.7
@@ -334,8 +381,8 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
                             repeatCount="indefinite"
                           />
                         )}
-                        <circle cx={x} cy={y} r="6" fill={GOLD} opacity="0.14" />
-                        <circle cx={x} cy={y} r="2.3" fill={GOLD} />
+                        <circle cx={x} cy={y} r="6" fill={gold} opacity="0.14" />
+                        <circle cx={x} cy={y} r="2.3" fill={gold} />
                       </g>
                     )
                   })}
@@ -349,8 +396,8 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
         <motion.g {...appear(0.95)}>
           <g className="vl-orrery-core">
             <circle cx={c} cy={c} r={ORRERY.core + 30} fill="url(#vl-orrery-halo)" />
-            <circle cx={c} cy={c} r={ORRERY.core} fill="url(#vl-orrery-core)" stroke={GOLD} strokeOpacity="0.6" strokeWidth="1" />
-            <polygon points={OCTAGON} fill="none" stroke={GOLD} strokeOpacity="0.28" strokeWidth="0.8" />
+            <circle cx={c} cy={c} r={ORRERY.core} fill="url(#vl-orrery-core)" stroke={gold} strokeOpacity="0.6" strokeWidth="1" />
+            <polygon points={OCTAGON} fill="none" stroke={gold} strokeOpacity="0.28" strokeWidth="0.8" />
             <text x={c} y={c + 16} textAnchor="middle" className="font-display" fontSize="46" fill="url(#vl-orrery-gold)">
               V
             </text>
@@ -365,6 +412,7 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
               d={t.d}
               crossAt={t.crossAt}
               color={tradeColors[i % tradeColors.length]}
+              gold={gold}
               begin={1.6 + (i * TRADE_LOOP) / TRADES.length}
             />
           ))}
@@ -375,16 +423,16 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
               <polyline
                 points={`${fix(n.at[0])},${fix(n.at[1])} ${n.line}`}
                 fill="none"
-                stroke="#8b919e"
+                stroke={ink.leader}
                 strokeOpacity="0.55"
                 strokeWidth="0.8"
               />
-              <circle cx={fix(n.at[0])} cy={fix(n.at[1])} r="5" fill="none" stroke={GOLD} strokeOpacity="0.45" strokeWidth="0.8" />
-              <circle cx={fix(n.at[0])} cy={fix(n.at[1])} r="2" fill={GOLD} />
-              <text x={n.x} y={n.y} textAnchor={n.anchor} className="font-mono" fontSize="10.5" letterSpacing="2.4" fill={GOLD}>
+              <circle cx={fix(n.at[0])} cy={fix(n.at[1])} r="5" fill="none" stroke={gold} strokeOpacity="0.45" strokeWidth="0.8" />
+              <circle cx={fix(n.at[0])} cy={fix(n.at[1])} r="2" fill={gold} />
+              <text x={n.x} y={n.y} textAnchor={n.anchor} className="font-mono" fontSize="10.5" letterSpacing="2.4" fill={gold}>
                 {n.title}
               </text>
-              <text x={n.x} y={n.y + 21} textAnchor={n.anchor} className="font-display" fontSize="14" fontStyle="italic" fill="#c4c8d0">
+              <text x={n.x} y={n.y + 21} textAnchor={n.anchor} className="font-display" fontSize="14" fontStyle="italic" fill={ink.caption}>
                 {n.sub}
               </text>
             </g>
@@ -393,7 +441,7 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
       </svg>
 
       <div className="relative z-10 mx-auto -mt-4 w-[94%] max-w-[440px] sm:-mt-8">
-        {market ? <MarketPlaque market={market} outcomes={outcomes} /> : <TurboPlaque loading={loading} />}
+        {market ? <MarketPlaque market={market} outcomes={outcomes} ink={ink} /> : <TurboPlaque loading={loading} />}
       </div>
     </div>
   )
@@ -401,11 +449,25 @@ export function HeroOrrery({ market, loading }: { market: Market | null; loading
 
 /** One trade: it leaves the prices ring in its outcome's colour, turns gold as it crosses the veil, and lands in
  *  the core with a ripple. It then waits out of sight until its next loop. */
-function Trade({ id, d, crossAt, color, begin }: { id: number; d: string; crossAt: number; color: string; begin: number }) {
+function Trade({
+  id,
+  d,
+  crossAt,
+  color,
+  gold,
+  begin,
+}: {
+  id: number
+  d: string
+  crossAt: number
+  color: string
+  gold: string
+  begin: number
+}) {
   const k = (x: number) => x.toFixed(3)
   const timing = { dur: `${TRADE_LOOP}s`, begin: `${begin.toFixed(2)}s`, repeatCount: 'indefinite' }
   const cross = TRAVEL * crossAt
-  const shade = { values: `${color};${color};${GOLD};${GOLD}`, keyTimes: `0;${k(cross)};${k(Math.min(cross + 0.04, TRAVEL))};1` }
+  const shade = { values: `${color};${color};${gold};${gold}`, keyTimes: `0;${k(cross)};${k(Math.min(cross + 0.04, TRAVEL))};1` }
   const tail = `vl-orrery-tail-${id}`
   return (
     <g>
@@ -427,7 +489,7 @@ function Trade({ id, d, crossAt, color, begin }: { id: number; d: string; crossA
           <animate attributeName="fill" {...shade} {...timing} />
         </circle>
       </g>
-      <circle cx={c} cy={c} r={ORRERY.core} fill="none" stroke={GOLD} strokeWidth="1" opacity="0">
+      <circle cx={c} cy={c} r={ORRERY.core} fill="none" stroke={gold} strokeWidth="1" opacity="0">
         <animate
           attributeName="r"
           values={`${ORRERY.core};${ORRERY.core};${ORRERY.core + 64};${ORRERY.core + 64}`}
@@ -446,9 +508,9 @@ function Trade({ id, d, crossAt, color, begin }: { id: number; d: string; crossA
 }
 
 const plaque =
-  'relative block rounded-2xl border border-white/[0.09] bg-[#0b0c10]/85 px-5 py-4 shadow-[0_30px_70px_-40px_rgba(0,0,0,1)] backdrop-blur-md'
+  'relative block rounded-2xl border border-white/[0.09] bg-vl-raised/85 px-5 py-4 shadow-[0_30px_70px_-40px_rgb(var(--vl-shadow))] backdrop-blur-md'
 
-function MarketPlaque({ market, outcomes }: { market: Market; outcomes: MarketOutcomeSummary[] }) {
+function MarketPlaque({ market, outcomes, ink }: { market: Market; outcomes: MarketOutcomeSummary[]; ink: OrreryInk }) {
   const timeLeft = useLiveCountdown(market.deadlineTimestamp, market.timeRemaining)
   const marketHref = useMarketPath()
   return (
@@ -461,24 +523,24 @@ function MarketPlaque({ market, outcomes }: { market: Market; outcomes: MarketOu
           </span>
           Live market
         </span>
-        <span className="truncate text-[#8b919e]">
+        <span className="truncate text-vl-muted">
           {getCategoryName(market.category)} · {getTokenSymbol(market.tokenType)}
         </span>
       </div>
-      <p className="mt-2.5 line-clamp-2 font-display text-[19px] leading-[1.3] text-[#f3efe6] sm:text-[20px]">
+      <p className="mt-2.5 line-clamp-2 font-display text-[19px] leading-[1.3] text-vl-ivory sm:text-[20px]">
         {market.question}
       </p>
       <div className="mt-3 flex items-center justify-between gap-3 font-mono text-[12px]">
         <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
           {outcomes.map((o) => (
             <span key={o.outcome} className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full" style={{ background: OUTCOME_COLORS[o.index] ?? GOLD }} />
-              <span className="text-[#c4c8d0]">{o.label}</span>
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: ink.outcomes[o.index] ?? ink.gold }} />
+              <span className="text-vl-text">{o.label}</span>
               <span className={cn('tabular-nums', o.styles.text)}>{formatPct(Math.round(o.percentage * 10) / 10)}</span>
             </span>
           ))}
         </span>
-        <span className="shrink-0 tabular-nums text-[#8b919e]">{timeLeft === 'Ended' ? 'Closed' : `Ends in ${timeLeft}`}</span>
+        <span className="shrink-0 tabular-nums text-vl-muted">{timeLeft === 'Ended' ? 'Closed' : `Ends in ${timeLeft}`}</span>
       </div>
     </Link>
   )
@@ -501,7 +563,7 @@ function TurboPlaque({ loading }: { loading: boolean }) {
     return (
       <div className={plaque}>
         <p className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-brand-300">{FEATURES.pmamm ? 'pm-AMM' : 'Markets'}</p>
-        <p className="mt-2.5 font-display text-[19px] leading-[1.3] text-[#f3efe6] sm:text-[20px]">
+        <p className="mt-2.5 font-display text-[19px] leading-[1.3] text-vl-ivory sm:text-[20px]">
           No market is open right now.
         </p>
         {FEATURES.pmamm ? (
@@ -519,7 +581,7 @@ function TurboPlaque({ loading }: { loading: boolean }) {
   return (
     <div className={plaque}>
       <p className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-brand-300">Turbo</p>
-      <p className="mt-2.5 font-display text-[19px] leading-[1.3] text-[#f3efe6] sm:text-[20px]">
+      <p className="mt-2.5 font-display text-[19px] leading-[1.3] text-vl-ivory sm:text-[20px]">
         Will BTC be up or down in five minutes?
       </p>
       <Link to="/turbo/BTC" className="mt-3 inline-flex items-center gap-1.5 text-[14px] text-brand-300 hover:text-brand-200">

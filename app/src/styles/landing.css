@@ -1,14 +1,35 @@
-/* Landing page (/) only. Everything is scoped under .vl so the app pages keep their own styles. */
+/* Landing page (/) only. Everything is scoped under .vl so the app pages keep their own styles.
+   The page follows the app's theme (src/lib/theme.ts): light by default, dark under html.dark, which is the page as it
+   was designed. Colours are 'r g b' triplets so Tailwind's vl-* colours (tailwind.config.js) take opacity: bg-vl-ink/85. */
 
 .vl {
-  --vl-ink: #07080b;
-  --vl-panel: #0c0e13;
-  --vl-ivory: #f3efe6;
-  --vl-text: #c4c8d0;
-  --vl-muted: #8b919e;
-  --vl-gold: #c9a84c;
+  --vl-ink: 244 245 247;
+  --vl-panel: 255 255 255;
+  --vl-raised: 255 255 255;
+  --vl-tile: 255 255 255;
+  --vl-ivory: 21 23 28;
+  --vl-text: 55 65 81;
+  --vl-muted: 92 99 112;
+  --vl-warn: 180 83 9;
+  /* The top of a highlighted (private) card's gradient. */
+  --vl-warm: 251 246 232;
+  /* A floating plaque's drop shadow. */
+  --vl-shadow: 17 24 39 / 0.28;
+  --vl-gold-hi: #9a7424;
+}
+
+html.dark .vl {
+  --vl-ink: 7 8 11;
+  --vl-panel: 12 14 19;
+  --vl-raised: 11 12 16;
+  --vl-tile: 8 9 12;
+  --vl-ivory: 243 239 230;
+  --vl-text: 196 200 208;
+  --vl-muted: 139 145 158;
+  --vl-warn: 255 183 51;
+  --vl-warm: 23 21 15;
+  --vl-shadow: 0 0 0;
   --vl-gold-hi: #e7bf63;
-  --vl-line: rgba(255, 255, 255, 0.07);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -23,6 +44,10 @@
 
 .vl ::selection {
   background: rgba(201, 168, 76, 0.35);
+  color: rgb(var(--vl-ivory));
+}
+
+html.dark .vl ::selection {
   color: #fff;
 }
 
@@ -152,6 +177,50 @@
 @keyframes vl-veil {
   0% { background-position: 0 0, 110% 0; }
   100% { background-position: 0 0, -110% 0; }
+}
+
+/* The light theme: the same glow, beams and veils, retuned for a light page. White bands of light and a deeper gold
+   replace the ivory and bright gold that only show on a dark one. */
+html:not(.dark) .vl-grain {
+  opacity: 0.03;
+}
+
+html:not(.dark) .vl-hero-glow {
+  background: radial-gradient(
+    closest-side,
+    rgba(231, 191, 99, 0.3),
+    rgba(201, 168, 76, 0.12) 42%,
+    rgba(201, 168, 76, 0.035) 68%,
+    transparent
+  );
+}
+
+html:not(.dark) .vl-hero-beams {
+  background: repeating-linear-gradient(
+    98deg,
+    transparent 0 6%,
+    rgba(255, 255, 255, 0.95) 8% 10.5%,
+    transparent 13% 21%,
+    rgba(214, 174, 82, 0.16) 23.5% 27%,
+    transparent 30% 38%,
+    rgba(255, 255, 255, 0.8) 40% 41.5%,
+    transparent 44% 52%
+  );
+}
+
+html:not(.dark) .vl-veil-cover {
+  background:
+    repeating-linear-gradient(-45deg, rgba(154, 116, 36, 0.22) 0 3px, transparent 3px 9px),
+    linear-gradient(90deg, #efe3c2, #e3cb8c 50%, #efe3c2);
+  box-shadow: inset 0 0 0 1px rgba(154, 116, 36, 0.4);
+}
+
+html:not(.dark) .vl-veil {
+  background:
+    repeating-linear-gradient(-45deg, rgba(154, 116, 36, 0.2) 0 2px, transparent 2px 6px),
+    linear-gradient(90deg, rgba(201, 168, 76, 0.22), rgba(201, 168, 76, 0.5) 50%, rgba(201, 168, 76, 0.22));
+  background-size: auto, 220% 100%;
+  box-shadow: inset 0 0 0 1px rgba(154, 116, 36, 0.35);
 }
 
 /* A short highlight when a live price moves. */

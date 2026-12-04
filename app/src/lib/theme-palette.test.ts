@@ -10,7 +10,7 @@ const rgb = (hex: string) => {
   return `${n >> 16} ${(n >> 8) & 255} ${n & 255}`
 }
 const vars = themeVariables() as Record<string, Record<string, string>>
-const dark = vars['html.dark, .vl']
+const dark = vars['html.dark']
 const light = vars[':root']
 
 describe('theme palette', () => {
@@ -53,6 +53,10 @@ describe('theme palette', () => {
   it('text on filled accents keeps its colour in both themes', () => {
     expect(palette.textColor['on-accent']).toBe('#ffffff')
     expect((palette.textColor.surface as Record<string, string>)[950]).toBe('#0b0d12')
+  })
+
+  it('the landing page (.vl) follows the theme: no selector forces dark on it', () => {
+    expect(Object.keys(vars)).toEqual([':root', 'html.dark'])
   })
 
   it('every variable the dark theme sets, light sets too', () => {

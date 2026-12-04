@@ -60,20 +60,20 @@ export function Hero({ app, markets, loading }: { app: LaunchApp; markets: Marke
             href={LINKS.contract}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-2.5 rounded-full border border-white/[0.1] bg-white/[0.03] py-1.5 pl-3 pr-3.5 text-[13px] text-[#c4c8d0] backdrop-blur-sm transition-colors hover:border-brand-400/40 hover:text-[#f3efe6]"
+            className="inline-flex items-center gap-2.5 rounded-full border border-white/[0.1] bg-white/[0.03] py-1.5 pl-3 pr-3.5 text-[13px] text-vl-text backdrop-blur-sm transition-colors hover:border-brand-400/40 hover:text-vl-ivory"
           >
             <span className="relative flex h-1.5 w-1.5">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-yes-400 opacity-60" />
               <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-yes-400" />
             </span>
             Live on Solana devnet
-            <ArrowUpRight className="h-3.5 w-3.5 text-[#8b919e]" aria-hidden />
+            <ArrowUpRight className="h-3.5 w-3.5 text-vl-muted" aria-hidden />
             <span className="sr-only">(opens the program on Solana Explorer in a new tab)</span>
           </motion.a>
 
           <h1
             id="hero-title"
-            className="mt-8 font-display text-[clamp(3rem,7.2vw,5.6rem)] leading-[1] tracking-[-0.03em] text-[#f3efe6]"
+            className="mt-8 font-display text-[clamp(3rem,7.2vw,5.6rem)] leading-[1] tracking-[-0.03em] text-vl-ivory"
           >
             <HeadlineLine delay={0.08}>Predict freely.</HeadlineLine>
             <HeadlineLine delay={0.2}>
@@ -93,7 +93,7 @@ export function Hero({ app, markets, loading }: { app: LaunchApp; markets: Marke
             </HeadlineLine>
           </h1>
 
-          <motion.p {...rise(0.34)} className="mt-7 max-w-[34rem] text-[18px] leading-[1.65] text-[#c4c8d0]">
+          <motion.p {...rise(0.34)} className="mt-7 max-w-[34rem] text-[18px] leading-[1.65] text-vl-text">
             {LEAD}
           </motion.p>
 
@@ -113,34 +113,34 @@ export function Hero({ app, markets, loading }: { app: LaunchApp; markets: Marke
           )}
 
           {FEATURES.turbo ? (
-          <motion.p {...rise(0.52)} className="mt-5 text-[14px] text-[#8b919e]">
+          <motion.p {...rise(0.52)} className="mt-5 text-[14px] text-vl-muted">
             New here?{' '}
-            <Link to="/turbo" className="font-medium text-[#f3efe6] underline decoration-brand-400/50 underline-offset-4 hover:decoration-brand-300">
+            <Link to="/turbo" className="font-medium text-vl-ivory underline decoration-brand-400/50 underline-offset-4 hover:decoration-brand-300">
               Try a 5-minute Turbo round
             </Link>{' '}
             without connecting a wallet.
           </motion.p>
           ) : FEATURES.pmamm ? (
-          <motion.p {...rise(0.52)} className="mt-5 text-[14px] text-[#8b919e]">
+          <motion.p {...rise(0.52)} className="mt-5 text-[14px] text-vl-muted">
             New here?{' '}
-            <Link to="/radar" className="font-medium text-[#f3efe6] underline decoration-brand-400/50 underline-offset-4 hover:decoration-brand-300">
+            <Link to="/radar" className="font-medium text-vl-ivory underline decoration-brand-400/50 underline-offset-4 hover:decoration-brand-300">
               See what Radar finds on chain
             </Link>{' '}
             without connecting a wallet.
           </motion.p>
           ) : FEATURES.evidence ? (
           // Radar tracks pm-AMM positions and is hidden with pm-AMM: the way in without a wallet is the agents' page.
-          <motion.p {...rise(0.52)} className="mt-5 text-[14px] text-[#8b919e]">
+          <motion.p {...rise(0.52)} className="mt-5 text-[14px] text-vl-muted">
             New here?{' '}
-            <Link to="/agents" className="font-medium text-[#f3efe6] underline decoration-brand-400/50 underline-offset-4 hover:decoration-brand-300">
+            <Link to="/agents" className="font-medium text-vl-ivory underline decoration-brand-400/50 underline-offset-4 hover:decoration-brand-300">
               See how agents earn from evidence pots
             </Link>{' '}
             without connecting a wallet.
           </motion.p>
           ) : (
-          <motion.p {...rise(0.52)} className="mt-5 text-[14px] text-[#8b919e]">
+          <motion.p {...rise(0.52)} className="mt-5 text-[14px] text-vl-muted">
             New here?{' '}
-            <Link to="/how-it-works" className="font-medium text-[#f3efe6] underline decoration-brand-400/50 underline-offset-4 hover:decoration-brand-300">
+            <Link to="/how-it-works" className="font-medium text-vl-ivory underline decoration-brand-400/50 underline-offset-4 hover:decoration-brand-300">
               Read how it works
             </Link>
             .
@@ -150,7 +150,7 @@ export function Hero({ app, markets, loading }: { app: LaunchApp; markets: Marke
           <motion.ul
             {...rise(0.6)}
             aria-label="Built with"
-            className="mt-10 flex flex-wrap items-center gap-x-7 gap-y-3 text-[14px] text-[#8b919e]"
+            className="mt-10 flex flex-wrap items-center gap-x-7 gap-y-3 text-[14px] text-vl-muted"
           >
             {PROOF_POINTS.map((p) => (
               <li key={p.text} className="inline-flex items-center gap-2">
@@ -223,8 +223,8 @@ function FactsStrip({ openMarkets }: { openMarkets: number | null }) {
     <Stagger as="dl" gap={0.1} className="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-4">
       {items.map((f) => (
         <StaggerItem key={f.label} className="flex flex-col-reverse justify-end gap-2.5 border-l border-white/[0.1] pl-5 sm:pl-6">
-          <dt className="text-[13.5px] leading-snug text-[#8b919e]">{f.label}</dt>
-          <dd className="font-display text-[34px] leading-none text-[#f3efe6] tabular-nums sm:text-[42px]">{f.value}</dd>
+          <dt className="text-[13.5px] leading-snug text-vl-muted">{f.label}</dt>
+          <dd className="font-display text-[34px] leading-none text-vl-ivory tabular-nums sm:text-[42px]">{f.value}</dd>
         </StaggerItem>
       ))}
     </Stagger>
