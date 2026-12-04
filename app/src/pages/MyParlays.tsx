@@ -121,7 +121,7 @@ export function MyParlays() {
   if (!wallet.connected) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="rounded-[28px] border border-white/[0.08] bg-[#10141f] px-10 py-12 text-center shadow-[0_18px_50px_rgba(0,0,0,0.3)]">
+        <div className="rounded-[28px] border border-white/[0.08] bg-card px-10 py-12 text-center shadow-[0_18px_50px_rgba(0,0,0,0.3)]">
           <Ticket className="mx-auto h-12 w-12 text-surface-500" />
           <p className="mt-4 text-xl font-semibold text-white">
             Connect your wallet to view parlays
@@ -140,7 +140,7 @@ export function MyParlays() {
     <DashboardHeader />
     <div className="h-20" aria-hidden />
     <div className="mx-auto max-w-6xl px-4 py-8">
-      <div className="rounded-[32px] border border-white/[0.08] bg-[#10141f] shadow-[0_24px_80px_rgba(0,0,0,0.35)]">
+      <div className="rounded-[32px] border border-white/[0.08] bg-card shadow-[0_24px_80px_rgba(0,0,0,0.35)]">
         <div className="border-b border-white/[0.08] bg-gradient-to-r from-brand-500/12 via-white/[0.01] to-emerald-500/10 px-6 py-6">
           <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
             <div className="space-y-3">
@@ -219,7 +219,7 @@ export function MyParlays() {
               </p>
               <Link
                 to="/markets"
-                className="mt-5 rounded-2xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-600"
+                className="mt-5 rounded-2xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-on-accent transition-colors hover:bg-brand-600"
               >
                 Browse Markets
               </Link>
@@ -362,7 +362,7 @@ export function MyParlays() {
                           {isClaimable(parlay) ? (
                             <button
                               onClick={() => setClaimParlay(parlay)}
-                              className="w-full rounded-2xl bg-emerald-500 py-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-600"
+                              className="w-full rounded-2xl bg-emerald-500 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-emerald-600"
                             >
                               {parlay.status === 'cancelled' ? 'Claim Refund' : 'Claim Winnings'}
                             </button>

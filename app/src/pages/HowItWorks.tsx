@@ -340,7 +340,7 @@ export function HowItWorks() {
           </div>
           <Link
             to="/dashboard"
-            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-brand-500 text-white text-sm font-medium hover:bg-brand-400 transition-colors"
+            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-brand-500 text-on-accent text-sm font-medium hover:bg-brand-400 transition-colors"
           >
             Launch App
             <ArrowRight className="w-4 h-4" />

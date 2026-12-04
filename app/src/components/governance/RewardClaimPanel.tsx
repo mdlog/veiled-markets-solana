@@ -96,7 +96,7 @@ export function RewardClaimPanel({
             <button
               onClick={() => void onClaimAllRewards()}
               disabled={isClaimingAll}
-              className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-600 disabled:bg-surface-700 disabled:text-surface-500 text-white rounded-xl font-medium text-sm transition-colors"
+              className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-600 disabled:bg-surface-700 disabled:text-surface-500 text-on-accent rounded-xl font-medium text-sm transition-colors"
             >
               {isClaimingAll ? (
                 <span className="inline-flex items-center gap-2">

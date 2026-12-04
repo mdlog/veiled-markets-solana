@@ -818,8 +818,8 @@ export function ClaimWinningsModal({
                           className={cn(
                             "w-full py-3 rounded-xl font-medium transition-all flex items-center justify-center gap-2",
                             isRefund
-                              ? "bg-orange-500 hover:bg-orange-400 text-white"
-                              : "bg-gradient-to-r from-yes-500 to-brand-500 hover:from-yes-400 hover:to-brand-400 text-white",
+                              ? "bg-orange-500 hover:bg-orange-400 text-on-accent"
+                              : "bg-gradient-to-r from-yes-500 to-brand-500 hover:from-yes-400 hover:to-brand-400 text-on-accent",
                             (isSubmitting || !hasRecord) && "opacity-70 cursor-not-allowed"
                           )}
                         >

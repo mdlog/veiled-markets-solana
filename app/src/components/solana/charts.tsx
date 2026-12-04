@@ -44,7 +44,7 @@ export function PriceChart({ history, className }: { history: PricePoint[]; clas
             </linearGradient>
           </defs>
           {[0.25, 0.5, 0.75].map((g) => (
-            <line key={g} x1="0" x2={W} y1={g * H} y2={g * H} stroke="rgba(255,255,255,0.06)" strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
+            <line key={g} x1="0" x2={W} y1={g * H} y2={g * H} style={{ stroke: 'rgb(var(--ov) / calc(0.06 * var(--ov-gain)))' }} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
           ))}
           <path d={area} fill="url(#pc-fill)" />
           <path d={line} fill="none" stroke="rgb(var(--day))" strokeWidth="1.75" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
@@ -89,8 +89,8 @@ export function DepthChart({ pool, endTs, className }: { pool: PoolState; endTs:
     <figure className={cn(className)}>
       <div className="relative h-[180px] w-full">
         <svg aria-hidden viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
-          <line x1={W / 2} x2={W / 2} y1="0" y2={H} stroke="rgba(255,255,255,0.1)" vectorEffect="non-scaling-stroke" />
-          <line x1="0" x2={W} y1={(1 - start) * H} y2={(1 - start) * H} stroke="rgba(255,255,255,0.08)" strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
+          <line x1={W / 2} x2={W / 2} y1="0" y2={H} style={{ stroke: 'rgb(var(--ov) / calc(0.1 * var(--ov-gain)))' }} vectorEffect="non-scaling-stroke" />
+          <line x1="0" x2={W} y1={(1 - start) * H} y2={(1 - start) * H} style={{ stroke: 'rgb(var(--ov) / calc(0.08 * var(--ov-gain)))' }} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
           <path d={pathOf(yes)} fill="none" stroke="rgb(var(--yes))" strokeWidth="1.75" vectorEffect="non-scaling-stroke" />
           <path d={pathOf(no)} fill="none" stroke="rgb(var(--no))" strokeWidth="1.75" vectorEffect="non-scaling-stroke" />
         </svg>

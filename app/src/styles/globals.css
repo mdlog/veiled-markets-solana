@@ -9,6 +9,20 @@
   --wallet-adapter-primary: #c9a84c;
   --wallet-adapter-primary-hover: #b8922e;
   --wallet-adapter-primary-foreground: #08090c;
+  --wallet-adapter-background: #ffffff;
+  --wallet-adapter-surface: #f4f5f7;
+  --wallet-adapter-surface-hover: #e9ecf0;
+  --wallet-adapter-surface-light: #e5e7eb;
+  --wallet-adapter-text: #111827;
+  --wallet-adapter-text-secondary: #6b7280;
+  --wallet-adapter-border: #e5e7eb;
+  --wallet-adapter-border-light: #d1d5db;
+  --wallet-adapter-secondary: #c9a84c;
+  --wallet-adapter-secondary-hover: #b8922e;
+  --wallet-adapter-accent-green: #00dc82;
+  --wallet-adapter-accent-red: #ff4757;
+}
+html.dark {
   --wallet-adapter-background: #08090c;
   --wallet-adapter-surface: #0d0f14;
   --wallet-adapter-surface-hover: #161a24;
@@ -17,37 +31,13 @@
   --wallet-adapter-text-secondary: #5c6370;
   --wallet-adapter-border: #1e2433;
   --wallet-adapter-border-light: #252b3a;
-  --wallet-adapter-secondary: #c9a84c;
-  --wallet-adapter-secondary-hover: #b8922e;
-  --wallet-adapter-accent-green: #00dc82;
-  --wallet-adapter-accent-red: #ff4757;
 }
 
-/* web/'s design tokens (NEAR-PORT §4.1 step 3), merged into this theme so the ported components keep their classes.
-   RGB triplets, for Tailwind opacity modifiers. See tailwind.config.js. */
+/* web/'s design tokens (ink, ivory, text, day, lamp, yes/no, line) are CSS variables for both themes, written by
+   theme-palette.js through tailwind.config.js (light on :root, dark under html.dark). */
 :root {
-  --ink-0: 7 8 11;
-  --ink-1: 13 15 20;
-  --ink-2: 19 22 29;
-  --ink-3: 27 31 40;
-  --ivory: 243 239 230;
-  --text: 198 202 210;
-  --muted: 144 151 163;
-  --faint: 127 134 147;
-  --day: 143 200 255;
-  --day-dim: 106 168 232;
-  --lamp: 226 189 94;
-  --lamp-dim: 201 168 76;
-  --veil-deep: 42 36 19;
-  --yes: 47 217 140;
-  --no: 255 102 112;
-  --warn: 245 176 74;
-  --danger: 255 102 112;
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.14);
   --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-veil: cubic-bezier(0.65, 0, 0.35, 1);
-  color-scheme: dark;
 }
 
 /* ═══════════════════════════════════════════
@@ -126,8 +116,7 @@
 
   /* ── Light mode body ── */
   .light body {
-    background: var(--bg-primary);
-    color: var(--text-primary);
+    @apply bg-surface-950 text-white;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     background-image:
       radial-gradient(ellipse 80% 60% at 50% -20%, rgba(201, 168, 76, 0.04), transparent),
@@ -248,8 +237,8 @@
   /* ── Grid Pattern Background ── */
   .grid-pattern {
     background-image:
-      linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+      linear-gradient(rgb(var(--ov) / calc(0.02 * var(--ov-gain))) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(var(--ov) / calc(0.02 * var(--ov-gain))) 1px, transparent 1px);
     background-size: 64px 64px;
   }
 
@@ -317,7 +306,7 @@
     background: linear-gradient(
       90deg,
       transparent 0%,
-      rgba(255, 255, 255, 0.04) 50%,
+      rgb(var(--ov) / calc(0.04 * var(--ov-gain))) 50%,
       transparent 100%
     );
     background-size: 200% 100%;
@@ -342,7 +331,7 @@
   /* ── Odds Bar ── */
   .odds-bar {
     @apply relative h-2 rounded-full overflow-hidden;
-    background: rgba(255, 255, 255, 0.04);
+    background: rgb(var(--ov) / calc(0.04 * var(--ov-gain)));
   }
 
   .odds-bar-yes {
@@ -487,14 +476,14 @@
   .btn-secondary {
     @apply px-6 py-3 font-medium rounded-xl text-white
            active:scale-[0.96] transition-all duration-200;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+    background: rgb(var(--ov) / calc(0.04 * var(--ov-gain)));
+    border: 1px solid rgb(var(--ov) / calc(0.08 * var(--ov-gain)));
+    box-shadow: inset 0 1px 0 rgb(var(--ov) / calc(0.03 * var(--ov-gain)));
   }
 
   .btn-secondary:hover {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.12);
+    background: rgb(var(--ov) / calc(0.07 * var(--ov-gain)));
+    border-color: rgb(var(--ov) / calc(0.12 * var(--ov-gain)));
   }
 
   .btn-yes {
@@ -567,7 +556,7 @@
   /* ── Category Badge ── */
   .category-badge {
     @apply px-2.5 py-1 rounded-lg text-xs font-semibold;
-    background: rgba(255, 255, 255, 0.03);
+    background: rgb(var(--ov) / calc(0.03 * var(--ov-gain)));
   }
 
   /* ── Stats ── */
@@ -590,7 +579,7 @@
   /* ── Skeleton Shimmer ── */
   .skeleton {
     @apply rounded-lg relative overflow-hidden;
-    background: rgba(255, 255, 255, 0.03);
+    background: rgb(var(--ov) / calc(0.03 * var(--ov-gain)));
   }
 
   .skeleton::after {
@@ -599,9 +588,9 @@
     background: linear-gradient(
       90deg,
       transparent 0%,
-      rgba(255, 255, 255, 0.03) 35%,
-      rgba(255, 255, 255, 0.06) 50%,
-      rgba(255, 255, 255, 0.03) 65%,
+      rgb(var(--ov) / calc(0.03 * var(--ov-gain))) 35%,
+      rgb(var(--ov) / calc(0.06 * var(--ov-gain))) 50%,
+      rgb(var(--ov) / calc(0.03 * var(--ov-gain))) 65%,
       transparent 100%
     );
     background-size: 200% 100%;
@@ -694,6 +683,22 @@
 
   .animate-fade-in-up {
     animation: fade-in-up 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  /* ── Light theme: status and gold text, readable on white (dark keeps the colours above) ── */
+  .light .btn-yes { color: #047857; }
+  .light .btn-no,
+  .light .badge-hot { color: #be123c; }
+  .light .badge-closed { color: #b45309; }
+  .light .badge-resolved { color: #4b5563; }
+  .light .badge-featured,
+  .light .privacy-indicator { color: #7a5720; }
+  .light .gradient-text,
+  .light .gradient-text-gold {
+    background-image: linear-gradient(135deg, #7a5720 0%, #9a7424 50%, #7a5720 100%);
+  }
+  .light .gradient-text-vivid {
+    background-image: linear-gradient(135deg, #9a7424 0%, #7a5720 50%, #9a7424 100%);
   }
 
   /* ── Number Animation Helper ── */

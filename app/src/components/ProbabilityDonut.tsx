@@ -74,7 +74,7 @@ export function ProbabilityDonut({
               cy={center}
               r={radius}
               fill="none"
-              stroke="rgba(255,255,255,0.05)"
+              style={{ stroke: 'rgb(var(--ov) / calc(0.05 * var(--ov-gain)))' }}
               strokeWidth={strokeWidth}
             />
             {segments.map((seg, i) => (

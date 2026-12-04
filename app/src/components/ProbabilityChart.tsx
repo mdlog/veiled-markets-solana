@@ -10,6 +10,7 @@ import {
   CartesianGrid,
 } from 'recharts'
 import { cn } from '@/lib/utils'
+import { useThemeInk } from '@/lib/theme-colors'
 import { getPriceHistory, fetchPriceHistoryAsync, type PriceSnapshot } from '@/lib/price-history'
 
 const OUTCOME_COLORS = ['#22c55e', '#ef4444', '#a855f7', '#eab308']
@@ -196,6 +197,7 @@ export function ProbabilityChart({
   compact = false,
 }: ProbabilityChartProps) {
   const [timeRange, setTimeRange] = useState<TimeRange>('all')
+  const { ink, panel } = useThemeInk()
 
   const localHistory = useMemo(() => getPriceHistory(marketId), [marketId])
   const [remoteHistory, setRemoteHistory] = useState<PriceSnapshot[] | null>(null)
@@ -320,7 +322,7 @@ export function ProbabilityChart({
             </defs>
             <CartesianGrid
               strokeDasharray="3 3"
-              stroke="rgba(255,255,255,0.04)"
+              stroke={ink(0.04)}
               horizontal
               vertical={false}
             />
@@ -331,8 +333,8 @@ export function ProbabilityChart({
                 domain={['dataMin', 'dataMax']}
                 ticks={timeTicks}
                 tickFormatter={formatTime}
-                stroke="rgba(255,255,255,0.15)"
-                tick={{ fontSize: 10, fill: 'rgba(255,255,255,0.35)' }}
+                stroke={ink(0.15)}
+                tick={{ fontSize: 10, fill: ink(0.35) }}
                 axisLine={false}
                 tickLine={false}
               />
@@ -343,8 +345,8 @@ export function ProbabilityChart({
               domain={[0, 100]}
               ticks={[0, 25, 50, 75, 100]}
               tickFormatter={v => `${v}%`}
-              stroke="rgba(255,255,255,0.15)"
-              tick={{ fontSize: compact ? 9 : 10, fill: 'rgba(255,255,255,0.35)' }}
+              stroke={ink(0.15)}
+              tick={{ fontSize: compact ? 9 : 10, fill: ink(0.35) }}
               axisLine={false}
               tickLine={false}
               width={compact ? 36 : 42}
@@ -354,8 +356,8 @@ export function ProbabilityChart({
             />
             <Tooltip
               contentStyle={{
-                backgroundColor: 'rgba(15,15,25,0.95)',
-                border: '1px solid rgba(255,255,255,0.1)',
+                backgroundColor: panel('15, 15, 25', 0.95),
+                border: `1px solid ${ink(0.1)}`,
                 borderRadius: '8px',
                 fontSize: '12px',
                 backdropFilter: 'blur(8px)',

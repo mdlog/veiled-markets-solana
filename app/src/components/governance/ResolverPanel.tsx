@@ -140,7 +140,7 @@ export function ResolverPanel({ onRegister, onUpgrade, onDeregister, onFocusActo
           <button
             onClick={handleRegister}
             disabled={isSubmitting || aleoBalance < RESOLVER_STAKE_REQUIREMENTS[selectedTier]}
-            className="w-full flex items-center justify-center gap-2 py-2.5 bg-brand-500 hover:bg-brand-600 disabled:bg-surface-700 disabled:text-surface-500 text-white text-sm rounded-lg font-medium transition-colors"
+            className="w-full flex items-center justify-center gap-2 py-2.5 bg-brand-500 hover:bg-brand-600 disabled:bg-surface-700 disabled:text-surface-500 text-on-accent text-sm rounded-lg font-medium transition-colors"
           >
             {isSubmitting
               ? <><Loader2 className="w-4 h-4 animate-spin" /> Registering...</>

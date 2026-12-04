@@ -1,6 +1,10 @@
 // NEAR-origin: the NEAR app's theme (brand, surface, yes/no, display fonts), with web's design tokens merged in so
-// the components ported from web/ (NEAR-PORT §4.1 step 3) keep their classes. Colours are RGB triplets in
-// src/styles/globals.css so opacity modifiers work (bg-lamp/10).
+// the components ported from web/ (NEAR-PORT §4.1 step 3) keep their classes. Two themes, light (the default) and
+// dark: the colours that differ are CSS variables (RGB triplets, so opacity modifiers work: bg-lamp/10) written by
+// theme-palette.js, which explains the light theme's rules.
+import plugin from 'tailwindcss/plugin'
+import { palette, SCALES, themeVariables } from './theme-palette.js'
+
 const v = (name) => `rgb(var(--${name}) / <alpha-value>)`
 
 /** @type {import('tailwindcss').Config} */
@@ -12,10 +16,12 @@ export default {
   ],
   theme: {
     extend: {
-      borderColor: {
-        line: 'rgba(255,255,255,0.08)',
-        'line-strong': 'rgba(255,255,255,0.14)',
-      },
+      // Light and dark (theme-palette.js): white overlays, accent text and on-accent text per theme.
+      textColor: palette.textColor,
+      backgroundColor: palette.backgroundColor,
+      borderColor: palette.borderColor,
+      divideColor: palette.divideColor,
+      ringColor: palette.ringColor,
       colors: {
         // web/'s tokens (see src/styles/globals.css): ink surfaces, ivory text, day (public) and lamp (private).
         ink: { 0: v('ink-0'), 1: v('ink-1'), 2: v('ink-2'), 3: v('ink-3') },
@@ -28,90 +34,20 @@ export default {
         veil: v('veil-deep'),
         warn: v('warn'),
         danger: v('danger'),
-        // Primary brand — refined gold/amber for premium feel
-        // (replaces the old "Veiled Violet")
-        brand: {
-          50: '#fdf9ed',
-          100: '#f8edd0',
-          200: '#f0d89d',
-          300: '#e7bf63',
-          400: '#c9a84c',
-          500: '#b8922e',
-          600: '#9a7424',
-          700: '#7a5720',
-          800: '#674921',
-          900: '#583e21',
-          950: '#322110',
-        },
-        // Accent — refined warm gold (cohesive with brand)
-        accent: {
-          50: '#fdf9ed',
-          100: '#f8edd0',
-          200: '#f0d89d',
-          300: '#e7bf63',
-          400: '#c9a84c',
-          500: '#b8922e',
-          600: '#9a7424',
-          700: '#7a5720',
-          800: '#674921',
-          900: '#583e21',
-        },
-        // Gold — same as brand for consistency
-        gold: {
-          50: '#fdf9ed',
-          100: '#f8edd0',
-          200: '#f0d89d',
-          300: '#e7bf63',
-          400: '#c9a84c',
-          500: '#b8922e',
-          600: '#9a7424',
-          700: '#7a5720',
-          800: '#674921',
-          900: '#583e21',
-        },
-        // Yes outcome — Luminous Emerald (keeping the green, refined)
-        yes: {
-          DEFAULT: v('yes'),
-          50: '#edfdf6',
-          100: '#d1fae5',
-          200: '#a7f3d0',
-          300: '#6ee7b7',
-          400: '#00dc82',
-          500: '#00c472',
-          600: '#059669',
-          700: '#047857',
-          800: '#065f46',
-          900: '#064e3b',
-        },
-        // No outcome — Refined Coral Red
-        no: {
-          DEFAULT: v('no'),
-          50: '#fff1f2',
-          100: '#ffe4e6',
-          200: '#fecdd3',
-          300: '#fda4af',
-          400: '#ff4757',
-          500: '#f43f5e',
-          600: '#e11d48',
-          700: '#be123c',
-          800: '#9f1239',
-          900: '#881337',
-        },
-        // Dark theme surfaces — Deep Blue-Black, luxurious
-        surface: {
-          50: '#e8e6e3',
-          100: '#d1cdc7',
-          200: '#9ca3af',
-          300: '#5c6370',
-          400: '#3b4252',
-          500: '#323a4e',
-          600: '#252b3a',
-          700: '#1c2130',
-          800: '#161a24',
-          850: '#11141b',
-          900: '#0f1118',
-          950: '#0b0d12',
-        },
+        // Page and panels that follow the theme (theme-palette.js): bg-page, bg-panel, bg-card, bg-sheet, ...
+        page: v('page'),
+        panel: { DEFAULT: v('panel'), hi: v('panel-hi'), lo: v('panel-lo') },
+        card: { DEFAULT: v('card'), hi: v('card-hi') },
+        sheet: v('sheet'),
+        // The app's scales (theme-palette.js): brand, accent and gold are one gold; Yes green, No coral. Their
+        // backgrounds are the same in both themes; their text shades follow the theme (palette.textColor).
+        brand: SCALES.brand,
+        accent: SCALES.accent,
+        gold: SCALES.gold,
+        yes: { DEFAULT: v('yes'), ...SCALES.yes },
+        no: { DEFAULT: v('no'), ...SCALES.no },
+        // Neutrals that follow the theme: white (text-white is near-black in light) and the surface scale.
+        ...palette.colors,
         // Semantic colors
         bullish: {
           DEFAULT: '#00dc82',
@@ -258,5 +194,6 @@ export default {
       },
     },
   },
-  plugins: [],
+  // The palette's CSS variables: light on :root (the default), dark under html.dark.
+  plugins: [plugin(({ addBase }) => addBase(themeVariables()))],
 }

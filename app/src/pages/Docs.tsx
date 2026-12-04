@@ -1830,7 +1830,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
               </div>
               <Link
                 to="/dashboard"
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-brand-500 text-white text-xs font-semibold hover:bg-brand-400 transition-colors whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-brand-500 text-on-accent text-xs font-semibold hover:bg-brand-400 transition-colors whitespace-nowrap"
               >
                 Open the app <ChevronRight className="w-3.5 h-3.5" />
               </Link>

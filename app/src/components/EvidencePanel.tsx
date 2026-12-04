@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { ExternalLink, FileSearch, Loader2, Send } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useThemeInk } from '@/lib/theme-colors'
 import { OUTCOME_STYLE_TOKENS } from '@/lib/market-outcomes'
 import { explorerTx } from '@/lib/solana/explorer'
 import { formatUsdc, formatUsdcChange } from '@/lib/solana/format'
@@ -41,8 +42,9 @@ import {
 import { FundingNotice } from '@/components/solana/FundingNotice'
 import { UnlockGate } from '@/components/solana/UnlockGate'
 
-const AI_COLOR = '#c9a84c'
-const MARKET_COLOR = 'rgb(143, 200, 255)'
+// The AI forecast in gold, the market price in day blue: theme variables for HTML, themeInk() values for the chart.
+const AI_COLOR = 'rgb(var(--lamp-dim))'
+const MARKET_COLOR = 'rgb(var(--day))'
 
 const pct = (bps: number) => `${Math.round(bps / 100)}%`
 const nowSec = () => Math.floor(Date.now() / 1000)
@@ -111,6 +113,7 @@ function chartRows(view: EvidenceView, prices: PricePoint[] | null, outcome: num
 
 function ForecastChart({ rows, label }: { rows: Row[]; label: string }) {
   const span = rows.length ? (rows[rows.length - 1]?.t ?? 0) - (rows[0]?.t ?? 0) : 0
+  const { ink, panel, day, lampDim } = useThemeInk()
   const tick = (t: number) => {
     const d = new Date(t * 1000)
     return span < 2 * 86_400 ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
@@ -120,16 +123,16 @@ function ForecastChart({ rows, label }: { rows: Row[]; label: string }) {
       <div className="h-[200px] w-full" aria-hidden>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
-            <CartesianGrid stroke="rgba(255,255,255,0.05)" strokeDasharray="2 4" vertical={false} />
+            <CartesianGrid stroke={ink(0.05)} strokeDasharray="2 4" vertical={false} />
             <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} scale="time" tickFormatter={tick} tick={{ fill: '#6b7280', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={40} />
             <YAxis domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tickFormatter={(v: number) => `${v}%`} tick={{ fill: '#6b7280', fontSize: 10 }} axisLine={false} tickLine={false} />
             <Tooltip
-              contentStyle={{ background: 'rgba(12,14,22,0.95)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, fontSize: 12 }}
+              contentStyle={{ background: panel('12, 14, 22', 0.95), border: `1px solid ${ink(0.08)}`, borderRadius: 10, fontSize: 12 }}
               labelFormatter={(t) => new Date(Number(t) * 1000).toLocaleString()}
               formatter={(v, name) => [`${Number(v).toFixed(1)}%`, name === 'ai' ? 'AI forecast' : 'Market price']}
             />
-            <Line type="stepAfter" dataKey="market" stroke={MARKET_COLOR} strokeWidth={1.5} strokeDasharray="4 3" dot={false} connectNulls isAnimationActive={false} />
-            <Line type="stepAfter" dataKey="ai" stroke={AI_COLOR} strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
+            <Line type="stepAfter" dataKey="market" stroke={day} strokeWidth={1.5} strokeDasharray="4 3" dot={false} connectNulls isAnimationActive={false} />
+            <Line type="stepAfter" dataKey="ai" stroke={lampDim} strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>

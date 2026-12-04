@@ -1936,40 +1936,20 @@ export const useBetsStore = create<BetsStore>((set, get) => ({
 // ============================================================================
 
 interface UIStore {
-  theme: 'dark'
   sidebarOpen: boolean
   notificationsEnabled: boolean
 
   // Actions
-  setTheme: (_theme: 'dark' | 'light') => void
-  toggleTheme: () => void
   toggleSidebar: () => void
   setNotificationsEnabled: (enabled: boolean) => void
-}
-
-/** Apply theme class to <html> element */
-function applyThemeToDOM() {
-  const root = document.documentElement
-  root.classList.add('dark')
-  root.classList.remove('light')
-  root.style.colorScheme = 'dark'
 }
 
 export const useUIStore = create<UIStore>()(
   persist(
     (set: (partial: Partial<UIStore>) => void, get: () => UIStore) => ({
-      theme: 'dark' as const,
       sidebarOpen: true,
       notificationsEnabled: true,
 
-      setTheme: (_theme: 'light' | 'dark') => {
-        applyThemeToDOM()
-        set({ theme: 'dark' })
-      },
-      toggleTheme: () => {
-        applyThemeToDOM()
-        set({ theme: 'dark' })
-      },
       toggleSidebar: () => set({ sidebarOpen: !get().sidebarOpen }),
       setNotificationsEnabled: (enabled: boolean) => set({ notificationsEnabled: enabled }),
     }),

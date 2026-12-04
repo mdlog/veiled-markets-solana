@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { TrendingUp, TrendingDown, RefreshCw, ExternalLink } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useThemeInk } from '@/lib/theme-colors'
 import { priceService, CHAINLINK_FEED_IDS } from '@/lib/chainlink-price-service'
 
 // ── Crypto ticker detection from market question text ──
@@ -89,6 +90,7 @@ export function CryptoPriceChart({ question, category, baselinePrice, baselineTi
   const [error, setError] = useState<string | null>(null)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const themeColors = useThemeInk()
   const intervalRef = useRef<ReturnType<typeof setInterval>>()
 
   // Only show for crypto category (3) or if crypto detected
@@ -165,7 +167,7 @@ export function CryptoPriceChart({ question, category, baselinePrice, baselineTi
     if (baselinePrice && baselinePrice >= minPrice && baselinePrice <= maxPrice) {
       const baselineY = h - ((baselinePrice - minPrice) / range) * (h - 8) - 4
       ctx.setLineDash([4, 4])
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)'
+      ctx.strokeStyle = themeColors.ink(0.15)
       ctx.lineWidth = 1
       ctx.beginPath()
       ctx.moveTo(0, baselineY)
@@ -175,7 +177,7 @@ export function CryptoPriceChart({ question, category, baselinePrice, baselineTi
 
       // Label
       ctx.font = '9px monospace'
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.3)'
+      ctx.fillStyle = themeColors.ink(0.3)
       ctx.fillText(`Baseline $${baselinePrice.toLocaleString()}`, 4, baselineY - 4)
     }
 
@@ -219,7 +221,7 @@ export function CryptoPriceChart({ question, category, baselinePrice, baselineTi
     ctx.fillStyle = isUp ? 'rgba(16, 185, 129, 0.2)' : 'rgba(244, 63, 94, 0.2)'
     ctx.fill()
 
-  }, [priceData, baselinePrice])
+  }, [priceData, baselinePrice, themeColors])
 
   const isUp = priceChange24h !== null && priceChange24h >= 0
 

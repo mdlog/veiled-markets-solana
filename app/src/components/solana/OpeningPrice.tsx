@@ -71,7 +71,7 @@ export function OpeningPriceCard({ market }: { market: ForecastRequest & { marke
               </p>
               <Link
                 to={`/market/${market.market_id}?open=${openTargetParam(state.f.bps)}`}
-                className="mt-3 inline-block rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
+                className="mt-3 inline-block rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-brand-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
               >
                 Open the market at this price
               </Link>

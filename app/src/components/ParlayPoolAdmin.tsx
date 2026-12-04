@@ -43,7 +43,7 @@ export function ParlayPoolAdmin() {
     : []
 
   return (
-    <div className="rounded-[24px] border border-white/[0.08] bg-[#10141f] p-6" data-testid="parlay-pool">
+    <div className="rounded-[24px] border border-white/[0.08] bg-card p-6" data-testid="parlay-pool">
       <div className="mb-5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Coins className="h-5 w-5 text-brand-400" />

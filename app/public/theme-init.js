@@ -1,11 +1,15 @@
-// Prevent FOUC: apply saved theme before first paint
-(function() {
+// Applies the saved theme before first paint, so a visitor who chose dark never sees a light flash. Light is the
+// default. Same key and rule as src/lib/theme.ts (storedTheme, applyTheme).
+(function () {
+  var theme = 'light';
   try {
-    var stored = JSON.parse(localStorage.getItem('veiled-markets-ui') || '{}');
-    var theme = (stored.state && stored.state.theme) || 'dark';
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.classList.toggle('light', theme === 'light');
-  } catch(e) {
-    document.documentElement.classList.add('dark');
-  }
+    var saved = JSON.parse(localStorage.getItem('veiled-theme') || '{}');
+    if (saved && saved.state && saved.state.theme === 'dark') theme = 'dark';
+  } catch (e) {}
+  var root = document.documentElement;
+  root.classList.toggle('dark', theme === 'dark');
+  root.classList.toggle('light', theme === 'light');
+  root.style.colorScheme = theme;
+  var meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#08090c' : '#f5f6f8');
 })();

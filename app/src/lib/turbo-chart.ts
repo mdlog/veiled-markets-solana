@@ -11,6 +11,8 @@ export interface PriceAxisLayout {
   toY: (price: number) => number
   /** Also draw a faint line across the plot at each labelled price. */
   gridLines: boolean
+  /** Label and line colour at an alpha (themeInk(theme).ink); white, the dark theme's, when left out. */
+  ink?: (alpha: number) => string
 }
 
 // About five labels over the range, on steps of 1, 2 or 5 times a power of ten.
@@ -24,18 +26,19 @@ function niceStep(range: number): number {
 /** Right-axis price labels at round prices, with optional grid lines across the plot. */
 export function drawPriceAxis(ctx: CanvasRenderingContext2D, layout: PriceAxisLayout): void {
   const { yMin, yMax, plotLeft, plotWidth, toY, gridLines } = layout
+  const ink = layout.ink ?? ((a: number) => `rgba(255, 255, 255, ${a})`)
   const range = yMax - yMin
   const step = niceStep(range)
   // Show decimals when the price range is small (e.g. SOL $82-$83).
   const fracDigits = range < 10 ? 2 : range < 100 ? 1 : 0
   ctx.font = '11px ui-monospace, SFMono-Regular, monospace'
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.4)'
+  ctx.fillStyle = ink(0.4)
   ctx.textAlign = 'left'
   for (let p = Math.ceil(yMin / step) * step; p <= yMax; p += step) {
     const y = toY(p)
     if (gridLines) {
-      // Subtle on the dark background.
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'
+      // Subtle on the page.
+      ctx.strokeStyle = ink(0.06)
       ctx.lineWidth = 1
       ctx.beginPath()
       ctx.moveTo(plotLeft, y + 0.5)

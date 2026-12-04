@@ -202,7 +202,7 @@ export function ParlaySlip() {
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.92, opacity: 0 }}
               onClick={toggleSlip}
-              className="fixed bottom-6 right-6 z-50 overflow-hidden rounded-2xl border border-brand-500/30 bg-[#121726] px-4 py-3 text-left shadow-[0_18px_50px_rgba(0,0,0,0.35)] transition-colors hover:border-brand-400/50"
+              className="fixed bottom-6 right-6 z-50 overflow-hidden rounded-2xl border border-brand-500/30 bg-card-hi px-4 py-3 text-left shadow-[0_18px_50px_rgba(0,0,0,0.35)] transition-colors hover:border-brand-400/50"
             >
                 <div className="absolute inset-0 bg-gradient-to-r from-brand-500/10 via-white/[0.01] to-emerald-500/10" />
               <div className="relative flex items-center gap-3">
@@ -238,7 +238,7 @@ export function ParlaySlip() {
                 animate={{ x: 0, opacity: 1 }}
                 exit={{ x: 420, opacity: 0 }}
                 transition={{ type: 'spring', damping: 28, stiffness: 220 }}
-                className="fixed right-0 top-0 z-50 flex h-full w-full max-w-[420px] flex-col border-l border-white/10 bg-[#0f1420] shadow-[0_28px_90px_rgba(0,0,0,0.5)]"
+                className="fixed right-0 top-0 z-50 flex h-full w-full max-w-[420px] flex-col border-l border-white/10 bg-sheet shadow-[0_28px_90px_rgba(0,0,0,0.5)]"
               >
                 <div className="border-b border-white/[0.08] bg-gradient-to-r from-brand-500/12 via-white/[0.01] to-emerald-500/10 px-5 py-5">
                   <div className="flex items-start justify-between gap-4">
@@ -508,7 +508,7 @@ export function ParlaySlip() {
                       className={cn(
                         'flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-semibold transition-colors',
                         canContinue
-                          ? 'bg-brand-500 text-white hover:bg-brand-600'
+                          ? 'bg-brand-500 text-on-accent hover:bg-brand-600'
                           : 'cursor-not-allowed bg-white/10 text-surface-500',
                       )}
                     >

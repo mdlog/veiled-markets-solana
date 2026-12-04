@@ -267,7 +267,7 @@ export function CreateProposalModal({ isOpen, onClose, onSubmit }: CreateProposa
               <button
                 onClick={handleSubmit}
                 disabled={isCreatingProposal || !hasEnoughStake || !title.trim()}
-                className="flex items-center gap-2 px-5 py-2 bg-brand-500 hover:bg-brand-600 disabled:bg-surface-700 disabled:text-surface-500 text-white rounded-xl text-sm font-medium transition-colors"
+                className="flex items-center gap-2 px-5 py-2 bg-brand-500 hover:bg-brand-600 disabled:bg-surface-700 disabled:text-surface-500 text-on-accent rounded-xl text-sm font-medium transition-colors"
               >
                 {isCreatingProposal ? (
                   <>

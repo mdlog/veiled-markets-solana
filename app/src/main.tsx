@@ -9,22 +9,17 @@ import { WalletModalProvider } from '@/lib/solana/wallet-react-ui'
 import App from './App'
 import { WalletBridge } from './components/WalletBridge'
 import './styles/globals.css'
+import { applyTheme, useThemeStore } from './lib/theme'
 import { initializeMarketIds } from './lib/solana/market-registry-client'
 
 // Keep walletName in localStorage so autoConnect can reconnect on refresh
 
-function applyInitialTheme() {
-  const root = document.documentElement
-  root.classList.add('dark')
-  root.classList.remove('light')
-  root.style.colorScheme = 'dark'
-}
 
 // Load the market list (ids, questions, labels, metadata) from the services API
 initializeMarketIds()
 
-// Apply persisted UI theme before the app renders.
-applyInitialTheme()
+// The saved theme (light unless the visitor chose dark); public/theme-init.js already set it before first paint.
+applyTheme(useThemeStore.getState().theme)
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

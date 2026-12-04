@@ -38,6 +38,7 @@ import {
   type TurboSide,
 } from '@/lib/turbo-client'
 import { useBetsStore, useWalletStore } from '@/lib/store'
+import { useThemeInk } from '@/lib/theme-colors'
 import { isChainTxId } from '@/lib/solana/config'
 import { betTurbo, claimTurbo, readTurboPrice, readTurboRound, turboNetStake } from '@/lib/solana/turbo'
 import { explainError } from '@/lib/solana/errors'
@@ -566,7 +567,10 @@ export function TurboMarketPanel({
     return () => clearInterval(id)
   }, [deadlineMs, status])
 
-  // ── Draw chart (Polymarket Turbo style: light theme, right-axis price
+  // Canvas colours for the current theme (the chart redraws when it changes).
+  const themeColors = useThemeInk()
+
+  // ── Draw chart (Polymarket Turbo style: right-axis price
   //    labels, bottom-axis time labels, dashed baseline with Target badge,
   //    orange line + soft fill, current-price dot + circle outline) ──
   useEffect(() => {
@@ -612,7 +616,7 @@ export function TurboMarketPanel({
     ctx.clearRect(0, 0, w, h)
 
     // ── Right-aligned price labels, with grid lines unless the embed turns them off ──
-    drawPriceAxis(ctx, { yMin, yMax, plotLeft: PAD_LEFT, plotWidth: plotW, toY: yToCanvas, gridLines: showGrid })
+    drawPriceAxis(ctx, { yMin, yMax, plotLeft: PAD_LEFT, plotWidth: plotW, toY: yToCanvas, gridLines: showGrid, ink: themeColors.ink })
 
     // ── Baseline (Target) — orange dashed line + label pill at top-right ──
     const baselineY = yToCanvas(baselinePrice)
@@ -633,9 +637,9 @@ export function TurboMarketPanel({
     const tX = PAD_LEFT + plotW - tW - 4
     const tY = Math.max(2, baselineY - tH - 2)
     roundRect(ctx, tX, tY, tW, tH, 8)
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.25)'  // amber translucent on dark
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.25)'  // amber, translucent
     ctx.fill()
-    ctx.fillStyle = '#fbbf24'      // amber-400
+    ctx.fillStyle = themeColors.amberText
     ctx.fillText(targetText, tX + 6, tY + 11)
     // Tiny up-arrow
     ctx.beginPath()
@@ -643,7 +647,7 @@ export function TurboMarketPanel({
     ctx.lineTo(tX + tW - 5, tY + 5)
     ctx.lineTo(tX + tW - 1, tY + 11)
     ctx.closePath()
-    ctx.fillStyle = '#fbbf24'
+    ctx.fillStyle = themeColors.amberText
     ctx.fill()
 
     // ── Price line / candles ──
@@ -710,7 +714,7 @@ export function TurboMarketPanel({
 
         // Highlight last candle with a border
         if (ci === candles.length - 1) {
-          ctx.strokeStyle = 'rgba(255,255,255,0.3)'
+          ctx.strokeStyle = themeColors.ink(0.3)
           ctx.lineWidth = 1
           ctx.strokeRect(x - candleW / 2, bodyTop, candleW, bodyH)
         }
@@ -750,7 +754,7 @@ export function TurboMarketPanel({
 
     // ── X-axis time labels (5 evenly spaced ticks) ──
     if (times.length >= 2) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)'
+      ctx.fillStyle = themeColors.ink(0.35)
       ctx.font = '10px ui-monospace, SFMono-Regular, monospace'
       ctx.textAlign = 'center'
       const ticks = 5
@@ -795,7 +799,7 @@ export function TurboMarketPanel({
     ctx.arc(lastX, lastY, 3.5, 0, Math.PI * 2)
     ctx.fillStyle = lineColor
     ctx.fill()
-  }, [ticks, baselinePrice, chartType, showGrid])
+  }, [ticks, baselinePrice, chartType, showGrid, themeColors])
 
   // ── Private funding: the bet spends private notes; short of them, deposit first (a separate public step) ──
   const betMicro = BigInt(Math.max(0, Math.round((parseFloat(betAmount) || 0) * 1_000_000)))
@@ -1321,7 +1325,7 @@ export function TurboMarketPanel({
                         className={cn(
                           'px-3 py-1.5 rounded-lg text-xs font-medium transition-all active:scale-95',
                           parseFloat(betAmount) === v
-                            ? 'bg-brand-400 text-white'
+                            ? 'bg-brand-400 text-on-accent'
                             : 'bg-white/[0.03] text-surface-400 hover:text-white hover:bg-white/[0.06]',
                         )}
                       >
@@ -1372,8 +1376,8 @@ export function TurboMarketPanel({
                   'w-full py-3.5 rounded-xl font-bold text-base transition-all flex items-center justify-center gap-2',
                   selectedSide && amountAleo > 0 && busy == null
                     ? selectedSide === 'UP'
-                      ? 'bg-emerald-500 hover:bg-emerald-400 text-white active:scale-[0.98]'
-                      : 'bg-rose-500 hover:bg-rose-400 text-white active:scale-[0.98]'
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-on-accent active:scale-[0.98]'
+                      : 'bg-rose-500 hover:bg-rose-400 text-on-accent active:scale-[0.98]'
                     : 'bg-white/[0.04] text-surface-500 cursor-not-allowed',
                 )}
               >

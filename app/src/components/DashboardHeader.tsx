@@ -28,6 +28,7 @@ import { FEATURES } from '@/lib/solana/config'
 import { useVault } from '@/lib/solana/vault'
 import { cn, shortenAddress, formatCredits } from '@/lib/utils'
 import { AccountAvatar } from './AccountAvatar'
+import { ThemeToggle } from './ThemeToggle'
 
 // The nav entries, each with the feature flag that shows it (NEAR-PORT §4.3: a flagged feature's entry does not
 // render). Radar, Trust and Verify are web's pages, ported into this app.
@@ -212,6 +213,9 @@ export function DashboardHeader() {
                 <span>ZK</span>
               </div>
 
+              {/* Theme */}
+              <ThemeToggle />
+
               {/* Notifications */}
               <button className="relative p-2.5 rounded-xl text-surface-400 hover:text-white hover:bg-white/[0.04] transition-all duration-200">
                 <Bell className="w-[18px] h-[18px]" />
@@ -266,8 +270,8 @@ export function DashboardHeader() {
                     transition={{ type: 'spring', duration: 0.3, bounce: 0 }}
                     className="absolute right-0 top-full mt-2 w-80 rounded-2xl p-1.5 shadow-elevated-lg z-50"
                     style={{
-                      background: 'linear-gradient(135deg, rgba(22, 26, 36, 0.95) 0%, rgba(13, 15, 20, 0.98) 100%)',
-                      border: '1px solid rgba(255, 255, 255, 0.06)',
+                      background: 'linear-gradient(135deg, rgb(var(--panel-hi) / var(--menu-alpha-a)) 0%, rgb(var(--panel) / var(--menu-alpha-b)) 100%)',
+                      border: '1px solid rgb(var(--ov) / calc(0.06 * var(--ov-gain)))',
                       backdropFilter: 'blur(20px)',
                     }}
                   >

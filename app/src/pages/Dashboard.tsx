@@ -292,14 +292,14 @@ export function Dashboard() {
                         background: `
                             radial-gradient(ellipse at 20% 0%, rgba(201, 168, 76, 0.06) 0%, transparent 50%),
                             radial-gradient(ellipse at 80% 100%, rgba(0, 220, 130, 0.04) 0%, transparent 50%),
-                            radial-gradient(ellipse at 50% 50%, #0d0f14 0%, #08090c 100%)
+                            radial-gradient(ellipse at 50% 50%, rgb(var(--panel)) 0%, rgb(var(--page)) 100%)
                         `
                     }}
                 />
                 {/* Grid */}
                 <div className="absolute inset-0 opacity-[0.02]"
                     style={{
-                        backgroundImage: 'linear-gradient(rgba(255,255,255,0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.1) 1px, transparent 1px)',
+                        backgroundImage: 'linear-gradient(rgb(var(--ov) / calc(0.1 * var(--ov-gain))) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--ov) / calc(0.1 * var(--ov-gain))) 1px, transparent 1px)',
                         backgroundSize: '64px 64px',
                     }}
                 />
@@ -378,7 +378,7 @@ export function Dashboard() {
                         const hasMorePositions = allPositions.length > 3
                         return (
                         <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-                            className="mb-6 rounded-2xl p-5" style={{ background: 'linear-gradient(135deg, rgba(22, 26, 36, 0.08) 0%, rgba(13, 15, 20, 0.12) 100%)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)', border: '1px solid rgba(201, 168, 76, 0.1)', boxShadow: '0 1px 0 0 rgba(255, 255, 255, 0.02) inset' }}>
+                            className="mb-6 rounded-2xl p-5" style={{ background: 'linear-gradient(135deg, rgb(var(--panel-hi) / 0.08) 0%, rgb(var(--panel) / 0.12) 100%)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)', border: '1px solid rgba(201, 168, 76, 0.1)', boxShadow: '0 1px 0 0 rgb(var(--ov) / calc(0.02 * var(--ov-gain))) inset' }}>
                             <div className="flex items-center justify-between mb-3">
                                 <div className="flex items-center gap-2">
                                     <Activity className="w-4 h-4 text-brand-400" />
@@ -465,9 +465,9 @@ export function Dashboard() {
                                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
                                 <input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search markets..."
                                     className="w-full pl-11 pr-4 py-2.5 rounded-xl bg-surface-900/80 text-white placeholder:text-surface-500 text-sm transition-all duration-200 outline-none"
-                                    style={{ border: '1px solid rgba(255, 255, 255, 0.06)' }}
+                                    style={{ border: '1px solid rgb(var(--ov) / calc(0.06 * var(--ov-gain)))' }}
                                     onFocus={(e) => e.currentTarget.style.borderColor = 'rgba(201, 168, 76, 0.3)'}
-                                    onBlur={(e) => e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.06)'}
+                                    onBlur={(e) => e.currentTarget.style.borderColor = 'rgb(var(--ov) / calc(0.06 * var(--ov-gain)))'}
                                 />
                             </div>
                             <button data-filters onClick={() => setShowFilters(!showFilters)}
@@ -508,7 +508,7 @@ export function Dashboard() {
                         <AnimatePresence>
                             {showFilters && (
                                 <motion.div data-filters initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}>
-                                    <div className="rounded-2xl p-5 space-y-5" style={{ background: 'linear-gradient(135deg, rgba(22, 26, 36, 0.08) 0%, rgba(13, 15, 20, 0.12) 100%)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)', border: '1px solid rgba(255, 255, 255, 0.04)' }}>
+                                    <div className="rounded-2xl p-5 space-y-5" style={{ background: 'linear-gradient(135deg, rgb(var(--panel-hi) / 0.08) 0%, rgb(var(--panel) / 0.12) 100%)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)', border: '1px solid rgb(var(--ov) / calc(0.04 * var(--ov-gain)))' }}>
                                         {/* Token filter */}
                                         <div>
                                             <label className="text-[9px] font-semibold text-surface-500 mb-2 block uppercase tracking-wider">Token Type</label>
@@ -592,7 +592,7 @@ export function Dashboard() {
                     {isLoading ? (
                         <div className={viewMode === 'grid' ? 'grid md:grid-cols-2 xl:grid-cols-4 gap-4' : 'space-y-3'}>
                             {[...Array(6)].map((_, i) => (
-                                <div key={i} className="rounded-2xl p-5" style={{ background: 'linear-gradient(135deg, rgba(22, 26, 36, 0.08) 0%, rgba(13, 15, 20, 0.12) 100%)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)', border: '1px solid rgba(255, 255, 255, 0.04)' }}>
+                                <div key={i} className="rounded-2xl p-5" style={{ background: 'linear-gradient(135deg, rgb(var(--panel-hi) / 0.08) 0%, rgb(var(--panel) / 0.12) 100%)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)', border: '1px solid rgb(var(--ov) / calc(0.04 * var(--ov-gain)))' }}>
                                     <div className="flex items-center gap-3 mb-3"><div className="skeleton w-8 h-8 rounded-full" /><div className="skeleton h-3 w-20 rounded" /></div>
                                     <div className="skeleton h-5 w-3/4 rounded mb-3" />
                                     <div className="skeleton h-2 w-full rounded-full mb-4" />
@@ -665,7 +665,7 @@ export function Dashboard() {
                         {showNotifications && (
                             <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}
                                 className="fixed top-20 right-4 z-50 w-80 rounded-2xl p-4 shadow-2xl"
-                                style={{ background: 'linear-gradient(135deg, rgba(22, 26, 36, 0.98) 0%, rgba(13, 15, 20, 0.99) 100%)', border: '1px solid rgba(255, 255, 255, 0.06)', backdropFilter: 'blur(20px)' }}>
+                                style={{ background: 'linear-gradient(135deg, rgb(var(--panel-hi) / 0.98) 0%, rgb(var(--panel) / 0.99) 100%)', border: '1px solid rgb(var(--ov) / calc(0.06 * var(--ov-gain)))', backdropFilter: 'blur(20px)' }}>
                                 <div className="flex items-center justify-between mb-3">
                                     <div className="flex items-center gap-2"><Bell className="w-4 h-4 text-brand-400" /><h3 className="text-sm font-semibold text-white">Notifications</h3></div>
                                     <div className="flex items-center gap-2">

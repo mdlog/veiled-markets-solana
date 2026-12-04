@@ -162,7 +162,7 @@ function ClaimButton({ label, onClick, step }: { label: string; onClick: () => v
       type="button"
       onClick={onClick}
       disabled={step !== null}
-      className="whitespace-nowrap rounded-lg bg-yes-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-yes-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yes-400 disabled:opacity-60"
+      className="whitespace-nowrap rounded-lg bg-yes-500 px-3 py-1.5 text-xs font-medium text-on-accent transition-colors hover:bg-yes-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yes-400 disabled:opacity-60"
     >
       {step ? CLAIM_STEP[step] : label}
     </button>
@@ -709,7 +709,7 @@ export function Disclosure({ notes, multiTree }: { notes: OwnedNote[]; multiTree
               void vault.viewingKey().then((vk) => download('veiled-viewing-key.json', vk))
               setConfirm(false)
             }}
-            className="px-4 py-2 rounded-lg bg-brand-500 text-sm font-medium text-white hover:bg-brand-600"
+            className="px-4 py-2 rounded-lg bg-brand-500 text-sm font-medium text-on-accent hover:bg-brand-600"
           >
             Download
           </button>

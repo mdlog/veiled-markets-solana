@@ -136,13 +136,13 @@ export function MarketSlide({
           style={{ background: CATEGORY_GRADIENTS[market.category] || CATEGORY_GRADIENTS[99] }}
         />
 
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.08),transparent_32%),linear-gradient(180deg,rgba(8,9,12,0.02),rgba(8,9,12,0.22))]" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgb(var(--ov)_/_calc(0.08_*_var(--ov-gain))),transparent_32%),linear-gradient(180deg,rgb(var(--page)_/_0.02),rgb(var(--page)_/_0.22))]" />
         <div className="absolute right-[-12%] top-[-10%] h-48 w-48 rounded-full bg-brand-400/10 blur-3xl" />
         <div className="absolute bottom-[-18%] left-[-6%] h-44 w-44 rounded-full bg-yes-400/8 blur-3xl" />
         <div
           className="absolute inset-0 opacity-[0.035]"
           style={{
-            backgroundImage: 'linear-gradient(rgba(255,255,255,0.8) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.8) 1px, transparent 1px)',
+            backgroundImage: 'linear-gradient(rgb(var(--ov) / calc(0.8 * var(--ov-gain))) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--ov) / calc(0.8 * var(--ov-gain))) 1px, transparent 1px)',
             backgroundSize: '32px 32px',
           }}
         />
@@ -177,7 +177,7 @@ export function MarketSlide({
 
         <motion.div
           aria-hidden="true"
-          className="absolute inset-0 bg-[linear-gradient(180deg,rgba(8,9,12,0.12),rgba(8,9,12,0.5)_70%,rgba(8,9,12,0.74)_100%)]"
+          className="absolute inset-0 bg-[linear-gradient(180deg,rgb(var(--page)_/_0.12),rgb(var(--page)_/_0.5)_70%,rgb(var(--page)_/_0.74)_100%)]"
           initial={{ opacity: 0.72 }}
           animate={{ opacity: 1 }}
           transition={{ duration: IMAGE_REVEAL_DURATION, ease: IMAGE_REVEAL_EASE }}

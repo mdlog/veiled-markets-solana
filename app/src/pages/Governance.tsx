@@ -718,7 +718,7 @@ export function Governance() {
               {FEATURES.proposals && <div className="flex flex-wrap gap-2">
                 <button
                   onClick={() => setShowCreateModal(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-600"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-brand-600"
                 >
                   <Plus className="h-4 w-4" />
                   Create Proposal

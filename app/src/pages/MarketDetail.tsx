@@ -1756,7 +1756,7 @@ export function MarketDetail() {
                               className={cn(
                                 "px-3 py-1.5 rounded-lg text-sm font-medium transition-all active:scale-95",
                                 parseFloat(buyAmount) === amount
-                                  ? "bg-brand-400 text-white"
+                                  ? "bg-brand-400 text-on-accent"
                                   : "bg-white/[0.03] text-surface-400 hover:text-white hover:bg-white/[0.06]"
                               )}
                             >
@@ -1901,7 +1901,7 @@ export function MarketDetail() {
                       className={cn(
                         "w-full py-4 rounded-xl font-bold text-lg transition-all flex items-center justify-center gap-2",
                         isWalletConnected && selectedOutcome && buyAmountMicro > 0n && !governanceConfig.pauseState && buyMeetsMinTrade
-                          ? "bg-brand-400 hover:bg-brand-300 text-white active:scale-[0.98]"
+                          ? "bg-brand-400 hover:bg-brand-300 text-on-accent active:scale-[0.98]"
                           : "bg-white/[0.04] text-surface-500 cursor-not-allowed"
                       )}
                     >
@@ -2194,7 +2194,7 @@ export function MarketDetail() {
                           className={cn(
                             "w-full py-4 rounded-xl font-bold text-lg transition-all flex items-center justify-center gap-2",
                             isWalletConnected && parsedShareRecord && sellTokensMicro > 0n && !sellPreview?.exceedsBalance && !governanceConfig.pauseState && sellMeetsMinTrade
-                              ? "bg-no-500 hover:bg-no-400 text-white"
+                              ? "bg-no-500 hover:bg-no-400 text-on-accent"
                               : "bg-white/[0.04] text-surface-500 cursor-not-allowed"
                           )}
                         >
