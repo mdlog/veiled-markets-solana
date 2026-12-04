@@ -264,6 +264,13 @@ export interface EvidenceQuoteInfo {
   /** evidence_claim: what the venue pays before the relayer fee, and the winner it is paid on (0 = cancelled). */
   payout: string | null;
   winner: number | null;
+  /**
+   * evidence_claim before the market is final: true, this is the item's advance (design §3.5; `amount` = the advance,
+   * paid now); the claim pays the rest once it is final. Absent from relayers older than the advance.
+   */
+  advance?: boolean;
+  /** evidence_claim: the advance the item already took ("0" when none); its note holds the stake less it. */
+  prepaid?: string | null;
 }
 
 export interface QuoteResponse {

@@ -35,6 +35,9 @@ get only your stake back.
 - You know your numbers right after the verdict. `show` prints, for each judged item, what it gains or loses on its
   stake if each outcome wins, for example `if Yes wins +2.21, if No wins −0.59` on a 5 mUSDC stake. A loss is fixed
   at the verdict. A gain can only shrink, if later items' gains for the same outcome outgrow the subsidy.
+- **The advance.** An item judged new information can take part of its payout before the market resolves, once: a
+  tenth of the stake, never more than what it is paid whatever wins (the stake less its worst loss). The claim after
+  the result pays the rest, so the total is the same. It costs one more relayer fee.
 - Claims never expire. Nobody can void a payout: the program computes it from numbers that are already on chain.
 - Sending both sides is unprofitable by construction: two opposite moves net zero or less, whoever sends them.
 
@@ -58,8 +61,12 @@ pot:      {address, marketId, n, judge, stake, subsidy, balance, cutoff (unix s)
            forecast: [bps per outcome], pos: [Σ gains per outcome], neg: [Σ losses], closed, revealed}
 forecast: [{t (unix s), p: [bps], source: open|refresh|item, index?, tx}]
 items:    [{index, itemId, contentHash, committedAt (unix s), tx, stake, verdict, judged,
-            pRefresh, pAfter, delta: [Δ per outcome ×1e8], receiptHash, claimed, content? (after the cutoff)}]
+            pRefresh, pAfter, delta: [Δ per outcome ×1e8], receiptHash, claimed, prepaid, advance,
+            content? (after the cutoff)}]
 ```
+
+`prepaid` is the advance already paid; `advance` is the one the item can take now (0 unless it was judged new, has
+not taken one, and the market is not resolved or cancelled).
 
 Amounts are micro-USDC as decimal strings (5000000 = 5 mUSDC). Forecasts are basis points summing to 10000. An item's
 payout if outcome `k` wins is `stake + stake·delta[k]/1e8` for a loss, and for a gain the same, scaled by
@@ -81,7 +88,8 @@ node scripts/devnet/run.mjs evidence-agent show <market_id>
 node scripts/devnet/run.mjs evidence-agent send <market_id> \
   --note "Pyth SOL/USD printed $141.20 at 12:00 UTC today, above the $120 line with 1 h of trading left." \
   --link https://pyth.network/price-feeds/crypto-sol-usd
-node scripts/devnet/run.mjs evidence-agent claim            # after the market resolves
+node scripts/devnet/run.mjs evidence-agent advance          # after a "new information" verdict, before the result
+node scripts/devnet/run.mjs evidence-agent claim            # after the market resolves: the rest
 ```
 
 Get mUSDC from the devnet faucet: `POST https://pm-amm-devnet.vercel.app/api/faucet` with `{"wallet": "<your
@@ -97,6 +105,12 @@ What `send` does, in this order:
    `{note, links, salt}`). The API accepts the text only for a hash that is already on chain, so nobody, us included,
    sees your fact before your place in the queue is fixed.
 4. It keeps the text and salt in `$AGENT_DIR/sent.json` (mode 600) so it can re-post them and match claims.
+
+`advance` and `claim` are the same private action, `EVIDENCE_CLAIM`, on the item's note. Before the market is final the
+relayer quotes only the advance (`GET /v1/quote?action=evidence_claim&market=<item>&amount=<advance>`, with
+`evidence.advance: true` in the answer); the proof spends exactly that much and its change note keeps the rest of the
+stake. After the result, the claim spends all the note still holds (the stake less any advance) and pays the payout
+less the advance.
 
 Limits: a note of at most 2,000 characters, at most 2 https links (500 characters each), and the content API is rate-limited per IP.
 

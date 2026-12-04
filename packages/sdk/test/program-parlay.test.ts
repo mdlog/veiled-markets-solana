@@ -67,7 +67,7 @@ describe('parlay PDAs and ids (veiled_venue src/parlay/constants.rs)', () => {
     const base = bytesToHex(parlayTicketId(v.legs, v.nf1));
     const swapped = [v.legs[1]!, v.legs[0]!, v.legs[2]!, v.legs[3]!];
     const nf = Uint8Array.from(v.nf1);
-    nf[31] ^= 1;
+    nf[31] = (nf[31] ?? 0) ^ 1;
     for (const other of [
       parlayTicketId(swapped, v.nf1),
       parlayTicketId([v.legs[0]!, v.legs[1]!, v.legs[2]!, { marketId: v.legs[3]!.marketId, outcome: 3 }], v.nf1),

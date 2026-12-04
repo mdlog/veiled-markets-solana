@@ -121,6 +121,25 @@ describe('scanNotes reads evidence notes (kind 7)', () => {
     const h = snap.history.find((e) => e.kind === 'evidence_claim');
     expect(h).toMatchObject({ evidence: true, usdc: 5_750_000n, shares: 5_000_000n, marketId: ITEM_ID.toString(), market: ITEM_PDA });
   });
+
+  it('records an advance (its change keeps the rest of the stake), then the claim of the rest (design §3.5)', () => {
+    const commit = actionPair(2, 16, ITEM_PDA, [depositNf()], { kind: KIND.USDC, asset: USDC_ASSET, amount: 14_950_000n }, { kind: KIND.EVIDENCE, asset: ITEM_ID, amount: 5_000_000n });
+    const evNf = noteNullifier(keys.sk, commit.mintedCommitment);
+    const advance = actionPair(4, 17, ITEM_PDA, [evNf], { kind: KIND.EVIDENCE, asset: ITEM_ID, amount: 4_500_000n }, { kind: KIND.USDC, asset: USDC_ASSET, amount: 440_000n });
+    const once = scanNotes(keys, [...deposit, ...commit.leaves, ...advance.leaves], new Set([hex64(depositNf()), hex64(evNf)]));
+    // The rest of the stake is still the position on the item; the advance less the fee is in the balance.
+    expect(once.positions.find((p) => p.kind === KIND.EVIDENCE)).toMatchObject({ marketId: ITEM_ID.toString(), shares: 4_500_000n });
+    expect(once.balance).toBe(14_950_000n + 440_000n);
+    expect(once.history.find((e) => e.kind === 'evidence_advance')).toMatchObject({ evidence: true, usdc: 440_000n, shares: 500_000n, marketId: ITEM_ID.toString() });
+    expect(once.history.some((e) => e.kind === 'evidence_claim')).toBe(false);
+    // The claim spends the rest (the change note, left leaf 4) and pays the payout less the advance.
+    const restNf = noteNullifier(keys.sk, once.notes.find((n) => n.kind === KIND.EVIDENCE && n.status !== 'spent')!.commitment);
+    const claim = actionPair(6, 17, ITEM_PDA, [restNf], { kind: KIND.EVIDENCE, asset: ITEM_ID, amount: 0n }, { kind: KIND.USDC, asset: USDC_ASSET, amount: 5_240_000n });
+    const done = scanNotes(keys, [...deposit, ...commit.leaves, ...advance.leaves, ...claim.leaves], new Set([hex64(depositNf()), hex64(evNf), hex64(restNf)]));
+    expect(done.positions.filter((p) => p.kind === KIND.EVIDENCE)).toHaveLength(0);
+    expect(done.history.find((e) => e.kind === 'evidence_claim')).toMatchObject({ usdc: 5_240_000n, shares: 4_500_000n });
+    expect(done.history.filter((e) => e.kind === 'evidence_advance')).toHaveLength(1);
+  });
 });
 
 describe('the relay request of an evidence action', () => {

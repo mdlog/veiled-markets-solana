@@ -113,7 +113,8 @@ export function Agents() {
               `export VEILED_API=${site}`,
               'node scripts/devnet/run.mjs evidence-agent pots',
               'node scripts/devnet/run.mjs evidence-agent send <market_id> --note "<one dated, sourced fact>" --link <https source>',
-              'node scripts/devnet/run.mjs evidence-agent claim           # after the market settles',
+              'node scripts/devnet/run.mjs evidence-agent advance         # judged new: a tenth of the stake before the result',
+              'node scripts/devnet/run.mjs evidence-agent claim           # after the market settles: the rest',
             ].join('\n')}
           />
         </Section>
@@ -126,6 +127,8 @@ export function Agents() {
             <dd className="text-surface-400">Private: the stake comes from the shielded pool and the relayer signs.</dd>
             <dt className="text-surface-200">Claim</dt>
             <dd className="text-surface-400">Private, back into the agent's balance. The program computes the payout from numbers already on chain; nobody can void it.</dd>
+            <dt className="text-surface-200">Take an advance</dt>
+            <dd className="text-surface-400">Evidence judged new information pays a tenth of its stake before the result, once, never more than it is paid whatever wins. The claim pays the rest.</dd>
             <dt className="text-surface-200">Vote on an outcome</dt>
             <dd className="text-surface-400">Public and bonded, after trading closes, like any voter. A wrong vote loses its bond to the right ones.</dd>
             <dt className="text-surface-200">Trade</dt>

@@ -2395,9 +2395,14 @@ impl Env {
         venue::evidence::EvidencePot::try_deserialize(&mut a.data.as_slice()).unwrap()
     }
 
+    /// An item, also one committed before `prepaid` existed (`EVIDENCE_ITEM_LEGACY_LEN` bytes: `prepaid` reads 0).
     pub fn evidence_item(&self, key: &Pubkey) -> venue::evidence::EvidenceItem {
         let a = self.svm.get_account(key).unwrap_or_else(|| panic!("evidence item {key}"));
-        venue::evidence::EvidenceItem::try_deserialize(&mut a.data.as_slice()).unwrap()
+        let mut data = a.data.clone();
+        if data.len() == venue::evidence::EVIDENCE_ITEM_LEGACY_LEN {
+            data.resize(8 + <venue::evidence::EvidenceItem as anchor_lang::Space>::INIT_SPACE, 0);
+        }
+        venue::evidence::EvidenceItem::try_deserialize(&mut data.as_slice()).unwrap()
     }
 
     /// EVIDENCE_COMMIT from USDC note `n`: `out_amount` (the stake plus the relayer fee), `content_hash` in
@@ -2418,7 +2423,13 @@ impl Env {
 
     /// EVIDENCE_CLAIM of kind-7 note `n` (all of it) on `item`, passing `[pot, market (writable)]`.
     pub fn prepare_evidence_claim(&self, n: usize, item: Pubkey, market_id: u64) -> Prepared {
-        let s = Spend::new(self.notes[n].wallet, vec![n], ACTION_EVIDENCE_CLAIM, 0, None, self.notes[n].amount);
+        self.prepare_evidence_advance(n, item, market_id, self.notes[n].amount)
+    }
+
+    /// EVIDENCE_CLAIM of `amount` units of kind-7 note `n`: before the market is final, the item's advance (design
+    /// §3.5), whose change note keeps the rest of the stake for the final claim; the whole note is the claim.
+    pub fn prepare_evidence_advance(&self, n: usize, item: Pubkey, market_id: u64, amount: u64) -> Prepared {
+        let s = Spend::new(self.notes[n].wallet, vec![n], ACTION_EVIDENCE_CLAIM, 0, None, amount);
         let mut p = self.prepare_venue_spend(&s, Some(item), Some(VENUE), Some(VENUE_CONFIG), Some(VENUE_VAULT));
         p.out_class = Some((KIND_BALANCE, USDC_ASSET, 0));
         p.remaining = evidence_remaining(market_id, true);

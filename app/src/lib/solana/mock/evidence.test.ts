@@ -32,7 +32,7 @@ import {
   mockEvidenceQuote,
   mockEvidenceReceipt,
   mockEvidenceSetTx,
-  mockEvidenceView,
+  mockEvidenceView, mockEvidenceAdvance,
 } from './evidence';
 import { MOCK_EVIDENCE_DEMO, MOCK_EVIDENCE_DEMO_CLOSE, mockVenue, mockVenueMarkets, mockVenueVotes } from './venue';
 
@@ -74,7 +74,10 @@ describe('the seeded pots', () => {
     expect(raw.pot).toMatchObject({ address: evidencePotAddress(BigInt(stable)).toBase58(), marketId: stable, n: 3, stake: '5000000', subsidy: '50000000', revealed: false });
     expect(raw.pot.forecast).toHaveLength(3);
     expect(raw.pot.pos).toHaveLength(3);
-    expect(Object.keys(raw.items[0]!).sort()).toEqual(['address', 'claimed', 'committedAt', 'committedSlot', 'contentHash', 'delta', 'index', 'itemId', 'judged', 'pAfter', 'pRefresh', 'receiptHash', 'stake', 'tx', 'verdict']);
+    expect(Object.keys(raw.items[0]!).sort()).toEqual([
+      'address', 'advance', 'claimed', 'committedAt', 'committedSlot', 'contentHash', 'delta', 'index', 'itemId', 'judged', 'pAfter', 'pRefresh', 'prepaid',
+      'receiptHash', 'stake', 'tx', 'verdict',
+    ]);
     expect(raw.items[0]).toMatchObject({ address: evidenceItemAddress(BigInt(raw.items[0]!.itemId as string)).toBase58(), stake: '5000000' });
     expect(raw.items[0]!.delta).toHaveLength(3);
     expect(raw.forecast.every((f) => typeof f.tx === 'string' && typeof f.t === 'number')).toBe(true);
@@ -141,6 +144,44 @@ describe('a send on the demo market, judged, resolved and claimed', () => {
     expect(pay).toBeGreaterThan(MOCK_EVIDENCE_STAKE);
     expect(view(id).items[1]!.claimed).toBe(true);
     expect(() => mockEvidenceClaim({ itemId: '777' })).toThrow(/already claimed/);
+  });
+
+  it('takes the advance before the result (a tenth of the stake), and the claim pays the rest', () => {
+    const id = demoId();
+    const content = { note: 'Pyth shows SOL/USD at $141 at noon UTC, still well above $120.', links: [], salt: 'cd'.repeat(32) };
+    const hash = toHex(evidenceContentHash({ market: id, ...content }));
+    at(10);
+    mockEvidenceCommit({ marketId: id, itemId: '790', contentHash: hash, stake: MOCK_EVIDENCE_STAKE });
+    mockEvidencePostContent(id, content);
+    const market = evidenceItemAddress(790n).toBase58();
+    // Not judged yet: no advance.
+    expect(view(id).items[1]).toMatchObject({ itemId: '790', advance: 0n, prepaid: 0n });
+    expect(() => mockEvidenceAdvance({ itemId: '790', dryRun: true })).toThrow(/new information/);
+    at(20);
+    const judged = view(id).items[1]!;
+    expect(judged).toMatchObject({ verdict: 1, advance: 500_000n, prepaid: 0n });
+    // The whole note waits for the result; the advance is quoted for exactly its amount.
+    expect(() => mockEvidenceQuote({ action: 'evidence_claim', amount: MOCK_EVIDENCE_STAKE, market })).toThrow(/resolved/);
+    expect(() => mockEvidenceQuote({ action: 'evidence_claim', amount: 400_000n, market })).toThrow(/exactly/);
+    expect(mockEvidenceQuote({ action: 'evidence_claim', amount: 500_000n, market })).toMatchObject({
+      amount: '500000', expected_output: String(500_000n - fee()), evidence: { advance: true, payout: '500000', prepaid: '0' },
+    });
+    expect(mockEvidenceAdvance({ itemId: '790' })).toBe(500_000n);
+    expect(view(id).items[1]).toMatchObject({ advance: 0n, prepaid: 500_000n });
+    expect(() => mockEvidenceAdvance({ itemId: '790' })).toThrow(/already took/);
+    // Resolved Yes (the AI resolver votes after the close, the windows pass): the claim spends the rest of the note and
+    // pays the payout less the advance.
+    at(MOCK_EVIDENCE_DEMO_CLOSE + 1);
+    expect(view(id).pot!.revealed).toBe(true);
+    expect(mockVenueVotes(id)!.votes.some((v) => v.voter === MOCK_AI_VOTER)).toBe(true);
+    at(MOCK_EVIDENCE_DEMO_CLOSE + 25);
+    expect(mockVenueMarkets().find((m) => m.market_id === id)).toMatchObject({ status: 'resolved', winner: 1 });
+    expect(() => mockEvidenceQuote({ action: 'evidence_claim', amount: MOCK_EVIDENCE_STAKE, market })).toThrow(/still holds/);
+    const q = mockEvidenceQuote({ action: 'evidence_claim', amount: MOCK_EVIDENCE_STAKE - 500_000n, market });
+    const rest = mockEvidenceClaim({ itemId: '790', dryRun: true });
+    expect(q).toMatchObject({ amount: String(MOCK_EVIDENCE_STAKE - 500_000n), evidence: { advance: false, prepaid: '500000', payout: String(rest), winner: 1 } });
+    expect(rest + 500_000n).toBeGreaterThan(MOCK_EVIDENCE_STAKE);
+    expect(mockEvidenceClaim({ itemId: '790' })).toBe(rest);
   });
 
   it('rules an item whose content never arrives as could-not-be-checked after 3 minutes, with no forecast move', () => {

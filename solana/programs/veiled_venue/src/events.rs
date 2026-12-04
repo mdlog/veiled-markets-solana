@@ -275,6 +275,19 @@ pub struct EvidenceClaimed {
     pub balance: u64,
 }
 
+/// An item judged NEW took its advance before the market was final (design §3.5): `amount` now, the rest of its payout
+/// at the final claim.
+#[event]
+pub struct EvidenceAdvanced {
+    pub pot: Pubkey,
+    pub item: Pubkey,
+    pub item_id: u64,
+    pub market_id: u64,
+    pub amount: u64,
+    /// The pot's balance after the advance.
+    pub balance: u64,
+}
+
 /// The funder took back the subsidy the items did not earn: `subsidy − gains_owed`.
 #[event]
 pub struct EvidencePotClosed {

@@ -48,7 +48,8 @@ const evidence: EvidenceView = {
   ],
   items: [0, 1, 2, 3].map((index) => ({
     index, itemId: String(index), address: 'a', contentHash: 'h', committedAt: CLOSE - 1000, committedSlot: 1, tx: null, stake: 5_000_000n,
-    verdict: 1 as const, judged: true, pRefresh: [5000, 5000], pAfter: [6000, 4000], delta: [0n, 0n], receiptHash: null, claimed: true,
+    verdict: 1 as const, judged: true, pRefresh: [5000, 5000], pAfter: [6000, 4000], delta: [0n, 0n], receiptHash: null, claimed: true, prepaid: 0n,
+    advance: 0n,
   })),
 }
 

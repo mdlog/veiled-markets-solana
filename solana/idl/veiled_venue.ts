@@ -1870,6 +1870,11 @@ export type VeiledVenue = {
         },
         {
           "name": "item",
+          "docs": [
+            "The pot's next item in commit order. The program loads it itself (owner, discriminator, PDA), so an item",
+            "committed before `prepaid` existed (168 bytes) is judged too. (This typed field is built only for the IDL, which",
+            "then lists the EvidenceItem layout; the program's field is the unchecked one.)"
+          ],
           "writable": true,
           "pda": {
             "seeds": [
@@ -3818,6 +3823,19 @@ export type VeiledVenue = {
       ]
     },
     {
+      "name": "evidenceAdvanced",
+      "discriminator": [
+        66,
+        98,
+        130,
+        157,
+        214,
+        1,
+        129,
+        110
+      ]
+    },
+    {
       "name": "evidenceClaimed",
       "discriminator": [
         57,
@@ -4790,7 +4808,7 @@ export type VeiledVenue = {
     {
       "code": 6126,
       "name": "evidenceWrongStake",
-      "msg": "Evidence: the amount must be the pot's stake (a claim spends the whole note)"
+      "msg": "Evidence: the amount must be the pot's stake (a claim spends the whole rest of the note: the stake less any advance)"
     },
     {
       "code": 6127,
@@ -4806,6 +4824,21 @@ export type VeiledVenue = {
       "code": 6129,
       "name": "evidencePotClosed",
       "msg": "Evidence: the pot is already closed"
+    },
+    {
+      "code": 6130,
+      "name": "evidenceNoAdvance",
+      "msg": "Evidence: an advance needs a NEW verdict and a market that is not final yet, and pays more than zero"
+    },
+    {
+      "code": 6131,
+      "name": "evidenceAdvanceTaken",
+      "msg": "Evidence: this item already took its advance"
+    },
+    {
+      "code": 6132,
+      "name": "evidenceWrongAdvance",
+      "msg": "Evidence: an advance spends exactly the advance's amount of the note (evidence::math::advance)"
     }
   ],
   "types": [
@@ -5154,6 +5187,45 @@ export type VeiledVenue = {
       }
     },
     {
+      "name": "evidenceAdvanced",
+      "docs": [
+        "An item judged NEW took its advance before the market was final (design §3.5): `amount` now, the rest of its payout",
+        "at the final claim."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pot",
+            "type": "pubkey"
+          },
+          {
+            "name": "item",
+            "type": "pubkey"
+          },
+          {
+            "name": "itemId",
+            "type": "u64"
+          },
+          {
+            "name": "marketId",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "balance",
+            "docs": [
+              "The pot's balance after the advance."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "evidenceClaimed",
       "docs": [
         "EVIDENCE_CLAIM paid an item (its stake back on a cancelled market or an unjudged item)."
@@ -5383,6 +5455,14 @@ export type VeiledVenue = {
               "The PDA bump (not in the design's list; appended at the end so every listed field keeps its offset)."
             ],
             "type": "u8"
+          },
+          {
+            "name": "prepaid",
+            "docs": [
+              "What the item took as an advance before its market was final (design §3.5); its final claim pays the rest. An",
+              "item committed before this field existed is `EVIDENCE_ITEM_LEGACY_LEN` bytes long and reads it as 0."
+            ],
+            "type": "u64"
           }
         ]
       }

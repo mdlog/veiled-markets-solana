@@ -4,20 +4,25 @@
 //!   the stake out. `extra` is `nf1 (32) ‖ content_hash (32)` (`recipient` in the proof); the remaining accounts
 //!   are `[EvidencePot, Market]`. The venue derives the item id from the pot's market id and `nf1` and creates the
 //!   item at that PDA (`market` in the fixed ABI), while `now < cutoff` and the market is open.
-//! - **EVIDENCE_CLAIM (17)**: the whole kind-7 note in (`amount_in` = the stake), USDC out. Settles the market on
-//!   use (`advance`), then pays per design §3.3 once it is final: the score-scaled amount on a resolved market for a
-//!   judged item, the stake back for an unjudged item or a cancelled market. A fully lost item pays 0, which
-//!   `veiled` refuses (`AmountTooSmall`), so its note stays unspent.
+//! - **EVIDENCE_CLAIM (17)**: kind-7 note units in, USDC out. Settles the market on use (`advance` in the
+//!   resolution sense), then:
+//!   - once the market is final, the claim: the whole rest of the note in (`amount_in` = the stake less any advance),
+//!     and it pays per design §3.3 less that advance: the score-scaled amount on a resolved market for a judged item,
+//!     the stake back for an unjudged item or a cancelled market. A fully lost item pays 0, which `veiled` refuses
+//!     (`AmountTooSmall`), so its note stays unspent;
+//!   - before that, the advance (design §3.5), once per item judged NEW: exactly `math::advance` units of the note in,
+//!     as many micro-USDC out. The proof's change note keeps the rest of the stake as units for the final claim, so
+//!     `veiled` needs no new action: it spends kind-7 units and mints USDC either way.
 //!
 //! Neither is pausable: there is no pause bit for evidence (the admin simply opens no pot).
 use anchor_lang::prelude::*;
 use anchor_lang::system_program;
 
 use super::math;
-use super::state::{EvidenceItem, EvidencePot};
-use crate::constants::{ACTION_EVIDENCE_COMMIT, EVIDENCE_ITEM_SEED, EVIDENCE_POT_SEED, MARKET_SEED};
+use super::state::{EvidenceItem, EvidencePot, EVIDENCE_ITEM_LEGACY_LEN};
+use crate::constants::{ACTION_EVIDENCE_COMMIT, EVIDENCE_ITEM_SEED, EVIDENCE_POT_SEED, MARKET_SEED, VERDICT_NEW};
 use crate::errors::VenueError;
-use crate::events::{EvidenceClaimed, EvidenceCommitted};
+use crate::events::{EvidenceAdvanced, EvidenceClaimed, EvidenceCommitted};
 use crate::instructions::execute::{Execute, VenueCall, VenueResult};
 use crate::instructions::resolution::settle;
 use crate::parlay::execute::store;
@@ -45,14 +50,56 @@ pub fn load_pot_market(acc: &AccountInfo, pot: &EvidencePot) -> Result<Market> {
     Ok(m)
 }
 
-/// An item through owner, discriminator and PDA of its stored item id and bump.
+/// The full length of an item account.
+const ITEM_LEN: usize = 8 + EvidenceItem::INIT_SPACE;
+
+/// An item through owner, discriminator and PDA of its stored item id and bump. A legacy item
+/// (`EVIDENCE_ITEM_LEGACY_LEN` bytes, committed before `prepaid` existed) reads `prepaid` as 0.
 pub fn load_item(acc: &AccountInfo) -> Result<EvidenceItem> {
     require_keys_eq!(*acc.owner, crate::ID, VenueError::EvidenceBadItem);
-    let it = EvidenceItem::try_deserialize(&mut &acc.try_borrow_data()?[..]).map_err(|_| error!(VenueError::EvidenceBadItem))?;
+    let it = {
+        let data = acc.try_borrow_data()?;
+        let read = if data.len() == EVIDENCE_ITEM_LEGACY_LEN {
+            let mut full = [0u8; ITEM_LEN];
+            full[..EVIDENCE_ITEM_LEGACY_LEN].copy_from_slice(&data);
+            EvidenceItem::try_deserialize(&mut &full[..])
+        } else {
+            EvidenceItem::try_deserialize(&mut &data[..])
+        };
+        read.map_err(|_| error!(VenueError::EvidenceBadItem))?
+    };
     let key = Pubkey::create_program_address(&[EVIDENCE_ITEM_SEED, &it.item_id.to_le_bytes(), &[it.bump]], &crate::ID)
         .map_err(|_| error!(VenueError::EvidenceBadItem))?;
     require_keys_eq!(acc.key(), key, VenueError::EvidenceBadItem);
     Ok(it)
+}
+
+/// Writes an item back at the account's length: a legacy item keeps its length, which holds every field but
+/// `prepaid`, so only while `prepaid` is 0 (an advance grows it first, `grow_item`).
+pub fn store_item(acc: &AccountInfo, it: &EvidenceItem) -> Result<()> {
+    let mut buf = Vec::with_capacity(ITEM_LEN);
+    it.try_serialize(&mut buf)?;
+    let mut data = acc.try_borrow_mut_data()?;
+    let n = data.len();
+    require!(n <= buf.len() && buf[n..].iter().all(|&b| b == 0), VenueError::EvidenceBadItem);
+    data.copy_from_slice(&buf[..n]);
+    Ok(())
+}
+
+/// Grows a legacy item to the full length before it records an advance; the relayer (`payer`) tops up the rent.
+fn grow_item<'info>(acc: &AccountInfo<'info>, payer: &AccountInfo<'info>, system: &Program<'info, System>) -> Result<()> {
+    if acc.data_len() >= ITEM_LEN {
+        return Ok(());
+    }
+    let top_up = Rent::get()?.minimum_balance(ITEM_LEN).saturating_sub(acc.lamports());
+    if top_up > 0 {
+        system_program::transfer(
+            CpiContext::new(system.key(), system_program::Transfer { from: payer.clone(), to: acc.clone() }),
+            top_up,
+        )?;
+    }
+    acc.resize(ITEM_LEN)?;
+    Ok(())
 }
 
 /// The winner of a final market (1-based), `None` when it was cancelled. Gains and the funder's refund depend on it.
@@ -146,6 +193,7 @@ fn commit(
         receipt_hash: [0; 32],
         claimed: false,
         bump,
+        prepaid: 0,
     };
     store(&iacc, &item)?;
 
@@ -184,16 +232,24 @@ fn claim(
     let mut m = load_pot_market(macc, pot)?;
     require!(item.market_id == pot.market_id, VenueError::EvidenceBadItem);
     require!(!item.claimed, VenueError::EvidenceAlreadyClaimed);
-    // The whole note is spent: a split note claims nothing until it is merged back.
-    require!(call.amount_in == item.stake, VenueError::EvidenceWrongStake);
+    let ovf = || error!(VenueError::Overflow);
+    // What the note still holds: the stake, less the advance if the item took one.
+    let rest = item.stake.checked_sub(item.prepaid).ok_or_else(ovf)?;
     // Settle on use (N-22), written back: a claim pays only on a final market, without a crank first.
     settle(&mut m, cfg, now, ctx.accounts.caller.key(), macc.key())?;
     store(macc, &m)?;
-    require!(m.is_final(), VenueError::NotFinal);
+    if !m.is_final() {
+        // The whole rest of the note is the claim, which waits for the result; anything else asks for the advance.
+        require!(call.amount_in != rest, VenueError::NotFinal);
+        return take_advance(ctx, cfg, pot, pot_key, &mut item, call);
+    }
+    // The whole rest of the note is spent: a split note claims nothing until it is merged back.
+    require!(call.amount_in == rest, VenueError::EvidenceWrongStake);
 
     // Design §3.3: the score-scaled amount for a judged item on a resolved market (gains from the subsidy only),
-    // the stake back otherwise (cancelled, or never judged before the close time).
-    let (winner, delta, paid) = match winner_of(&m) {
+    // the stake back otherwise (cancelled, or never judged before the close time); less the advance already paid,
+    // which `math::advance` keeps within every outcome's payout.
+    let (winner, delta, pay) = match winner_of(&m) {
         Some(w) if item.judged => {
             let k = slot_of(w)?;
             let d = item.delta[k];
@@ -202,11 +258,11 @@ fn claim(
         Some(w) => (w, 0, item.stake),
         None => (0, 0, item.stake),
     };
-    let ovf = || error!(VenueError::Overflow);
+    let paid = pay.checked_sub(item.prepaid).ok_or_else(ovf)?;
     pot.balance = pot.balance.checked_sub(paid).ok_or_else(ovf)?;
     pot.claimed = pot.claimed.checked_add(1).ok_or_else(ovf)?;
     item.claimed = true;
-    store(&iacc, &item)?;
+    store_item(&iacc, &item)?;
     require_caller_usdc(ctx, cfg)?;
     if paid > 0 {
         transfer_from_vault(
@@ -229,4 +285,44 @@ fn claim(
         balance: pot.balance,
     });
     Ok(VenueResult { minted: paid, usdc_out: paid })
+}
+
+/// The advance (design §3.5), on a market that is not final yet: once per item judged NEW, exactly `math::advance`
+/// units of its note for as many micro-USDC from the pot. The item records it (`prepaid`), so the final claim spends
+/// the rest of the note and pays the payout less the advance: the item's total is its §3.3 payout either way.
+fn take_advance(
+    ctx: &Context<Execute>,
+    cfg: &VenueConfig,
+    pot: &mut EvidencePot,
+    pot_key: Pubkey,
+    item: &mut EvidenceItem,
+    call: &VenueCall,
+) -> Result<VenueResult> {
+    let iacc = ctx.accounts.market.to_account_info();
+    require!(item.judged && item.verdict == VERDICT_NEW, VenueError::EvidenceNoAdvance);
+    require!(item.prepaid == 0, VenueError::EvidenceAdvanceTaken);
+    let amount = math::advance(item.stake, &item.delta);
+    require!(amount > 0, VenueError::EvidenceNoAdvance);
+    require!(call.amount_in == amount, VenueError::EvidenceWrongAdvance);
+    pot.balance = pot.balance.checked_sub(amount).ok_or(error!(VenueError::Overflow))?;
+    item.prepaid = amount;
+    grow_item(&iacc, &ctx.accounts.payer.to_account_info(), &ctx.accounts.system_program)?;
+    store_item(&iacc, item)?;
+    require_caller_usdc(ctx, cfg)?;
+    transfer_from_vault(
+        &ctx.accounts.token_program.to_account_info(),
+        &ctx.accounts.vault.to_account_info(),
+        &ctx.accounts.caller_usdc.to_account_info(),
+        &ctx.accounts.config.to_account_info(),
+        amount,
+    )?;
+    emit!(EvidenceAdvanced {
+        pot: pot_key,
+        item: iacc.key(),
+        item_id: item.item_id,
+        market_id: pot.market_id,
+        amount,
+        balance: pot.balance,
+    });
+    Ok(VenueResult { minted: amount, usdc_out: amount })
 }

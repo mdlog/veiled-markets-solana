@@ -163,20 +163,27 @@ function ItemPayout({ item, pot, labels }: { item: EvidenceItem; pot: EvidencePo
   if (!gains) return null
   const flat = gains.every((g) => g === 0n)
   return (
-    <p
-      className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 pl-11 text-xs text-surface-400"
-      data-testid="evidence-payout"
-      title={`What this item gains or loses on its ${formatUsdc(item.stake)} stake if each outcome wins, as the pot stands now, before the claim's relayer fee`}
-    >
-      {flat
-        ? <span>Stake back whatever the result</span>
-        : gains.map((g, i) => (
-            <span key={i}>
-              If {labels[i] ?? `Outcome ${i + 1}`} wins{' '}
-              <span className={cn('font-mono tabular-nums', g > 0n ? 'text-yes-400' : g < 0n ? 'text-no-400' : 'text-surface-300')}>{formatUsdcChange(g, { unit: false })}</span>
-            </span>
-          ))}
-    </p>
+    <>
+      <p
+        className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 pl-11 text-xs text-surface-400"
+        data-testid="evidence-payout"
+        title={`What this item gains or loses on its ${formatUsdc(item.stake)} stake if each outcome wins, as the pot stands now, before the claim's relayer fee`}
+      >
+        {flat
+          ? <span>Stake back whatever the result</span>
+          : gains.map((g, i) => (
+              <span key={i}>
+                If {labels[i] ?? `Outcome ${i + 1}`} wins{' '}
+                <span className={cn('font-mono tabular-nums', g > 0n ? 'text-yes-400' : g < 0n ? 'text-no-400' : 'text-surface-300')}>{formatUsdcChange(g, { unit: false })}</span>
+              </span>
+            ))}
+      </p>
+      {item.prepaid > 0n && (
+        <p className="mt-0.5 pl-11 text-xs text-surface-500" data-testid="evidence-advance" title="Paid out of the pot before the result: part of the payout above, never more than its worst case">
+          {formatUsdc(item.prepaid)} of it paid early as an advance
+        </p>
+      )}
+    </>
   )
 }
 

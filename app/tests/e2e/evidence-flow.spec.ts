@@ -4,9 +4,10 @@
 //      its evidence; "Send evidence" offers a deposit first, then EVIDENCE_COMMIT (16) is proved in the browser and
 //      relayed: the wallet signs nothing; the text goes to the API only after the commit;
 //   3. the demo judge reads it (pending, then "New information" with the forecast move), Portfolio shows what the stake
-//      would pay for each outcome; the resolved Fed market shows the AI's vote with its receipt and the revealed texts;
+//      would pay for each outcome and takes the advance (EVIDENCE_CLAIM of a tenth of the stake before the result);
+//      the resolved Fed market shows the AI's vote with its receipt and the revealed texts;
 //   4. at the close the form goes away, the demo AI votes (the vote card links its receipt), the market resolves, and
-//      EVIDENCE_CLAIM (17) pays the stake plus its share of the pot into the private balance.
+//      EVIDENCE_CLAIM (17) pays the rest: the stake plus its share of the pot, less the advance.
 //
 // The default build has the evidence flag off (smoke.spec.ts); this spec builds its own preview with it on (port 4178).
 // Set EVIDENCE_E2E_URL to run it against a preview that is already up.
@@ -111,8 +112,23 @@ test('send evidence privately, see it judged, then claim its share once the AI-v
   await expect(row).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
   await expect(row).toContainText('Evidence #1: new information')
   await expect(row).toContainText(/If it resolved now, it would pay: Yes [\d.]+ USDC \(\+[\d.]+\), No [\d.]+ USDC \(−[\d.]+\)\./)
+  // The advance (design §3.5): a tenth of the stake now, as the evidence was judged new; the claim pays the rest.
+  await expect(row).toContainText('An advance of 0.50 USDC is yours to take now; the claim pays the rest.')
+  const take = row.getByRole('button', { name: /^Take advance [\d.]+ USDC$/ })
+  // What arrives: the advance less the relayer fee (the demo relayer charges more than devnet's).
+  const advance = money(await take.textContent())
+  expect(advance).toBeGreaterThan(0)
+  expect(advance).toBeLessThan(0.5)
+  const beforeAdvance = money(await page.getByTestId('private-balance').textContent())
+  await take.click()
+  // Balances are shown to the cent, so a sum of two rounded amounts can be a cent off.
+  await expect(row).toContainText('0.50 USDC of that came already as the advance; the claim pays the rest.', { timeout: 120_000 })
+  await expect(row.getByRole('button', { name: /^Take advance/ })).toHaveCount(0)
+  await expect.poll(async () => money(await page.getByTestId('private-balance').textContent()), { timeout: 30_000 }).toBeCloseTo(beforeAdvance + advance, 1)
+  expect(await signCount(page)).toBe(signsAfterDeposit)
   await page.getByRole('tab', { name: 'History' }).click()
   await expect(page.getByText('Sent evidence').first()).toBeVisible()
+  await expect(page.getByText('Evidence advance').first()).toBeVisible({ timeout: 30_000 })
 
   // The resolved Fed market: the AI's vote with its receipt, and every text public after the cutoff.
   await openFromDashboard(page, FED, true)
@@ -141,21 +157,26 @@ test('send evidence privately, see it judged, then claim its share once the AI-v
   // The vote and dispute windows pass (10 s each on the demo venue); Yes wins; the stake and its share are claimed.
   await nav(page, 'Portfolio')
   await expect(row).toHaveAttribute('data-state', 'claim', { timeout: 90_000 })
-  await expect(row).toContainText(/Resolved: your evidence pays [\d.]+ USDC\./)
+  await expect(row).toContainText(/Resolved: your evidence pays [\d.]+ USDC more \(0\.50 USDC came as the advance\)\./)
   const before = money(await page.getByTestId('private-balance').textContent())
   const claim = row.getByRole('button', { name: /^Claim [\d.]+ USDC$/ })
   const receive = money(await claim.textContent())
-  expect(receive).toBeGreaterThan(5)
+  // The rest and the advance make the payout: more than the stake, as the evidence moved the forecast toward Yes.
+  const rest = Number(/Resolved: your evidence pays ([\d.]+) USDC more/.exec((await row.textContent()) ?? '')?.[1])
+  expect(rest + 0.5).toBeGreaterThan(5)
+  expect(receive).toBeGreaterThan(0)
+  expect(receive).toBeLessThan(rest)
   await row.scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${SHOTS}evidence-claim.png` })
   await claim.click()
-  // As turbo-flow: the row says "Claimed" until the refreshed notes drop the spent stake, then it is gone.
+  // As turbo-flow: the row says "Claimed" until the refreshed notes drop the spent stake, then it is gone (it can go
+  // between the count and the read, so the read is short and a vanished row counts as gone).
   await expect
-    .poll(async () => ((await row.count()) === 0 ? 'gone' : await row.getAttribute('data-state')), { timeout: 120_000 })
+    .poll(async () => ((await row.count()) === 0 ? 'gone' : await row.getAttribute('data-state', { timeout: 2_000 }).catch(() => 'gone')), { timeout: 120_000 })
     .toMatch(/^(claimed|gone)$/)
   expect(await signCount(page)).toBe(signsAfterDeposit)
   await page.getByRole('tab', { name: 'History' }).click()
   await expect(page.getByText('Evidence claim').first()).toBeVisible({ timeout: 30_000 })
-  await expect.poll(async () => money(await page.getByTestId('private-balance').textContent()), { timeout: 30_000 }).toBeCloseTo(before + receive, 2)
+  await expect.poll(async () => money(await page.getByTestId('private-balance').textContent()), { timeout: 30_000 }).toBeCloseTo(before + receive, 1)
   expect(errors).toEqual([])
 })

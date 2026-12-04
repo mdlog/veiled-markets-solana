@@ -11,6 +11,9 @@
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "veiled-agent": "./dist/agent/cli.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -86,6 +89,11 @@
       "types": "./dist/venue/index.d.ts",
       "source": "./src/venue/index.ts",
       "import": "./dist/venue/index.js"
+    },
+    "./agent": {
+      "types": "./dist/agent/index.d.ts",
+      "source": "./src/agent/index.ts",
+      "import": "./dist/agent/index.js"
     },
     "./package.json": "./package.json",
     "./api/client": {

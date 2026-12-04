@@ -78,7 +78,7 @@ export interface PositionView {
 
 export type HistoryKind =
   | 'deposit' | 'buy' | 'sell' | 'redeem' | 'withdraw' | 'refund' | 'lp_add' | 'lp_withdraw' | 'create'
-  | 'turbo_bet' | 'turbo_claim' | 'parlay_buy' | 'parlay_claim' | 'evidence_commit' | 'evidence_claim';
+  | 'turbo_bet' | 'turbo_claim' | 'parlay_buy' | 'parlay_claim' | 'evidence_commit' | 'evidence_claim' | 'evidence_advance';
 
 export interface HistoryEntry {
   id: string;
@@ -241,14 +241,17 @@ export interface EvidenceInput {
   keys: NoteKeys;
   wallet: string;
   snapshot: PrivateSnapshot;
-  action: 'commit' | 'claim';
+  /** advance: the item's advance before its market is final (design §3.5), part of the note; claim: the rest, once final. */
+  action: 'commit' | 'claim' | 'advance';
   /** The venue market the pot is on (decimal id). */
   marketId: string;
   /** commit: the pot's stake (micro-USDC) and the content hash the item binds. */
   stake?: bigint;
   contentHash?: Uint8Array;
-  /** claim: the item (its id, the kind-7 note's asset). */
+  /** claim, advance: the item (its id, the kind-7 note's asset). */
   itemId?: string;
+  /** advance: exactly the item's advance (the API's item `advance`), the units of the note it spends. */
+  amount?: bigint;
 }
 
 /** What an evidence commit or claim leaves: the item (id and PDA), the relayer fee, and what it put in or paid out. */
@@ -256,7 +259,7 @@ export interface EvidenceResult extends ActionResult {
   itemId: string;
   item: string;
   fee: bigint;
-  /** commit: the stake now in the pot; claim: the USDC the private balance got (the payout less the fee). */
+  /** commit: the stake now in the pot; claim, advance: the USDC the private balance got (the payout or advance, less the fee). */
   received: bigint;
 }
 
@@ -282,7 +285,7 @@ const isVenueAccountKind = (kind: number) => kind === KIND.TURBO || kind === KIN
 /** Actions that spend USDC notes for something else: their USDC is what the notes lost. */
 const SPENDS_USDC: readonly HistoryKind[] = ['buy', 'withdraw', 'lp_add', 'create', 'turbo_bet', 'parlay_buy', 'evidence_commit'];
 /** Actions that pay USDC for shares or LP units: their USDC is the note they minted. */
-const PAYS_USDC: readonly HistoryKind[] = ['sell', 'redeem', 'refund', 'lp_withdraw', 'turbo_claim', 'parlay_claim', 'evidence_claim'];
+const PAYS_USDC: readonly HistoryKind[] = ['sell', 'redeem', 'refund', 'lp_withdraw', 'turbo_claim', 'parlay_claim', 'evidence_claim', 'evidence_advance'];
 /** Actions that mint the position note (the right leaf): its amount is the shares, stake or ticket payout. */
 const MINTS_POSITION: readonly HistoryKind[] = ['buy', 'lp_add', 'create', 'turbo_bet', 'parlay_buy', 'evidence_commit'];
 
@@ -352,7 +355,9 @@ export function scanNotes(
       const change = mine.get(`${tree}:${left.index}`);
       const minted = mine.get(`${tree}:${left.index + 1}`);
       if (!change && !minted) continue;
-      const kind = ACTION_KIND[left.action] ?? 'deposit';
+      const action = ACTION_KIND[left.action] ?? 'deposit';
+      // An evidence advance (design §3.5) is an EVIDENCE_CLAIM whose change keeps the rest of the stake as a kind-7 note.
+      const kind: HistoryKind = action === 'evidence_claim' && change?.kind === KIND.EVIDENCE && change.amount > 0n ? 'evidence_advance' : action;
       const spentInputs = (left.nullifiers ?? []).map((h) => byNullifier.get(h)).filter((n): n is OwnedNote => !!n);
       const inputTotal = spentInputs.reduce((s, n) => s + n.amount, 0n);
       const consumed = kind === 'deposit' || spentInputs.length === 0 ? 0n : inputTotal - (change?.amount ?? 0n);
@@ -1234,21 +1239,28 @@ export class SdkEngine {
     } else {
       if (!a.itemId) throw new DataError('unknown', 'No evidence item to claim.');
       const itemId = BigInt(a.itemId);
+      const advance = a.action === 'advance';
       const notes = a.snapshot.notes.filter((n) => n.kind === KIND.EVIDENCE && n.asset === itemId && n.status !== 'spent' && n.amount > 0n);
       const total = notes.reduce((s, n) => s + n.amount, 0n);
       if (!notes.length) throw new DataError('insufficient-balance', 'The private stake for this evidence is not in this wallet, or it was already claimed.');
+      // An advance spends exactly the advance; the proof's change note keeps the rest of the stake for the claim.
+      const spend = advance ? (a.amount ?? 0n) : total;
+      if (advance && (spend <= 0n || spend >= total)) throw new DataError('relayer-refused', 'This evidence has no advance to take.', 'Nothing was spent.');
       const parts = partsFor(a.snapshot.notes, KIND.EVIDENCE, itemId, 0, total);
       if (parts.length > 1) throw new DataError('note-fragmented', 'This stake is split over notes in different trees.', 'A claim spends the whole stake in one action.');
       const part = parts[0] as Part<OwnedNote>;
       const item = evidenceItemAddress(itemId).toBase58();
-      const q = await this.api.quote({ action: 'evidence_claim', amount: total, market: item }).catch((e: unknown) => {
+      const q = await this.api.quote({ action: 'evidence_claim', amount: spend, market: item }).catch((e: unknown) => {
         throw toDataError(e, '/v1/quote');
       });
       if (q.fee_recipient && q.fee_recipient !== feeRecipient) {
         throw new DataError('relayer-refused', 'The relayer quoted a different fee account than its config.', 'Nothing was spent. Reload and try again.');
       }
+      if (advance !== (q.evidence?.advance === true) || BigInt(q.amount) !== spend) {
+        throw new DataError('relayer-refused', advance ? 'The advance for this evidence changed.' : 'The claim for this evidence changed.', 'Nothing was spent. Reload and try again.');
+      }
       fee = feeFor(BigInt(q.relayer_fee), 0n, q.max_fee != null ? { maxFee: Number(q.max_fee) } : cfg);
-      amount = total;
+      amount = spend;
       received = BigInt(q.expected_output);
       if (received <= 0n) throw new DataError('relayer-refused', 'This evidence lost its stake, so there is nothing to claim.', 'Nothing was spent.');
       try {
@@ -1260,7 +1272,7 @@ export class SdkEngine {
           side: 0,
           market: item,
           marketId: itemId,
-          outAmount: total,
+          outAmount: spend,
           fee,
           minOutput: 0n,
           recipient: null,
@@ -1270,7 +1282,7 @@ export class SdkEngine {
           validUntil: validUntilFor(q.valid_until_suggested, cfg),
           maxFee,
           now,
-          evidence: { marketId },
+          evidence: advance ? { marketId, advance: spend } : { marketId },
         });
       } catch (e) {
         planError(e);
@@ -1294,11 +1306,21 @@ export class SdkEngine {
   }
 }
 
-/** The footprint of an evidence commit or claim: the relayer signs; the item and its hash are public, the wallet is not. */
-export function evidenceFootprint(action: 'commit' | 'claim', relayer: string, amount: bigint): FootprintLine[] {
+/** The footprint of an evidence commit, advance or claim: the relayer signs; the item and its hash are public, the wallet is not. */
+export function evidenceFootprint(action: 'commit' | 'claim' | 'advance', relayer: string, amount: bigint): FootprintLine[] {
   return [
-    { label: 'Transaction', value: action === 'commit' ? `Veiled pool staked ${usdc(Number(amount))} on a piece of evidence` : 'Veiled pool claimed an evidence stake' },
-    { label: 'Visible to anyone', value: action === 'commit' ? 'The hash of your evidence and the stake. The text stays hidden until the cutoff.' : 'The evidence item and its payout' },
+    {
+      label: 'Transaction',
+      value: action === 'commit'
+        ? `Veiled pool staked ${usdc(Number(amount))} on a piece of evidence`
+        : action === 'advance' ? `Veiled pool took a ${usdc(Number(amount))} advance on an evidence stake` : 'Veiled pool claimed an evidence stake',
+    },
+    {
+      label: 'Visible to anyone',
+      value: action === 'commit'
+        ? 'The hash of your evidence and the stake. The text stays hidden until the cutoff.'
+        : action === 'advance' ? 'The evidence item and its advance' : 'The evidence item and its payout',
+    },
     { label: 'Signed and paid by', value: `${relayer.length > 20 ? short(relayer) : relayer} (Veiled relayer)`, mono: true },
     { label: 'Your wallet', value: 'Not in this transaction' },
   ];

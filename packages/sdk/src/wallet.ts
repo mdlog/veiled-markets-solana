@@ -332,10 +332,12 @@ export interface TransactRequest {
    * id (pass null, or exactly those); `contentHash` (sha256 of the canonical content JSON, `evidenceContentHash`)
    * goes in `recipient`; `side` and `minOutput` are 0. `stake`, when given, is checked against `outAmount - fee`
    * (the venue takes exactly the pot's stake). EVIDENCE_CLAIM: the request's `marketId` is the kind-7 note's asset
-   * (the item id) and `market` its EvidenceItem PDA; the whole note is spent.
+   * (the item id) and `market` its EvidenceItem PDA; the whole note is spent, unless `advance` is given: then the
+   * spend is the item's advance (design §3.5), exactly `advance` units (`evidenceAdvanceDue`, taken before the market
+   * is final), `outAmount` must equal it, and the change note keeps the rest of the stake for the final claim.
    * The transaction passes `[evidencePotAddress(marketId), marketPda(marketId)]` after transact's accounts.
    */
-  evidence?: { marketId: bigint; contentHash?: Uint8Array; stake?: bigint };
+  evidence?: { marketId: bigint; contentHash?: Uint8Array; stake?: bigint; advance?: bigint };
 }
 
 /** PARLAY_BUY's ticket, as the planner derived it (TransactPlan.parlay). */
@@ -462,6 +464,7 @@ export function planTransact(req: TransactRequest): TransactPlan {
     if (!e) throw new Error(`${evidenceCommit ? 'EVIDENCE_COMMIT' : 'EVIDENCE_CLAIM'} needs \`evidence\` (the pot's market id)`);
     if (e.marketId < 0n || e.marketId > U64_MAX) throw new Error('evidence.marketId must be a u64');
     if (evidenceClaim && e.contentHash !== undefined) throw new Error('`evidence.contentHash` is only for EVIDENCE_COMMIT');
+    if (evidenceCommit && e.advance !== undefined) throw new Error('`evidence.advance` is only for EVIDENCE_CLAIM');
     if (evidenceCommit && (e.contentHash === undefined || e.contentHash.length !== 32 || e.contentHash.every((b) => b === 0))) {
       throw new Error('EVIDENCE_COMMIT needs `evidence.contentHash`: the content hash, 32 non-zero bytes');
     }
@@ -536,9 +539,16 @@ export function planTransact(req: TransactRequest): TransactPlan {
   } else if (evidenceClaim) {
     // A claim spends the whole kind-7 note: the venue pays only `amount_in = the item's stake`. The USDC paid (the
     // score-scaled amount, or the stake back) must exceed the relayer fee; the program checks it (AmountTooSmall).
+    // An advance (design §3.5) spends exactly the advance; the change note keeps the rest for the claim.
     if (req.outAmount <= 0n) throw new Error('outAmount must be positive');
     const total = req.notes.reduce((a, n) => a + n.amount, 0n);
-    if (req.outAmount !== total) throw new Error('EVIDENCE_CLAIM spends the whole evidence note (outAmount = the notes\' total)');
+    const advance = req.evidence?.advance;
+    if (advance !== undefined) {
+      if (advance <= 0n || advance >= total) throw new Error('an advance is more than 0 and less than the evidence note');
+      if (req.outAmount !== advance) throw new Error('an advance spends exactly the advance (outAmount = evidence.advance)');
+    } else if (req.outAmount !== total) {
+      throw new Error('EVIDENCE_CLAIM spends the whole evidence note (outAmount = the notes\' total)');
+    }
   } else if (action === ACTION.TURBO_BET) {
     // The relayer fee comes off first; the venue then needs at least its minimum trade (TURBO_MIN_TRADE).
     if (req.outAmount - req.fee < TURBO_MIN_TRADE) throw new Error(`outAmount less the fee must be at least ${TURBO_MIN_TRADE} (the venue's minimum bet)`);

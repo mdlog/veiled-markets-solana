@@ -153,7 +153,7 @@ describe('GET /v1/evidence/:marketId', () => {
     expect(before.items.map((i: { index: number }) => i.index)).toEqual([0, 1]);
     expect(before.items[0]).toMatchObject({
       index: 0, itemId: '11', address: evidenceItemAddress(11n).toBase58(), contentHash: HASH, committedAt: CUTOFF - 7_200, judged: false, verdict: 0,
-      pRefresh: null, pAfter: null, claimed: false,
+      pRefresh: null, pAfter: null, claimed: false, prepaid: '0', advance: '0',
     });
     expect(before.items[0].content).toBeUndefined();
     expect(JSON.stringify(before)).not.toContain(SALT);
@@ -187,6 +187,13 @@ describe('GET /v1/evidence/:marketId', () => {
       { t: 1_850_000_900, p: [6800, 3200], source: 'refresh', tx: refresh },
     ]);
     expect(body.items[0]).toMatchObject({ tx: commit, verdict: 1, judged: true, pRefresh: [5500, 4500], pAfter: [7000, 3000], delta: ['15750000', '-24250000'], receiptHash: '04'.repeat(32) });
+    // Judged NEW, no advance taken yet: a tenth of the stake is open (No would still pay 3.79).
+    expect(body.items[0]).toMatchObject({ prepaid: '0', advance: '500000' });
+    chain.setItem(itemFields({
+      itemId: 11n, marketId: MARKET_ID, index: 0, contentHash: Buffer.from(HASH, 'hex'), committedAt: 1_850_000_100, verdict: 1, judged: true,
+      pRefresh: [5500, 4500], pAfter: [7000, 3000], delta: [15_750_000n, -24_250_000n], receiptHash: new Uint8Array(32).fill(4), prepaid: 500_000n,
+    }));
+    expect((await get(`/v1/evidence/${MARKET_ID}`)).json().items[0]).toMatchObject({ prepaid: '500000', advance: '0' });
 
     // Stored: a second read asks only for what is new.
     const calls = { ...chain.calls };
@@ -277,12 +284,16 @@ describe('internal routes (x-evidence-token)', () => {
 
 
 describe('test fixtures', () => {
-  it('write accounts of the program\'s sizes that the SDK decoders read back (the item\'s bump last)', () => {
+  it('write accounts of the program\'s sizes that the SDK decoders read back (the item\'s bump, then prepaid, last)', () => {
     const pot = encodePot(potFields({ judge: JUDGE }));
-    const item = encodeItem(itemFields({ itemId: 5n, verdict: 1, judged: true }));
+    const item = encodeItem(itemFields({ itemId: 5n, verdict: 1, judged: true, prepaid: 500_000n }));
     expect(pot.length).toBe(EVIDENCE_POT_BYTES);
     expect(item.length).toBe(EVIDENCE_ITEM_BYTES);
     expect(decodeEvidencePot(pot).judge.equals(JUDGE)).toBe(true);
-    expect(decodeEvidenceItem(item)).toMatchObject({ itemId: 5n, verdict: 1, judged: true, claimed: false, bump: 254 });
+    expect(decodeEvidenceItem(item)).toMatchObject({ itemId: 5n, verdict: 1, judged: true, claimed: false, bump: 254, prepaid: 500_000n });
+    // An item committed before the advance existed: 168 bytes, no advance taken.
+    const legacy = encodeItem(itemFields({ itemId: 5n, verdict: 1, judged: true, legacy: true }));
+    expect(legacy.length).toBe(EVIDENCE_ITEM_BYTES - 8);
+    expect(decodeEvidenceItem(legacy)).toMatchObject({ itemId: 5n, bump: 254, prepaid: 0n });
   });
 });

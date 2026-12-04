@@ -439,6 +439,17 @@ export interface EvidenceClaimedEvent {
   paid: bigint;
   balance: bigint;
 }
+/** EVIDENCE_CLAIM before the market is final paid an item judged NEW its advance (design §3.5); the claim pays the rest. */
+export interface EvidenceAdvancedEvent {
+  name: 'EvidenceAdvanced';
+  pot: PublicKey;
+  item: PublicKey;
+  itemId: bigint;
+  marketId: bigint;
+  amount: bigint;
+  /** The pot's balance after paying it. */
+  balance: bigint;
+}
 /** The funder took back the subsidy the items did not earn (`subsidy − gainsOwed`). */
 export interface EvidencePotClosedEvent {
   name: 'EvidencePotClosed';
@@ -468,7 +479,7 @@ export type KnownVenueEvent =
   | TurboFeedSetEvent | RoundOpenedEvent | RoundSettledEvent | RoundCancelledEvent | RoundClosedEvent | TurboBetEvent | TurboClaimedEvent
   | ParlayConfigSetEvent | ParlayLegSetEvent | ParlayPlacedEvent | ParlayPoolChangedEvent | ParlaySettledEvent | TicketClosedEvent
   | EvidencePotOpenedEvent | ForecastRefreshedEvent | EvidenceCommittedEvent | EvidenceJudgedEvent | EvidenceClaimedEvent
-  | EvidencePotClosedEvent;
+  | EvidencePotClosedEvent | EvidenceAdvancedEvent;
 export type VenueEvent = KnownVenueEvent | UnknownVenueEvent;
 
 /** Names of the venue events this SDK decodes: every event of the venue IDL. */
@@ -479,6 +490,7 @@ export const VENUE_EVENT_NAMES = [
   'TurboFeedSet', 'RoundOpened', 'RoundSettled', 'RoundCancelled', 'RoundClosed', 'TurboBet', 'TurboClaimed',
   'ParlayConfigSet', 'ParlayLegSet', 'ParlayPlaced', 'ParlayPoolChanged', 'ParlaySettled', 'TicketClosed',
   'EvidencePotOpened', 'ForecastRefreshed', 'EvidenceCommitted', 'EvidenceJudged', 'EvidenceClaimed', 'EvidencePotClosed',
+  'EvidenceAdvanced',
 ] as const satisfies readonly KnownVenueEvent['name'][];
 
 interface Named {
@@ -640,6 +652,8 @@ function decodeKnown(name: string, r: Reader, end: number): KnownVenueEvent | nu
       };
     case 'EvidencePotClosed':
       return { name, pot: key(r), marketId: r.u64(), winner: r.u8(), gainsOwed: r.u64(), refunded: r.u64(), funder: key(r), balance: r.u64() };
+    case 'EvidenceAdvanced':
+      return { name, pot: key(r), item: key(r), itemId: r.u64(), marketId: r.u64(), amount: r.u64(), balance: r.u64() };
     default:
       return null;
   }

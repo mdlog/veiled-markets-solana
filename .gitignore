@@ -101,3 +101,4 @@ near/env.local.sh
 
 # Background-shell tool state
 .bg-shell/
+packages/sdk/dist-npm/

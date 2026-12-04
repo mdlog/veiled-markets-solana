@@ -8,7 +8,7 @@
 // next visit; past 3 minutes the judge rules it "unverifiable" and the stake comes back.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { QuoteResponse } from '@veiled/sdk/api/types';
-import { evidenceContentHash, evidenceItemAddress, evidenceItemPayout, evidencePotAddress } from '@veiled/sdk/venue/evidence';
+import { evidenceClaimPayout, evidenceContentHash, evidenceItemAddress, evidenceItemPayout, evidencePotAddress } from '@veiled/sdk/venue/evidence';
 import { quote } from './api';
 import { AI_VOTER, API_URL } from './config';
 import { getEngine } from './engine';
@@ -63,6 +63,9 @@ export interface EvidenceViewWire {
     delta: string[];
     receiptHash: string | null;
     claimed: boolean;
+    /** The advance the item took (design §3.5), and the one it can take now while the market is not final ("0": none). */
+    prepaid?: string;
+    advance?: string;
     content?: EvidenceContent;
   }[];
 }
@@ -125,6 +128,10 @@ export interface EvidenceItem {
   delta: bigint[];
   receiptHash: string | null;
   claimed: boolean;
+  /** The advance it already took, micro-USDC (design §3.5): the claim pays the payout less it. */
+  prepaid: bigint;
+  /** The advance it can take now, while its market is not final (judged NEW, none taken yet); 0 when none. */
+  advance: bigint;
   /** Published at the cutoff. */
   content?: EvidenceContent;
 }
@@ -202,6 +209,8 @@ export function parseEvidenceView(raw: EvidenceViewWire): EvidenceView {
       delta: it.delta.map(BigInt),
       receiptHash: it.receiptHash,
       claimed: it.claimed,
+      prepaid: BigInt(it.prepaid ?? '0'),
+      advance: BigInt(it.advance ?? '0'),
       ...(it.content ? { content: it.content } : {}),
     })),
   };
@@ -473,26 +482,28 @@ export function itemGains(item: EvidenceItem, pot: EvidencePot): bigint[] | null
 }
 
 export type EvidenceDue =
-  /** Trading or waiting for the result: what each outcome would pay if it won now. */
-  | { state: 'open' | 'waiting'; perOutcome: bigint[] }
-  /** Resolved for this item, or cancelled (the stake back): the payout and what arrives after the relayer fee. */
-  | { state: 'claim' | 'refund'; pay: bigint; receive: bigint }
-  /** The payout does not exceed the relayer fee: the pool would refuse the claim (AmountTooSmall). */
-  | { state: 'lost'; pay: bigint }
+  /**
+   * Trading or waiting for the result: what each outcome would pay in all if it won now; the advance taken (`prepaid`,
+   * part of that) and the one open now (`advance`, 0 when none; worth taking only above the relayer fee).
+   */
+  | { state: 'open' | 'waiting'; perOutcome: bigint[]; advance: bigint; prepaid: bigint }
+  /** Resolved for this item, or cancelled (the stake back): what the claim pays (less any advance) and what arrives after the fee. */
+  | { state: 'claim' | 'refund'; pay: bigint; receive: bigint; prepaid: bigint }
+  /** What is left does not exceed the relayer fee (nothing, if the advance already paid it all): the pool would refuse the claim. */
+  | { state: 'lost'; pay: bigint; prepaid: bigint }
   | { state: 'claimed' };
 
 /** Where an item stands for its owner, given the market's status and winner and the relayer fee a claim costs. */
 export function evidenceDue(item: EvidenceItem, pot: EvidencePot, market: { status: string; winner: number | null }, fee: bigint): EvidenceDue {
   if (item.claimed) return { state: 'claimed' };
-  if (market.status === 'cancelled') {
-    const pay = evidenceItemPayout(pot, item, 0);
-    return pay > fee ? { state: 'refund', pay, receive: pay - fee } : { state: 'lost', pay };
+  const prepaid = item.prepaid;
+  const final = market.status === 'cancelled' ? 0 : market.status === 'resolved' && market.winner ? market.winner : null;
+  if (final !== null) {
+    const pay = evidenceClaimPayout(pot, item, final);
+    if (pay <= fee) return { state: 'lost', pay, prepaid };
+    return { state: final === 0 ? 'refund' : 'claim', pay, receive: pay - fee, prepaid };
   }
-  if (market.status === 'resolved' && market.winner) {
-    const pay = evidenceItemPayout(pot, item, market.winner);
-    return pay > fee ? { state: 'claim', pay, receive: pay - fee } : { state: 'lost', pay };
-  }
-  return { state: market.status === 'active' ? 'open' : 'waiting', perOutcome: itemPayouts(item, pot) };
+  return { state: market.status === 'active' ? 'open' : 'waiting', perOutcome: itemPayouts(item, pot), advance: item.advance, prepaid };
 }
 
 // ------------------------------------------------------------------ this browser's items
@@ -569,12 +580,19 @@ export async function readEvidenceFee(marketId: string, stake: bigint): Promise<
 }
 
 /**
- * What a claim of an item would pay now, from the relayer's `evidence_claim` quote: the payout less the relayer fee.
- * The quote refuses a lost item (evidence_lost), one paying no more than the fee, and a market that is not final.
+ * What a claim of an item would pay now, from the relayer's `evidence_claim` quote: the payout less any advance, less
+ * the relayer fee. `amount` is what the note holds (the stake less any advance). The quote refuses a lost item
+ * (evidence_lost), one paying no more than the fee, and a market that is not final. With `amount` = the item's open
+ * advance before the market is final, it quotes that advance instead.
  */
-export async function readEvidenceClaim(itemId: string, stake: bigint): Promise<{ receive: bigint; fee: bigint; payout: bigint | null }> {
-  const q = await quoteEvidence({ action: 'evidence_claim', amount: stake, market: evidenceItemAddress(BigInt(itemId)).toBase58() });
-  return { receive: BigInt(q.expected_output), fee: BigInt(q.relayer_fee), payout: q.evidence?.payout != null ? BigInt(q.evidence.payout) : null };
+export async function readEvidenceClaim(itemId: string, amount: bigint): Promise<{ receive: bigint; fee: bigint; payout: bigint | null; advance: boolean }> {
+  const q = await quoteEvidence({ action: 'evidence_claim', amount, market: evidenceItemAddress(BigInt(itemId)).toBase58() });
+  return {
+    receive: BigInt(q.expected_output),
+    fee: BigInt(q.relayer_fee),
+    payout: q.evidence?.payout != null ? BigInt(q.evidence.payout) : null,
+    advance: q.evidence?.advance === true,
+  };
 }
 
 /** Why this note and these links cannot be sent, in plain words; null when they can. */
@@ -702,7 +720,13 @@ export async function claimEvidence(note: { asset: bigint }, opts: { fee?: bigin
   if (!m) throw new DataError('not-found', 'The market of this evidence is not on this cluster.');
   const due = evidenceDue(found.item, found.view.pot, { status: m.status, winner: m.winner }, opts.fee ?? 0n);
   if (due.state === 'claimed') throw new DataError('relayer-refused', 'This evidence was already claimed.');
-  if (due.state === 'lost') throw new DataError('relayer-refused', 'This evidence lost its stake, so there is nothing to claim.', 'Nothing was spent.');
+  if (due.state === 'lost') {
+    throw new DataError(
+      'relayer-refused',
+      due.prepaid > 0n ? 'The advance already paid everything this evidence earned, so there is nothing left to claim.' : 'This evidence lost its stake, so there is nothing to claim.',
+      'Nothing was spent.',
+    );
+  }
   if (due.state !== 'claim' && due.state !== 'refund') throw new DataError('market-expired', 'You can claim once the market is resolved.', 'Nothing was spent.');
   const engine = await getEngine();
   opts.onStep?.('unlocking');
@@ -710,6 +734,44 @@ export async function claimEvidence(note: { asset: bigint }, opts: { fee?: bigin
   opts.onStep?.('syncing');
   const snapshot = await engine.sync(keys, keys.wallet);
   const r = await engine.evidence({ keys, wallet: keys.wallet, snapshot, action: 'claim', marketId: found.marketId, itemId }, (e) => opts.onStep?.(stepOf(e.step)));
+  invalidateEvidence(found.marketId);
+  void refreshNotes(false).catch(() => undefined);
+  opts.onStep?.('done');
+  return { tx: r.signature, amount: r.received };
+}
+
+/**
+ * Takes an item's advance (design §3.5) while its market is not final: EVIDENCE_CLAIM of exactly the advance from the
+ * kind-7 note, so the advance less the relayer fee arrives in the private balance now and the note keeps the rest of
+ * the stake for the claim. Only an item judged "new information" has one, once; it is refused here, before any proof,
+ * when there is none or it does not exceed the fee.
+ */
+export async function takeEvidenceAdvance(note: { asset: bigint }, opts: { fee?: bigint; onStep?: (s: PrivateStep) => void } = {}): Promise<{ tx: string; amount: bigint }> {
+  const itemId = note.asset.toString();
+  const found = await findEvidenceItem(itemId);
+  if (!found?.view.pot) throw new DataError('not-found', 'This evidence is not on this cluster.');
+  const markets = await listVenueMarkets().catch(() => []);
+  const m = markets.find((x) => x.market_id === found.marketId);
+  if (!m) throw new DataError('not-found', 'The market of this evidence is not on this cluster.');
+  const due = evidenceDue(found.item, found.view.pot, { status: m.status, winner: m.winner }, opts.fee ?? 0n);
+  if (due.state !== 'open' && due.state !== 'waiting') throw new DataError('relayer-refused', 'The market has a result: claim this evidence instead.', 'Nothing was spent.');
+  if (due.advance === 0n) {
+    throw new DataError(
+      'relayer-refused',
+      due.prepaid > 0n ? 'This evidence already took its advance. The rest comes with the claim.' : 'Only evidence judged "new information" takes an advance.',
+      'Nothing was spent.',
+    );
+  }
+  if (due.advance <= (opts.fee ?? 0n)) throw new DataError('relayer-refused', 'This advance would not cover the relayer fee.', 'Nothing was spent.');
+  const engine = await getEngine();
+  opts.onStep?.('unlocking');
+  const keys = await noteKeys();
+  opts.onStep?.('syncing');
+  const snapshot = await engine.sync(keys, keys.wallet);
+  const r = await engine.evidence(
+    { keys, wallet: keys.wallet, snapshot, action: 'advance', marketId: found.marketId, itemId, amount: due.advance },
+    (e) => opts.onStep?.(stepOf(e.step)),
+  );
   invalidateEvidence(found.marketId);
   void refreshNotes(false).catch(() => undefined);
   opts.onStep?.('done');

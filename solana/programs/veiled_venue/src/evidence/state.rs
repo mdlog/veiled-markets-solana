@@ -68,7 +68,14 @@ pub struct EvidenceItem {
     pub claimed: bool,
     /// The PDA bump (not in the design's list; appended at the end so every listed field keeps its offset).
     pub bump: u8,
+    /// What the item took as an advance before its market was final (design §3.5); its final claim pays the rest. An
+    /// item committed before this field existed is `EVIDENCE_ITEM_LEGACY_LEN` bytes long and reads it as 0.
+    pub prepaid: u64,
 }
+
+/// The length of an item committed before `prepaid` existed (devnet, until the advance shipped). `load_item` reads its
+/// `prepaid` as 0; it grows to the full length the first time it takes an advance.
+pub const EVIDENCE_ITEM_LEGACY_LEN: usize = 168;
 
 #[cfg(test)]
 mod tests {
@@ -77,7 +84,8 @@ mod tests {
     #[test]
     fn sizes_and_the_item_id_offset() {
         assert_eq!(8 + EvidencePot::INIT_SPACE, 199);
-        assert_eq!(8 + EvidenceItem::INIT_SPACE, 168);
+        assert_eq!(8 + EvidenceItem::INIT_SPACE, 176);
+        assert_eq!(EVIDENCE_ITEM_LEGACY_LEN + 8, 8 + EvidenceItem::INIT_SPACE, "prepaid is the one field past the legacy end");
         let it = EvidenceItem {
             item_id: 0x0102_0304_0506_0708,
             market_id: 9,
@@ -94,10 +102,11 @@ mod tests {
             receipt_hash: [0; 32],
             claimed: false,
             bump: 0,
+            prepaid: 0,
         };
         let mut data = vec![];
         it.try_serialize(&mut data).unwrap();
-        assert_eq!(data.len(), 168);
+        assert_eq!(data.len(), 176);
         assert_eq!(u64::from_le_bytes(data[8..16].try_into().unwrap()), 0x0102_0304_0506_0708);
         assert_eq!(u64::from_le_bytes(data[16..24].try_into().unwrap()), 9);
     }

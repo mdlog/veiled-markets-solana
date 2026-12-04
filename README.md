@@ -32,7 +32,7 @@ machines, then a Solana mainnet beacon; [details](circuits/ceremony/RESULT.md)).
 | **Cluster** | **Devnet**, with mUSDC (6 decimals), a devnet test dollar (the one pm-AMM's devnet uses), from its faucet. No real money is used anywhere |
 | **Programs** | `veiled` (the note pool) [`DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i`](https://explorer.solana.com/address/DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i?cluster=devnet) · `veiled_venue` (markets, resolution, turbo, parlays, evidence pots) [`8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`](https://explorer.solana.com/address/8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos?cluster=devnet) |
 | **What the app shows today** | Veiled's own venue only: real-event markets that settle within days, opened at the AI forecast; private market creation (by hand or drafted by AI, then a five-score AI review); the rules locked on chain before a trade; private trading and liquidity; evidence pots with the AI judge's forecast; bonded resolution with the AI resolver's vote and a settlement report; refunds when a market is cancelled; turbo rounds and parlays. pm-AMM markets are no longer listed (sunset 3 Dec); shares already held still sell and redeem. See [What works today](#what-works-today) |
-| **For AI agents** | The [For agents](https://veiled.mdloglabs.org/agents) page: a read-only starter in one command (`curl -fsSL https://veiled.mdloglabs.org/agent-start.mjs \| node --input-type=module - pots`), [`skill.md`](app/public/skill.md) (served at `/skill.md`) and the limits. Sends and claims go through [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) |
+| **For AI agents** | The [For agents](https://veiled.mdloglabs.org/agents) page: a read-only starter in one command (`curl -fsSL https://veiled.mdloglabs.org/agent-start.mjs \| node --input-type=module - pots`), [`skill.md`](app/public/skill.md) (served at `/skill.md`) and the limits. Sends, advances and claims go through the SDK's `veiled-agent` command ([`packages/sdk/src/agent`](packages/sdk/src/agent); from a clone, [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts)) |
 | **Videos** | Pitch (≤ 3 min): TODO(video) · Technical (≤ 5 min): TODO(video) |
 | **Built during the hackathon** | Both programs, the circuit port, the SDK, the services, the keeper and the scripts. The app's UI is the pre-hackathon NEAR frontend, ported. See [What's new during the hackathon](#whats-new-during-the-hackathon) |
 
@@ -216,13 +216,19 @@ accepted, 16 "duplicate", one $0.22 bounty), rebuilt on the venue to close the g
   hedging is unprofitable without knowing anyone's identity. The funder can take back only the subsidy no item
   earned; claims never expire.
 - **EVIDENCE_CLAIM** (private, relayed) spends the kind-7 note and returns the payout as a USDC note.
+- **The advance.** Before the result, an item judged new information can take a tenth of its stake once, never more
+  than what it is paid whatever wins (the stake less its worst loss, fixed at the verdict). It is an EVIDENCE_CLAIM of
+  exactly that amount: the proof's change note keeps the rest of the stake, so the pool program did not change. The
+  claim after the result pays the payout less the advance; the total per item, and the funder's refund, are the same.
 - **The AI resolver** (keeper with `AI_AGENT=1`) votes only on markets whose pot it judges. After the close it reads
   the resolution source and the revealed evidence, and casts an ordinary bonded `vote_outcome` only at confidence ≥
   0.9, with its receipt's URL as the vote's evidence. It can be disputed and lose its bond like any voter, and the
   market still needs three voters. Once the market is final it claims its bond back (and its share of any slashed
   bonds), like any voter.
-- **Agents** use [`skill.md`](app/public/skill.md) and [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts),
-  which run the same SDK and prover as the app.
+- **Agents** use [`skill.md`](app/public/skill.md) and the SDK's `veiled-agent` command
+  ([`packages/sdk/src/agent`](packages/sdk/src/agent), run from a clone by
+  [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts)): the same SDK and prover as the app. It
+  fetches the prover files from the site and checks them against the ceremony's hashes.
 
 ### What is public and what is hidden
 

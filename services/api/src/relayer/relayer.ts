@@ -110,6 +110,10 @@ export interface EvidenceQuoteInfo {
   /** evidence_claim: what the venue pays before the relayer fee, and the winner it is paid on (0 = cancelled). */
   payout: string | null;
   winner: number | null;
+  /** evidence_claim before the market is final: true, this is the item's advance (design §3.5); the claim pays the rest. */
+  advance: boolean;
+  /** evidence_claim: the advance the item already took ("0" when none); its note holds the stake less it. */
+  prepaid: string | null;
 }
 
 /**
@@ -524,11 +528,14 @@ export class RelayService {
    * PARLAY_BUY's Ticket), the min-fee floors, capped at the program's max_fee. An account the relayer would pay more for
    * than max_fee is not created (503 create_fee_above_max).
    */
-  async venueRelayFee(action: number): Promise<{ fee: bigint; fq: FeeQuote; maxFee: bigint; feeRecipient: string | null; cuLimit: number }> {
+  async venueRelayFee(
+    action: number,
+    rentLamports?: number,
+  ): Promise<{ fee: bigint; fq: FeeQuote; maxFee: bigint; feeRecipient: string | null; cuLimit: number }> {
     const venue = this.opts.venue;
     if (!venue) throw unavailable('venue_disabled', 'the venue is not enabled on this server');
     const cfg = await this.opts.state.getConfig().catch(() => null);
-    const rent =
+    const created =
       action === VENUE_ACTION.MKT_CREATE
         ? await venue.state.marketRentLamports()
         : action === VENUE_ACTION.PARLAY_BUY
@@ -536,10 +543,13 @@ export class RelayService {
           : action === VENUE_ACTION.EVIDENCE_COMMIT
             ? await venue.state.itemRentLamports()
             : 0;
+    // `rentLamports`: rent the transaction makes the relayer pay beyond a created account (an advance that grows an item
+    // older than the advance). Like any fee it is capped at max_fee; only a created account is refused above it.
+    const rent = created + (rentLamports ?? 0);
     const cuLimit = cuLimitFor(action, this.opts.fees.cuLimit);
     const fq = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg?.minFee, cuLimit, marketRentLamports: rent });
     const maxFee = this.maxFee(cfg);
-    if (rent > 0 && fq.networkUsdc > maxFee) throw createAboveMax(fq.networkUsdc, maxFee, createsWhat(action));
+    if (created > 0 && fq.networkUsdc > maxFee) throw createAboveMax(fq.networkUsdc, maxFee, createsWhat(action));
     return { fee: fq.fee > maxFee ? maxFee : fq.fee, fq, maxFee, feeRecipient: cfg ? this.feeAccount(cfg).toBase58() : null, cuLimit };
   }
 
@@ -627,8 +637,10 @@ export class RelayService {
    * /v1/quote for an evidence action. evidence_commit: `market` is the EvidencePot; `amount` is its stake (or the
    * out_amount, stake + relayer fee); the answer's `amount` is the out_amount to prove (the venue takes exactly the
    * stake) and the minted kind-7 note holds the stake. The fee includes the new item's rent. evidence_claim: `market`
-   * is the EvidenceItem and `amount` its whole note (the stake); the claim settles the market on use and pays the
-   * score-scaled amount (or the stake back), less the relayer fee. Both refuse what the relay would.
+   * is the EvidenceItem and `amount` the units to spend: on a final market the whole rest of its note (the stake less any
+   * advance), and the claim settles the market on use and pays the score-scaled amount (or the stake back) less the
+   * advance; before it, exactly the item's advance (`/v1/evidence` item `advance`), paid now. Both less the relayer
+   * fee (an advance on an item older than the advance also pays its 8-byte growth). Both refuse what the relay would.
    */
   private async quoteEvidenceAction(q: { action: VenueActionName; market?: string; amount: bigint; slippageBps: number }): Promise<RelayQuote> {
     const venue = this.opts.venue;
@@ -641,8 +653,8 @@ export class RelayService {
     const now = this.nowSec();
     const vcfg = await venue.state.getConfig(true).catch(() => null);
     if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
-    const r = await this.venueRelayFee(action);
-    const fee = r.fee;
+    let r = await this.venueRelayFee(action);
+    let fee = r.fee;
     let out: bigint;
     let expected: bigint;
     let evidence: EvidenceQuoteInfo;
@@ -657,24 +669,32 @@ export class RelayService {
       expected = pot.stake;
       evidence = {
         market_id: pot.marketId.toString(), pot: pot.address.toBase58(), item: null, stake: pot.stake.toString(), cutoff: Number(pot.cutoff),
-        creates_item_account: true, payout: null, winner: null,
+        creates_item_account: true, payout: null, winner: null, advance: false, prepaid: null,
       };
     } else {
-      const item = requireItem(await venue.state.readEvidenceItem(new PublicKey(q.market)));
+      const itemRead = await venue.state.readEvidenceItem(new PublicKey(q.market));
+      const item = requireItem(itemRead);
       const read = await venue.state.readEvidence(item.marketId, null);
       const pot = requirePot(read.pot);
       const c = evaluateEvidenceClaim(vcfg, pot, item, requirePotMarket(read.market), q.amount, now);
+      // An advance on an item committed before the advance existed grows it: the relayer pays that rent too.
+      const grow = c.advance && itemRead.kind === 'item' ? await venue.state.itemGrowLamports(itemRead.bytes) : 0;
+      if (grow > 0) {
+        r = await this.venueRelayFee(action, grow);
+        fee = r.fee;
+      }
       if (c.paid <= fee) {
         throw badRequest('proceeds_below_fee', `this claim pays ${c.paid} micro-USDC, not more than the relayer fee (${fee})`, {
           expected_proceeds: c.paid.toString(),
           fee: fee.toString(),
         });
       }
-      out = item.stake;
+      out = q.amount;
       expected = c.paid - fee;
       evidence = {
         market_id: pot.marketId.toString(), pot: pot.address.toBase58(), item: q.market, stake: item.stake.toString(), cutoff: Number(pot.cutoff),
-        creates_item_account: false, payout: c.paid.toString(), winner: c.winner,
+        creates_item_account: false, payout: c.paid.toString(), winner: c.advance ? null : c.winner, advance: c.advance,
+        prepaid: item.prepaid.toString(),
       };
     }
     return {

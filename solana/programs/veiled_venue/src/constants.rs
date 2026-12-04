@@ -188,6 +188,9 @@ pub const VERDICT_NEW: u8 = 1;
 pub const VERDICT_DUPLICATE: u8 = 2;
 pub const VERDICT_UNVERIFIABLE: u8 = 3;
 pub const VERDICT_IRRELEVANT: u8 = 4;
+/// An item judged NEW may take an advance before its market is final (design §3.5): this share of its stake (10 %),
+/// never more than it is paid in its worst outcome, so the final claim (the payout less the advance) is never negative.
+pub const EVIDENCE_ADVANCE_BPS: u64 = 1_000;
 
 /// MKT_CREATE bounds on `close_ts`, relative to the creation time (seconds).
 pub const CREATE_CLOSE_MIN_DELAY: i64 = 3_600;

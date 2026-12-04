@@ -210,7 +210,7 @@ const POT: EvidencePot = {
 const item = (over: Partial<EvidenceItem>): EvidenceItem => {
   const base: EvidenceItem = {
     index: 0, itemId: '42', address: 'Item42', contentHash: 'ab'.repeat(32), committedAt: 0, committedSlot: 1, tx: 'Sig', stake: 5_000_000n, verdict: 1,
-    judged: true, pRefresh: [5000, 5000], pAfter: [7000, 3000], delta: [], receiptHash: null, claimed: false, ...over,
+    judged: true, pRefresh: [5000, 5000], pAfter: [7000, 3000], delta: [], receiptHash: null, claimed: false, prepaid: 0n, advance: 0n, ...over,
   };
   return over.delta ? base : { ...base, delta: base.judged && base.pRefresh && base.pAfter ? evidenceDeltas(base.pRefresh, base.pAfter) : [0n, 0n] };
 };
@@ -258,6 +258,35 @@ describe('what an item can pay', () => {
     expect(evidenceDue(item({}), POT, { status: 'cancelled', winner: null }, 60_000n)).toMatchObject({ state: 'refund', pay: 5_000_000n, receive: 4_940_000n });
     expect(evidenceDue(item({}), POT, { status: 'active', winner: null }, 60_000n)).toMatchObject({ state: 'open', perOutcome: [5_800_000n, 3_800_000n] });
     expect(evidenceDue(item({ claimed: true }), POT, { status: 'resolved', winner: 1 }, 60_000n).state).toBe('claimed');
+  });
+
+  it('offers the advance before the result, then pays the rest at the claim (design §3.5)', () => {
+    // The API sends the advance open now: a tenth of the stake for a NEW item, while the market is not final.
+    const open = evidenceDue(item({ advance: 500_000n }), POT, { status: 'active', winner: null }, 60_000n);
+    expect(open).toMatchObject({ state: 'open', perOutcome: [5_800_000n, 3_800_000n], advance: 500_000n, prepaid: 0n });
+    expect(evidenceDue(item({ advance: 500_000n }), POT, { status: 'closed', winner: null }, 60_000n)).toMatchObject({ state: 'waiting', advance: 500_000n });
+    // Taken: the payouts are unchanged in all; the claim pays them less the advance.
+    const taken = item({ prepaid: 500_000n });
+    expect(evidenceDue(taken, POT, { status: 'active', winner: null }, 60_000n)).toMatchObject({ state: 'open', advance: 0n, prepaid: 500_000n });
+    expect(evidenceDue(taken, POT, { status: 'resolved', winner: 1 }, 60_000n)).toMatchObject({ state: 'claim', pay: 5_300_000n, receive: 5_240_000n, prepaid: 500_000n });
+    expect(evidenceDue(taken, POT, { status: 'resolved', winner: 2 }, 60_000n)).toMatchObject({ state: 'claim', pay: 3_300_000n });
+    expect(evidenceDue(taken, POT, { status: 'cancelled', winner: null }, 60_000n)).toMatchObject({ state: 'refund', pay: 4_500_000n });
+    // An advance that already paid the whole of the worst outcome leaves nothing to claim there.
+    const bold = item({ pRefresh: [10000, 0], pAfter: [500, 9500], prepaid: 487_500n });
+    expect(evidenceDue(bold, POT, { status: 'resolved', winner: 1 }, 60_000n)).toMatchObject({ state: 'lost', pay: 0n, prepaid: 487_500n });
+  });
+
+  it('reads prepaid and the open advance from the API (absent from an older API: none)', () => {
+    const wire = {
+      pot: null, forecast: [],
+      items: [{
+        index: 0, itemId: '42', address: 'Item42', contentHash: 'ab'.repeat(32), committedAt: 0, committedSlot: 1, tx: null, stake: '5000000', verdict: 1,
+        judged: true, pRefresh: [5000, 5000], pAfter: [7000, 3000], delta: ['16000000', '-24000000'], receiptHash: null, claimed: false,
+      }],
+    };
+    expect(parseEvidenceView(wire).items[0]).toMatchObject({ prepaid: 0n, advance: 0n });
+    const withAdvance = { ...wire, items: [{ ...wire.items[0]!, prepaid: '500000', advance: '0' }] };
+    expect(parseEvidenceView(withAdvance).items[0]).toMatchObject({ prepaid: 500_000n, advance: 0n });
   });
 });
 

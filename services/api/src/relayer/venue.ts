@@ -5,8 +5,8 @@
 // spent. Simulation stays the last line: a rule missed here still costs nothing.
 import { PublicKey, SystemProgram } from '@solana/web3.js';
 import {
-  assetIdFromHash, evidenceItemAddress, evidenceItemId, evidenceItemPayout, parlayAssetId, parlayTicketId, transactRemainingAccounts, turboMath,
-  unpackCreateTimes, type EvidenceItem, type EvidencePot,
+  assetIdFromHash, evidenceAdvanceDue, evidenceClaimPayout, evidenceItemAddress, evidenceItemId, parlayAssetId, parlayTicketId,
+  transactRemainingAccounts, turboMath, unpackCreateTimes, VERDICT, type EvidenceItem, type EvidencePot,
 } from '../sdk.js';
 import { hex } from '../util/bytes.js';
 import { ApiError, badRequest, unavailable } from '../util/errors.js';
@@ -619,10 +619,13 @@ export const evidenceWrongStake = (stake: bigint, what: string, details: Record<
   badRequest('evidence_wrong_stake', `${what} (the pot's stake is ${stake} micro-USDC)`, { stake: stake.toString(), ...details });
 
 /**
- * What EVIDENCE_CLAIM of `item` pays now (execute.rs `claim`, in its order): the item of this pot, unclaimed, the
- * whole note spent (`amount` = the item's stake), the market settled on use (advance) and final, then the score-scaled
- * amount (judged, resolved), else the stake back. Throws the program's refusal; a payout of 0 (a fully lost item)
- * is refused as `veiled` does (AmountTooSmall).
+ * What EVIDENCE_CLAIM of `amount` units of `item` pays now (execute.rs `claim` and `take_advance`, in their order): the
+ * item of this pot, unclaimed, the market settled on use. On a final market the claim spends the whole rest of the note
+ * (`amount` = the stake less any advance) and pays the score-scaled amount (judged, resolved) or the stake back, less
+ * the advance. Before the market is final, the rest of the note waits (market_not_final) and any other amount asks for
+ * the item's advance (design §3.5): judged NEW, not taken yet, and exactly `evidenceAdvance(stake, delta)` > 0.
+ * Throws the program's refusal; nothing to pay (a fully lost item, or a payout the advance already covered) is refused
+ * as `veiled` does (AmountTooSmall).
  */
 export function evaluateEvidenceClaim(
   cfg: VenueConfigInfo,
@@ -631,23 +634,55 @@ export function evaluateEvidenceClaim(
   m: VenueMarket,
   amount: bigint,
   now: number,
-): { paid: bigint; winner: number; status: number } {
+): { paid: bigint; winner: number; status: number; advance: boolean } {
   if (item.marketId !== pot.marketId) {
     throw badRequest('evidence_item_mismatch', 'this item belongs to another market (evidence_market_id)', { market_id: item.marketId.toString() });
   }
   if (item.claimed) throw badRequest('evidence_already_claimed', 'this evidence item was already claimed');
-  if (amount !== item.stake) throw evidenceWrongStake(item.stake, 'a claim spends the whole evidence note: out_amount must be the item\'s stake');
+  const rest = item.stake - item.prepaid;
   const a = advanceMarket(m, cfg, now);
   if (a.error) throw badRequest(...VENUE_ERRORS[a.error]!);
   if (a.status !== VENUE_STATUS.RESOLVED && a.status !== VENUE_STATUS.CANCELLED) {
-    throw badRequest('market_not_final', 'the market is not resolved or cancelled yet: claim once it is final', {
-      status: VENUE_STATUS_NAMES[a.status] ?? a.status,
+    const due = evidenceAdvanceDue(item);
+    if (amount === rest) {
+      throw badRequest(
+        'market_not_final',
+        due > 0n
+          ? `the market is not resolved or cancelled yet: claim once it is final (an advance of ${due} micro-USDC is open now: amount ${due})`
+          : 'the market is not resolved or cancelled yet: claim once it is final',
+        { status: VENUE_STATUS_NAMES[a.status] ?? a.status, advance: due.toString() },
+      );
+    }
+    if (!item.judged || item.verdict !== VERDICT.NEW) {
+      throw badRequest('evidence_no_advance', 'only an item judged "new information" takes an advance before the market is final', { verdict: item.verdict });
+    }
+    if (item.prepaid > 0n) {
+      throw badRequest('evidence_advance_taken', 'this item already took its advance: claim the rest once the market is final', {
+        prepaid: item.prepaid.toString(),
+        rest: rest.toString(),
+      });
+    }
+    if (due === 0n) throw badRequest('evidence_no_advance', 'this item\'s worst outcome pays nothing: there is no advance to take');
+    if (amount !== due) {
+      throw badRequest('evidence_wrong_advance', `an advance spends exactly ${due} units of the evidence note (amount ${due})`, { advance: due.toString() });
+    }
+    return { paid: due, winner: 0, status: a.status, advance: true };
+  }
+  if (amount !== rest) {
+    throw evidenceWrongStake(item.stake, 'a claim spends the whole rest of the evidence note: out_amount must be the item\'s stake less its advance', {
+      rest: rest.toString(),
+      prepaid: item.prepaid.toString(),
     });
   }
   const winner = a.status === VENUE_STATUS.RESOLVED ? a.winner : 0;
-  const paid = evidenceItemPayout(pot, item, winner);
-  if (paid === 0n) throw badRequest('evidence_lost', 'this item lost its whole stake: there is nothing to claim');
-  return { paid, winner, status: a.status };
+  const paid = evidenceClaimPayout(pot, item, winner);
+  if (paid === 0n) {
+    throw badRequest(
+      'evidence_lost',
+      item.prepaid > 0n ? 'the advance already paid everything this item earns: there is nothing left to claim' : 'this item lost its whole stake: there is nothing to claim',
+    );
+  }
+  return { paid, winner, status: a.status, advance: false };
 }
 
 /** `[EvidencePot (w), Market]` (the Market writable for a claim: settled on use), as the SDK's transact builder passes them. */
@@ -697,8 +732,10 @@ async function checkEvidenceCommitRelay(deps: VenueRelayDeps, input: RelayInput,
 }
 
 /**
- * EVIDENCE_CLAIM: the item (owner, layout, PDA) of evidence_market_id's pot, unclaimed, the whole note spent
- * (out_amount = the item's stake), the market final once settled on use, and a payment above the relayer fee (F4).
+ * EVIDENCE_CLAIM: the item (owner, layout, PDA) of evidence_market_id's pot, unclaimed, and a payment above the relayer
+ * fee (F4): on a final market the claim of the whole rest of the note, before it the item's advance
+ * (`evaluateEvidenceClaim`). An advance on an item older than the advance grows it by 8 bytes: the relayer pays that
+ * rent, priced into the fee like a created account's.
  */
 async function checkEvidenceClaimRelay(deps: VenueRelayDeps, cfg: VenueConfigInfo, input: RelayInput, o: { now: number }): Promise<VenuePlan> {
   const a = input.args;
@@ -711,6 +748,7 @@ async function checkEvidenceClaimRelay(deps: VenueRelayDeps, cfg: VenueConfigInf
   const pot = requirePot(read.pot);
   const c = evaluateEvidenceClaim(cfg, pot, item, requirePotMarket(read.market), a.outAmount, o.now);
   if (c.paid <= a.fee) throw proceedsBelowFee(c.paid, a.fee);
+  const bytes = read.item?.kind === 'item' ? read.item.bytes : 0;
   return {
     action: a.action,
     market: input.market!,
@@ -720,7 +758,7 @@ async function checkEvidenceClaimRelay(deps: VenueRelayDeps, cfg: VenueConfigInf
     asset: item.itemId,
     sub: 0n,
     extRecipient: null,
-    marketRentLamports: 0,
+    marketRentLamports: c.advance ? await deps.state.itemGrowLamports(bytes) : 0,
     remaining: evidenceRemaining(deps, a.action, input.market!, marketId),
   };
 }
@@ -765,9 +803,12 @@ export const VENUE_ERRORS: Record<string, [string, string]> = {
   EvidenceItemMismatch: ['evidence_item_mismatch', 'the item is not the PDA of the market id and nf1'],
   EvidenceItemExists: ['evidence_item_exists', 'the item already exists'],
   EvidenceCutoffPassed: ['evidence_cutoff_passed', 'commits ended at the pot\'s cutoff (or the market stopped trading)'],
-  EvidenceWrongStake: ['evidence_wrong_stake', 'the amount must be the pot\'s stake (a claim spends the whole note)'],
+  EvidenceWrongStake: ['evidence_wrong_stake', 'the amount must be the pot\'s stake (a claim spends the whole rest of the note: the stake less any advance)'],
   EvidenceBadContentHash: ['content_hash_required', 'the content hash must not be zero'],
   EvidenceAlreadyClaimed: ['evidence_already_claimed', 'the item was already claimed'],
+  EvidenceNoAdvance: ['evidence_no_advance', 'only an item judged "new information" takes an advance, before the market is final, when it pays more than 0'],
+  EvidenceAdvanceTaken: ['evidence_advance_taken', 'the item already took its advance: claim the rest once the market is final'],
+  EvidenceWrongAdvance: ['evidence_wrong_advance', 'an advance spends exactly the item\'s advance'],
   NotFinal: ['market_not_final', 'the market is not resolved or cancelled yet'],
   // Parlays (parlay/execute.rs) and `veiled`'s ParlayTicketMismatch.
   ...Object.fromEntries(Object.entries(PARLAY_ERRORS).filter(([k]) => !['Paused', 'BadOutcome', 'Slippage', 'MarketMismatch', 'BelowMinTrade', 'Overflow'].includes(k))),

@@ -13,7 +13,8 @@
 import { PublicKey, SystemProgram, type AccountInfo, type Connection } from '@solana/web3.js';
 import { AccountCache, type AccountCacheStats, type CachedInfo } from '../chain/account-cache.js';
 import {
-  assetIdFromHash, base58, decodeEvidenceItem, decodeEvidencePot, EVIDENCE_ITEM_BYTES, evidenceItemAddress, evidencePotAddress, type EvidenceItem,
+  assetIdFromHash, base58, decodeEvidenceItem, decodeEvidencePot, EVIDENCE_ITEM_BYTES, EVIDENCE_ITEM_LEGACY_BYTES, evidenceItemAddress, evidencePotAddress,
+  type EvidenceItem,
   type EvidencePot,
 } from '../sdk.js';
 import { unhex } from '../util/bytes.js';
@@ -87,7 +88,7 @@ export type PotRead =
 export type ItemRead =
   | { kind: 'missing' }
   | { kind: 'foreign'; owner: string; reason: string }
-  | { kind: 'item'; address: PublicKey; item: EvidenceItem };
+  | { kind: 'item'; address: PublicKey; item: EvidenceItem; bytes: number };
 
 /** A pot, its market and (optionally) an item, read in one call. */
 export interface EvidenceRead {
@@ -145,6 +146,7 @@ export class VenueState {
   private readonly rent: Cached<number>;
   private readonly ticketRent: Cached<number>;
   private readonly itemRent: Cached<number>;
+  private readonly legacyItemRent: Cached<number>;
   private readonly parlayLegs: Cached<ParlayLegsRead>;
   private readonly configMs: number;
   private readonly parlayMs: number;
@@ -194,6 +196,9 @@ export class VenueState {
     this.ticketRent = new Cached(3_600_000, () => this.rpc.getMinimumBalanceForRentExemption(PARLAY.TICKET_BYTES, 'confirmed'));
     // Rent of a new EvidenceItem (EVIDENCE_COMMIT: the relayer pays it; items are never closed).
     this.itemRent = new Cached(3_600_000, () => this.rpc.getMinimumBalanceForRentExemption(EVIDENCE_ITEM_BYTES, 'confirmed'));
+    // Rent of an item committed before the advance existed: the advance grows it to EVIDENCE_ITEM_BYTES (the relayer
+    // pays the difference).
+    this.legacyItemRent = new Cached(3_600_000, () => this.rpc.getMinimumBalanceForRentExemption(EVIDENCE_ITEM_LEGACY_BYTES, 'confirmed'));
     // Approved legs only: the discriminator and `Market.parlay_leg` = 1, filtered by the RPC node.
     this.parlayLegs = new Cached(this.parlayMs, async () => {
       const at = Date.now();
@@ -350,6 +355,13 @@ export class VenueState {
     return this.itemRent.get();
   }
 
+  /** Lamports an item of `bytes` needs to grow to EVIDENCE_ITEM_BYTES (an advance on an item older than it); 0 when full. */
+  async itemGrowLamports(bytes: number): Promise<number> {
+    if (bytes >= EVIDENCE_ITEM_BYTES) return 0;
+    const [full, legacy] = await Promise.all([this.itemRent.get(), this.legacyItemRent.get()]);
+    return Math.max(0, full - legacy);
+  }
+
   /** One EvidencePot account, read now (a quote names the pot). */
   async readEvidencePot(address: PublicKey): Promise<PotRead> {
     const info = (await this.read([address], 'fresh')).infos[0] ?? null;
@@ -405,7 +417,7 @@ export class VenueState {
       return { kind: 'foreign', owner, reason: 'not an EvidenceItem account' };
     }
     if (!evidenceItemAddress(item.itemId, this.program.programId).equals(address)) return { kind: 'foreign', owner, reason: 'not the PDA of its item id' };
-    return { kind: 'item', address, item };
+    return { kind: 'item', address, item, bytes: info.data.length };
   }
 
   /** Lamports a new Market account locks (the relayer pays them on MKT_CREATE). */

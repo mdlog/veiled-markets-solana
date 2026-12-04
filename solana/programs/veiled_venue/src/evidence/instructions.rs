@@ -2,12 +2,10 @@
 //! `refresh_forecast` and `judge_evidence` (the pot's judge). The private actions are in `execute.rs`.
 use anchor_lang::prelude::*;
 
-use super::execute::{slot_of, winner_of};
+use super::execute::{load_item, slot_of, store_item, winner_of};
 use super::math;
-use super::state::{EvidenceItem, EvidencePot};
-use crate::constants::{
-    CONFIG_SEED, EVIDENCE_ITEM_SEED, EVIDENCE_POT_SEED, MARKET_SEED, TOKEN_PROGRAM_ID, VERDICT_IRRELEVANT, VERDICT_NEW,
-};
+use super::state::EvidencePot;
+use crate::constants::{CONFIG_SEED, EVIDENCE_POT_SEED, MARKET_SEED, TOKEN_PROGRAM_ID, VERDICT_IRRELEVANT, VERDICT_NEW};
 use crate::errors::VenueError;
 use crate::events::{EvidenceJudged, EvidencePotClosed, EvidencePotOpened, ForecastRefreshed};
 use crate::instructions::resolution::{pay_from_vault, pull_bond, require_usdc_of, settle};
@@ -130,8 +128,17 @@ pub struct JudgeEvidence<'info> {
         constraint = pot.judge == judge.key() @ VenueError::EvidenceNotJudge
     )]
     pub pot: Box<Account<'info, EvidencePot>>,
-    #[account(mut, seeds = [EVIDENCE_ITEM_SEED, item.item_id.to_le_bytes().as_ref()], bump = item.bump)]
-    pub item: Box<Account<'info, EvidenceItem>>,
+    /// CHECK: an EvidenceItem, loaded by `execute::load_item` (owner, discriminator, PDA of its stored id and bump):
+    /// it also reads an item committed before `prepaid` existed, which keeps its length when written back.
+    #[cfg(not(feature = "idl-build"))]
+    #[account(mut)]
+    pub item: UncheckedAccount<'info>,
+    /// The pot's next item in commit order. The program loads it itself (owner, discriminator, PDA), so an item
+    /// committed before `prepaid` existed (168 bytes) is judged too. (This typed field is built only for the IDL, which
+    /// then lists the EvidenceItem layout; the program's field is the unchecked one.)
+    #[cfg(feature = "idl-build")]
+    #[account(mut, seeds = [crate::constants::EVIDENCE_ITEM_SEED, item.item_id.to_le_bytes().as_ref()], bump = item.bump)]
+    pub item: Account<'info, super::state::EvidenceItem>,
 }
 
 /// The judge, strictly in commit order (`index == pot.judged`) and before the market's close time: posts the
@@ -149,9 +156,10 @@ pub fn handle_judge_evidence(
     let now = Clock::get()?.unix_timestamp;
     require!(!ctx.accounts.market.trading_over(now), VenueError::EvidenceJudgingOver);
     let (pot_key, item_key) = (ctx.accounts.pot.key(), ctx.accounts.item.key());
+    let iacc = ctx.accounts.item.to_account_info();
+    let mut item = load_item(&iacc)?;
     let a = &mut ctx.accounts;
     let pot = &mut a.pot;
-    let item = &mut a.item;
     require!(index == pot.judged && index < pot.items, VenueError::EvidenceOutOfOrder);
     require!(item.market_id == pot.market_id && item.index == index && !item.judged, VenueError::EvidenceBadItem);
     require!((VERDICT_NEW..=VERDICT_IRRELEVANT).contains(&verdict), VenueError::EvidenceBadVerdict);
@@ -176,6 +184,7 @@ pub fn handle_judge_evidence(
     item.p_refresh = p_refresh;
     item.p_after = p_after;
     item.receipt_hash = receipt_hash;
+    store_item(&iacc, &item)?;
     emit!(EvidenceJudged {
         pot: pot_key,
         item: item_key,

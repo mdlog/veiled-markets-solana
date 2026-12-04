@@ -264,7 +264,7 @@ pub enum VenueError {
     EvidenceJudgingOver,
     #[msg("Evidence: commits ended at the pot's cutoff")]
     EvidenceCutoffPassed,
-    #[msg("Evidence: the amount must be the pot's stake (a claim spends the whole note)")]
+    #[msg("Evidence: the amount must be the pot's stake (a claim spends the whole rest of the note: the stake less any advance)")]
     EvidenceWrongStake,
     #[msg("Evidence: the content hash must not be zero")]
     EvidenceBadContentHash,
@@ -272,4 +272,10 @@ pub enum VenueError {
     EvidenceAlreadyClaimed,
     #[msg("Evidence: the pot is already closed")]
     EvidencePotClosed,
+    #[msg("Evidence: an advance needs a NEW verdict and a market that is not final yet, and pays more than zero")]
+    EvidenceNoAdvance,
+    #[msg("Evidence: this item already took its advance")]
+    EvidenceAdvanceTaken,
+    #[msg("Evidence: an advance spends exactly the advance's amount of the note (evidence::math::advance)")]
+    EvidenceWrongAdvance,
 }

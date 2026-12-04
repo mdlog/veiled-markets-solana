@@ -6,8 +6,10 @@ mod parlay_common;
 
 use parlay_common::*;
 use venue::evidence::math;
-use venue::evidence::{EvidenceItem, EvidencePot};
-use venue::events::{EvidenceClaimed, EvidenceCommitted, EvidenceJudged, EvidencePotClosed, EvidencePotOpened, ForecastRefreshed};
+use venue::evidence::{EvidenceItem, EvidencePot, EVIDENCE_ITEM_LEGACY_LEN};
+use venue::events::{
+    EvidenceAdvanced, EvidenceClaimed, EvidenceCommitted, EvidenceJudged, EvidencePotClosed, EvidencePotOpened, ForecastRefreshed,
+};
 use venue::{VERDICT_DUPLICATE, VERDICT_IRRELEVANT, VERDICT_NEW, VERDICT_UNVERIFIABLE};
 
 const STAKE: u64 = 5 * USDC;
@@ -225,6 +227,16 @@ impl EW {
         self.claim_with(item, STAKE, evidence_remaining(id, true))
     }
 
+    /// EVIDENCE_CLAIM of `amount` units of `item`'s note before the market is final: its advance (design §3.5).
+    fn advance(&mut self, item: Pubkey, id: u64, amount: u64) -> Res {
+        self.claim_with(item, amount, evidence_remaining(id, true))
+    }
+
+    /// The final claim of what is left of `item`'s note once it took an advance of `taken`.
+    fn claim_rest(&mut self, item: Pubkey, id: u64, taken: u64) -> Res {
+        self.claim_with(item, STAKE - taken, evidence_remaining(id, true))
+    }
+
     fn close_by(&mut self, signer: &Keypair, id: u64, funder_usdc: Pubkey) -> Res {
         let ix = close_ix(&signer.pubkey(), id, funder_usdc);
         let r = self.env.send(&[ix], &[signer]);
@@ -270,6 +282,7 @@ fn item_json(key: &Pubkey, raw: &[u8], it: &EvidenceItem) -> serde_json::Value {
         "committedAt": it.committed_at.to_string(), "stake": it.stake.to_string(), "verdict": it.verdict,
         "judged": it.judged, "delta": it.delta.map(|x| x.to_string()), "pRefresh": it.p_refresh, "pAfter": it.p_after,
         "receiptHash": hex::encode(it.receipt_hash), "claimed": it.claimed, "bump": it.bump,
+        "prepaid": it.prepaid.to_string(),
     })
 }
 
@@ -290,11 +303,12 @@ fn account_layouts_are_the_design() {
     assert_eq!(u64::from_le_bytes(raw.data[8..16].try_into().unwrap()), it.item_id);
     assert_eq!(u64::from_le_bytes(raw.data[16..24].try_into().unwrap()), id);
     assert_eq!(raw.data.len(), 8 + EvidenceItem::INIT_SPACE);
-    assert_eq!(raw.data[167], it.bump, "the bump is the last byte");
+    assert_eq!(raw.data[167], it.bump, "the bump ends the legacy layout");
+    assert_eq!(raw.data[168..176], [0u8; 8], "prepaid (the last field) is 0 until an advance");
     let pot_raw = w.env.svm.get_account(&evidence_pot_pda(id)).unwrap();
     assert_eq!(u64::from_le_bytes(pot_raw.data[8..16].try_into().unwrap()), id);
     assert_eq!(pot_raw.data.len(), 8 + EvidencePot::INIT_SPACE);
-    assert_eq!((8 + EvidencePot::INIT_SPACE, 8 + EvidenceItem::INIT_SPACE), (199, 168));
+    assert_eq!((8 + EvidencePot::INIT_SPACE, 8 + EvidenceItem::INIT_SPACE, EVIDENCE_ITEM_LEGACY_LEN), (199, 176, 168));
 
     if let Ok(out) = std::env::var("EVIDENCE_VECTORS_OUT") {
         let items: Vec<serde_json::Value> = [a, b]
@@ -715,6 +729,156 @@ fn a_claim_settles_the_market_on_use_and_a_lost_item_pays_nothing() {
     w.books();
 }
 
+// ------------------------------------------------------------------ the advance (design §3.5) through `execute`
+
+#[test]
+fn an_advance_pays_part_of_the_payout_now_and_the_claim_pays_the_rest() {
+    let mut w = EW::new();
+    let id = w.market(2, 7 * DAY);
+    let close = w.close_ts(id);
+    ok(w.open(id, close - DAY, EVEN));
+    let a = w.item_ok(id); // toward Yes: +0.16 if Yes wins, −0.24 if No
+    let b = w.item_ok(id); // already known
+    let u = w.item_ok(id); // not judged yet
+    ok(w.judge(id, a, 0, EVEN, f2(7_000), VERDICT_NEW));
+    ok(w.judge(id, b, 1, f2(7_000), f2(7_000), VERDICT_DUPLICATE));
+    let adv = math::advance(STAKE, &w.item(&a).delta);
+    assert_eq!(adv, 500_000, "a tenth of the stake: No would still pay 3.8");
+
+    // Only an item judged NEW, and only the exact amount.
+    venue_err(w.advance(u, id, adv), VenueError::EvidenceNoAdvance);
+    venue_err(w.advance(b, id, adv), VenueError::EvidenceNoAdvance);
+    venue_err(w.advance(a, id, adv - 1), VenueError::EvidenceWrongAdvance);
+    venue_err(w.advance(a, id, adv + 1), VenueError::EvidenceWrongAdvance);
+    // The whole note before the result is the claim, which waits for it.
+    venue_err(w.advance(a, id, STAKE), VenueError::NotFinal);
+
+    let (vault0, balance0) = (w.env.vault(), w.pot(id).balance);
+    let s = ok(w.advance(a, id, adv));
+    assert_eq!(result_of(&s), (adv, adv));
+    assert_eq!(vault0 - w.env.vault(), adv);
+    assert_eq!(balance0 - w.pot(id).balance, adv);
+    let it = w.item(&a);
+    assert_eq!((it.prepaid, it.claimed, w.pot(id).claimed), (adv, false, 0), "an advance is not the claim");
+    let ev = decode_events::<EvidenceAdvanced>(&s.meta.logs);
+    assert_eq!(
+        (ev.len(), ev[0].pot, ev[0].item, ev[0].item_id, ev[0].market_id, ev[0].amount, ev[0].balance),
+        (1, evidence_pot_pda(id), a, it.item_id, id, adv, balance0 - adv)
+    );
+    // Once per item; the rest of the note waits for the result.
+    venue_err(w.advance(a, id, adv), VenueError::EvidenceAdvanceTaken);
+    venue_err(w.claim_rest(a, id, adv), VenueError::NotFinal);
+
+    // No wins: a moved the forecast the wrong way, and still pays more than its advance.
+    resolve(&mut w.env, id, 2);
+    w.books();
+    // On a final market there is no advance: any amount but the rest of the note is a wrong claim.
+    venue_err(w.claim(a, id), VenueError::EvidenceWrongStake);
+    let pot = w.pot(id);
+    let pay = math::payout(STAKE, w.item(&a).delta[1], SUBSIDY, pot.pos[1], pot.neg[1]);
+    assert_eq!(pay, 3_800_000);
+    let s = ok(w.claim_rest(a, id, adv));
+    assert_eq!(result_of(&s), (pay - adv, pay - adv), "the payout less the advance: 3.3");
+    assert_eq!(decode_events::<EvidenceClaimed>(&s.meta.logs)[0].paid, pay - adv);
+    assert!(w.item(&a).claimed);
+    venue_err(w.claim_rest(a, id, adv), VenueError::EvidenceAlreadyClaimed);
+    // The others are untouched: the stake back.
+    assert_eq!(result_of(&ok(w.claim(b, id))).0, STAKE);
+    assert_eq!(result_of(&ok(w.claim(u, id))).0, STAKE);
+    // The funder's close is unchanged: no gain for No, so the whole subsidy; the 1.2 a forfeited stays.
+    ok(w.close(id));
+    assert_eq!(w.pot(id).balance, STAKE - pay);
+    w.books();
+}
+
+#[test]
+fn an_advance_is_covered_whatever_wins_and_a_hedge_pair_still_nets_at_most_zero() {
+    let mut w = EW::new();
+    let id = w.market(2, 7 * DAY);
+    ok(w.open(id, w.close_ts(id) - DAY, EVEN));
+    let up = w.item_ok(id);
+    let down = w.item_ok(id);
+    ok(w.judge(id, up, 0, EVEN, f2(9_000), VERDICT_NEW));
+    ok(w.judge(id, down, 1, f2(9_000), EVEN, VERDICT_NEW));
+    // Both sides of the pair take their advance at once.
+    let a_up = math::advance(STAKE, &w.item(&up).delta);
+    let a_down = math::advance(STAKE, &w.item(&down).delta);
+    assert_eq!((a_up, a_down), (500_000, 500_000));
+    ok(w.advance(up, id, a_up));
+    ok(w.advance(down, id, a_down));
+    resolve(&mut w.env, id, 1);
+    let r_up = result_of(&ok(w.claim_rest(up, id, a_up))).0;
+    let r_down = result_of(&ok(w.claim_rest(down, id, a_down))).0;
+    assert!(a_up + r_up + a_down + r_down <= 2 * STAKE, "hedge pair with advances {} > its stakes", a_up + r_up + a_down + r_down);
+    w.books();
+
+    // A bold item: the advance is what its worst outcome pays, so even that outcome leaves a claim of 0, not less.
+    let id2 = w.market(2, 7 * DAY);
+    ok(w.open(id2, w.close_ts(id2) - DAY, f2(10_000)));
+    let bold = w.item_ok(id2);
+    ok(w.judge(id2, bold, 0, f2(10_000), f2(500), VERDICT_NEW));
+    let a_bold = math::advance(STAKE, &w.item(&bold).delta);
+    assert_eq!(a_bold, 487_500);
+    ok(w.advance(bold, id2, a_bold));
+    resolve(&mut w.env, id2, 1);
+    assert_eq!(result_of(&ok(w.claim_rest(bold, id2, a_bold))), (0, 0), "Yes pays exactly the advance");
+    w.books();
+
+    // A cancelled market refunds the stake, less the advance.
+    let id3 = w.market(2, 7 * DAY);
+    ok(w.open(id3, w.close_ts(id3) - DAY, EVEN));
+    let c = w.item_ok(id3);
+    ok(w.judge(id3, c, 0, EVEN, f2(0), VERDICT_NEW));
+    let a_c = math::advance(STAKE, &w.item(&c).delta);
+    ok(w.advance(c, id3, a_c));
+    cancel(&mut w.env, id3);
+    assert_eq!(result_of(&ok(w.claim_rest(c, id3, a_c))).0, STAKE - a_c);
+    w.books();
+}
+
+/// An item as committed before `prepaid` existed: `EVIDENCE_ITEM_LEGACY_LEN` bytes and that length's rent.
+fn shrink_to_legacy(env: &mut Env, key: &Pubkey) {
+    let mut acc = env.svm.get_account(key).unwrap();
+    assert_eq!(acc.data[EVIDENCE_ITEM_LEGACY_LEN..], [0u8; 8]);
+    acc.data.truncate(EVIDENCE_ITEM_LEGACY_LEN);
+    acc.lamports = env.svm.minimum_balance_for_rent_exemption(EVIDENCE_ITEM_LEGACY_LEN);
+    env.svm.set_account(*key, acc).unwrap();
+}
+
+#[test]
+fn a_legacy_item_is_judged_and_claimed_as_before_and_grows_to_take_an_advance() {
+    let mut w = EW::new();
+    let id = w.market(2, 7 * DAY);
+    ok(w.open(id, w.close_ts(id) - DAY, EVEN));
+    let a = w.item_ok(id);
+    let b = w.item_ok(id);
+    shrink_to_legacy(&mut w.env, &a);
+    shrink_to_legacy(&mut w.env, &b);
+    ok(w.judge(id, a, 0, EVEN, f2(7_000), VERDICT_NEW));
+    ok(w.judge(id, b, 1, f2(7_000), f2(6_000), VERDICT_NEW));
+    let len = |w: &EW, k: &Pubkey| w.env.svm.get_account(k).unwrap().data.len();
+    assert_eq!((len(&w, &a), len(&w, &b)), (EVIDENCE_ITEM_LEGACY_LEN, EVIDENCE_ITEM_LEGACY_LEN), "judging keeps the length");
+    assert_eq!((w.item(&a).delta, w.item(&a).judged), (math::deltas(&EVEN, &f2(7_000), 2), true));
+
+    // The advance grows a to the full length; the relayer tops up the rent.
+    let adv = math::advance(STAKE, &w.item(&a).delta);
+    ok(w.advance(a, id, adv));
+    let acc = w.env.svm.get_account(&a).unwrap();
+    assert_eq!(acc.data.len(), 8 + EvidenceItem::INIT_SPACE);
+    assert_eq!(acc.lamports, w.env.svm.minimum_balance_for_rent_exemption(8 + EvidenceItem::INIT_SPACE));
+    assert_eq!(w.item(&a).prepaid, adv);
+
+    resolve(&mut w.env, id, 1);
+    let pot = w.pot(id);
+    // b took no advance: a legacy item claims the whole note, as before, and keeps its length.
+    let pay_b = math::payout(STAKE, w.item(&b).delta[0], SUBSIDY, pot.pos[0], pot.neg[0]);
+    assert_eq!(result_of(&ok(w.claim(b, id))).0, pay_b);
+    assert_eq!((len(&w, &b), w.item(&b).claimed), (EVIDENCE_ITEM_LEGACY_LEN, true));
+    let pay_a = math::payout(STAKE, w.item(&a).delta[0], SUBSIDY, pot.pos[0], pot.neg[0]);
+    assert_eq!(result_of(&ok(w.claim_rest(a, id, adv))).0, pay_a - adv);
+    w.books();
+}
+
 // ------------------------------------------------------------------ actions 16-17 through `veiled`
 
 struct World {
@@ -860,6 +1024,44 @@ fn evidence_commit_judge_resolve_claim_through_veiled() {
     let pot = w.env.evidence_pot(id);
     let paid = pay_a + pay_b + pay_h1 + pay_h2 + 2 * MIN_FEE;
     assert_eq!((pot.claimed, pot.balance), (4, SUBSIDY + 4 * STAKE - paid));
+    w.check();
+}
+
+#[test]
+fn evidence_advance_through_veiled_then_the_rest_at_the_claim() {
+    let mut w = world();
+    let id = w.market_with_pot("ev-advance");
+    let (a, a_note) = { let p = w.prep_commit(w.alice, id, "alice-advance"); w.commit(&p) };
+    w.judge(id, a, 0, EVEN, f2(7_000), VERDICT_NEW);
+    let item_id = w.env.evidence_item(&a).item_id;
+    let adv = math::advance(STAKE, &w.env.evidence_item(&a).delta);
+    // The advance spends `adv` units of the kind-7 note: a USDC note of `adv − fee`, and the proof's change note keeps
+    // the rest of the stake as units of the same item.
+    let pool0 = w.env.balance(&POOL_USDC_ADDRESS);
+    let p = w.env.prepare_evidence_advance(a_note, a, id, adv);
+    ok(w.env.submit(&p));
+    w.check();
+    let k = w.env.notes.len();
+    let rest_note = k - 2;
+    let (rest, usdc) = (&w.env.notes[rest_note], &w.env.notes[k - 1]);
+    assert_eq!((rest.kind, rest.asset, rest.sub, rest.amount, rest.spent), (KIND_EVIDENCE, item_id, 0, STAKE - adv, false));
+    assert_eq!((usdc.kind, usdc.amount), (KIND_BALANCE, adv - MIN_FEE));
+    assert_eq!(w.env.balance(&POOL_USDC_ADDRESS) - pool0, adv - MIN_FEE);
+    assert_eq!(w.env.evidence_item(&a).prepaid, adv);
+    // A second advance from the change note: refused by the venue, the note stays.
+    let again = w.env.prepare_evidence_advance(rest_note, a, id, adv);
+    assert_code(w.env.try_submit(&again), venue_code_of(VenueError::EvidenceAdvanceTaken));
+    assert!(!w.env.notes[rest_note].spent);
+
+    resolve(&mut w.env, id, 1);
+    w.check();
+    let pot = w.env.evidence_pot(id);
+    let pay = math::payout(STAKE, w.env.evidence_item(&a).delta[0], SUBSIDY, pot.pos[0], pot.neg[0]);
+    // The final claim spends the change note: the payout less the advance, less the fee.
+    assert_eq!(w.claim(rest_note, a, id).unwrap(), pay - adv - MIN_FEE);
+    assert!(w.env.evidence_item(&a).claimed);
+    let pot = w.env.evidence_pot(id);
+    assert_eq!((pot.claimed, pot.balance), (1, SUBSIDY + STAKE - pay));
     w.check();
 }
 

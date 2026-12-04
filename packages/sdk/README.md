@@ -30,6 +30,10 @@ cross-checked in Rust (groth16-solana + light-poseidon).
 | `@veiled/sdk/program` | Anchor client for the `veiled` program | B |
 | `@veiled/sdk/venue` | Venue ids/PDAs, FPMM math twin, turbo and parlay math (`venue.math`, `venue.ids`, `venue.turbo`, `venue.parlay`) | W5 |
 | `@veiled/sdk/pmamm`, `/api` | pm-AMM quotes; indexer/relayer wire types | C |
+| `@veiled/sdk/agent` | the evidence agent behind the `veiled-agent` bin (Node only): `runAgent`, `configFromEnv`, `loadProverFiles` | — |
+
+Published to npm as `@veiled-markets/solana` by `node scripts/pack-npm.mjs` (its README is `NPM-README.md`); the
+repository keeps importing it as `@veiled/sdk`.
 
 The root (`@veiled/sdk`) re-exports every module as a namespace (`import { notes, wallet } from '@veiled/sdk'`). It
 also re-exports the most used names flat. Bundles that never prove should import from the sub-paths:

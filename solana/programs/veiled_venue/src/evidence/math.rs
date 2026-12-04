@@ -3,7 +3,7 @@
 //! rest are 0); scores and deltas are `i64` scaled by `SCORE_ONE` (1e8).
 use anchor_lang::prelude::*;
 
-use crate::constants::{EVIDENCE_ITEM_DOMAIN, FORECAST_TOTAL, SCORE_ONE};
+use crate::constants::{BPS, EVIDENCE_ADVANCE_BPS, EVIDENCE_ITEM_DOMAIN, FORECAST_TOTAL, SCORE_ONE};
 use crate::errors::VenueError;
 
 /// A forecast over `n` outcomes (2–4): the first `n` slots sum to 10,000 bps and every slot past `n` is 0.
@@ -56,6 +56,17 @@ pub fn payout(stake: u64, delta: i64, subsidy: u64, pos: u64, _neg: u64) -> u64 
         d * subsidy as u128 / pos as u128
     };
     stake.saturating_add(u64::try_from(gain).unwrap_or(u64::MAX))
+}
+
+/// The advance an item of stake `S` and credits `delta` may take before its market is final (design §3.5):
+/// `EVIDENCE_ADVANCE_BPS` of the stake, capped by what the item is paid in its worst outcome. That is its largest
+/// loss (`payout` floors it as at the claim, and no later item moves it), or the whole stake when no outcome loses
+/// (a gain or a cancelled market never pays less). So whatever wins, `payout − advance ≥ 0`; and the advance is part of
+/// the payout, not on top of it, so two opposite items still net at most zero.
+pub fn advance(stake: u64, delta: &[i64; 4]) -> u64 {
+    let worst = delta.iter().map(|&d| payout(stake, d.min(0), 0, 0, 0)).min().unwrap_or(stake);
+    let share = (stake as u128 * EVIDENCE_ADVANCE_BPS as u128 / BPS as u128) as u64;
+    share.min(worst)
 }
 
 /// The gains the items can still claim once the winner is known: `ceil(r·S·P_w / 1e8) = ceil(min(S·P_w, B·1e8) / 1e8)`.
@@ -118,6 +129,38 @@ mod tests {
         assert_eq!(payout(7_777, 0, 0, 0, 0), 7_777);
         // r = 1 when P_w = 0.
         assert_eq!(payout(S, 10_000_000, 50_000_000, 0, 0), 5_500_000);
+    }
+
+    #[test]
+    fn advance_is_a_tenth_of_the_stake_capped_by_the_worst_outcome() {
+        // The live Slovenia item: 7 % → 35 % for Yes. Worst case No: 5 − 0.588 = 4.412, so the full tenth, 0.5.
+        let slovenia = deltas(&[700, 9_300, 0, 0], &[3_500, 6_500, 0, 0], 2);
+        assert_eq!(advance(S, &slovenia), 500_000);
+        // A move that risks more than 90 % of the stake, certain Yes → 5 % Yes: Δ(Yes) = −0.9025, so Yes would pay
+        // 5 − 4.5125 = 0.4875, below the tenth: that is the advance.
+        let bold = deltas(&[10_000, 0, 0, 0], &[500, 9_500, 0, 0], 2);
+        assert_eq!(bold[0], -90_250_000);
+        assert_eq!(advance(S, &bold), 487_500);
+        let all_in = deltas(&[10_000, 0, 0, 0], &[0, 10_000, 0, 0], 2);
+        assert_eq!(advance(S, &all_in), 0, "an item that may lose its whole stake takes no advance");
+        let near = deltas(&[10_000, 0, 0, 0], &[100, 9_900, 0, 0], 2);
+        assert_eq!(advance(S, &near), payout(S, near[0], 0, 0, 0));
+        assert!(advance(S, &near) < 500_000 && advance(S, &near) > 0);
+        // No loss in any outcome (no move, or slots past n): the tenth of the stake.
+        assert_eq!(advance(S, &[0; 4]), 500_000);
+        assert_eq!(advance(7, &[0; 4]), 0, "a tenth of 7 micro-USDC rounds down to nothing");
+        // Whatever wins, the payout covers the advance, gains scaled down to a thin subsidy included.
+        for (before, after) in [([5_000u16, 5_000, 0, 0], [9_000u16, 1_000, 0, 0]), ([2_000, 3_000, 5_000, 0], [100, 9_800, 100, 0])] {
+            let n = if before[2] == 0 { 2 } else { 3 };
+            let d = deltas(&before, &after, n);
+            let a = advance(S, &d);
+            for k in 0..n as usize {
+                for (subsidy, pos) in [(50_000_000u64, d[k].max(0) as u64), (1, 100_000_000)] {
+                    assert!(payout(S, d[k], subsidy, pos, 0) >= a, "outcome {} pays less than the advance", k + 1);
+                }
+            }
+            assert!(S >= a, "a cancelled market refunds the stake, which covers the advance");
+        }
     }
 
     #[test]

@@ -9,7 +9,9 @@
 // an item whose content never arrives is ruled "could not be checked" after 3 minutes, as on devnet. The demo AI
 // resolver votes on a pot's market once its trading has closed, with a receipt link in the vote's evidence.
 import type { QuoteResponse } from '@veiled/sdk/api/types';
-import { evidenceContentHash, evidenceDeltas, evidenceItemAddress, evidenceItemPayout, evidencePotAddress } from '@veiled/sdk/venue/evidence';
+import {
+  evidenceAdvanceDue, evidenceClaimPayout, evidenceContentHash, evidenceDeltas, evidenceItemAddress, evidencePotAddress,
+} from '@veiled/sdk/venue/evidence';
 import { FEATURES } from '../config';
 import { DataError } from '../errors';
 import type { EvidenceViewWire } from '../evidence';
@@ -82,6 +84,8 @@ interface MockItem {
   pAfter: number[] | null;
   receiptHash: string | null;
   claimed: boolean;
+  /** The advance taken (micro-USDC, decimal; design §3.5). */
+  prepaid?: string;
   content?: { note: string; links: string[]; salt: string };
   /** When the content arrived (the judge reads it MOCK_JUDGE_DELAY later). */
   contentAt?: number;
@@ -399,6 +403,8 @@ export function mockEvidenceView(marketId: string): EvidenceViewWire {
         delta: deltaOf(x, n).map(String),
         receiptHash: x.judged ? x.receiptHash : null,
         claimed: x.claimed,
+        prepaid: x.prepaid ?? '0',
+        advance: String(advanceOf(x, n)),
         ...(revealed && x.content ? { content: x.content } : {}),
       })),
   };
@@ -494,7 +500,20 @@ function finalWinner(marketId: string): number | null {
   return m.status === 'resolved' && m.winner ? m.winner : null;
 }
 
-/** EVIDENCE_CLAIM on the demo venue: the item's payout (design §3.3, evidenceItemPayout), once its market is final. */
+/** The advance an item can take while its market is not final (design §3.5; the SDK's evidenceAdvanceDue). */
+const advanceOf = (it: MockItem, n: number): bigint =>
+  evidenceAdvanceDue({ stake: MOCK_EVIDENCE_STAKE, judged: it.judged, verdict: it.verdict, delta: deltaOf(it, n), prepaid: BigInt(it.prepaid ?? '0'), claimed: it.claimed });
+
+/** What the demo item's note still holds: the stake less its advance. */
+export const mockEvidenceRest = (itemId: string): bigint => {
+  const it = mockEvidence().items.find((x) => x.itemId === itemId);
+  return MOCK_EVIDENCE_STAKE - BigInt(it?.prepaid ?? '0');
+};
+
+/**
+ * EVIDENCE_CLAIM on the demo venue once its market is final: the item's payout (design §3.3) less the advance it took
+ * (evidenceClaimPayout).
+ */
 export function mockEvidenceClaim(p: { itemId: string; dryRun?: boolean }): bigint {
   const s = mockEvidence();
   const it = s.items.find((x) => x.itemId === p.itemId);
@@ -504,9 +523,9 @@ export function mockEvidenceClaim(p: { itemId: string; dryRun?: boolean }): bigi
   if (!pot || !mockVenue().markets[it.marketId]) throw new DataError('not-found', 'The market of this evidence is not on this cluster.');
   const winner = finalWinner(it.marketId);
   if (winner === null) throw new DataError('market-expired', 'You can claim once the market is resolved.', 'market_not_final. Nothing was spent.');
-  const pay = evidenceItemPayout(
+  const pay = evidenceClaimPayout(
     { subsidy: MOCK_EVIDENCE_SUBSIDY, pos: pot.pos.map(BigInt), neg: pot.neg.map(BigInt) },
-    { stake: MOCK_EVIDENCE_STAKE, judged: it.judged, delta: deltaOf(it, pot.n) },
+    { stake: MOCK_EVIDENCE_STAKE, judged: it.judged, delta: deltaOf(it, pot.n), prepaid: BigInt(it.prepaid ?? '0') },
     winner,
   );
   if (p.dryRun) return pay;
@@ -518,6 +537,31 @@ export function mockEvidenceClaim(p: { itemId: string; dryRun?: boolean }): bigi
     q.paid = String(BigInt(q.paid ?? '0') + pay);
   });
   return pay;
+}
+
+/**
+ * The demo venue's advance (design §3.5): EVIDENCE_CLAIM of exactly the item's advance before its market is final, paid
+ * from the pot now; the claim pays the rest. Refused as the program refuses it.
+ */
+export function mockEvidenceAdvance(p: { itemId: string; dryRun?: boolean }): bigint {
+  const s = mockEvidence();
+  const it = s.items.find((x) => x.itemId === p.itemId);
+  if (!it) throw new DataError('not-found', 'This evidence item is not on this cluster.');
+  if (it.claimed) throw new DataError('relayer-refused', 'This evidence was already claimed.', 'EvidenceAlreadyClaimed. Nothing was spent.');
+  const pot = s.pots[it.marketId];
+  if (!pot || !mockVenue().markets[it.marketId]) throw new DataError('not-found', 'The market of this evidence is not on this cluster.');
+  if (finalWinner(it.marketId) !== null) throw new DataError('relayer-refused', 'The market has a result: claim this evidence instead.', 'evidence_wrong_stake. Nothing was spent.');
+  if (BigInt(it.prepaid ?? '0') > 0n) throw new DataError('relayer-refused', 'This evidence already took its advance.', 'evidence_advance_taken. Nothing was spent.');
+  const amount = advanceOf(it, pot.n);
+  if (amount === 0n) throw new DataError('relayer-refused', 'Only evidence judged "new information" takes an advance.', 'evidence_no_advance. Nothing was spent.');
+  if (p.dryRun) return amount;
+  updateEvidence((e) => {
+    const x = e.items.find((y) => y.itemId === p.itemId)!;
+    x.prepaid = String(amount);
+    const q = e.pots[x.marketId]!;
+    q.paid = String(BigInt(q.paid ?? '0') + amount);
+  });
+  return amount;
 }
 
 // ------------------------------------------------------------------ GET /v1/quote for actions 16 and 17
@@ -570,13 +614,19 @@ export function mockEvidenceQuote(q: { action: 'evidence_commit' | 'evidence_cla
   if (!it) throw new DataError('not-found', 'This evidence item is not on this cluster.', 'evidence_item_not_found');
   const pot = s.pots[it.marketId]!;
   if (it.claimed) throw new DataError('relayer-refused', 'This evidence was already claimed.', 'evidence_already_claimed. Nothing was spent.');
-  if (q.amount !== MOCK_EVIDENCE_STAKE) throw new DataError('relayer-refused', 'A claim spends the item’s whole stake.', 'evidence_wrong_stake. Nothing was spent.');
-  const pay = mockEvidenceClaim({ itemId: it.itemId, dryRun: true });
+  const rest = mockEvidenceRest(it.itemId);
+  const final = finalWinner(it.marketId) !== null;
+  // Before the result, the whole rest of the note waits; any other amount asks for the advance (exactly it).
+  if (!final && q.amount === rest) throw new DataError('market-expired', 'You can claim once the market is resolved.', 'market_not_final. Nothing was spent.');
+  const advance = !final;
+  if (final && q.amount !== rest) throw new DataError('relayer-refused', 'A claim spends what the note still holds: the stake less any advance.', 'evidence_wrong_stake. Nothing was spent.');
+  const pay = advance ? mockEvidenceAdvance({ itemId: it.itemId, dryRun: true }) : mockEvidenceClaim({ itemId: it.itemId, dryRun: true });
+  if (advance && q.amount !== pay) throw new DataError('relayer-refused', 'An advance spends exactly the item’s advance.', 'evidence_wrong_advance. Nothing was spent.');
   if (pay === 0n) throw new DataError('relayer-refused', 'This evidence lost its stake, so there is nothing to claim.', 'evidence_lost. Nothing was spent.');
   if (pay <= fee) throw new DataError('relayer-refused', 'This would pay no more than the relayer fee, so there is nothing to claim.', 'proceeds_below_fee. Nothing was spent.');
   return {
     ...base,
-    amount: String(MOCK_EVIDENCE_STAKE),
+    amount: String(q.amount),
     expected_output: String(pay - fee),
     evidence: {
       market_id: it.marketId,
@@ -587,6 +637,8 @@ export function mockEvidenceQuote(q: { action: 'evidence_commit' | 'evidence_cla
       creates_item_account: false,
       payout: String(pay),
       winner: finalWinner(it.marketId),
+      advance,
+      prepaid: it.prepaid ?? '0',
     },
   };
 }

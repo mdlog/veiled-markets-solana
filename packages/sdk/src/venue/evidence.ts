@@ -4,6 +4,7 @@
 //   Δ(o)          = score(after, o) − score(before, o)
 //   payout        = S·(1 + Δ) for Δ ≤ 0 (the loss floored), S·(1 + r·Δ) for Δ > 0 with r = min(1, B / (S·P_w)), floored
 //   gains owed    = ceil(min(S·P_w, B·1e8) / 1e8)             (what the funder's close leaves in the pot)
+//   advance       = min(S·10 %, min over outcomes of the floored loss payout)   (design §3.5; NEW items, before final)
 //   item id       = low 63 bits of sha256("veiled-evidence" ‖ market_id u64 LE ‖ nf1)[24..32]
 //   content hash  = sha256(UTF-8 JSON {"v":1,"market":"<id>","note":…,"links":[…],"salt":"<hex>"}, keys in that order)
 import { sha256 } from '@noble/hashes/sha256';
@@ -19,6 +20,8 @@ export const FORECAST_TOTAL = 10_000;
 /** Verdicts (`EvidenceItem.verdict`); 0 while unjudged. Any verdict but NEW leaves the forecast unchanged. */
 export const VERDICT = { NEW: 1, DUPLICATE: 2, UNVERIFIABLE: 3, IRRELEVANT: 4 } as const;
 export type Verdict = (typeof VERDICT)[keyof typeof VERDICT];
+/** The advance an item judged NEW may take before its market is final, in bps of its stake (program `EVIDENCE_ADVANCE_BPS`). */
+export const EVIDENCE_ADVANCE_BPS = 1_000n;
 /** The item id's domain (program `EVIDENCE_ITEM_DOMAIN`). */
 export const EVIDENCE_ITEM_DOMAIN = 'veiled-evidence';
 
@@ -73,6 +76,21 @@ export function evidenceGainsOwed(stake: bigint, subsidy: bigint, pos: bigint): 
   return (covered + EVIDENCE_SCORE_ONE - 1n) / EVIDENCE_SCORE_ONE;
 }
 
+/**
+ * The advance (math.rs `advance`, design §3.5): what an item of stake `stake` and credits `delta` may take before its
+ * market is final, once judged NEW. `EVIDENCE_ADVANCE_BPS` of the stake, capped by what the item is paid in its worst
+ * outcome (its largest loss, floored as at the claim; the stake when no outcome loses), so the final claim, the payout
+ * less the advance, is never negative. 0 means none (the program refuses an advance of 0).
+ */
+export function evidenceAdvance(stake: bigint, delta: readonly bigint[]): bigint {
+  let worst = stake;
+  for (const d of delta) {
+    const p = evidencePayout(stake, d < 0n ? d : 0n, 0n, 0n, 0n);
+    if (p < worst) worst = p;
+  }
+  return minBig((stake * EVIDENCE_ADVANCE_BPS) / 10_000n, worst);
+}
+
 /** The item id (also the kind-7 note's `asset`): low 63 bits of sha256("veiled-evidence" ‖ market_id LE ‖ nf1)[24..32]. */
 export function evidenceItemId(marketId: bigint, nf1: Uint8Array): bigint {
   if (nf1.length !== 32) throw new RangeError('nf1 must be 32 bytes');
@@ -104,9 +122,11 @@ export function evidenceContentHash(c: EvidenceContent): Uint8Array {
 
 /** PDA seeds (program `EVIDENCE_POT_SEED`, `EVIDENCE_ITEM_SEED`). */
 export const EVIDENCE_SEEDS = { pot: 'evidence_pot', item: 'evidence_item' } as const;
-/** Account sizes, discriminator included. */
+/** Account sizes, discriminator included. A new item is `EVIDENCE_ITEM_BYTES`; one committed before `prepaid` existed
+ * is `EVIDENCE_ITEM_LEGACY_BYTES` (it reads `prepaid` as 0, and grows the first time it takes an advance). */
 export const EVIDENCE_POT_BYTES = 199;
-export const EVIDENCE_ITEM_BYTES = 168;
+export const EVIDENCE_ITEM_BYTES = 176;
+export const EVIDENCE_ITEM_LEGACY_BYTES = 168;
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const programKey = (p: PublicKeyLike): PublicKey => (p instanceof PublicKey ? p : new PublicKey(pubkeyBytes(p)));
@@ -174,6 +194,8 @@ export interface EvidenceItem {
   receiptHash: Uint8Array;
   claimed: boolean;
   bump: number;
+  /** The advance the item took before its market was final (design §3.5); 0 when none, and for a legacy item. */
+  prepaid: bigint;
 }
 
 /**
@@ -229,6 +251,8 @@ export function decodeEvidenceItem(data: Uint8Array): EvidenceItem {
     receiptHash: r.fixed(32),
     claimed: r.bool(),
     bump: r.u8(),
+    // A legacy item ends at the bump (EVIDENCE_ITEM_LEGACY_BYTES): it has taken no advance.
+    prepaid: data.length >= EVIDENCE_ITEM_BYTES ? r.u64() : 0n,
   };
 }
 
@@ -246,4 +270,26 @@ export function evidenceItemPayout(
   if (winner === 0 || !item.judged) return item.stake;
   const k = winner - 1;
   return evidencePayout(item.stake, item.delta[k] ?? 0n, pot.subsidy, pot.pos[k] ?? 0n, pot.neg[k] ?? 0n);
+}
+
+/**
+ * What the final EVIDENCE_CLAIM pays (program `execute::claim`): the item's payout for `winner` (0 = cancelled) less
+ * the advance it already took. Its note then holds `stake − prepaid` units, all of which the claim spends.
+ */
+export function evidenceClaimPayout(
+  pot: Pick<EvidencePot, 'subsidy' | 'pos' | 'neg'>,
+  item: Pick<EvidenceItem, 'stake' | 'judged' | 'delta' | 'prepaid'>,
+  winner: number,
+): bigint {
+  const pay = evidenceItemPayout(pot, item, winner);
+  return pay > item.prepaid ? pay - item.prepaid : 0n;
+}
+
+/**
+ * The advance `item` can take now (EVIDENCE_CLAIM of exactly this many units before its market is final), or 0: it must
+ * be judged NEW, not claimed, and not have taken one yet. The caller checks the market is not final.
+ */
+export function evidenceAdvanceDue(item: Pick<EvidenceItem, 'stake' | 'judged' | 'verdict' | 'delta' | 'prepaid' | 'claimed'>): bigint {
+  if (!item.judged || item.verdict !== VERDICT.NEW || item.prepaid > 0n || item.claimed) return 0n;
+  return evidenceAdvance(item.stake, item.delta);
 }

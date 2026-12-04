@@ -48,11 +48,16 @@ export function encodePot(f: PotFields): Buffer {
 export interface ItemFields {
   itemId: bigint; marketId: bigint; index: number; contentHash: Uint8Array; committedSlot: number; committedAt: number; stake: bigint;
   verdict: number; judged: boolean; delta: bigint[]; pRefresh: number[]; pAfter: number[]; receiptHash: Uint8Array; claimed: boolean;
+  /** The advance taken (design §3.5). */
+  prepaid: bigint;
+  /** Written as committed before `prepaid` existed (168 bytes, no prepaid). */
+  legacy?: boolean;
 }
 export function itemFields(over: Partial<ItemFields> = {}): ItemFields {
   return {
     itemId: 77n, marketId: 424_242n, index: 0, contentHash: new Uint8Array(32).fill(1), committedSlot: 500, committedAt: 1_850_000_000,
-    stake: 5_000_000n, verdict: 0, judged: false, delta: [], pRefresh: [], pAfter: [], receiptHash: new Uint8Array(32), claimed: false, ...over,
+    stake: 5_000_000n, verdict: 0, judged: false, delta: [], pRefresh: [], pAfter: [], receiptHash: new Uint8Array(32), claimed: false, prepaid: 0n,
+    ...over,
   };
 }
 export function encodeItem(f: ItemFields): Buffer {
@@ -61,8 +66,9 @@ export function encodeItem(f: ItemFields): Buffer {
   quadBig(f.delta).forEach((x) => w.i64(x));
   quad(f.pRefresh).forEach((x) => w.u16(x));
   quad(f.pAfter).forEach((x) => w.u16(x));
-  // The bump is the program's last field (168 bytes in all).
-  return w.bytes(f.receiptHash).bool(f.claimed).u8(254).done();
+  // Then the bump, and `prepaid` last (176 bytes in all; a legacy item ends at the bump, 168 bytes).
+  w.bytes(f.receiptHash).bool(f.claimed).u8(254);
+  return f.legacy ? w.done() : w.u64(f.prepaid).done();
 }
 
 /** Venue instruction data: sha256("global:<name>")[..8] ‖ Borsh args (Task 2 signatures). */

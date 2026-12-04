@@ -34,8 +34,9 @@ export { ACTION as SDK_ACTION, KIND, VENUE_PROGRAM_ID as SDK_VENUE_PROGRAM_ID } 
 // Evidence pots (actions 16–17, the judge's instructions): PDAs, decoders, the item id and the content hash, plus the
 // payout twin of execute.rs `claim` (packages/sdk/src/venue/evidence.ts).
 export {
-  EVIDENCE_ITEM_BYTES, EVIDENCE_POT_BYTES, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceContentHash,
-  evidenceItemAddress, evidenceItemId, evidenceItemPayout, evidencePotAddress, VERDICT, type EvidenceItem, type EvidencePot,
+  EVIDENCE_ITEM_BYTES, EVIDENCE_ITEM_LEGACY_BYTES, EVIDENCE_POT_BYTES, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator,
+  evidenceAdvanceDue, evidenceClaimPayout, evidenceContentHash, evidenceItemAddress, evidenceItemId, evidenceItemPayout, evidencePotAddress,
+  VERDICT, type EvidenceItem, type EvidencePot,
 } from '../../../packages/sdk/src/venue/evidence.js';
 // The accounts after transact's own for the parlay and evidence actions (EVIDENCE: `[EvidencePot (w), Market]`).
 export { transactRemainingAccounts } from '../../../packages/sdk/src/program/instructions.js';

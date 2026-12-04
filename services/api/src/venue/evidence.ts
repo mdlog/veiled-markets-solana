@@ -16,7 +16,7 @@ import { PublicKey, type Connection, type VersionedTransactionResponse } from '@
 import type { EvidenceContentRow, EvidenceHistoryRow, Repository } from '../db/repository.js';
 import {
   decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceContentHash, evidencePotAddress, type EvidenceItem,
-  type EvidencePot,
+  type EvidencePot, evidenceAdvanceDue,
 } from '../sdk.js';
 import { badRequest, notFound } from '../util/errors.js';
 import { hex, InputError } from '../util/bytes.js';
@@ -316,6 +316,13 @@ export interface EvidenceItemView {
   delta: string[];
   receiptHash: string | null;
   claimed: boolean;
+  /** The advance this item already took (micro-USDC; design §3.5): its claim pays the payout less it. */
+  prepaid: string;
+  /**
+   * The advance it can take now, while its market is not final (judged NEW, not taken, not claimed): EVIDENCE_CLAIM of
+   * exactly this many units of its note. "0" when none.
+   */
+  advance: string;
   content?: EvidenceContent;
 }
 
@@ -341,7 +348,7 @@ export function itemView(r: ItemRead, n: number, tx: string | null, content: Evi
     index: i.index, itemId: i.itemId.toString(), address: r.address.toBase58(), contentHash: hex(i.contentHash), committedAt: Number(i.committedAt),
     committedSlot: Number(i.committedSlot), tx, stake: i.stake.toString(), verdict: i.verdict, judged: i.judged,
     pRefresh: i.judged ? i.pRefresh.slice(0, n) : null, pAfter: i.judged ? i.pAfter.slice(0, n) : null, delta: i.delta.slice(0, n).map(String),
-    receiptHash: i.judged ? hex(i.receiptHash) : null, claimed: i.claimed,
+    receiptHash: i.judged ? hex(i.receiptHash) : null, claimed: i.claimed, prepaid: i.prepaid.toString(), advance: evidenceAdvanceDue(i).toString(),
     ...(revealed && content ? { content: { note: content.note, links: content.links, salt: content.salt } } : {}),
   };
 }

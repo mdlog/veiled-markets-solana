@@ -67,6 +67,10 @@ const CLAIM_ITEM_FIELDS: Partial<ItemFields> = {
 };
 const claimMarket = (over: Parameters<typeof marketFields>[0] = {}) =>
   marketFields({ id: CLAIM_MARKET, n: 2, status: VENUE_STATUS.RESOLVED, winner: 1, closeTs: NOW - 7_200, reserves: [100n * M, 100n * M], ...over });
+/** The claim's market before its result (trading, closes in a day): the item judged NEW may take its advance. */
+const openClaimMarket = () => claimMarket({ status: VENUE_STATUS.ACTIVE, winner: 0, closeTs: NOW + 86_400, resolutionDeadline: NOW + 9 * 86_400 });
+/** The item's advance (design §3.5): a tenth of the stake, as No (Δ −0.39) would still pay 3.05. */
+const ADVANCE = 500_000n;
 
 type Env = Awaited<ReturnType<typeof envWith>>;
 
@@ -96,7 +100,7 @@ async function envWith(opts: Parameters<typeof makeVenueEnv>[0] = {}) {
   return Object.assign(env, { ensure, setPot, setItem });
 }
 
-type Name = 'evidence_commit' | 'evidence_claim';
+type Name = 'evidence_commit' | 'evidence_claim' | 'evidence_advance';
 const proven = new Map<Name, Proven & { quote: RelayQuote }>();
 
 beforeAll(async () => {
@@ -114,7 +118,16 @@ beforeAll(async () => {
     outAmount: STAKE, fee: BigInt(lq.relayer_fee), minOutput: 0n, market: CLAIM_ITEM, marketId: CLAIM_ITEM_ID, evidence: { marketId: CLAIM_MARKET },
   });
   proven.set('evidence_claim', { ...claim, quote: lq });
-}, 180_000);
+  // The advance: EVIDENCE_CLAIM of exactly ADVANCE units of the item's note while the market trades.
+  await env.setMarket(openClaimMarket());
+  const aq = await env.svc.quote({ action: 'evidence_claim', market: CLAIM_ITEM.toBase58(), amount: ADVANCE, slippageBps: 100 });
+  const advance = await proveVenue({
+    action: VENUE_ACTION.EVIDENCE_CLAIM, side: 0, noteKind: KIND.EVIDENCE, noteAsset: CLAIM_ITEM_ID, noteSub: 0, noteAmount: STAKE,
+    outAmount: ADVANCE, fee: BigInt(aq.relayer_fee), minOutput: 0n, market: CLAIM_ITEM, marketId: CLAIM_ITEM_ID,
+    evidence: { marketId: CLAIM_MARKET, advance: ADVANCE },
+  });
+  proven.set('evidence_advance', { ...advance, quote: aq });
+}, 240_000);
 
 const bodyOf = (name: Name, args: Record<string, unknown> = {}, top: Record<string, unknown> = {}): RelayRequest => {
   const p = proven.get(name)!;
@@ -123,6 +136,7 @@ const bodyOf = (name: Name, args: Record<string, unknown> = {}, top: Record<stri
 async function ready(name: Name, opts: Parameters<typeof makeVenueEnv>[0] = {}): Promise<Env> {
   const env = await envWith(opts);
   env.state.roots.push(proven.get(name)!.rootHex);
+  if (name === 'evidence_advance') await env.setMarket(openClaimMarket());
   return env;
 }
 const commitItem = () => new PublicKey(proven.get('evidence_commit')!.body.market!);
@@ -225,7 +239,7 @@ describe('/v1/quote for evidence actions', () => {
     expect(again.amount).toBe(q.amount);
   });
 
-  it('the commit fee covers the 168-byte item rent (the relayer pays it); a claim creates nothing', async () => {
+  it('the commit fee covers the 176-byte item rent (the relayer pays it); a claim creates nothing', async () => {
     const env = await envWith({ fees: { solUsd: 150, marginBps: 2000, priorityMicroLamports: 20_000, cuLimit: 1_000_000, minFee: 10_000n } });
     const q = await env.svc.quote({ action: 'evidence_commit', market: POT.toBase58(), amount: STAKE, slippageBps: 0 });
     expect(env.chain.rentCalls).toContain(EVIDENCE_ITEM_BYTES);
@@ -281,6 +295,100 @@ describe('/v1/quote for evidence actions', () => {
     dear.state.roots.push(proven.get('evidence_commit')!.rootHex);
     await rejects(dear.relay(bodyOf('evidence_commit')), 'create_fee_above_max', 503);
     expect(dear.run).not.toHaveBeenCalled();
+  });
+});
+
+describe('evidence advances (design §3.5): EVIDENCE_CLAIM of part of the note before the market is final', () => {
+  const quote = (env: Env, amount: bigint) => env.svc.quote({ action: 'evidence_claim', market: CLAIM_ITEM.toBase58(), amount, slippageBps: 0 });
+
+  it('relays the advance (real proof): the change note keeps the rest of the stake, the USDC note the advance less the fee', async () => {
+    const env = await ready('evidence_advance');
+    const p = proven.get('evidence_advance')!;
+    const { rest } = await relayAndMeasure(env, 'evidence_advance', CLAIM_MARKET);
+    expect(rest[1]!.isWritable).toBe(true);
+    expect(p.plan.args.outAmount).toBe(ADVANCE);
+    expect(p.plan.change).toMatchObject({ kind: KIND.EVIDENCE, asset: CLAIM_ITEM_ID, amount: STAKE - ADVANCE });
+    expect(p.plan.mint).toMatchObject({ kind: KIND.USDC });
+  });
+
+  it('quotes the advance: amount = the advance, paid now less the relayer fee; the market\'s result is not needed', async () => {
+    const q = proven.get('evidence_advance')!.quote;
+    const fee = BigInt(q.relayer_fee);
+    expect(q).toMatchObject({
+      action: 'evidence_claim', market: CLAIM_ITEM.toBase58(), amount: ADVANCE.toString(), expected_output: (ADVANCE - fee).toString(),
+      evidence: { item: CLAIM_ITEM.toBase58(), stake: STAKE.toString(), payout: ADVANCE.toString(), winner: null, advance: true, prepaid: '0' },
+    });
+    // A full-size item grows nothing: the rent is the nullifiers' only.
+    expect(q.network_rent_lamports).toBe((2 * NULLIFIER_RENT).toString());
+  });
+
+  it('refuses what the program would: the whole note before the result, a wrong amount, no NEW verdict, a second advance', async () => {
+    const env = await envWith();
+    await env.setMarket(openClaimMarket());
+    // The rest of the note waits for the result; the error names the advance open now.
+    const early = await rejects(quote(env, STAKE), 'market_not_final');
+    expect(early.details).toMatchObject({ advance: ADVANCE.toString() });
+    await rejects(quote(env, ADVANCE - 1n), 'evidence_wrong_advance');
+    await rejects(quote(env, ADVANCE + 1n), 'evidence_wrong_advance');
+    env.setItem({ ...CLAIM_ITEM_FIELDS, verdict: 2, delta: [0n, 0n], pAfter: [5000, 5000] });
+    await rejects(quote(env, ADVANCE), 'evidence_no_advance');
+    env.setItem({ ...CLAIM_ITEM_FIELDS, verdict: 0, judged: false, delta: [], pRefresh: [], pAfter: [] });
+    await rejects(quote(env, ADVANCE), 'evidence_no_advance');
+    // Taken: the note now holds the rest, which still waits; another advance is refused.
+    env.setItem({ ...CLAIM_ITEM_FIELDS, prepaid: ADVANCE });
+    await rejects(quote(env, ADVANCE), 'evidence_advance_taken');
+    expect((await rejects(quote(env, STAKE - ADVANCE), 'market_not_final')).details).toMatchObject({ advance: '0' });
+    // A relay of the advance on such an item is refused before any SOL is spent.
+    env.state.roots.push(proven.get('evidence_advance')!.rootHex);
+    await rejects(env.relay(bodyOf('evidence_advance')), 'evidence_advance_taken');
+    expect(env.run).not.toHaveBeenCalled();
+  });
+
+  it('once final, the claim spends the rest of the note and pays the payout less the advance', async () => {
+    const env = await envWith();
+    env.setItem({ ...CLAIM_ITEM_FIELDS, prepaid: ADVANCE });
+    // The whole stake is no longer the note: the rest is.
+    await rejects(quote(env, STAKE), 'evidence_wrong_stake');
+    await rejects(quote(env, ADVANCE), 'evidence_wrong_stake');
+    const q = await quote(env, STAKE - ADVANCE);
+    const fee = BigInt(q.relayer_fee);
+    // 5 × 1.21 = 6.05 in all, 0.5 of it paid already.
+    expect(q).toMatchObject({
+      amount: (STAKE - ADVANCE).toString(), expected_output: (6_050_000n - ADVANCE - fee).toString(),
+      evidence: { payout: (6_050_000n - ADVANCE).toString(), winner: 1, advance: false, prepaid: ADVANCE.toString() },
+    });
+    // Cancelled: the stake back, less the advance.
+    await env.setMarket(claimMarket({ status: VENUE_STATUS.CANCELLED, winner: 0 }));
+    expect((await quote(env, STAKE - ADVANCE)).evidence).toMatchObject({ payout: (STAKE - ADVANCE).toString(), winner: 0 });
+    // An item whose advance already covered its whole payout has nothing left to claim.
+    const bold = evidenceDeltas([10000, 0], [500, 9500]);
+    env.setPot({ ...CLAIM_POT, pos: bold.map((d) => (d > 0n ? d : 0n)), neg: bold.map((d) => (d < 0n ? -d : 0n)) });
+    env.setItem({ ...CLAIM_ITEM_FIELDS, delta: bold, pRefresh: [10000, 0], pAfter: [500, 9500], prepaid: 487_500n });
+    await env.setMarket(claimMarket({ winner: 1 }));
+    await rejects(quote(env, STAKE - 487_500n), 'evidence_lost');
+  });
+
+  it('an advance on an item committed before the advance existed (168 bytes) prices the rent of its growth', async () => {
+    const priced = { fees: { solUsd: 150, marginBps: 2000, priorityMicroLamports: 20_000, cuLimit: 1_000_000, minFee: 10_000n } };
+    const env = await envWith(priced);
+    await env.setMarket(openClaimMarket());
+    const full = await quote(env, ADVANCE);
+    env.setItem({ ...CLAIM_ITEM_FIELDS, legacy: true });
+    const q = await quote(env, ADVANCE);
+    const grow = rentFor(EVIDENCE_ITEM_BYTES) - rentFor(EVIDENCE_ITEM_BYTES - 8);
+    expect(grow).toBe(8 * 6_960);
+    expect(BigInt(q.network_rent_lamports) - BigInt(full.network_rent_lamports)).toBe(BigInt(grow));
+    expect(BigInt(q.network_cost_usdc)).toBeGreaterThan(BigInt(full.network_cost_usdc));
+    expect(q.evidence).toMatchObject({ advance: true, prepaid: '0' });
+    // The final claim of a legacy item grows nothing.
+    env.setItem({ ...CLAIM_ITEM_FIELDS, legacy: true });
+    await env.setMarket(claimMarket());
+    expect((await quote(env, STAKE)).network_rent_lamports).toBe((2 * NULLIFIER_RENT).toString());
+    // The relay reads the same growth rent (the default env prices SOL at 0: the fee floor holds) and relays it.
+    const plain = await ready('evidence_advance');
+    plain.setItem({ ...CLAIM_ITEM_FIELDS, legacy: true });
+    expect(await plain.relay(bodyOf('evidence_advance'))).toMatchObject({ status: 'confirmed' });
+    expect(plain.chain.rentCalls).toContain(EVIDENCE_ITEM_BYTES - 8);
   });
 });
 

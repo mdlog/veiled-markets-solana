@@ -16,4 +16,4 @@ pub mod math;
 pub mod state;
 
 pub use instructions::*;
-pub use state::{EvidenceItem, EvidencePot};
+pub use state::{EvidenceItem, EvidencePot, EVIDENCE_ITEM_LEGACY_LEN};

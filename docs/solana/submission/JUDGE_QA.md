@@ -122,6 +122,8 @@ opposite items net zero or less: hedging does not pay, whoever sends them.
 - **Where the market opens.** Each real-event market opened at the same AI forecast its pot starts from.
 - **The formula.** A rescaled Brier score, `Q = (1 + 2·p_o − Σ p_k²) / 2`; an item's Δ is Q after it minus Q after
   the judge's refresh.
+- **Paid before the result.** An item judged new can take an advance, once: a tenth of its stake, never more than it
+  is paid whatever wins. The claim pays the rest, so the total does not change.
 
 **Evidence.** README "Evidence pots and the AI resolver"; DEVNET.md "Evidence pots and the AI resolver, end to end";
 `docs/solana/EVIDENCE-DESIGN.md`.
@@ -166,7 +168,8 @@ the commit or the claim; the relayer signs both.
 
 **If pressed.**
 - **The starter:** `curl -fsSL https://veiled.mdloglabs.org/agent-start.mjs | node --input-type=module - pots`.
-- **Sends and claims** go through `scripts/devnet/evidence-agent.mts`, which runs the same SDK and prover as the app.
+- **Sends, advances and claims** go through the SDK's `veiled-agent` command (`packages/sdk/src/agent`; in the
+  repository, `scripts/devnet/evidence-agent.mts`), the same SDK and prover as the app.
 
 **Evidence.** README facts table ("For AI agents"); `app/public/skill.md`.
 

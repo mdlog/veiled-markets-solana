@@ -108,12 +108,34 @@ Where the money goes (so that no one can profit from a sender's loss):
 
 - Commit: private action EVIDENCE_COMMIT. Spends a USDC note of `S + fee`, mints a kind-7 EVIDENCE note
   (asset = the item id, sub 0, amount S). The relayer signs.
-- Claim: private action EVIDENCE_CLAIM. Spends the evidence note, mints a USDC note of `pay_i − fee`.
+- Claim: private action EVIDENCE_CLAIM. Spends the evidence note, mints a USDC note of `pay_i − fee`. The advance
+  (§3.5) is the same action on part of the note: it mints a USDC note of `advance_i − fee` and leaves the rest of the
+  stake in a kind-7 change note.
 - The note stays origin-bound (B1), like LP, turbo and parlay notes: payouts return to the same person's balance.
 - The client computes the content hash itself (the canonical form is fixed, §5), commits, and only then sends the
   content to the API, which accepts it only for an item already on chain with that hash. The content is published at
   the cutoff with its salt, so anyone can check it. Content that has not arrived 3 minutes after its commit is judged
   "unverifiable" (stake refunded), so the in-order queue never stalls for long.
+
+### 3.5 The advance
+
+A sender whose evidence the judge rules "new information" need not wait for the market to resolve to see some of it:
+before the market is final, the item can take an advance of part of its payout, once.
+
+    advance_i = min(S · 10% , min over o of pay_i(o) with Δ_i(o) clamped to ≤ 0)
+
+- The second term is what the item is paid whatever wins, as the pot stands: the stake less its worst loss. Gains are
+  left out because `r` (§3.3) can still shrink as later items are judged; losses cannot change once judged. So the
+  advance is never more than the final payout, whatever wins (the claim pays `pay_i − advance_i ≥ 0`).
+- Only a judged item with verdict "new", not claimed, no advance taken, amount > 0, and only before the market is
+  resolved or cancelled. A cancelled market pays the rest of the stake (`S − advance_i`).
+- It is an EVIDENCE_CLAIM of exactly `advance_i` from the item's note. The pool's change note keeps `S − advance_i`
+  units of the same kind-7 class, so the pool program does not change. The item records `prepaid`; the claim spends
+  the rest of the note (`S − prepaid`) and pays `pay_i − prepaid`. The total paid per item, and so the close math
+  (`B − G`), is unchanged.
+- Hedging is unchanged: the advance is paid out of the item's own final payout, never on top of it.
+- Items committed before `prepaid` existed (168 bytes, devnet) are judged and claimed as before; taking an advance
+  grows the account to 176 bytes, the relayer paying the rent top-up (it is in the quoted fee).
 
 ## 4. On-chain changes (approach: new venue actions, the parlay pattern)
 
@@ -144,7 +166,8 @@ Accounts
 - `EvidenceItem` PDA `["evidence_item", item_id u64 LE]` with `item_id` at byte offset 8 (where `Market.id` sits, so
   the pool's `market_id_of` reads it): item_id = low 63 bits of `sha256("veiled-evidence" ‖ market_id ‖ nf1)`,
   market_id, index u32, content_hash, committed_slot, committed_at, stake, verdict u8, judged bool, delta [i64; 4]
-  (scaled 1e8), p_refresh [u16; 4], p_after [u16; 4], receipt_hash, claimed bool.
+  (scaled 1e8), p_refresh [u16; 4], p_after [u16; 4], receipt_hash, claimed bool, bump, prepaid u64 (the advance
+  paid, §3.5; 176 bytes in all, 168 before it existed).
 
 Instructions
 - `open_evidence_pot(stake, subsidy, cutoff, judge, p0)`: admin signs, subsidy from the admin's USDC to the vault.
@@ -154,7 +177,10 @@ Instructions
 - `close_evidence_pot()`: admin; once the market is final; pays the funder `B − G` (§3.3) and marks the pot closed.
   Claims keep working after it.
 - `execute` actions 16 (create item, `now < cutoff`, pot open) and 17 (pay per §3.3 once the market is resolved or
-  cancelled; marks claimed; pays from the vault to the pool, returns `usdc_out`).
+  cancelled, spending the rest of the note: `S − prepaid`; marks claimed; pays from the vault to the pool, returns
+  `usdc_out`). Before the market is final, 17 of exactly the advance (§3.5) pays it and records `prepaid`; any other
+  amount is refused (`NotFinal`, `EvidenceWrongAdvance`, `EvidenceAdvanceTaken`, `EvidenceNoAdvance`).
+  Event `EvidenceAdvanced { pot, item, item_id, market_id, amount, balance }`.
 - Events for each, carrying the numbers above.
 - The vault invariant gains Σ pot.balance.
 

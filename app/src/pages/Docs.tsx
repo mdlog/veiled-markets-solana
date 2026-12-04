@@ -1030,7 +1030,8 @@ sell outcome i, releasing t (gross) for the shares offered:
                   ['Commit (16)', <>Private and relayed: <C>EVIDENCE_COMMIT</C> spends the stake from a note and puts only the sha256 of <C>{'{market, note, links, salt}'}</C> on chain. The slot fixes the item&apos;s place in the queue. The text goes to the API only after the commit is on chain, and the API refuses text for a hash that is not.</>],
                   ['Judge', <>In commit order, before the close: the judge writes a refresh on public information (credited to nobody) and its forecast after reading the item, both on chain with the hash of a receipt. A verdict is new information, duplicate (naming the earlier item), unverifiable or irrelevant; only new information may move the forecast. Text still missing 3 minutes after its commit is judged unverifiable.</>],
                   ['Reveal', 'From the cutoff the API serves every text with its salt and the full receipts (reasoning and sources read), so anyone can check each hash. Before it, only the verdicts and the numbers.'],
-                  ['Claim (17)', <>Private and relayed: <C>EVIDENCE_CLAIM</C> spends the item&apos;s note once the market is resolved or cancelled and returns the payout as a USDC note. Claims never expire.</>],
+                  ['Advance (17)', <>Before the result, an item judged new information can take a tenth of its stake, once, never more than it is paid whatever wins (the stake less its worst loss, fixed at the verdict). It is <C>EVIDENCE_CLAIM</C> of exactly that amount; the proof&apos;s change note keeps the rest of the stake.</>],
+                  ['Claim (17)', <>Private and relayed: <C>EVIDENCE_CLAIM</C> spends what the item&apos;s note holds once the market is resolved or cancelled and returns the payout, less any advance, as a USDC note. Claims never expire.</>],
                 ]}
               />
               <CodeBlock title="payout (rescaled Brier score; forecasts in bps, computed by the program at claim)">{`Q(p, o) = (1 + 2·p_o − Σ_k p_k²) / 2
@@ -1228,7 +1229,7 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
                       ['14', 'PARLAY_BUY', 'balance', 'parlay ticket', 'a ticket of 2–4 legs against the parlay pool; the note holds its potential payout'],
                       ['15', 'PARLAY_CLAIM', 'parlay ticket', 'balance', 'a won ticket’s payout less the win fee, or the stake when a leg was cancelled'],
                       ['16', 'EVIDENCE_COMMIT', 'balance', 'evidence item', 'stakes on an item whose content hash is in recipient; before the pot’s cutoff'],
-                      ['17', 'EVIDENCE_CLAIM', 'evidence item', 'balance', 'the item’s payout once the market is resolved or cancelled'],
+                      ['17', 'EVIDENCE_CLAIM', 'evidence item', 'balance', 'the item’s payout less its advance once the market is resolved or cancelled; before that, exactly its advance'],
                     ]),
               ]}
             />

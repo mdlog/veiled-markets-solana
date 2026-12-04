@@ -56,7 +56,7 @@ import {
 import { mockVenueExecute, mockVenueQuote } from './mock/venue'
 import { mockTurboBet, mockTurboClaim } from './mock/turbo'
 import { mockParlayBuy, mockParlayClaim, mockParlayQuote } from './mock/parlay'
-import { mockEvidenceClaim, mockEvidenceCommit, mockEvidenceQuote, mockEvidenceSetTx } from './mock/evidence'
+import { mockEvidenceAdvance, mockEvidenceClaim, mockEvidenceCommit, mockEvidenceQuote, mockEvidenceSetTx } from './mock/evidence'
 import { checkRelayBody } from './mock/relay-body'
 import type { NoteKeys } from './private'
 
@@ -843,22 +843,29 @@ export class MockEngine implements PrivateEngine {
     if (total === 0n) throw new DataError('insufficient-balance', 'The private stake for this evidence is not in this wallet, or it was already claimed.')
     const parts = partsFor(a.snapshot.notes, KIND.EVIDENCE, itemId, 0, total)
     const item = evidenceItemAddress(itemId).toBase58()
-    // The relayer's quote on the item: the payout less the fee (it refuses a lost item, or one paying no more than the fee).
-    const q = mockEvidenceQuote({ action: 'evidence_claim', amount: total, market: item })
+    // An advance (design §3.5) spends exactly the advance before the result; the change note keeps the rest of the stake.
+    const advance = a.action === 'advance'
+    const spend = advance ? (a.amount ?? 0n) : total
+    if (advance && (spend <= 0n || spend >= total)) throw new DataError('relayer-refused', 'This evidence has no advance to take.', 'Nothing was spent.')
+    // The relayer's quote on the item: the payout (or advance) less the fee (it refuses a lost item, or one paying no more than the fee).
+    const q = mockEvidenceQuote({ action: 'evidence_claim', amount: spend, market: item })
     const fee = BigInt(q.relayer_fee)
     const received = BigInt(q.expected_output)
     const r = await this.demoAction(
       a.keys,
       parts[0] as { tree: number; notes: OwnedNote[] },
-      { action: ACTION.EVIDENCE_CLAIM, side: 0, market: item, marketId: itemId, outAmount: total, fee, minOutput: 0n, recipient: null, evidence: { marketId } },
+      {
+        action: ACTION.EVIDENCE_CLAIM, side: 0, market: item, marketId: itemId, outAmount: spend, fee, minOutput: 0n, recipient: null,
+        evidence: advance ? { marketId, advance: spend } : { marketId },
+      },
       on,
-      () => mockEvidenceClaim({ itemId: a.itemId! }) - fee,
+      () => (advance ? mockEvidenceAdvance({ itemId: a.itemId! }) : mockEvidenceClaim({ itemId: a.itemId! })) - fee,
       (plan) => plan.evidence?.item.toBase58() ?? '',
       wire,
     )
     const ev = r.plan.evidence!
     return {
-      ...this.result({ ms: r.ms, count: 1, signatures: [r.signature] }, relayer, evidenceFootprint('claim', relayer, total)),
+      ...this.result({ ms: r.ms, count: 1, signatures: [r.signature] }, relayer, evidenceFootprint(advance ? 'advance' : 'claim', relayer, spend)),
       itemId: ev.itemId.toString(),
       item: ev.item.toBase58(),
       fee,

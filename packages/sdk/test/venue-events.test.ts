@@ -1,5 +1,5 @@
 // The venue event decoder (program/venue-events.ts) against @anchor-lang/core's BorshCoder over the same IDL: every one
-// of the 35 IDL events encoded by Anchor with values that reach the edges of their types (u64 above 2^53, negative
+// of the 36 IDL events encoded by Anchor with values that reach the edges of their types (u64 above 2^53, negative
 // i64 and i32, multi-byte strings), decoded field for field; the Stage 1 prefixes of Resolved and Cancelled; trailing
 // bytes; payloads that do not decode and later-stage events (kept as Unknown); the innermost-program rule of
 // parseVenueEvents; and the subject (market, round, feed or ticket) of each event.
@@ -91,9 +91,9 @@ function sampleEvent(name: string): { data: Record<string, unknown>; want: Recor
 const asRecord = (e: VenueEvent) => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, k === 'name' ? v : norm(v)]));
 
 describe('decodeVenueEvent: every IDL event, field for field against the Anchor coder', () => {
-  it('the SDK decodes exactly the IDL events (35)', () => {
+  it('the SDK decodes exactly the IDL events (36)', () => {
     expect([...VENUE_EVENT_NAMES].sort()).toEqual(IDL.events.map((e) => e.name).sort());
-    expect(VENUE_EVENT_NAMES).toHaveLength(35);
+    expect(VENUE_EVENT_NAMES).toHaveLength(36);
   });
 
   for (const name of VENUE_EVENT_NAMES) {
@@ -198,7 +198,7 @@ describe('parseVenueEvents and venueEventSubject', () => {
     expect(subject('TicketClosed')?.toBase58()).toBe(key(0).toBase58());
     expect(subject('ParlayConfigSet')).toBeNull();
     expect(subject('ParlayPoolChanged')).toBeNull();
-    for (const name of ['EvidencePotOpened', 'ForecastRefreshed', 'EvidenceCommitted', 'EvidenceJudged', 'EvidenceClaimed', 'EvidencePotClosed']) {
+    for (const name of ['EvidencePotOpened', 'ForecastRefreshed', 'EvidenceCommitted', 'EvidenceJudged', 'EvidenceClaimed', 'EvidencePotClosed', 'EvidenceAdvanced']) {
       expect(subject(name)?.toBase58(), name).toBe(key(0).toBase58());
     }
   });

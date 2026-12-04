@@ -6,7 +6,7 @@
 // `pots` lists the open markets whose evidence pot still takes evidence: the AI judge's forecast, how many items it
 // has read, the stake, and the time left. `show` prints one pot: its forecast history, every item's verdict and move,
 // and what each judged item gains or loses on its stake if each outcome wins (as the pot stands now, the program's
-// own formula). It only reads the public API (VEILED_API, default https://veiled.mdloglabs.org); sending and claiming need the
+// own formula), with its advance: a tenth of the stake an item judged new can take before the result. It only reads the public API (VEILED_API, default https://veiled.mdloglabs.org); sending and claiming need the
 // private SDK and prover (see https://veiled.mdloglabs.org/skill.md).
 const API = (process.env.VEILED_API || 'https://veiled.mdloglabs.org').replace(/\/$/, '');
 const [cmd = 'pots', arg] = process.argv.slice(2);
@@ -91,6 +91,9 @@ async function show(id) {
       console.log(gains.every((g) => g === 0n)
         ? `      pays: the stake back whatever the result`
         : `      pays: ${gains.map((g, k) => `if ${labels[k] ?? `#${k + 1}`} wins ${signed(g)}`).join(', ')} mUSDC on a ${usdc(stake)} stake (as the pot stands now, before the claim fee)`);
+      // The advance (an older API sends neither field): paid already, or open now until the market is final.
+      if (BigInt(it.prepaid ?? '0') > 0n) console.log(`      advance paid: ${usdc(it.prepaid)}; the claim pays the rest`);
+      else if (BigInt(it.advance ?? '0') > 0n) console.log(`      advance open now: ${usdc(it.advance)} (its sender can take it before the result)`);
     }
   }
   if (!ev.items.length) console.log('  none yet: an early, new fact is read first.');

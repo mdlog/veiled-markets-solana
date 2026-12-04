@@ -15,9 +15,10 @@ import { transact, transactAccounts, transactRemainingAccounts, type TransactPar
 import { VENUE_IDL } from '../src/program/venue-idl.js';
 import { IncrementalTree } from '../src/tree.js';
 import {
-  EVIDENCE_ITEM_BYTES, EVIDENCE_POT_BYTES, EVIDENCE_SCORE_ONE, VERDICT, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator,
-  evidenceContentHash, evidenceDeltas, evidenceGainsOwed, evidenceItemAddress, evidenceItemId, evidenceItemPayout,
-  evidencePayout, evidencePotAddress, evidenceScore, isValidForecast,
+  EVIDENCE_ADVANCE_BPS, EVIDENCE_ITEM_BYTES, EVIDENCE_ITEM_LEGACY_BYTES, EVIDENCE_POT_BYTES, EVIDENCE_SCORE_ONE, VERDICT, decodeEvidenceItem,
+  decodeEvidencePot, evidenceAccountDiscriminator, evidenceAdvance, evidenceAdvanceDue, evidenceClaimPayout, evidenceContentHash,
+  evidenceDeltas, evidenceGainsOwed, evidenceItemAddress, evidenceItemId, evidenceItemPayout, evidencePayout, evidencePotAddress,
+  evidenceScore, isValidForecast,
 } from '../src/venue/evidence.js';
 import { marketPda, vaultPda, venueConfigPda } from '../src/venue/ids.js';
 import { evidence } from '../src/venue/index.js';
@@ -85,6 +86,52 @@ describe('evidence payout (gains from the subsidy only)', () => {
       expect(paid <= evidenceGainsOwed(S, subsidy, pos)).toBe(true);
       expect(evidenceGainsOwed(S, subsidy, pos) <= subsidy).toBe(true);
     }
+  });
+});
+
+describe('evidence advance (math.rs advance, design §3.5)', () => {
+  it('is a tenth of the stake, capped by what the worst outcome pays', () => {
+    expect(EVIDENCE_ADVANCE_BPS).toBe(1_000n);
+    // The Slovenia item (+44.24 / −11.76 points): No still pays 4.41, so a tenth.
+    expect(evidenceAdvance(S, [44_240_000n, -11_760_000n])).toBe(500_000n);
+    // A bold call 100/0 → 5/95: Δ(Yes) = −90.25 points, so Yes pays 0.4875 and caps the advance.
+    const bold = evidenceDeltas([10000, 0], [500, 9500]);
+    expect(bold[0]).toBe(-90_250_000n);
+    expect(evidenceAdvance(S, bold)).toBe(487_500n);
+    // All in on the wrong side pays 0: no advance.
+    expect(evidenceAdvance(S, [-EVIDENCE_SCORE_ONE, EVIDENCE_SCORE_ONE])).toBe(0n);
+    // No loss anywhere: a tenth; too small a stake rounds to 0.
+    expect(evidenceAdvance(S, [0n, 0n, 0n, 0n])).toBe(500_000n);
+    expect(evidenceAdvance(7n, [0n, 0n])).toBe(0n);
+  });
+
+  it('never exceeds any outcome\'s payout, so the claim after it is never negative', () => {
+    for (const before of [[5000, 5000], [9000, 1000], [2000, 8000], [10000, 0], [3400, 3300, 3300]]) {
+      for (const after of [[5000, 5000], [9900, 100], [100, 9900], [0, 10000], [6000, 2000, 2000], [0, 0, 10000]]) {
+        if (after.length !== before.length) continue;
+        const d = evidenceDeltas(before, after);
+        const a = evidenceAdvance(S, d);
+        for (const subsidy of [0n, 1_000_000n, 50_000_000n]) {
+          for (const delta of d) expect(evidencePayout(S, delta, subsidy, 1n << 40n, 0n) >= a).toBe(true);
+        }
+        expect(a <= S / 10n).toBe(true);
+      }
+    }
+  });
+
+  it('what is due: an advance only for a NEW verdict not yet advanced or claimed; the claim pays the rest', () => {
+    const item = { stake: S, judged: true, verdict: VERDICT.NEW, delta: [16_000_000n, -24_000_000n, 0n, 0n], prepaid: 0n, claimed: false };
+    expect(evidenceAdvanceDue(item)).toBe(500_000n);
+    expect(evidenceAdvanceDue({ ...item, judged: false })).toBe(0n);
+    expect(evidenceAdvanceDue({ ...item, verdict: VERDICT.DUPLICATE })).toBe(0n);
+    expect(evidenceAdvanceDue({ ...item, prepaid: 500_000n })).toBe(0n);
+    expect(evidenceAdvanceDue({ ...item, claimed: true })).toBe(0n);
+    const pot = { subsidy: 50_000_000n, pos: [16_000_000n, 0n, 0n, 0n], neg: [0n, 24_000_000n, 0n, 0n] };
+    const taken = { ...item, prepaid: 500_000n };
+    expect(evidenceClaimPayout(pot, taken, 1)).toBe(5_300_000n);
+    expect(evidenceClaimPayout(pot, taken, 2)).toBe(3_300_000n);
+    expect(evidenceClaimPayout(pot, taken, 0)).toBe(S - 500_000n);
+    expect(evidenceClaimPayout(pot, item, 2)).toBe(3_800_000n);
   });
 });
 
@@ -176,7 +223,7 @@ describe('evidence account decoders (bytes written by the program)', () => {
     expect(pot.judged).toBeGreaterThan(0);
   });
 
-  it('EvidenceItem: 168 bytes, item_id at offset 8, the bump last', () => {
+  it('EvidenceItem: 176 bytes, item_id at offset 8, the bump then prepaid last', () => {
     expect(VECTORS.items.length).toBeGreaterThanOrEqual(2);
     for (const v of VECTORS.items) {
       const data = hexToBytes(v.dataHex);
@@ -184,9 +231,24 @@ describe('evidence account decoders (bytes written by the program)', () => {
       const it = decodeEvidenceItem(data);
       expect(fields(it)).toEqual(vectorFields(v));
       expect(new DataView(data.buffer, data.byteOffset + 8, 8).getBigUint64(0, true)).toBe(it.itemId);
+      expect(data[EVIDENCE_ITEM_LEGACY_BYTES - 1]).toBe(it.bump);
+      expect(new DataView(data.buffer, data.byteOffset + EVIDENCE_ITEM_LEGACY_BYTES, 8).getBigUint64(0, true)).toBe(it.prepaid);
       expect(evidenceItemAddress(it.itemId).toBase58()).toBe(v.address);
     }
     expect(VECTORS.items.some((v) => v.judged === true) && VECTORS.items.some((v) => v.judged === false)).toBe(true);
+  });
+
+  it('a legacy item (168 bytes, committed before the advance existed) reads prepaid 0', () => {
+    const v = VECTORS.items.find((x) => x.judged === true)!;
+    const full = hexToBytes(v.dataHex);
+    const legacy = full.slice(0, EVIDENCE_ITEM_LEGACY_BYTES);
+    const it = decodeEvidenceItem(legacy);
+    expect({ ...fields(it), prepaid: undefined }).toEqual({ ...vectorFields(v), prepaid: undefined });
+    expect(it.prepaid).toBe(0n);
+    // An advance written in the last 8 bytes is read back.
+    const taken = full.slice();
+    new DataView(taken.buffer).setBigUint64(EVIDENCE_ITEM_LEGACY_BYTES, 487_500n, true);
+    expect(decodeEvidenceItem(taken).prepaid).toBe(487_500n);
   });
 
   it('the discriminators are the IDL\'s, and Anchor\'s coder reads the same bytes', () => {
@@ -366,6 +428,32 @@ describe('private actions 16-17: planTransact, ext and transact accounts', () =>
     expect(() => claim({ noEvidence: true })).toThrow(/needs `evidence`/);
     expect(() => claim({ contentHash })).toThrow(/only for EVIDENCE_COMMIT/);
     expect(() => claim({ market: null })).toThrow(/item PDA/);
+  });
+
+  it('EVIDENCE_CLAIM as an advance: spends exactly the advance; the change note keeps the rest of the stake', () => {
+    const itemId = evidenceItemId(marketId, new Uint8Array(32).fill(5));
+    const blinding = 987_654_321n;
+    const c = commitment({ kind: KIND.EVIDENCE, asset: itemId, sub: 0, amount: S, ownerBlind: ownerBlindFor(alice.pk, blinding, alice.origin) });
+    const tree = IncrementalTree.fromLeaves([c, 0n], { id: 0 });
+    const note: OwnedNote = { tree: 0, index: 0, commitment: c, kind: KIND.EVIDENCE, asset: itemId, sub: 0, amount: S, blinding, nullifier: 1n, status: 'unspent', minted: false };
+    const advance = (outAmount: bigint, adv: bigint) =>
+      planTransact({
+        ...common(alice, tree), notes: [note], action: ACTION.EVIDENCE_CLAIM, side: 0, market: evidenceItemAddress(itemId), marketId: itemId,
+        outAmount, fee: 10_000n, minOutput: 0n, recipient: null, now: FIXTURE_NOW, evidence: { marketId, advance: adv },
+      });
+    const p = advance(500_000n, 500_000n);
+    expect(p.change).toMatchObject({ kind: KIND.EVIDENCE, asset: itemId, sub: 0, amount: S - 500_000n });
+    expect(p.mint).toMatchObject({ kind: KIND.USDC, asset: 1n, sub: 0 });
+    expect(p.args).toMatchObject({ action: 17, outAmount: 500_000n });
+    expect(() => advance(500_001n, 500_000n)).toThrow(/exactly the advance/);
+    expect(() => advance(S, S)).toThrow(/less than the evidence note/);
+    expect(() => advance(0n, 0n)).toThrow(/positive|more than 0/);
+    expect(() => commit({ ...{}, action: ACTION.EVIDENCE_COMMIT })).not.toThrow();
+    expect(() => planTransact({
+      ...common(alice, usdcTree), notes: inputs, action: ACTION.EVIDENCE_COMMIT, side: 0, market: null, marketId: null,
+      outAmount: S + 10_000n, fee: 10_000n, minOutput: 0n, recipient: null, now: FIXTURE_NOW,
+      evidence: { marketId, contentHash, advance: 1n },
+    })).toThrow(/only for EVIDENCE_CLAIM/);
   });
 
   it('encodeExt: EVIDENCE_COMMIT binds a non-zero content hash; EVIDENCE_CLAIM a zero recipient', () => {

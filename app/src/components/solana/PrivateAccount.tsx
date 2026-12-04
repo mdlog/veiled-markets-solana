@@ -19,7 +19,10 @@ import { useVault } from '@/lib/solana/vault'
 import { FEATURES, KIND } from '@/lib/solana/config'
 import { listVenueMarkets, venueDisplay } from '@/lib/solana/venue'
 import { claimTurbo, readTurboRound, sideName, turboDue, type TurboDue } from '@/lib/solana/turbo'
-import { claimEvidence, evidenceDue, evidenceMarketOf, findEvidenceItem, readEvidenceClaim, VERDICT_LABEL, type EvidenceDue, type EvidenceItem, type EvidencePot } from '@/lib/solana/evidence'
+import {
+  claimEvidence, evidenceDue, evidenceMarketOf, findEvidenceItem, readEvidenceClaim, takeEvidenceAdvance, VERDICT_LABEL, type EvidenceDue, type EvidenceItem,
+  type EvidencePot,
+} from '@/lib/solana/evidence'
 import { usePrivateConfig } from '@/lib/solana/mode'
 import type { VenueMarketSummary } from '@/lib/solana/venue'
 import type { VenueStatus } from '@veiled/sdk/api/types'
@@ -178,10 +181,10 @@ function RowLink({ to, children }: { to: string; children: React.ReactNode }) {
 }
 
 /** After a claim: where it went, and the relayed transaction. */
-function ClaimedNote({ tx }: { tx: string }) {
+function ClaimedNote({ tx, label = 'View the relayed claim' }: { tx: string; label?: string }) {
   return (
     <a href={explorerTx(tx)} target="_blank" rel="noopener noreferrer" className="mt-0.5 block text-xs text-brand-400 hover:text-brand-300">
-      View the relayed claim
+      {label}
     </a>
   )
 }
@@ -425,18 +428,28 @@ function TurboRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowState
   )
 }
 
-/** What an evidence row says its stake is owed, in words: while open, each outcome's payout and its gain or loss. */
+/**
+ * What an evidence row says its stake is owed, in words: while open, each outcome's payout and its gain or loss, and the
+ * advance (open now, or taken: part of those payouts); once final, what the claim pays.
+ */
 function evidenceDueText(due: EvidenceDue | null, labels: string[], stake: bigint): string {
   if (!due) return 'Reading the pot…'
   switch (due.state) {
-    case 'claim': return `Resolved: your evidence pays ${formatUsdc(due.pay)}.`
-    case 'refund': return 'Cancelled market: your stake comes back.'
-    case 'lost': return 'Lost: nothing to claim.'
+    case 'claim': return due.prepaid > 0n
+      ? `Resolved: your evidence pays ${formatUsdc(due.pay)} more (${formatUsdc(due.prepaid)} came as the advance).`
+      : `Resolved: your evidence pays ${formatUsdc(due.pay)}.`
+    case 'refund': return due.prepaid > 0n ? `Cancelled market: the rest of your stake comes back (${formatUsdc(due.pay)}).` : 'Cancelled market: your stake comes back.'
+    case 'lost': return due.prepaid === 0n
+      ? 'Lost: nothing to claim.'
+      : due.pay === 0n ? 'Resolved: the advance already paid everything this evidence earned.' : 'Resolved: what is left after the advance does not cover the relayer fee.'
     case 'claimed': return 'Claimed.'
     case 'open':
     case 'waiting': {
       const each = due.perOutcome.map((x, i) => `${labels[i] ?? `Outcome ${i + 1}`} ${formatUsdc(x)} (${formatUsdcChange(x - stake, { unit: false })})`).join(', ')
-      return `${due.state === 'open' ? 'If it resolved now' : 'Waiting for the result'}, it would pay: ${each}.`
+      const head = `${due.state === 'open' ? 'If it resolved now' : 'Waiting for the result'}, it would pay: ${each}.`
+      if (due.prepaid > 0n) return `${head} ${formatUsdc(due.prepaid)} of that came already as the advance; the claim pays the rest.`
+      if (due.advance > 0n) return `${head} An advance of ${formatUsdc(due.advance)} is yours to take now; the claim pays the rest.`
+      return head
     }
   }
 }
@@ -461,9 +474,12 @@ function EvidenceRow({ p, venues, hidden, report }: { p: PositionView; venues: M
   useEffect(() => {
     if (!payable || !found || quoted) return
     let live = true
-    void readEvidenceClaim(itemId, found.item.stake).then((q) => live && setQuoted(q)).catch(() => undefined)
+    // The claim spends what the note holds: the stake less any advance.
+    void readEvidenceClaim(itemId, found.item.stake - found.item.prepaid).then((q) => live && setQuoted(q)).catch(() => undefined)
     return () => { live = false }
   }, [payable, found, quoted, itemId])
+  // Bumped after an advance, so the row reads the item again at once.
+  const [tick, setTick] = useState(0)
   useEffect(() => {
     if (final) return
     let live = true
@@ -478,8 +494,11 @@ function EvidenceRow({ p, venues, hidden, report }: { p: PositionView; venues: M
     // Until the market is final: a resolution takes minutes on the demo venue, days on devnet.
     const t = setInterval(() => void read(), 10_000)
     return () => { live = false; clearInterval(t) }
-  }, [itemId, final])
+  }, [itemId, final, tick])
   const c = useClaim(async (on) => (await claimEvidence({ asset: BigInt(itemId) }, { fee, onStep: on })).tx)
+  // The advance (design §3.5): part of the payout now, for an item judged "new information", before the result.
+  const adv = useClaim(async (on) => (await takeEvidenceAdvance({ asset: BigInt(itemId) }, { fee, onStep: on })).tx, () => setTick((t) => t + 1))
+  const advance = due && (due.state === 'open' || due.state === 'waiting') && !adv.claimed && due.advance > fee ? due.advance : null
 
   const marketId = found?.marketId ?? evidenceMarketOf(itemId)
   const v = marketId ? venues.get(marketId) : undefined
@@ -510,8 +529,18 @@ function EvidenceRow({ p, venues, hidden, report }: { p: PositionView; venues: M
       size={formatUsdc(p.shares)}
       price="—"
       value={due && 'pay' in due ? formatUsdc(due.pay) : '—'}
-      action={claimable && receive !== null ? <ClaimButton label={`Claim ${formatUsdc(receive)}`} onClick={() => void c.claim()} step={c.step} /> : null}
-      footer={<>{c.claimed && <ClaimedNote tx={c.claimed} />}<RowError error={c.error} /></>}
+      action={claimable && receive !== null
+        ? <ClaimButton label={`Claim ${formatUsdc(receive)}`} onClick={() => void c.claim()} step={c.step} />
+        : advance !== null
+          ? <ClaimButton label={`Take advance ${formatUsdc(advance - fee)}`} onClick={() => void adv.claim()} step={adv.step} />
+          : null}
+      footer={
+        <>
+          {adv.claimed && <ClaimedNote tx={adv.claimed} label="View the relayed advance" />}
+          {c.claimed && <ClaimedNote tx={c.claimed} />}
+          <RowError error={c.error ?? adv.error} />
+        </>
+      }
     />
   )
 }
@@ -564,10 +593,13 @@ const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
   deposit: 'Deposit', buy: 'Bought', sell: 'Sold', redeem: 'Redeemed', withdraw: 'Withdrew',
   refund: 'Refunded', lp_add: 'Added liquidity', lp_withdraw: 'Withdrew liquidity', create: 'Created market',
   turbo_bet: 'Turbo bet', turbo_claim: 'Turbo claim', parlay_buy: 'Parlay ticket', parlay_claim: 'Parlay claim',
-  evidence_commit: 'Sent evidence', evidence_claim: 'Evidence claim',
+  evidence_commit: 'Sent evidence', evidence_claim: 'Evidence claim', evidence_advance: 'Evidence advance',
 }
 /** Entries that moved USDC into or out of a position: the amount is shown on the right. */
-const TRADE_KINDS: readonly HistoryEntry['kind'][] = ['buy', 'sell', 'redeem', 'refund', 'lp_add', 'lp_withdraw', 'create', 'turbo_bet', 'turbo_claim', 'parlay_buy', 'parlay_claim', 'evidence_commit', 'evidence_claim']
+const TRADE_KINDS: readonly HistoryEntry['kind'][] = [
+  'buy', 'sell', 'redeem', 'refund', 'lp_add', 'lp_withdraw', 'create', 'turbo_bet', 'turbo_claim', 'parlay_buy', 'parlay_claim', 'evidence_commit', 'evidence_claim',
+  'evidence_advance',
+]
 const PAID_IN: readonly HistoryEntry['kind'][] = ['buy', 'lp_add', 'create', 'turbo_bet', 'parlay_buy', 'evidence_commit']
 
 export function History({ history, byId, multiTree, venues }: { history: HistoryEntry[]; byId: Map<string, Market>; multiTree: boolean; venues: Map<string, VenueName> }) {

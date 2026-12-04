@@ -573,7 +573,7 @@ export async function proveVenue(p: {
    * EVIDENCE_COMMIT / EVIDENCE_CLAIM: the pot's market id (and the commit's content hash and stake). The planner
    * derives the commit's item (`market`, `marketId` null); the body carries `evidence_market_id`.
    */
-  evidence?: { marketId: bigint; contentHash?: Uint8Array; stake?: bigint };
+  evidence?: { marketId: bigint; contentHash?: Uint8Array; stake?: bigint; advance?: bigint };
 }): Promise<Proven> {
   const { note, tree } = craftedNote(p.noteKind, p.noteAsset, p.noteSub, p.noteAmount);
   const plan = planTransact({
