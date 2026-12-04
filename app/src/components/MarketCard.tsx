@@ -119,13 +119,7 @@ export function MarketCard({
         {/* Solana: the pm-AMM venue, listing state, private-buy cap and fee ceiling. */}
         <VenueTags market={market} className="-mt-1 mb-3" />
 
-        {/* Description snippet */}
-        {market.description && (
-          <p className="text-xs text-surface-300 line-clamp-2 leading-relaxed -mt-1 mb-3">
-            {market.description}
-          </p>
-        )}
-
+        {/* The card names the market by its question only: the rules are on the market's page. */}
         {!parlayMode && (
           <div className="mb-4">
             {isBinary ? (

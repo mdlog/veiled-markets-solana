@@ -141,11 +141,7 @@ export function MarketRow({
                         {market.question}
                     </h3>
 
-                    {market.description && (
-                        <p className="text-xs text-surface-500 mb-2 text-pretty">
-                            {market.description.length > 60 ? market.description.slice(0, 60) + '...' : market.description}
-                        </p>
-                    )}
+                    {/* The row names the market by its question only: the rules are on the market's page. */}
 
                     {!parlayMode && (
                         <div className="max-w-md">

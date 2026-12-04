@@ -84,3 +84,19 @@ describe.each(Object.entries(views))('%s in Parlay Mode', (_name, render) => {
     expect(render(market({ parlayLeg: false }))).not.toContain('Remove from slip');
   });
 });
+
+// The dashboard's cards and rows name the market by its question only; its rules ("Resolves Yes if …") are on the
+// market's own page.
+const plain = {
+  MarketCard: (m: Market) => renderToStaticMarkup(<MarketCard market={m} index={0} onClick={() => {}} />),
+  MarketRow: (m: Market) => renderToStaticMarkup(<MarketRow market={m} index={0} onClick={() => {}} />),
+};
+
+describe.each(Object.entries(plain))('%s', (_name, render) => {
+  it('shows the question and not the rules', () => {
+    const rules = 'Resolves Yes if BMKG records rain at Kemayoran on the day; otherwise No.';
+    const html = render(market({ description: rules }));
+    expect(html).toContain('Will it rain in Jakarta tomorrow?');
+    expect(html).not.toContain('Resolves Yes if');
+  });
+});
