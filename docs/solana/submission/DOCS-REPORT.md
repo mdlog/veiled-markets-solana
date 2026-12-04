@@ -1,9 +1,23 @@
 # DOCS-REPORT: the submission package
 
-Two passes so far. The 3 Dec pass brought the package in line with the venue-only app; the 2 Dec pass (W9) wrote
-the README and the package for the first time. Nothing was committed, pushed or deployed in either pass.
+Three passes so far. The 4 Dec pass synced the package with the rewritten README; the 3 Dec pass brought it in line
+with the venue-only app; the 2 Dec pass (W9) wrote the README and the package for the first time.
 
 Re-list every placeholder with `grep -rn 'TODO(' README.md docs/solana/submission/`.
+
+## 4 Dec (UTC): synced with the rewritten README
+
+- **Base.** `solana` after `b4c6359`, whose README was rewritten to a standard structure with the facts of 4 Dec.
+- **Counts re-read** on 4 Dec about 16:15 UTC: `/v1/tree` (one per signature and action), `/v1/venue/markets`,
+  `/v1/venue/rounds`, `/v1/venue/parlay`, and the signers of each deposit transaction. 32 deposits from 6 wallets, all
+  the team's (3 test keys, the lead's wallet, 2 agent-test wallets); 122 relayed actions; 908 turbo rounds.
+- **Tests re-run** for the unit suites (app 338, SDK 239, API 412, keeper 119, resolver 90); Playwright 59 listed;
+  LiteSVM 215+ (215 at `d08a320`, not re-run).
+- **FORM.** Traction line filled; Yes/No markets; the evidence advance; the agent on npm; the tech line (SQLite or
+  Postgres, Claude Sonnet 5.5, Railway); the README section names; the linked wallet marked done (seen on 2 Dec). The
+  Full Description is 4,944 characters (4,986 if line breaks count twice).
+- **JUDGE_QA, RUBRIC, TECH_VIDEO.** New counts; renamed README sections ("Security", "The problem"); the rubric's
+  stale-README gap closed. Scores unchanged.
 
 ## 3 Dec: venue-only, after the pm-AMM sunset (branch `sunset/sub`)
 
@@ -110,6 +124,6 @@ Re-list every placeholder with `grep -rn 'TODO(' README.md docs/solana/submissio
 
 | Marker | Where | What closes it |
 |---|---|---|
-| `TODO(video)` | README facts table (×2); FORM links (×2), Step 5 checklist, formal requirements; RUBRIC demo line; PITCH_VIDEO and TECH_VIDEO rehearsal logs | Record, upload, paste the URLs |
-| `TODO(traction)` | README "Traction"; FORM Full Description "Traction"; JUDGE_QA Q13 | Final counts at submission, team wallets left out (method in FORM) |
-| `TODO(user)` | FORM: judges' contact and linked wallet (Step 3, Step 5, formal requirements) | Only the user can do these |
+| `TODO(video)` | README "Hackathon submission" (an HTML comment); FORM links (×2), Step 5 checklist, formal requirements; RUBRIC demo line; PITCH_VIDEO and TECH_VIDEO rehearsal logs | Record, upload, paste the URLs |
+| `TODO(traction)` | README "Traction" (an HTML comment); FORM, above the Full Description; JUDGE_QA Q13 | Recount at submission, team wallets left out (method in FORM); the numbers of 4 Dec are already in |
+| `TODO(user)` | FORM: the judges' contact (Step 3, Step 5, formal requirements) | Only the user can do this |

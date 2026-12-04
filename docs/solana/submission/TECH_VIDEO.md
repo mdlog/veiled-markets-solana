@@ -76,9 +76,9 @@ Count again after any edit.
 | MKT_REFUND `q × outcome_collateral / outcome_shares`; LiteSVM only | README "What works today" (refunds and liquidity rows) |
 | venue trade "about 225 thousand"; deposit 45,749 ("46 thousand"); WITHDRAW 200,555 ("200 thousand") | README "Why Solana" table (MKT_CREATE / MKT_BUY / MKT_SELL / LP_ADD 222,844–237,761) |
 | ~100k CU Groth16 verification; 128-byte proof | README "Why Solana" |
-| review: 1 critical, 1 high, 3 medium, 1 low; six fixed; venue stage one: seven fixes | README "Security status"; `docs/solana/reviews/program-review-2026-12-02.md` |
-| "over a thousand" tests | README "Tests": 32 + 8 + 202 + 154 + 338 + 88 + 70 + 142 + 38 = 1,072. These are the latest reported counts, not one run |
-| one-party ceremony; one admin key; committee keys; the AI judge's key; the 60 s SOL window | README "Security status" and "Known limits and open risks" |
+| review: 1 critical, 1 high, 3 medium, 1 low; six fixed; venue stage one: seven fixes | README "Security"; `docs/solana/reviews/program-review-2026-12-02.md` |
+| "over a thousand" tests | README "Tests": 32 + 8 + 215 + 239 + 412 + 119 + 90 + 338 + 59 = 1,512. The unit suites were run on 4 Dec; the rest are the latest reported counts |
+| one-party ceremony; one admin key; committee keys; the AI judge's key; the 60 s SOL window | README "Security" and "Known limits and open risks" |
 
 ## Real or recorded
 

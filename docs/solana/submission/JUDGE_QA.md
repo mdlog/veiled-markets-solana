@@ -218,13 +218,13 @@ an external audit and a legal review. The relayer refuses to start on mainnet in
 - **The program's gate.** With the ceremony key, the program's setup-level check no longer refuses mainnet
   (`crypto.rs`). The code-level block is the relayer (`services/api/src/config.ts`), plus our decision.
 - **What we did instead of an audit.** A review of `veiled` with a PoC per finding (1 critical, 1 high, 3 medium,
-  1 low, all six fixed with regression tests); a review of the venue's first stage (7 fixes); 202 LiteSVM tests on
-  both programs.
-- **Not reviewed.** The venue's resolution, turbo and parlay stages, the evidence pots added on 3 Dec, and the
-  `veiled` changes for the venue actions have no review on record beyond their tests.
+  1 low, all six fixed with regression tests); a review of the venue's first stage (7 fixes); over 215 LiteSVM tests
+  on both programs.
+- **Not reviewed.** The venue's resolution, turbo and parlay stages, the evidence pots added on 3 Dec and their
+  advance added on 4 Dec, and the `veiled` changes for the venue actions have no review on record beyond their tests.
 
 **Evidence.** `docs/solana/reviews/program-review-2026-12-02.md`; `solana/programs/veiled_venue/REPORT.md`;
-`solana/NOTES.md` (feature gates); README "Security status".
+`solana/NOTES.md` (feature gates); README "Security".
 
 ### Q13. "Who are the users? Do you have any?"
 
@@ -233,9 +233,10 @@ could become news only because their wallet is public; and agents that find fact
 Every deposit and trade on devnet is our own testing, and we count none of it as traction.
 
 **If pressed.**
-- **Counts.** On 2 Dec about 22:30 UTC: 10 screened deposits and 29 relayed private actions, 15 of them on pm-AMM
-  before the sunset. On 3 Dec we opened 14 real-event markets, each with a pot; 4 stay open through judging. TODO(traction): recount at
-  submission, team wallets left out.
+- **Counts.** On 4 Dec about 16:15 UTC: 32 screened deposits and 122 relayed private actions, from 6 wallets that
+  are all the team's (3 test keys, the lead's wallet and 2 wallets for agent tests); 21 of the actions are pm-AMM
+  trades and redeems. On 3 Dec we opened 14 real-event markets, each with a pot; 4 stay open through judging.
+  TODO(traction): recount at submission, team wallets left out.
 - **The need is shown elsewhere** (`research/02` §1):
   - StarkWare's OffMarket puts a ZK pool in front of Polymarket. It has been public since 14 Oct 2026, is capped at
     $1,000 per account and publishes no user numbers.
@@ -244,7 +245,7 @@ Every deposit and trade on devnet is our own testing, and we count none of it as
 - **The problem on chain.** Radar listed every pm-AMM holder by wallet on devnet. It is hidden since the sunset; the
   README keeps its screenshot.
 
-**Evidence.** README "The problem and the user", "Traction"; `docs/solana/POSITIONING.md`;
+**Evidence.** README "The problem", "Traction"; `docs/solana/POSITIONING.md`;
 `docs/solana/research/02-problem-competition.md`.
 
 ### Q14. "Isn't this just a mixer?"
