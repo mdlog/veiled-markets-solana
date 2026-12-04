@@ -1,5 +1,6 @@
 import { explorerAddress, explorerTx } from '@/lib/solana/explorer'
 import { creatorDisplay, PRIVATE_CREATOR_NOTE } from '@/lib/market-creator'
+import { closedPanelCopy } from '@/lib/market-closed-copy'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -504,6 +505,8 @@ export function MarketDetail() {
   }, [market?.id, market?.deadline, market?.status])
 
   const isExpired = market ? (liveExpired || market.timeRemaining === 'Ended' || market.status !== 1) : false
+  // Once trading is over the panel names the market's stage (waiting for the result, resolved, cancelled).
+  const closedCopy = closedPanelCopy(market?.status ?? 0)
   const tokenType = (market?.tokenType || 'NEAR') as 'NEAR' | 'USDCX' | 'USAD'
   const marketProgramId = market ? getProgramIdForMarket(tokenType, market.programId) : getProgramIdForToken(tokenType)
   const governanceConfig = useMarketGovernanceConfig(tokenType)
@@ -1596,7 +1599,7 @@ export function MarketDetail() {
                   </div>
                 ) : (
                   <h2 className="text-lg font-semibold text-white mb-4">
-                    {isExpired ? 'Market Expired' : 'Buy Shares'}
+                    {isExpired ? closedCopy.title : 'Buy Shares'}
                   </h2>
                 )}
 
@@ -1612,9 +1615,9 @@ export function MarketDetail() {
                     <div className="w-16 h-16 rounded-full bg-white/[0.03] flex items-center justify-center mx-auto mb-4">
                       <Clock className="w-8 h-8 text-surface-500" />
                     </div>
-                    <h3 className="text-lg font-bold text-white mb-2">Trading Closed</h3>
+                    <h3 className="text-lg font-bold text-white mb-2" data-testid="closed-heading">{closedCopy.heading}</h3>
                     <p className="text-surface-400 text-sm mb-4">
-                      The trading deadline for this market has passed.
+                      {closedCopy.body}
                     </p>
                     <button onClick={() => navigate('/dashboard')} className="btn-secondary w-full">
                       Browse Active Markets

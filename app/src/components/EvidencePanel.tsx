@@ -6,6 +6,7 @@
 // Colours follow the rest of the app: the market's public price is "day" blue (as on the price chart), the AI's
 // forecast is the brand gold, moves toward an outcome are yes-green and away from it no-red.
 import { useEffect, useMemo, useState } from 'react'
+import { forecastTickGap, forecastTickLabel } from '@/lib/forecast-axis'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { ExternalLink, FileSearch, Loader2, Send } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -113,19 +114,18 @@ function chartRows(view: EvidenceView, prices: PricePoint[] | null, outcome: num
 }
 
 function ForecastChart({ rows, label }: { rows: Row[]; label: string }) {
-  const span = rows.length ? (rows[rows.length - 1]?.t ?? 0) - (rows[0]?.t ?? 0) : 0
+  const from = rows[0]?.t ?? 0
+  const to = rows[rows.length - 1]?.t ?? 0
   const { ink, panel, day, lampDim } = useThemeInk()
-  const tick = (t: number) => {
-    const d = new Date(t * 1000)
-    return span < 2 * 86_400 ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
-  }
+  // The time alone within one day; the day too once the chart crosses midnight; the day alone over three days.
+  const tick = (t: number) => forecastTickLabel(t, from, to)
   return (
     <figure className="m-0">
       <div className="h-[200px] w-full" aria-hidden>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
             <CartesianGrid stroke={ink(0.05)} strokeDasharray="2 4" vertical={false} />
-            <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} scale="time" tickFormatter={tick} tick={{ fill: '#6b7280', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={40} />
+            <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} scale="time" tickFormatter={tick} tick={{ fill: '#6b7280', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={forecastTickGap(from, to)} />
             <YAxis domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tickFormatter={(v: number) => `${v}%`} tick={{ fill: '#6b7280', fontSize: 10 }} axisLine={false} tickLine={false} />
             <Tooltip
               contentStyle={{ background: panel('12, 14, 22', 0.95), border: `1px solid ${ink(0.08)}`, borderRadius: 10, fontSize: 12 }}
