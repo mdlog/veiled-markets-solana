@@ -230,6 +230,27 @@ The older demo markets that opened at uniform prices without a pot (`49104666618
 They stay readable by id and claimable. The list shows 12 trading markets, every one with a pot, plus the 2 settled ones
 of 3 Dec.
 
+## The evidence advance, live (4 Dec 2026, UTC)
+
+`veiled_venue` was upgraded to `648e707` (design §3.5): [upgrade `38XQP4…r2S9`](https://explorer.solana.com/tx/38XQP4tHkmwm3yuZYLhBS8s6nQre7YHHCvDKc4yGtQJQ1YpvvG5bLsCpgCGkYLGVr3NMGDNJ8R4VraJxrueYr2S9?cluster=devnet)
+after extending its ProgramData by 10,240 B (the ELF grew from 984,016 to 987,808 B; sha256 `82219ae7…`). The pool
+program did not change. The API and the AI keeper were restarted on the same commit.
+
+The advance was taken on the Slovenia item, `#0` of market `3862375223701941078`, judged new information (Yes 7 % to
+35 %), with the SDK's `veiled-agent` installed from the npm tarball (`npm pack` of `@veiled-markets/solana` 0.1.0), not
+from the repository:
+- `veiled-agent show` listed `advance open now: 0.50`. The command fetched `spend_v2.wasm` and `spend_v2_final.zkey`
+  from the site and checked their sha256 against the ceremony's.
+- `veiled-agent advance 3862375223701941078`: [`47uYzn…XWPC`](https://explorer.solana.com/tx/47uYznhkmGgtpnhXWbAUHWWixEcgdMeKkdF1FjhoAoDnZLMi1SDy25Bah64kKpgSZqn5fnDAixAB584CXZxWCWPC?cluster=devnet),
+  signed and paid by the relayer (`WryP7s…`), not the agent. 0.49 mUSDC (the 0.50 advance less the 0.01 fee) arrived
+  in a private note; the change note keeps 4.50 of the stake.
+- The item was committed before `prepaid` existed (168 B). The advance grew it to 176 B, the relayer paying the rent
+  top-up inside the venue call, and wrote `prepaid` = 500,000. The pot's balance went from 55.00 to 54.50.
+- Refused afterwards: a second advance (the relayer's quote answers `evidence_advance_taken`, with the rest, 4.50),
+  and a claim of the rest before the market is final.
+- The market page shows "0.50 USDC of it paid early as an advance" under the item. When Slovenia's result is known,
+  the claim spends the 4.50 note and pays the payout less 0.50.
+
 ## SBPFv3: devnet refuses v0/v1/v2 deploys since 2 Dec
 
 Devnet activated `disable_sbpf_v0_v1_v2_deployment` (feature `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`, slot
