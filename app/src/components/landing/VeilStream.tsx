@@ -22,6 +22,8 @@ const PRE_RUN = 20
 const MAX_GRAINS = 4000
 /** Seconds a wallet takes to decode into the Veiled pool once it reaches the veil. */
 const DECODE_S = 1.2
+/** The pointer pushes grains out of this radius. */
+const SCATTER = 90
 /** Room on the right for the labels on the veil, in the two-lane layout. */
 const GUTTER = 175
 /** Seconds the veil takes to draw across the stage when the page opens. */
@@ -56,8 +58,6 @@ interface Layout {
   lanes: number[]
   cardW: number
   speed: number
-  /** The lens's radius. */
-  lensR: number
 }
 
 function layoutFor(w: number, h: number): Layout {
@@ -66,10 +66,10 @@ function layoutFor(w: number, h: number): Layout {
   if (w >= 600) {
     const room = w - GUTTER
     const cardW = Math.min(380, room * 0.6)
-    return { w, h, veilY, speed, cardW, lensR: 96, lanes: [room * 0.12, room - cardW - 8] }
+    return { w, h, veilY, speed, cardW, lanes: [room * 0.12, room - cardW - 8] }
   }
   const cardW = Math.min(420, w - 32)
-  return { w, h, veilY, speed, cardW, lensR: 74, lanes: [(w - cardW) / 2] }
+  return { w, h, veilY, speed, cardW, lanes: [(w - cardW) / 2] }
 }
 
 /** `text` cut to `max` px with an ellipsis. */
@@ -224,51 +224,13 @@ function drawLabels(ctx: Ctx, L: Layout, ink: StreamInk, reveal: number) {
   ctx.textAlign = 'left'
 }
 
-/** The lens's rim, and its label on it. `a` (0–1) fades both in. */
-function drawLensRim(ctx: Ctx, L: Layout, ink: StreamInk, x: number, y: number, r: number, a: number) {
-  ctx.save()
-  ctx.globalAlpha = a
-  ctx.shadowColor = hexAlpha(ink.gold, 0.8)
-  ctx.shadowBlur = 14
-  ctx.strokeStyle = hexAlpha(ink.gold, 0.95)
-  ctx.lineWidth = 1.5
-  ctx.beginPath()
-  ctx.arc(x, y, r, 0, Math.PI * 2)
-  ctx.stroke()
-  ctx.shadowBlur = 0
-  ctx.strokeStyle = hexAlpha(ink.gold, 0.25)
-  ctx.lineWidth = 1
-  ctx.beginPath()
-  ctx.arc(x, y, r + 6, 0, Math.PI * 2)
-  ctx.stroke()
-
-  const text = 'AS SOLANA SEES IT'
-  ctx.font = `600 10px ${MONO}`
-  ctx.letterSpacing = '2px'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  const w = ctx.measureText(text).width + 18
-  // On the rim at the bottom; at the top when the lens is low on the stage.
-  const ly = y + r < L.h - 14 ? y + r : y - r
-  // Kept whole on the stage when the lens is near an edge.
-  const lx = Math.min(L.w - w / 2 - 6, Math.max(w / 2 + 6, x))
-  ctx.fillStyle = ink.gold
-  ctx.beginPath()
-  ctx.roundRect(lx - w / 2, ly - 10, w, 20, 10)
-  ctx.fill()
-  ctx.fillStyle = ink.page
-  ctx.fillText(text, lx + 1, ly + 0.5)
-  ctx.restore()
-}
-
-/** A card as the trader's browser knows it, or with `chain` as Solana records it: the Veiled pool as the trader. */
-function drawCard(ctx: Ctx, L: Layout, ink: StreamInk, card: Card, t: number, chain = false) {
+function drawCard(ctx: Ctx, L: Layout, ink: StreamInk, card: Card, t: number) {
   const { x, y, w } = card
   // Fade in under the top edge and out near the bottom.
   const alpha = Math.min(1, Math.max(0, (y + CARD_H) / 90), Math.max(0, (L.h - y - CARD_H) / 120))
   if (alpha <= 0) return
   ctx.globalAlpha = alpha
-  const below = chain || card.crossedAt !== null
+  const below = card.crossedAt !== null
 
   ctx.beginPath()
   ctx.roundRect(x, y, w, CARD_H, 14)
@@ -286,7 +248,7 @@ function drawCard(ctx: Ctx, L: Layout, ink: StreamInk, card: Card, t: number, ch
 
   // Who: the wallet above the veil; below it, the Veiled pool, the only trader the chain sees.
   const chip = chipBox(ctx, card)
-  const p = chain ? 1 : card.crossedAt === null ? 0 : Math.min(1, (t - card.crossedAt) / DECODE_S)
+  const p = card.crossedAt === null ? 0 : Math.min(1, (t - card.crossedAt) / DECODE_S)
   ctx.beginPath()
   ctx.roundRect(chip.x, chip.y, chip.w, chip.h, 11)
   ctx.fillStyle = p > 0 ? hexAlpha(ink.gold, 0.16 * Math.min(1, p * 2)) : ink.chip
@@ -332,9 +294,9 @@ function drawCard(ctx: Ctx, L: Layout, ink: StreamInk, card: Card, t: number, ch
 /**
  * The hero's art: trades on the live markets fall through the veil. Above it each one is as the trader's browser
  * knows it, wallet and all; crossing the veil, the wallet dissolves into gold grains and the Veiled pool, the only
- * trader the chain sees, takes its place, while the market, outcome, price and amount carry on as public. A lens, on
- * the pointer or drifting on its own, shows the stage as Solana records it: inside it every trader is the Veiled pool,
- * above the veil too. It stands still for reduced motion (the lens still follows the pointer) and pauses off screen.
+ * trader the chain sees, takes its place, decoding into it, while the market, outcome, price and amount carry on as
+ * public. The pointer scatters the grains: there is nothing to read in them. It stands still for reduced motion and
+ * pauses off screen.
  */
 export function VeilStream({ markets, className }: { markets: Market[]; className?: string }) {
   const reduce = useReducedMotion() ?? false
@@ -369,47 +331,6 @@ export function VeilStream({ markets, className }: { markets: Market[]; classNam
     /** Seconds the stream has been on screen, for the veil's sweep; a still frame shows it whole. */
     let shown = reduce ? REVEAL : -0.7
     const pointer = { x: -1e4, y: -1e4 }
-    const pointing = () => pointer.x > -1e3
-    /** The lens: where it is, and how far it has grown in (it opens once the veil has swept across). */
-    const lens = { x: 0, y: 0, placed: false, open: reduce ? 1 : 0 }
-
-    /** Where the lens heads: the pointer; without one, a slow drift above the veil, where there are wallets to hide. */
-    const lensTarget = () => {
-      if (pointing()) return pointer
-      if (reduce) {
-        // A still frame: over the wallet of the card nearest the veil from above.
-        const above = cards
-          .filter((c) => c.crossedAt === null && c.y > 10 && chipBox(ctx, c).y + CHIP_H < L.veilY - 12)
-          .sort((a, b) => b.y - a.y)[0]
-        if (above) {
-          const chip = chipBox(ctx, above)
-          return { x: chip.x + chip.w / 2 + 24, y: chip.y + chip.h / 2 - 10 }
-        }
-      }
-      // Clear of the stage's faded left edge on a wide stage; inside it on a narrow one.
-      const wide = L.lanes.length > 1
-      const left = wide ? L.lanes[0] + L.lensR + 24 : L.lensR + 8
-      const right = wide ? L.lanes[L.lanes.length - 1] + L.cardW - 60 : L.w - L.lensR - 8
-      const top = L.veilY * 0.25 + 20
-      const bottom = L.veilY - 40
-      return {
-        x: (left + right) / 2 + ((right - left) / 2) * Math.sin(t * 0.19),
-        y: (top + bottom) / 2 + ((bottom - top) / 2) * Math.sin(t * 0.31 + 1.2),
-      }
-    }
-    const aimLens = (dt: number) => {
-      const to = lensTarget()
-      if (!lens.placed || reduce) {
-        lens.x = to.x
-        lens.y = to.y
-        lens.placed = true
-        return
-      }
-      const k = 1 - Math.exp(-dt * (pointing() ? 14 : 2.5))
-      lens.x += (to.x - lens.x) * k
-      lens.y += (to.y - lens.y) * k
-      if (!reduce) lens.open = Math.max(0, Math.min(1, (shown - REVEAL - 0.2) / 0.8))
-    }
 
     const spawn = () => {
       const list = samplesRef.current
@@ -441,14 +362,12 @@ export function VeilStream({ markets, className }: { markets: Market[]; classNam
         g.age += dt
         g.vx += Math.sin(g.age * 2.6 + g.phase) * 26 * dt
         g.vy += 12 * dt
-        // The lens pushes grains out of its way: there is nothing in them to read.
-        const dx = g.x - lens.x
-        const dy = g.y - lens.y
+        const dx = g.x - pointer.x
+        const dy = g.y - pointer.y
         const d2 = dx * dx + dy * dy
-        const R = L.lensR * lens.open
-        if (d2 < R * R && d2 > 1) {
+        if (d2 < SCATTER * SCATTER && d2 > 1) {
           const d = Math.sqrt(d2)
-          const push = ((R - d) / R) * 1100 * dt
+          const push = ((SCATTER - d) / SCATTER) * 1100 * dt
           g.vx += (dx / d) * push
           g.vy += (dy / d) * push
         }
@@ -465,41 +384,16 @@ export function VeilStream({ markets, className }: { markets: Market[]; classNam
       ctx.clearRect(0, 0, L.w, L.h)
       const reveal = Math.max(0, Math.min(1, shown / REVEAL))
       const eased = 1 - Math.pow(1 - reveal, 3)
-      const scene = (chain: boolean) => {
-        for (const c of cards) drawCard(ctx, L, ink, c, t, chain)
-        // The veil over the cards, so a card is seen passing through it.
-        drawVeil(ctx, L, ink, t, eased)
-        ctx.fillStyle = ink.grain
-        for (const g of grains) {
-          const left = 1 - g.age / g.life
-          ctx.globalAlpha = Math.min(1, left * 1.6) * 0.95
-          ctx.fillRect(g.x, g.y, g.size, g.size)
-        }
-        ctx.globalAlpha = 1
+      for (const c of cards) drawCard(ctx, L, ink, c, t)
+      // The veil over the cards, so a card is seen passing through it.
+      drawVeil(ctx, L, ink, t, eased)
+      ctx.fillStyle = ink.grain
+      for (const g of grains) {
+        const left = 1 - g.age / g.life
+        ctx.globalAlpha = Math.min(1, left * 1.6) * 0.95
+        ctx.fillRect(g.x, g.y, g.size, g.size)
       }
-      scene(false)
-
-      // Inside the lens, the same stage as Solana records it: every trade's trader is the Veiled pool.
-      if (!lens.placed) aimLens(0)
-      const open = 1 - Math.pow(1 - lens.open, 3)
-      const r = L.lensR * open
-      if (r > 2) {
-        ctx.save()
-        ctx.beginPath()
-        ctx.arc(lens.x, lens.y, r, 0, Math.PI * 2)
-        ctx.clip()
-        ctx.fillStyle = ink.page
-        ctx.fillRect(lens.x - r, lens.y - r, r * 2, r * 2)
-        // A ledger's dot grid behind the chain's view.
-        ctx.fillStyle = hexAlpha(ink.gold, 0.28)
-        const g = 10
-        for (let gx = Math.floor((lens.x - r) / g) * g; gx <= lens.x + r; gx += g) {
-          for (let gy = Math.floor((lens.y - r) / g) * g; gy <= lens.y + r; gy += g) ctx.fillRect(gx, gy, 1.3, 1.3)
-        }
-        scene(true)
-        ctx.restore()
-        drawLensRim(ctx, L, ink, lens.x, lens.y, r, open)
-      }
+      ctx.globalAlpha = 1
       drawLabels(ctx, L, ink, reveal)
     }
 
@@ -533,7 +427,6 @@ export function VeilStream({ markets, className }: { markets: Market[]; classNam
       last = now
       shown += dt
       step(dt)
-      aimLens(dt)
       draw()
       raf = requestAnimationFrame(frame)
     }
@@ -563,19 +456,10 @@ export function VeilStream({ markets, className }: { markets: Market[]; classNam
       const r = el.getBoundingClientRect()
       pointer.x = e.clientX - r.left
       pointer.y = e.clientY - r.top
-      // A still stage follows the pointer frame by frame: motion that answers the visitor.
-      if (reduce) {
-        aimLens(0)
-        draw()
-      }
     }
     const onLeave = () => {
       pointer.x = -1e4
       pointer.y = -1e4
-      if (reduce) {
-        aimLens(0)
-        draw()
-      }
     }
     el.addEventListener('pointermove', onMove)
     el.addEventListener('pointerleave', onLeave)
@@ -583,7 +467,6 @@ export function VeilStream({ markets, className }: { markets: Market[]; classNam
     redraw.current = draw
     restart.current = () => {
       fill()
-      if (reduce) aimLens(0)
       draw()
     }
     resize()
@@ -617,8 +500,7 @@ export function VeilStream({ markets, className }: { markets: Market[]; classNam
     <div ref={wrap} className={cn('relative h-full w-full', className)}>
       <p className="sr-only">
         An animation: trades fall through a gold line, the veil. Above it each trade shows the wallet that placed it;
-        below it the wallet has decoded into Veiled pool, while the market, outcome, price and amount stay visible. A
-        lens labelled as Solana sees it shows every trade with Veiled pool as its trader.
+        below it the wallet has decoded into Veiled pool, while the market, outcome, price and amount stay visible.
       </p>
       <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 h-full w-full touch-pan-y" />
     </div>
