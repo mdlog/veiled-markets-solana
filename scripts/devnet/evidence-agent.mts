@@ -5,10 +5,10 @@
 //   source scripts/devnet/env.sh            # or set VEILED_API / DEVNET_RPC yourself
 //   export AGENT_KEYPAIR=/path/to/a-devnet-keypair.json
 //   node scripts/devnet/run.mjs evidence-agent pots                                     # markets with an open pot
-//   node scripts/devnet/run.mjs evidence-agent show <market id>                         # pot, forecast, items
+//   node scripts/devnet/run.mjs evidence-agent show <market id>                         # pot, forecast, items, payouts
 //   node scripts/devnet/run.mjs evidence-agent send <market id> --note "…" [--link https://…]…
 //   node scripts/devnet/run.mjs evidence-agent claim [<market id>]                      # every claimable item
-//   node scripts/devnet/run.mjs evidence-agent balance                                  # private notes
+//   node scripts/devnet/run.mjs evidence-agent balance                                  # private notes, what each stake pays
 //   node scripts/devnet/run.mjs evidence-agent deposit [mUSDC]                          # public deposit into the pool (default 10)
 //
 // Order matters, and the script keeps it: the content hash is committed on chain first, and the text is posted only
@@ -28,7 +28,7 @@ import { PM_AMM_USDC } from '../../packages/sdk/src/pmamm/index.js';
 import { PROGRAM_ID, eventsFromTransaction, ix, screeningInstruction, type LeavesEvent } from '../../packages/sdk/src/program/index.js';
 import { proveSpend, terminateProver } from '../../packages/sdk/src/prover.js';
 import { TreeSet } from '../../packages/sdk/src/tree.js';
-import { evidenceContentHash, evidenceItemAddress, evidencePotAddress } from '../../packages/sdk/src/venue/evidence.js';
+import { evidenceContentHash, evidenceItemAddress, evidencePayout, evidencePotAddress } from '../../packages/sdk/src/venue/evidence.js';
 import { type OwnedNote, type SpendingKeys, planTransact, prepareDeposit, scanNotes, withProof } from '../../packages/sdk/src/wallet.js';
 import { patientConnection } from './rpc.mjs';
 
@@ -44,22 +44,36 @@ const api = new VeiledApi({ baseUrl: API, timeoutMs: 180_000 });
 const explorer = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const usdc = (v: bigint | string) => (Number(v) / 1e6).toFixed(2);
+const signed = (v: bigint) => `${v > 0n ? '+' : v < 0n ? '−' : '±'}${usdc(v < 0n ? -v : v)}`;
 
 // ---- the API's evidence shapes (services/api/src/venue/evidence.ts; amounts are micro-USDC strings, times seconds)
 
 interface PotView {
   pot: null | {
     address: string; marketId: string; n: number; judge: string; stake: string; subsidy: string; balance: string;
-    cutoff: number; items: number; judged: number; forecast: number[]; closed: boolean; revealed: boolean;
+    cutoff: number; items: number; judged: number; forecast: number[]; pos: string[]; neg: string[]; closed: boolean; revealed: boolean;
   };
   forecast: { t: number | null; p: number[]; source: string; index?: number; tx: string }[];
   items: {
     index: number; itemId: string; address: string; contentHash: string; committedAt: number; tx: string | null; stake: string;
-    verdict: number; judged: boolean; pRefresh: number[] | null; pAfter: number[] | null; receiptHash: string | null; claimed: boolean;
-    content?: { note: string; links: string[]; salt: string };
+    verdict: number; judged: boolean; pRefresh: number[] | null; pAfter: number[] | null; delta: string[]; receiptHash: string | null;
+    claimed: boolean; content?: { note: string; links: string[]; salt: string };
   }[];
 }
-const VERDICT = ['unjudged', 'new information', 'duplicate', 'unverifiable', 'irrelevant'];
+const VERDICT = ['unjudged', 'new information', 'already known', 'unverifiable', 'irrelevant'];
+
+/**
+ * What a judged item gains or loses on its stake for each outcome that could win, as the pot stands now and before the
+ * claim's relayer fee (the program's payout, design §3.3); null until the judge reads it.
+ */
+function gains(pot: NonNullable<PotView['pot']>, it: PotView['items'][number]): bigint[] | null {
+  if (!it.judged) return null;
+  const stake = BigInt(it.stake);
+  return Array.from({ length: pot.n }, (_, k) =>
+    evidencePayout(stake, BigInt(it.delta[k] ?? '0'), BigInt(pot.subsidy), BigInt(pot.pos[k] ?? '0'), BigInt(pot.neg[k] ?? '0')) - stake);
+}
+const gainsText = (g: bigint[] | null) =>
+  !g ? 'not judged yet' : g.every((x) => x === 0n) ? 'the stake back whatever the result' : g.map((x, k) => `if outcome ${k + 1} wins ${signed(x)}`).join(', ');
 
 async function http<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: T }> {
   const r = await fetch(`${API}${path}`, {
@@ -172,6 +186,7 @@ async function show(marketId: bigint) {
   for (const it of v.items) {
     const move = it.pRefresh && it.pAfter ? `${it.pRefresh.map((x) => x / 100).join('/')}% → ${it.pAfter.map((x) => x / 100).join('/')}%` : '';
     console.log(`  #${it.index} ${VERDICT[it.verdict] ?? it.verdict} ${move}${it.claimed ? ' (claimed)' : ''}${it.content ? `: ${it.content.note.slice(0, 100)}` : ''}`);
+    if (it.judged) console.log(`      pays ${gainsText(gains(p, it))} (mUSDC on a ${usdc(it.stake)} stake, as the pot stands now)`);
   }
 }
 
@@ -250,7 +265,14 @@ async function balance() {
   const { notes } = await sync();
   console.log(`agent ${wallet.publicKey.toBase58()}`);
   for (const n of usdcNotes(notes)) console.log(`  USDC note ${usdc(n.amount)} (tree ${n.tree})`);
-  for (const n of unspent(notes, KIND.EVIDENCE)) console.log(`  evidence stake ${usdc(n.amount)} on item ${n.asset}`);
+  const record = readRecord();
+  for (const n of unspent(notes, KIND.EVIDENCE)) {
+    const sent = record.find((r) => BigInt(r.itemId) === n.asset);
+    const v = sent ? await potView(BigInt(sent.marketId)).catch(() => null) : null;
+    const it = v?.items.find((x) => BigInt(x.itemId) === n.asset);
+    const where = sent ? ` (market ${sent.marketId}${it ? `, #${it.index} ${VERDICT[it.verdict] ?? it.verdict}` : ''})` : '';
+    console.log(`  evidence stake ${usdc(n.amount)} on item ${n.asset}${where}${v?.pot && it ? `: pays ${gainsText(gains(v.pot, it))}` : ''}`);
+  }
 }
 
 async function main() {

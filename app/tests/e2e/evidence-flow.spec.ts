@@ -59,6 +59,8 @@ test('send evidence privately, see it judged, then claim its share once the AI-v
   await expect(panel.getByTestId('evidence-item')).toHaveCount(1)
   await expect(panel.getByTestId('evidence-item').first()).toHaveAttribute('data-verdict', '1')
   await expect(panel.getByTestId('evidence-move').first()).toHaveText('50% to 62%')
+  // Right after the verdict: what the item gains or loses on its stake for each outcome, as the pot stands now.
+  await expect(panel.getByTestId('evidence-payout').first()).toHaveText(/^If Yes wins \+[\d.]+\s*If No wins −[\d.]+$/)
   await expect(panel.getByText('The text is hidden until the cutoff.')).toBeVisible()
   await expect(panel.getByTestId('evidence-receipt').first()).toHaveAttribute('href', /\/v1\/evidence\/receipts\/[0-9a-f]{64}$/)
 
@@ -98,6 +100,8 @@ test('send evidence privately, see it judged, then claim its share once the AI-v
   // 3. The demo judge: pending, then new information that moves Yes from 62% to 77%.
   await expect(mine).toHaveAttribute('data-verdict', '1', { timeout: 30_000 })
   await expect(mine.getByTestId('evidence-move')).toHaveText('62% to 77%')
+  await expect(mine.getByTestId('evidence-payout')).toContainText(/If Yes wins \+[\d.]+/)
+  await expect(mine.getByTestId('evidence-payout')).toContainText(/If No wins −[\d.]+/)
   await expect(panel.getByTestId('evidence-ai-0')).toHaveText('AI 77%')
   await panel.screenshot({ path: `${SHOTS}evidence-judged.png` })
 
@@ -106,7 +110,7 @@ test('send evidence privately, see it judged, then claim its share once the AI-v
   const row = page.getByTestId('evidence-position')
   await expect(row).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
   await expect(row).toContainText('Evidence #1: new information')
-  await expect(row).toContainText(/If it resolved now, it would pay: Yes [\d.]+ USDC, No [\d.]+ USDC\./)
+  await expect(row).toContainText(/If it resolved now, it would pay: Yes [\d.]+ USDC \(\+[\d.]+\), No [\d.]+ USDC \(−[\d.]+\)\./)
   await page.getByRole('tab', { name: 'History' }).click()
   await expect(page.getByText('Sent evidence').first()).toBeVisible()
 

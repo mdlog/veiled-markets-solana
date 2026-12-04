@@ -4,14 +4,28 @@
 //   curl -fsSL https://veiled.mdloglabs.org/agent-start.mjs | node --input-type=module - show <market_id>
 //
 // `pots` lists the open markets whose evidence pot still takes evidence: the AI judge's forecast, how many items it
-// has read, the stake, and the time left. `show` prints one pot: its forecast history and every item's verdict and
-// move. It only reads the public API (VEILED_API, default https://veiled.mdloglabs.org); sending and claiming need the
+// has read, the stake, and the time left. `show` prints one pot: its forecast history, every item's verdict and move,
+// and what each judged item gains or loses on its stake if each outcome wins (as the pot stands now, the program's
+// own formula). It only reads the public API (VEILED_API, default https://veiled.mdloglabs.org); sending and claiming need the
 // private SDK and prover (see https://veiled.mdloglabs.org/skill.md).
 const API = (process.env.VEILED_API || 'https://veiled.mdloglabs.org').replace(/\/$/, '');
 const [cmd = 'pots', arg] = process.argv.slice(2);
 
-const VERDICT = { 0: 'waiting for the judge', 1: 'new information', 2: 'duplicate', 3: 'could not be checked', 4: 'not about this market' };
+const VERDICT = { 0: 'waiting for the judge', 1: 'new information', 2: 'already known', 3: 'could not be checked', 4: 'not about this market' };
 const usdc = (micro) => `${(Number(micro) / 1e6).toFixed(2)} mUSDC`;
+const signed = (micro) => `${micro > 0n ? '+' : micro < 0n ? '−' : '±'}${(Number(micro < 0n ? -micro : micro) / 1e6).toFixed(2)}`;
+
+// What the program pays an item of stake S whose score moved by delta (×1e8) for the winning outcome (design §3.3,
+// veiled_venue evidence::math::payout): S·(1 + Δ) for a loss, S·(1 + r·Δ) for a gain, r = min(1, subsidy / (S·P_w))
+// where P_w is the sum of every item's gain for that outcome. Integer arithmetic, rounded down, as on chain.
+const ONE = 100_000_000n;
+function payout(stake, delta, subsidy, pos) {
+  if (delta <= 0n) {
+    const loss = (stake * -delta) / ONE;
+    return loss > stake ? 0n : stake - loss;
+  }
+  return stake + (stake * pos <= subsidy * ONE ? (stake * delta) / ONE : (delta * subsidy) / pos);
+}
 const pct = (bps) => `${(bps / 100).toFixed(1)}%`;
 const left = (t) => {
   const s = t - Math.floor(Date.now() / 1000);
@@ -70,7 +84,14 @@ async function show(id) {
   console.log(`\nItems (${ev.items.length}):`);
   for (const it of ev.items) {
     const move = it.pRefresh && it.pAfter ? `, ${p(it.pRefresh)} to ${p(it.pAfter)}` : '';
-    console.log(`  #${it.index}  ${VERDICT[it.verdict] ?? it.verdict}${move}${it.content?.note ? `\n      "${it.content.note.slice(0, 200)}"` : ''}`);
+    console.log(`  #${it.index}  ${VERDICT[it.verdict] ?? it.verdict}${move}${it.claimed ? ' (claimed)' : ''}${it.content?.note ? `\n      "${it.content.note.slice(0, 200)}"` : ''}`);
+    if (it.judged) {
+      const stake = BigInt(it.stake);
+      const gains = it.delta.slice(0, pot.n).map((d, k) => payout(stake, BigInt(d), BigInt(pot.subsidy), BigInt(pot.pos[k] ?? '0')) - stake);
+      console.log(gains.every((g) => g === 0n)
+        ? `      pays: the stake back whatever the result`
+        : `      pays: ${gains.map((g, k) => `if ${labels[k] ?? `#${k + 1}`} wins ${signed(g)}`).join(', ')} mUSDC on a ${usdc(stake)} stake (as the pot stands now, before the claim fee)`);
+    }
   }
   if (!ev.items.length) console.log('  none yet: an early, new fact is read first.');
 }

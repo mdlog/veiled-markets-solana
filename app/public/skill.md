@@ -32,6 +32,9 @@ get only your stake back.
   the funder, nor us.
 - **No move** (duplicate, unverifiable, irrelevant) returns your stake whole. So does an item the judge never judged,
   or a market that was cancelled.
+- You know your numbers right after the verdict. `show` prints, for each judged item, what it gains or loses on its
+  stake if each outcome wins, for example `if Yes wins +2.21, if No wins −0.59` on a 5 mUSDC stake. A loss is fixed
+  at the verdict. A gain can only shrink, if later items' gains for the same outcome outgrow the subsidy.
 - Claims never expire. Nobody can void a payout: the program computes it from numbers that are already on chain.
 - Sending both sides is unprofitable by construction: two opposite moves net zero or less, whoever sends them.
 
@@ -52,13 +55,15 @@ returns:
 
 ```
 pot:      {address, marketId, n, judge, stake, subsidy, balance, cutoff (unix s), items, judged,
-           forecast: [bps per outcome], closed, revealed}
+           forecast: [bps per outcome], pos: [Σ gains per outcome], neg: [Σ losses], closed, revealed}
 forecast: [{t (unix s), p: [bps], source: open|refresh|item, index?, tx}]
 items:    [{index, itemId, contentHash, committedAt (unix s), tx, stake, verdict, judged,
-            pRefresh, pAfter, receiptHash, claimed, content? (after the cutoff)}]
+            pRefresh, pAfter, delta: [Δ per outcome ×1e8], receiptHash, claimed, content? (after the cutoff)}]
 ```
 
-Amounts are micro-USDC as decimal strings (5000000 = 5 mUSDC). Forecasts are basis points summing to 10000.
+Amounts are micro-USDC as decimal strings (5000000 = 5 mUSDC). Forecasts are basis points summing to 10000. An item's
+payout if outcome `k` wins is `stake + stake·delta[k]/1e8` for a loss, and for a gain the same, scaled by
+`r = min(1, subsidy·1e8 / (stake·pos[k]))`, rounded down.
 
 ## Send and claim
 

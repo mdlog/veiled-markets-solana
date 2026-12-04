@@ -42,6 +42,7 @@ import {
   evidenceDue,
   evidenceMarketOf,
   invalidateEvidence,
+  itemGains,
   itemPayouts,
   parseEvidenceView,
   readEvidenceFee,
@@ -220,6 +221,19 @@ describe('what an item can pay', () => {
     // Unjudged, or refused by the judge: the stake back whatever wins.
     expect(itemPayouts(item({ judged: false, verdict: 0, pRefresh: null, pAfter: null }), POT)).toEqual([5_000_000n, 5_000_000n]);
     expect(itemPayouts(item({ verdict: 2, pAfter: [5000, 5000] }), POT)).toEqual([5_000_000n, 5_000_000n]);
+  });
+
+  it('shows the gain or loss on the stake per outcome right after the verdict, and nothing before it', () => {
+    expect(itemGains(item({}), POT)).toEqual([800_000n, -1_200_000n]);
+    // The live Slovenia item on devnet: 7% to 35% for Yes on a 5 mUSDC stake pays +2.21 if Yes wins, −0.59 if No.
+    const slovenia = item({ pRefresh: [700, 9300], pAfter: [3500, 6500] });
+    expect(slovenia.delta).toEqual([44_240_000n, -11_760_000n]);
+    expect(itemGains(slovenia, { ...POT, pos: [44_240_000n, 0n], neg: [0n, 11_760_000n] })).toEqual([2_212_000n, -588_000n]);
+    // No move, whatever the verdict: the stake back either way.
+    expect(itemGains(item({ verdict: 2, pAfter: [5000, 5000] }), POT)).toEqual([0n, 0n]);
+    expect(itemGains(item({ judged: false, verdict: 0, pRefresh: null, pAfter: null }), POT)).toBeNull();
+    // A gain shrinks when the subsidy cannot cover every gain for that outcome (r = B / (S·P_w) = 1e6 / (5e6 · 0.5)).
+    expect(itemGains(item({}), { ...POT, subsidy: 1_000_000n, pos: [50_000_000n, 0n] })).toEqual([320_000n, -1_200_000n]);
   });
 
   it('offers the claim, less the relayer fee, once the market resolved for the item', () => {

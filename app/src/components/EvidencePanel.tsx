@@ -11,7 +11,7 @@ import { ExternalLink, FileSearch, Loader2, Send } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { OUTCOME_STYLE_TOKENS } from '@/lib/market-outcomes'
 import { explorerTx } from '@/lib/solana/explorer'
-import { formatUsdc } from '@/lib/solana/format'
+import { formatUsdc, formatUsdcChange } from '@/lib/solana/format'
 import { explainError } from '@/lib/solana/errors'
 import { chainPriceHistory, type PricePoint } from '@/lib/solana/history'
 import { usePrivateConfig } from '@/lib/solana/mode'
@@ -26,6 +26,7 @@ import {
   duplicateOfReceipt,
   evidenceOpen,
   evidenceReceiptUrl,
+  itemGains,
   ownEvidence,
   ownItemIds,
   readEvidenceFee,
@@ -33,6 +34,7 @@ import {
   sendEvidence,
   useEvidence,
   type EvidenceItem,
+  type EvidencePot,
   type EvidenceView,
   type SentEvidence,
 } from '@/lib/solana/evidence'
@@ -152,7 +154,33 @@ function MoveBar({ before, after }: { before: number; after: number }) {
   )
 }
 
-function ItemRow({ item, outcome, label, mine, revealed }: { item: EvidenceItem; outcome: number; label: string; mine: boolean; revealed: boolean }) {
+/**
+ * What a judged item gains or loses on its stake for each result, as the pot stands now (before a claim's relayer
+ * fee): what the program would pay it if that outcome won. Every verdict but "New information" pays the stake back.
+ */
+function ItemPayout({ item, pot, labels }: { item: EvidenceItem; pot: EvidencePot; labels: string[] }) {
+  const gains = itemGains(item, pot)
+  if (!gains) return null
+  const flat = gains.every((g) => g === 0n)
+  return (
+    <p
+      className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 pl-11 text-xs text-surface-400"
+      data-testid="evidence-payout"
+      title={`What this item gains or loses on its ${formatUsdc(item.stake)} stake if each outcome wins, as the pot stands now, before the claim's relayer fee`}
+    >
+      {flat
+        ? <span>Stake back whatever the result</span>
+        : gains.map((g, i) => (
+            <span key={i}>
+              If {labels[i] ?? `Outcome ${i + 1}`} wins{' '}
+              <span className={cn('font-mono tabular-nums', g > 0n ? 'text-yes-400' : g < 0n ? 'text-no-400' : 'text-surface-300')}>{formatUsdcChange(g, { unit: false })}</span>
+            </span>
+          ))}
+    </p>
+  )
+}
+
+function ItemRow({ item, pot, labels, outcome, label, mine, revealed }: { item: EvidenceItem; pot: EvidencePot; labels: string[]; outcome: number; label: string; mine: boolean; revealed: boolean }) {
   const own = mine ? ownEvidence(item.itemId) : null
   const content = item.content ?? own
   const before = item.pRefresh?.[outcome]
@@ -196,6 +224,7 @@ function ItemRow({ item, outcome, label, mine, revealed }: { item: EvidenceItem;
           )}
         </span>
       </div>
+      <ItemPayout item={item} pot={pot} labels={labels} />
       <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 pl-11 text-xs text-surface-500">
         <span>Sent {ago(item.committedAt)}</span>
         {item.tx && (
@@ -511,7 +540,7 @@ export function EvidencePanel({ marketId, labels, prices }: { marketId: string; 
         {items.length > 0 ? (
           <ol className="mt-2 divide-y divide-white/[0.04]" aria-label="Evidence, newest first">
             {items.map((it) => (
-              <ItemRow key={it.index} item={it} outcome={outcome} label={label} mine={mine.has(it.itemId)} revealed={revealed} />
+              <ItemRow key={it.index} item={it} pot={pot} labels={labels} outcome={outcome} label={label} mine={mine.has(it.itemId)} revealed={revealed} />
             ))}
           </ol>
         ) : (

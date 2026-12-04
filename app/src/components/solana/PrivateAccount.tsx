@@ -10,7 +10,7 @@ import { Download, FileKey2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { cn } from '@/lib/utils'
-import { formatCents, formatShares, formatUsdc, relativeTime } from '@/lib/solana/format'
+import { formatCents, formatShares, formatUsdc, formatUsdcChange, relativeTime } from '@/lib/solana/format'
 import { explorerTx } from '@/lib/solana/explorer'
 import type { HistoryEntry, OwnedNote, PositionView } from '@/lib/solana/engine'
 import { useRadarWallet } from '@/lib/solana/market-hooks'
@@ -425,8 +425,8 @@ function TurboRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowState
   )
 }
 
-/** What an evidence row says its stake is owed, in words. */
-function evidenceDueText(due: EvidenceDue | null, labels: string[]): string {
+/** What an evidence row says its stake is owed, in words: while open, each outcome's payout and its gain or loss. */
+function evidenceDueText(due: EvidenceDue | null, labels: string[], stake: bigint): string {
   if (!due) return 'Reading the pot…'
   switch (due.state) {
     case 'claim': return `Resolved: your evidence pays ${formatUsdc(due.pay)}.`
@@ -435,7 +435,7 @@ function evidenceDueText(due: EvidenceDue | null, labels: string[]): string {
     case 'claimed': return 'Claimed.'
     case 'open':
     case 'waiting': {
-      const each = due.perOutcome.map((x, i) => `${labels[i] ?? `Outcome ${i + 1}`} ${formatUsdc(x)}`).join(', ')
+      const each = due.perOutcome.map((x, i) => `${labels[i] ?? `Outcome ${i + 1}`} ${formatUsdc(x)} (${formatUsdcChange(x - stake, { unit: false })})`).join(', ')
       return `${due.state === 'open' ? 'If it resolved now' : 'Waiting for the result'}, it would pay: ${each}.`
     }
   }
@@ -502,7 +502,7 @@ function EvidenceRow({ p, venues, hidden, report }: { p: PositionView; venues: M
       detail={
         <>
           {found && <span className="text-surface-400">Evidence #{found.item.index}: {VERDICT_LABEL[found.item.verdict].toLowerCase()}. </span>}
-          {c.claimed ? 'Claimed: the USDC is in your private balance.' : evidenceDueText(due, labels)}
+          {c.claimed ? 'Claimed: the USDC is in your private balance.' : evidenceDueText(due, labels, found?.item.stake ?? p.shares)}
         </>
       }
       tone={c.claimed || due?.state === 'claim' ? 'win' : due?.state === 'refund' ? 'refund' : 'muted'}

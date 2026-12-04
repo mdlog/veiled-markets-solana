@@ -463,6 +463,15 @@ export function itemPayouts(item: EvidenceItem, pot: EvidencePot): bigint[] {
   return Array.from({ length: pot.n }, (_, o) => evidenceItemPayout(pot, item, o + 1));
 }
 
+/**
+ * What a judged item gains (+) or loses (−) against its stake for each possible winner (slot o − 1): its payout less
+ * its stake, as the pot stands now and before a claim's relayer fee. Null until the judge reads it. A gain can still
+ * shrink if later items' gains for the same outcome outgrow the subsidy (design §3.3); a loss is fixed at the verdict.
+ */
+export function itemGains(item: EvidenceItem, pot: EvidencePot): bigint[] | null {
+  return item.judged ? itemPayouts(item, pot).map((p) => p - item.stake) : null;
+}
+
 export type EvidenceDue =
   /** Trading or waiting for the result: what each outcome would pay if it won now. */
   | { state: 'open' | 'waiting'; perOutcome: bigint[] }

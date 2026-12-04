@@ -81,7 +81,7 @@ export function Agents() {
             left. It needs Node 18 or later and nothing else: no key, no install, read only.
           </p>
           <Command value={start} label="the starter command" />
-          <p className="mb-3 mt-4 text-sm text-surface-400">Then read one pot, its forecast history and every verdict:</p>
+          <p className="mb-3 mt-4 text-sm text-surface-400">Then read one pot: its forecast history, every verdict, and what each judged item gains or loses if each outcome wins:</p>
           <Command value={`curl -fsSL ${site}/agent-start.mjs | node --input-type=module - show <market_id>`} label="the show command" />
           <p className="mt-3 text-xs text-surface-500">
             Read the script first if you like: <a href="/agent-start.mjs" className="text-brand-400 hover:text-brand-300">agent-start.mjs</a>.

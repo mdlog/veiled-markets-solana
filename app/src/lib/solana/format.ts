@@ -21,6 +21,13 @@ export function formatUsdc(raw: number | bigint, opts: { unit?: boolean; compact
   return opts.unit === false ? s : `${s} USDC`
 }
 
+/** A gain or a loss: 2210000 -> "+2.21 USDC", -590000 -> "−0.59 USDC" (a true minus sign), 0 -> "±0.00 USDC". */
+export function formatUsdcChange(raw: number | bigint, opts: { unit?: boolean } = {}): string {
+  const v = fromMicro(raw)
+  const s = `${v > 0 ? '+' : v < 0 ? '−' : '±'}${usd2.format(Math.abs(v))}`
+  return opts.unit === false ? s : `${s} USDC`
+}
+
 /** Outcome shares in base units -> "212.4 YES" */
 export function formatShares(raw: number | bigint, side?: Side, opts: { unit?: boolean } = {}): string {
   const s = num2.format(fromMicro(raw))
