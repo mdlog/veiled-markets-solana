@@ -9,6 +9,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { createReadStream } from 'node:fs';
+import { BlockList, isIPv4, isIPv6 } from 'node:net';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -58,14 +59,37 @@ function cacheControl(rel) {
   return 'public, max-age=300';
 }
 
-// Behind Cloudflare the visitor is CF-Connecting-IP. On a host whose own edge proxy sits in front (Railway), set
-// TRUST_X_REAL_IP=1 so a request that did not come through Cloudflare is counted by the edge's X-Real-IP rather than
-// by the edge's own address.
+// Who the client is, for the API's and the AI resolver's per-client limits (passed on as X-Forwarded-For).
+// - Behind a Cloudflare Tunnel (the default), this server is reachable only through Cloudflare, so CF-Connecting-IP
+//   is the visitor.
+// - Behind an edge proxy that is itself reachable from anywhere (Railway; set TRUST_X_REAL_IP=1), CF-Connecting-IP is
+//   whatever the sender wrote. The edge's X-Real-IP is the connecting address (the edge replaces a client's own, tested
+//   4 Dec 2026), so CF-Connecting-IP is believed only when that address is Cloudflare's: the request came through a
+//   proxied Cloudflare record. Cloudflare's ranges: https://www.cloudflare.com/ips (4 Dec 2026).
 const TRUST_X_REAL_IP = process.env.TRUST_X_REAL_IP === '1';
 const first = (h) => (Array.isArray(h) ? h[0] : h) || '';
+const CLOUDFLARE = new BlockList();
+for (const c of [
+  '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18',
+  '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+  '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+  '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32',
+]) {
+  const [net, bits] = c.split('/');
+  CLOUDFLARE.addSubnet(net, Number(bits), net.includes(':') ? 'ipv6' : 'ipv4');
+}
+export function isCloudflare(ip) {
+  const a = String(ip).trim().replace(/^::ffff:/i, '');
+  if (isIPv4(a)) return CLOUDFLARE.check(a, 'ipv4');
+  if (isIPv6(a)) return CLOUDFLARE.check(a, 'ipv6');
+  return false;
+}
 
-function clientIp(req) {
-  return first(req.headers['cf-connecting-ip']) || (TRUST_X_REAL_IP && first(req.headers['x-real-ip'])) || req.socket.remoteAddress || '';
+export function clientIp(req, trustXRealIp = TRUST_X_REAL_IP) {
+  const cf = first(req.headers['cf-connecting-ip']).trim();
+  if (!trustXRealIp) return cf || req.socket?.remoteAddress || '';
+  const edge = first(req.headers['x-real-ip']).trim() || req.socket?.remoteAddress || '';
+  return cf && isCloudflare(edge) ? cf : edge;
 }
 
 function proxy(req, res, target = API, upstreamPath = req.url) {
