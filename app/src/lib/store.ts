@@ -9,7 +9,7 @@ import {
   type WalletBalance,
 } from './solana/wallet'
 import { connectWallet, disconnectWallet, watchAccount } from './solana/wallet-store'
-import { RPC_URL, isChainTxId } from './solana/config'
+import { CLUSTER, RPC_URL, isChainTxId } from './solana/config'
 import { executeAleoCall } from './solana/executor'
 import { refreshNotes } from './solana/private'
 import { getMarketDetail } from './solana/chain'
@@ -216,7 +216,8 @@ const initialWalletState: WalletState = {
   connected: false,
   connecting: false,
   address: null,
-  network: 'testnet',
+  // The cluster this build runs on, shown in the top bar before a wallet connects (connect sets the same).
+  network: CLUSTER,
   balance: { public: 0n, private: 0n, usdcxPublic: 0n, usdcxPrivate: 0n, usadPublic: 0n, usadPrivate: 0n },
   walletType: null,
   isDemoMode: false,

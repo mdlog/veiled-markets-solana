@@ -87,7 +87,7 @@ export function RiskDisclosure() {
           <section>
             <h2 className="text-lg font-semibold text-white mb-4">3. Blockchain &amp; Network Risk</h2>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li><strong className="text-surface-300">Testnet Risk:</strong> The Protocol is deployed on Solana devnet. Devnet tokens have no monetary value, and the network or the contract may be reset at any time.</li>
+              <li><strong className="text-surface-300">Devnet Risk:</strong> The Protocol is deployed on Solana devnet. Devnet tokens have no monetary value, and the network or the contract may be reset at any time.</li>
               <li><strong className="text-surface-300">Relayer Dependency:</strong> Private actions (trades, bets, parlays, redemptions, claims and withdrawals) are submitted by a relayer. If the relayer is offline, you cannot perform them until it returns. The relayer cannot change or redirect a transaction, because the proof binds it.</li>
               <li><strong className="text-surface-300">Network Congestion and RPC Outages:</strong> Busy or unavailable Solana RPC endpoints may delay or fail transactions.</li>
               <li><strong className="text-surface-300">Transaction Fees:</strong> Public calls from your wallet (deposits, market creation, votes, disputes) cost SOL in fees. Failed transactions may still cost fees. The relayer pays the fees and rent of private actions and charges for them in USDC, within the program&apos;s cap.</li>
@@ -126,7 +126,7 @@ export function RiskDisclosure() {
           <section>
             <h2 className="text-lg font-semibold text-white mb-4">6. Stablecoin Risk</h2>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li><strong className="text-surface-300">USDC on Testnet:</strong> The Protocol supports USDC. USDC here is pm-AMM&apos;s devnet test token (mUSDC), obtained from pm-AMM&apos;s devnet faucet; it has no monetary value, and its mint is operated by pm-AMM, not by Veiled Markets.</li>
+              <li><strong className="text-surface-300">USDC on Devnet:</strong> The Protocol supports USDC. USDC here is pm-AMM&apos;s devnet test token (mUSDC), obtained from pm-AMM&apos;s devnet faucet; it has no monetary value, and its mint is operated by pm-AMM, not by Veiled Markets.</li>
               <li><strong className="text-surface-300">De-peg and Issuer Risk:</strong> Stablecoins can lose their peg or be frozen by their issuer.</li>
               <li><strong className="text-surface-300">Withdrawals Go to Your Wallet:</strong> Solana has no account registration. A deposit is screened before your wallet signs it, and a withdrawal pays only the wallet the notes were deposited from (its USDC token account); the program refuses any other recipient.</li>
               <li><strong className="text-surface-300">Deposit First:</strong> A trade, bet or parlay spends only your private balance. If it is short, the app offers a separate deposit first, a public step your wallet signs; nothing is deposited inside the trade, which is sent only after you return to it. A deposit stays in your private balance until you use or withdraw it.</li>
