@@ -25,9 +25,9 @@ const steps = [
     description: 'Buy outcome shares from the market maker. Your browser proves the trade with a zero-knowledge proof and a relayer submits it, so your wallet never signs the trade.',
     // pm-AMM is being sunset (FEATURES.pmamm): without it, only Veiled's own markets are described.
     detail: !FEATURES.pmamm
-      ? 'Veiled’s own markets have 2, 3 or 4 outcomes, with live prices set by each market’s pool.'
+      ? 'Veiled’s own markets are Yes/No questions, with live prices set by each market’s pool.'
       : FEATURES.venueMarkets
-      ? 'pm-AMM markets have two outcomes, YES and NO; Veiled’s own markets have 2, 3 or 4. Each market maker sets live prices.'
+      ? 'Every market has two outcomes, YES and NO, on pm-AMM and on Veiled’s own markets alike. Each market maker sets live prices.'
       : 'Markets have two outcomes, YES and NO, with live prices set by pm-AMM.',
   },
   {
@@ -60,7 +60,7 @@ interface Mechanism {
  * follow the plan in docs/solana/NEAR-PORT.md (N-33 to N-37); their card shows only once FEATURES.parlays is on.
  */
 const NOT_IN_APP = [
-  !FEATURES.venueMarkets && 'Veiled’s own markets with 2 to 4 outcomes (the veiled_venue program): deployed on devnet, not in the app yet',
+  !FEATURES.venueMarkets && 'Veiled’s own Yes/No markets (the veiled_venue program): deployed on devnet, not in the app yet',
   !FEATURES.create && 'Creating a market privately: deployed on devnet, not in the app yet',
   !FEATURES.liquidity && 'Providing liquidity from your private balance: deployed on devnet, not in the app yet',
   !FEATURES.resolution && 'Bonded voting, disputes and the committee for Veiled’s own markets: deployed on devnet, not in the app yet',
@@ -105,7 +105,7 @@ const mechanisms: Mechanism[] = [
     title: 'Veiled AMM (Fixed Product Market Maker)',
     description: 'Veiled’s own markets live in the veiled_venue program. Prices come from the constant product formula: buying one outcome raises its implied probability, and the other outcomes reprice automatically.',
     items: [
-      'Outcome prices are derived from the reserves of 2, 3 or 4 outcomes',
+      'The Yes and No prices are derived from the pool’s two reserves, and always add up to $1',
       'Every position is a private note, so the venue has no list of holders to read',
       'Markets are created privately: the creator’s liquidity becomes a private LP note, and the chain stores only a hash of the market’s text',
       ...(VENUE_ONLY && FEATURES.create && FEATURES.aiResolver

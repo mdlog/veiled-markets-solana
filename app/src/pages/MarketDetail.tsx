@@ -25,7 +25,6 @@ import {
   TrendingDown,
   Wallet,
   RefreshCw,
-  ChevronDown,
   Ticket,
   ScrollText,
 } from 'lucide-react'
@@ -375,7 +374,6 @@ export function MarketDetail() {
   const [walletShareRecords, setWalletShareRecords] = useState<ParsedOutcomeShare[]>([])
   const [isFetchingRecords, setIsFetchingRecords] = useState(false)
   const [fetchRecordError, setFetchRecordError] = useState<string | null>(null)
-  const [showPasteInput, setShowPasteInput] = useState(false)
 
   // Share & Bookmark state
   const [linkCopied, setLinkCopied] = useState(false)
@@ -590,6 +588,24 @@ export function MarketDetail() {
     }
   }, [sellShareRecord])
 
+  // What the sell tab offers: one row per outcome held, the total over every share note of that outcome. The row's
+  // record is the largest note's, carrying the total: the executor finds the note by its commitment and sells up to
+  // everything held on that outcome, across notes.
+  const heldByOutcome = useMemo(() => {
+    const by = new Map<number, { outcome: number; quantity: bigint; top: bigint; plaintext: string }>()
+    for (const rec of walletShareRecords) {
+      const cur = by.get(rec.outcome)
+      if (!cur) by.set(rec.outcome, { outcome: rec.outcome, quantity: rec.quantity, top: rec.quantity, plaintext: rec.plaintext })
+      else {
+        cur.quantity += rec.quantity
+        if (rec.quantity > cur.top) { cur.top = rec.quantity; cur.plaintext = rec.plaintext }
+      }
+    }
+    return [...by.values()]
+      .sort((a, b) => a.outcome - b.outcome)
+      .map((h) => ({ outcome: h.outcome, quantity: h.quantity, record: h.plaintext.replace(/quantity:\s*\d+u128/, `quantity: ${h.quantity}u128`) }))
+  }, [walletShareRecords])
+
   const sellMaxTokens = useMemo(() => {
     if (!reserves || !parsedShareRecord || parsedShareRecord.quantity <= 0n) return 0n
     return calculateMaxTokensDesired(reserves, parsedShareRecord.outcome, parsedShareRecord.quantity, governanceConfig)
@@ -722,7 +738,6 @@ export function MarketDetail() {
     setSellTxId(null)
     setWalletShareRecords([])
     setFetchRecordError(null)
-    setShowPasteInput(false)
   }
 
   const handleFetchRecords = async () => {
@@ -741,7 +756,7 @@ export function MarketDetail() {
       const records = await fetchOutcomeShareRecords(programId, market?.id)
       setWalletShareRecords(records)
       if (records.length === 0) {
-        setFetchRecordError('No share positions found for this market. Your wallet may not support record fetching.')
+        setFetchRecordError('You hold no shares in this market. Buy first: selling sells shares you hold back to the pool.')
       }
     } catch (err) {
       console.error('[Sell] Failed to fetch records:', err)
@@ -1926,7 +1941,7 @@ export function MarketDetail() {
                         {/* Share Positions from Wallet */}
                         <div>
                           <div className="flex items-center justify-between mb-2">
-                            <label className="text-sm text-surface-400">Your Share Positions</label>
+                            <label className="text-sm text-surface-400">Sell which side</label>
                             {(walletShareRecords.length > 0 || isFetchingRecords) && (
                               <button
                                 onClick={handleFetchRecords}
@@ -1947,98 +1962,60 @@ export function MarketDetail() {
                           {isFetchingRecords && walletShareRecords.length === 0 && (
                             <div className="flex items-center justify-center py-6 rounded-xl bg-white/[0.02]">
                               <Loader2 className="w-5 h-5 text-brand-400 animate-spin mr-2" />
-                              <span className="text-sm text-surface-400">Fetching from wallet...</span>
+                              <span className="text-sm text-surface-400">Reading your private shares…</span>
                             </div>
                           )}
 
-                          {/* Records list */}
-                          {walletShareRecords.length > 0 && (
-                            <div className="space-y-2">
-                              {walletShareRecords.map((rec, idx) => {
-                                const isSelected = sellShareRecord === rec.plaintext
-                                const label = outcomeLabels[rec.outcome - 1] || `Outcome ${rec.outcome}`
-                                const colorIdx = Math.min(rec.outcome - 1, 3)
-                                const outcomeColors = [
-                                  'bg-yes-500/10 border-yes-500/30 text-yes-400',
-                                  'bg-no-500/10 border-no-500/30 text-no-400',
-                                  'bg-purple-500/10 border-purple-500/30 text-purple-400',
-                                  'bg-yellow-500/10 border-yellow-500/30 text-yellow-400',
-                                ]
+                          {/* One button per outcome: which side to sell, and how many shares of it are held */}
+                          {!isFetchingRecords && isWalletConnected && (
+                            <div className={cn('grid gap-2', numOutcomes === 2 ? 'grid-cols-2' : 'grid-cols-1')} data-testid="sell-sides">
+                              {outcomeLabels.slice(0, numOutcomes).map((label, i) => {
+                                const outcome = i + 1
+                                const held = heldByOutcome.find((h) => h.outcome === outcome)
+                                const isSelected = !!held && parsedShareRecord?.outcome === outcome
+                                const tone = outcome === 1 ? 'yes' : outcome === 2 ? 'no' : 'brand'
+                                const price = prices[i] ?? 1 / numOutcomes
                                 return (
                                   <button
-                                    key={idx}
-                                    onClick={() => setSellShareRecord(isSelected ? '' : rec.plaintext)}
+                                    key={outcome}
+                                    type="button"
+                                    disabled={!held}
+                                    aria-pressed={isSelected}
+                                    onClick={() => { if (held) { setSellShareRecord(held.record); setSellTokensDesired('') } }}
                                     className={cn(
-                                      'w-full p-3 rounded-xl border text-left transition-all',
+                                      'rounded-xl border-2 p-3 text-left transition-all disabled:cursor-not-allowed disabled:opacity-50',
                                       isSelected
-                                        ? 'bg-brand-500/10 border-brand-500/40 ring-1 ring-brand-400/20'
-                                        : 'bg-white/[0.02] border-white/[0.06] hover:border-surface-600/50'
+                                        ? tone === 'yes' ? 'border-yes-400 bg-yes-500/10' : tone === 'no' ? 'border-no-400 bg-no-500/10' : 'border-brand-400 bg-brand-500/10'
+                                        : 'border-white/[0.08] bg-white/[0.02] hover:border-surface-600/60'
                                     )}
                                   >
-                                    <div className="flex items-center justify-between">
-                                      <div className="flex items-center gap-2">
-                                        <span className={cn(
-                                          'px-2 py-0.5 text-xs font-medium rounded-full border',
-                                          outcomeColors[colorIdx]
-                                        )}>
-                                          {label}
-                                        </span>
-                                        {isSelected && <Check className="w-3.5 h-3.5 text-brand-400" />}
-                                      </div>
-                                      <span className="text-white font-medium text-sm">
-                                        {formatCredits(rec.quantity)} shares
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className={cn('flex items-center gap-1.5 text-sm font-semibold', tone === 'yes' ? 'text-yes-400' : tone === 'no' ? 'text-no-400' : 'text-white')}>
+                                        {isSelected && <Check className="h-3.5 w-3.5" />}
+                                        {label}
                                       </span>
+                                      <span className="font-mono text-xs tabular-nums text-surface-400">{Math.round(price * 100)}¢</span>
                                     </div>
+                                    <p className="mt-1 font-mono text-xs tabular-nums text-surface-300">
+                                      {held ? `${formatCredits(held.quantity)} shares held` : '0 shares held'}
+                                    </p>
                                   </button>
                                 )
                               })}
                             </div>
                           )}
 
-                          {/* No records found */}
-                          {!isFetchingRecords && walletShareRecords.length === 0 && fetchRecordError && (
+                          {!isFetchingRecords && isWalletConnected && heldByOutcome.length === 0 && (
+                            <p className="mt-2 text-xs text-surface-500">
+                              {fetchRecordError ?? 'You hold no shares in this market. Buy first: selling sells shares you hold back to the pool.'}
+                            </p>
+                          )}
+
+                          {!isWalletConnected && (
                             <div className="p-4 rounded-xl bg-white/[0.02] text-center">
                               <Wallet className="w-6 h-6 text-surface-500 mx-auto mb-2" />
-                              <p className="text-xs text-surface-400">{fetchRecordError}</p>
+                              <p className="text-xs text-surface-400">Connect your wallet to see the shares you hold.</p>
                             </div>
-                          )}
-
-                          {/* Initial prompt — no fetch attempted yet */}
-                          {!isFetchingRecords && walletShareRecords.length === 0 && !fetchRecordError && (
-                            <button
-                              onClick={handleFetchRecords}
-                              disabled={!isWalletConnected}
-                              className="w-full py-6 rounded-xl bg-white/[0.02] border border-dashed border-white/[0.06] hover:border-brand-400/[0.2] transition-all text-center group"
-                            >
-                              <Wallet className="w-8 h-8 text-surface-500 group-hover:text-brand-400 mx-auto mb-2 transition-colors" />
-                              <p className="text-sm text-surface-400 group-hover:text-surface-300 transition-colors">
-                                {isWalletConnected ? 'Click to load your share positions' : 'Connect your wallet to load share positions'}
-                              </p>
-                              <p className="text-xs text-surface-600 mt-1">
-                                {isWalletConnected ? 'Fetches OutcomeShare records from your wallet' : 'Selling requires private OutcomeShare records from your wallet'}
-                              </p>
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Manual Paste Fallback */}
-                        <div>
-                          <button
-                            onClick={() => setShowPasteInput(!showPasteInput)}
-                            className="flex items-center gap-1.5 text-xs text-surface-500 hover:text-surface-300 transition-colors"
-                          >
-                            <ChevronDown className={cn('w-3 h-3 transition-transform', showPasteInput && 'rotate-180')} />
-                            Enter record manually
-                          </button>
-                          {showPasteInput && (
-                            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="mt-2">
-                              <textarea
-                                value={sellShareRecord}
-                                onChange={(e) => setSellShareRecord(e.target.value)}
-                                placeholder={`{\n  owner: Solana address,\n  outcome: 1u8,\n  quantity: 1000000u128,\n  ...\n}`}
-                                className="input-field w-full h-24 text-xs font-mono resize-none"
-                              />
-                            </motion.div>
                           )}
                         </div>
 
@@ -2062,7 +2039,7 @@ export function MarketDetail() {
                               </span>
                             </div>
                             <div className="flex justify-between text-sm">
-                              <span className="text-surface-400">Max Withdrawable</span>
+                              <span className="text-surface-400">Most you can receive</span>
                               <span className="text-surface-300">
                                 {formatCredits(sellMaxTokens)} {tokenSymbol}
                               </span>
@@ -2083,7 +2060,7 @@ export function MarketDetail() {
                             animate={{ opacity: 1, height: 'auto' }}
                           >
                             <label className="text-sm text-surface-400 mb-2 block">
-                              Amount to Withdraw
+                              USDC to receive
                             </label>
                             <div className="relative">
                               <input

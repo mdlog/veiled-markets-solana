@@ -39,8 +39,8 @@ opens, the AI votes with a bond and a public receipt, anyone can dispute, and th
 **If pressed.**
 - **It worked.** Relayer-signed BUY, SELL and REDEEM ran on devnet. The five CPIs, their LiteSVM tests and the devnet
   record stay, and a build with `VITE_FEATURES=pmamm` lists the markets again.
-- **The venue does more in this design:** 3–4 outcomes, private creation, parlay legs priced on same-slot snapshots,
-  pari-mutuel turbo.
+- **The venue does more in this design:** private creation, parlay legs priced on same-slot snapshots, pari-mutuel
+  turbo, and resolution we can make checkable. Its markets are Yes/No, like pm-AMM's.
 - **The bounty.** We do not enter Spark's "Best use of the pm-AMM". Its rule that pm-AMM be "a core part of the
   product" no longer holds, by our choice.
 

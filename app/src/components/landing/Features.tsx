@@ -47,7 +47,7 @@ const VENUE_CARDS: Record<string, { on: boolean; card: Feature; venueOnly?: Feat
       spec: 'FPMM',
     },
   },
-  'Up to four outcomes': {
+  'Yes or No, priced in cents': {
     on: FEATURES.venueMarkets,
     card: {
       icon: Layers,
@@ -74,20 +74,20 @@ const VENUE_CARDS: Record<string, { on: boolean; card: Feature; venueOnly?: Feat
  * lib/solana/settlement-report.ts.
  */
 const VENUE_PITCH: Record<string, { on: boolean; card: Feature }> = {
-  'Up to four outcomes': {
+  'Yes or No, priced in cents': {
     on: !FEATURES.pmamm && FEATURES.venueMarkets && FEATURES.create,
     card: FEATURES.aiResolver
       ? {
           icon: Sparkles,
           title: 'Markets drafted with AI',
           text: 'Describe a question in one sentence and the AI drafts its rules, source and deadlines. An AI review scores it on five counts, manipulation risk among them, and checks for duplicates before it opens.',
-          spec: '2 to 4 outcomes · rules locked on chain',
+          spec: 'Yes/No · rules locked on chain',
         }
       : {
           icon: Layers,
           title: 'Private market creation',
-          text: 'Create a market with 2 to 4 outcomes from your private balance. Your liquidity comes back as a private LP note, and only a hash of the rules goes on chain.',
-          spec: '2 to 4 outcomes · rules locked on chain',
+          text: 'Create a Yes/No market from your private balance. Your liquidity comes back as a private LP note, and only a hash of the rules goes on chain.',
+          spec: 'Yes/No · rules locked on chain',
         },
   },
   'Community resolution': {
@@ -141,9 +141,9 @@ export function Features() {
     },
     {
       icon: Layers,
-      title: 'Up to four outcomes',
-      text: 'Ask a yes-or-no question, or offer up to four outcomes in one market. Markets can trade in USDC.',
-      spec: '2 to 4 outcomes',
+      title: 'Yes or No, priced in cents',
+      text: 'Every market is one yes-or-no question. Yes and No always add up to $1, so a price is the chance the market gives it. Markets trade in USDC.',
+      spec: 'Yes/No · USDC',
     },
     {
       icon: Gavel,

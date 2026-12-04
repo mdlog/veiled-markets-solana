@@ -57,15 +57,15 @@ export const initialFormData: MarketFormData = {
 /** The outcomes every new market stores: outcome 1 is Yes, outcome 2 is No. */
 export const METADATA_OUTCOMES = ['Yes', 'No'];
 
-/** The form's outcome labels, trimmed: its own 2 to 4 when it has them, else Yes/No. */
-export function outcomesOf(f: Pick<MarketFormData, 'outcomes'>): string[] {
-  const own = (f.outcomes ?? []).map((o) => o.trim());
-  return own.length >= 2 && own.length <= 4 ? own : METADATA_OUTCOMES;
+/** The form's outcome labels: always Yes/No. The venue program takes 2 to 4 outcomes; the app creates Yes/No markets
+ *  only, whatever an older saved draft holds. */
+export function outcomesOf(_f: Pick<MarketFormData, 'outcomes'>): string[] {
+  return METADATA_OUTCOMES;
 }
 
-/** Why a venue market's outcome labels would be refused (2..4 distinct labels of 1..64 characters), or null. */
+/** Why a venue market's outcome labels would be refused (Yes and No: 2 distinct labels of 1..64 characters), or null. */
 export function outcomesError(labels: string[]): string | null {
-  if (labels.length < 2 || labels.length > 4) return 'A market has 2 to 4 outcomes.';
+  if (labels.length !== 2) return 'A market has two outcomes, Yes and No.';
   if (labels.some((l) => l.length === 0)) return 'Name every outcome.';
   if (labels.some((l) => l.length > 64)) return 'Keep each outcome to 64 characters.';
   if (new Set(labels.map((l) => l.toLowerCase())).size !== labels.length) return 'Each outcome needs a different name.';

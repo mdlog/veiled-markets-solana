@@ -230,6 +230,10 @@ The older demo markets that opened at uniform prices without a pot (`49104666618
 They stay readable by id and claimable. The list shows 12 trading markets, every one with a pot, plus the 2 settled ones
 of 3 Dec.
 
+Since 4 Dec the app creates and lists Yes/No markets only. The one 4-outcome market, `best-december`
+(`6971941852176166373`), is hidden the same way (`venue-hidden-markets`): readable by id, its pot and positions
+claimable, off the list.
+
 ## The evidence advance, live (4 Dec 2026, UTC)
 
 `veiled_venue` was upgraded to `648e707` (design §3.5): [upgrade `38XQP4…r2S9`](https://explorer.solana.com/tx/38XQP4tHkmwm3yuZYLhBS8s6nQre7YHHCvDKc4yGtQJQ1YpvvG5bLsCpgCGkYLGVr3NMGDNJ8R4VraJxrueYr2S9?cluster=devnet)

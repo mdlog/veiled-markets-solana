@@ -70,7 +70,7 @@ This is the one place where per-feature status is kept. Other files link here. "
 | WITHDRAW, only to the wallet that deposited | Yes | Yes | [WITHDRAW `4Fp7UA…gLR39`](https://explorer.solana.com/tx/4Fp7UA2y9xkLiFD1G2tKAmU83SZuLTxqqzP7kjm66zER2iSzu6vvbu3ys1HB6pk2NQD3t8jvups26EcbiSZgLR39?cluster=devnet) |
 | Radar: pm-AMM holders by wallet, and the pool's trail | Reads the chain | Only with `pmamm` (off in the release since 3 Dec) | [screenshot](app/docs/port-screens/radar.png) |
 | Selective disclosure: a note receipt checked against the chain | Reads the chain | Yes (`/verify`) | [screenshot](app/docs/port-screens/verify.png) |
-| Venue markets: private MKT_CREATE with 2–4 outcomes and creator liquidity | Yes: 24 markets by 3 Dec (16 trading and 2 settled on the list; test markets hidden) | Yes (`venueMarkets`, `create`): created from the Create page, the wallet in no transaction, e.g. [`3ofP6A…MAsD`](https://explorer.solana.com/tx/3ofP6AQDV8YnG2TSDhAUiFcLE9T3KbQuFvvKS6t7qnLKdmPou4XTHW5y4gtxiuW51rspfWnrAzFtTJLX7NBDMAsD?cluster=devnet) | [create `4wsCs3…7Bc2k4Zr`](https://explorer.solana.com/tx/4wsCs3GykS2jptLEmKAVvnSKeAnwN6zXzY21mmQJ37VcJ1KS1wDnpvexYWcb6aevN91tg9EsR5KLwGRq7Bc2k4Zr?cluster=devnet) (market [`9fjasR…i7bR`](https://explorer.solana.com/address/9fjasR5g58uDE9MW7DqKcbTkxLwvqhZGH19EybR2i7bR?cluster=devnet)) |
+| Venue markets: private MKT_CREATE of a Yes/No market with creator liquidity (the app creates and lists Yes/No only, since 4 Dec) | Yes: 24 markets by 3 Dec (16 trading and 2 settled on the list; test markets hidden) | Yes (`venueMarkets`, `create`): created from the Create page, the wallet in no transaction, e.g. [`3ofP6A…MAsD`](https://explorer.solana.com/tx/3ofP6AQDV8YnG2TSDhAUiFcLE9T3KbQuFvvKS6t7qnLKdmPou4XTHW5y4gtxiuW51rspfWnrAzFtTJLX7NBDMAsD?cluster=devnet) | [create `4wsCs3…7Bc2k4Zr`](https://explorer.solana.com/tx/4wsCs3GykS2jptLEmKAVvnSKeAnwN6zXzY21mmQJ37VcJ1KS1wDnpvexYWcb6aevN91tg9EsR5KLwGRq7Bc2k4Zr?cluster=devnet) (market [`9fjasR…i7bR`](https://explorer.solana.com/address/9fjasR5g58uDE9MW7DqKcbTkxLwvqhZGH19EybR2i7bR?cluster=devnet)) |
 | Venue trading: private MKT_BUY and MKT_SELL | Yes | Yes (`venueMarkets`), e.g. the buy [`3bg5U5…7sf8G`](https://explorer.solana.com/tx/3bg5U54q8AfxtwyVTuvrF5G5vcdsup2PzmCtyzZcotDwUXcj3u4FUpXDZhBVfQpE1Fy81UcfRNm9YaWFpan7sf8G?cluster=devnet) | [MKT_BUY `CrS2jM…4YG1RRg`](https://explorer.solana.com/tx/CrS2jML5SZv8mv5hdpjJFVUZYgnrvoQv5EghDnoojxABAWpLQV9Awx1Fq9UiKW32GGqDgPTNrZB9iALT4YG1RRg?cluster=devnet) · [MKT_SELL `g8DTQS…hX24G5w`](https://explorer.solana.com/tx/g8DTQSfEk86gu9C69zHyVtV9UYBqq3rVRDrWDnn3j9n8nZG4FH8gCvSssSNtEKY4vX9GB4sWMs2UeZmJhX24G5w?cluster=devnet) |
 | Venue liquidity: private LP_ADD; LP_WITHDRAW, MKT_REDEEM, MKT_REFUND | LP_ADD, LP_WITHDRAW and MKT_REDEEM yes ([resolution run](docs/solana/DEVNET.md#venue-resolution-end-to-end-3-dec-2026-utc)). MKT_REFUND (a cancelled market) is tested in LiteSVM, not yet run on devnet | Yes (`liquidity`): LP_ADD from the market's Liquidity tab, [`3rYHxV…1PxmC`](https://explorer.solana.com/tx/3rYHxVqErNnnrsRgE1exfMB49U9PWcsRA4dXLGCDDDUzazyLYBcfVLQaCCyrF3w7bMJanZiiUCfGBHrncZQ1PxmC?cluster=devnet) | [LP_ADD `5UabYg…aGau2TEh`](https://explorer.solana.com/tx/5UabYg7uAc2bUzxAi398s9NkyPjYiyBw4G2kEmyU6HyaN2FaFeEWvVj6PtSJ9rEAvt6Fuoy97cW8LLmxaGau2TEh?cluster=devnet) |
 | Resolution: bonded votes, disputes, committee | Yes, end to end on 3 Dec: three bonded votes, a dispute, the committee (2 of 3), settle and the bond claims, on a market resolved from Pyth ([run](docs/solana/DEVNET.md#venue-resolution-end-to-end-3-dec-2026-utc)) | Yes (`resolution`, `committee`): Close Market and a bonded vote from the market page; the committee desk lists the members from `/v1/config` | [committee `BCNiTo…W7u5m`](https://explorer.solana.com/address/BCNiToqHjkSTsf3JxzPQcav7dbny7LczLNaVyyDW7u5m?cluster=devnet) |
@@ -148,8 +148,9 @@ and REDEEM of shares already held still work ([why](#why-the-pm-amm-and-why-the-
 
 ### Venue markets (actions 5–11)
 
-`veiled_venue` is the NEAR contract's market design rebuilt as an Anchor program: FPMM markets with 2–4 outcomes in
-USDC. The math is a `no_std` port of the NEAR math, checked against 2,400 differential vectors that the SDK's
+`veiled_venue` is the NEAR contract's market design rebuilt as an Anchor program: FPMM markets in USDC. The program
+takes 2–4 outcomes; since 4 Dec the app creates and lists Yes/No markets only, like the markets traders already know,
+and its one 4-outcome market stays readable by id and claimable but off the list. The math is a `no_std` port of the NEAR math, checked against 2,400 differential vectors that the SDK's
 TypeScript twin also matches.
 - **Private creation.** A creator turns private USDC into creator liquidity with MKT_CREATE and gets an LP note. The
   creator's wallet never appears. The proof binds the metadata hash, the outcome count and both times. The question
@@ -317,7 +318,6 @@ the five CPIs, their LiteSVM tests and the devnet record above, and a build with
 markets again.
 
 **Why the venue has its own AMM.** The venue program exists for what this design cannot do on pm-AMM:
-- markets with 3–4 outcomes (pm-AMM markets are YES/NO);
 - private creation with the creator's liquidity held as a note;
 - parlay legs priced on same-slot snapshots (pm-AMM's prices live in another program and are not
   snapshot-protected: NEAR-PORT §2.8);

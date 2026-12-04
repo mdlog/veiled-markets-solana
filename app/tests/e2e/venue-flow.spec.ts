@@ -1,5 +1,5 @@
 // The venue on the demo data (?source=mock) with the venue flags on, through the NEAR pages:
-//   1. private: create a 3-outcome market (MKT_CREATE), buy, sell, add liquidity, let the venue admin cancel it
+//   1. private: create a Yes/No market (MKT_CREATE), buy, sell, add liquidity, let the venue admin cancel it
 //      (Trust's demo controls) and withdraw the LP refund; every step is proven in the browser and relayed, and the
 //      wallet signs nothing;
 //   2. public: vote with a bond, wait out the vote and dispute windows (10 s each on the demo venue) and claim the
@@ -111,7 +111,7 @@ async function submitted(page: Page) {
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
 }
 
-const QUESTION = 'Which rollup posts the most blobs to Ethereum in January 2027?'
+const QUESTION = 'Will Base post the most blobs to Ethereum of any rollup in January 2027?'
 
 test('create a venue market privately, trade it, add and withdraw liquidity', async ({ page }) => {
   test.setTimeout(600_000)
@@ -132,26 +132,26 @@ test('create a venue market privately, trade it, add and withdraw liquidity', as
   await expect(page.getByTestId('private-balance')).toHaveText('200.00 USDC')
   const signsAfterDeposit = await signCount(page)
 
-  // MKT_CREATE: three outcomes, a category, the close time, the deadline and a written source.
+  // MKT_CREATE: a Yes/No question (the form offers no other outcomes), a category, the close time, the deadline and a
+  // written source.
   // Create is not in the nav: the Markets page's New Market button opens it.
   await nav(page, 'Markets')
   await page.getByRole('button', { name: 'New Market' }).click()
   await page.getByRole('button', { name: /Write it yourself/ }).click()
   await page.getByLabel('Market Question *').fill(QUESTION)
-  await page.getByLabel('Rules').fill('Resolves to the rollup with the most blob-carrying transactions in January 2027 on the source.')
+  await page.getByLabel('Rules').fill('Resolves Yes if Base has the most blob-carrying transactions of any rollup in January 2027 on the source, else No.')
   await page.getByRole('button', { name: /AI & Tech/ }).click()
   await page.getByLabel('Resolution source *').fill('https://blobscan.com')
   const outcomes = page.getByTestId('venue-outcomes')
-  await outcomes.getByLabel('Outcome 1').fill('Base')
-  await outcomes.getByLabel('Outcome 2').fill('Arbitrum')
-  await outcomes.getByRole('button', { name: 'Add an outcome' }).click()
-  await outcomes.getByLabel('Outcome 3').fill('Another rollup')
+  await expect(outcomes).toContainText('Yes')
+  await expect(outcomes).toContainText('No')
+  await expect(outcomes.getByRole('button', { name: 'Add an outcome' })).toHaveCount(0)
   await page.getByRole('button', { name: /^Continue/ }).click()
   await page.getByLabel('Betting deadline date').fill(day(2))
   await page.getByLabel('Resolution deadline date').fill(day(4))
   await page.getByLabel('Initial liquidity').fill('30')
   await page.getByRole('button', { name: /^Continue/ }).click()
-  await expect(page.getByText('Base, Arbitrum, Another rollup')).toBeVisible()
+  await expect(page.getByText('Yes, No', { exact: true })).toBeVisible()
   await expect(page.getByText('Private: the Veiled pool creates it, not your wallet')).toBeVisible()
   await page.getByRole('checkbox').check()
   // More liquidity than the private balance holds: the review step says so (with a deposit) and Create stays shut,
@@ -172,7 +172,7 @@ test('create a venue market privately, trade it, add and withdraw liquidity', as
   await expect(page.getByText(/Market #\d+ is live\./)).toBeVisible({ timeout: 120_000 })
   expect(await signCount(page)).toBe(signsAfterDeposit)
   // The opening price: the success screen offers the AI forecaster's opening price (asked only on request).
-  await expect(page.getByTestId('opening-price')).toContainText('The market opens at 33.3% per outcome')
+  await expect(page.getByTestId('opening-price')).toContainText(/The market opens at 50(\.0)?% per outcome/)
   await expect(page.getByRole('button', { name: 'Ask the AI for an opening price' })).toBeVisible()
   await page.getByRole('button', { name: 'View market' }).click()
   await expect(page.getByRole('heading', { level: 1, name: QUESTION })).toBeVisible()
@@ -189,30 +189,33 @@ test('create a venue market privately, trade it, add and withdraw liquidity', as
   await expect(locked.getByTestId('locked-rules-ai')).toContainText('no evidence pot')
   await page.screenshot({ path: `${SHOTS}venue-market.png`, fullPage: false })
 
-  // ?open=<bps>: the link the forecast gives. The banner names the next buy toward 60/30/10 and fills it in.
+  // ?open=<bps>: the link the forecast gives. The banner names the next buy toward 60/40 and fills it in.
   await page.evaluate((p) => {
     window.history.pushState({}, '', p)
     window.dispatchEvent(new PopStateEvent('popstate'))
-  }, `${marketPath}?open=6000,3000,1000`)
+  }, `${marketPath}?open=6000,4000`)
   const opening = page.getByTestId('opening-banner')
-  await expect(opening).toContainText('Opening at the AI forecast: Base 60%, Arbitrum 30%, Another rollup 10%')
-  await expect(opening).toContainText(/Next: buy Base with \d+\.\d\d m?USDC/)
+  await expect(opening).toContainText('Opening at the AI forecast: Yes 60%, No 40%')
+  await expect(opening).toContainText(/Next: buy Yes with \d+\.\d\d m?USDC/)
   await opening.getByRole('button', { name: 'Fill in this buy' }).click()
   await expect(page.getByPlaceholder('0.00').first()).toHaveValue(/^\d+\.\d\d$/)
   await goInApp(page, marketPath)
 
-  // MKT_BUY: 5 USDC on Base, quoted by the relayer (a buy takes at most 20 % of the pool's 30 USDC at once).
-  await page.getByRole('button', { name: /^Base/ }).first().click()
+  // MKT_BUY: 5 USDC on Yes, quoted by the relayer (a buy takes at most 20 % of the pool's 30 USDC at once).
+  await page.getByRole('button', { name: /^Yes/ }).first().click()
   await page.getByPlaceholder('0.00').first().fill('5')
-  await page.getByRole('button', { name: 'Buy Base Shares' }).click()
+  await page.getByRole('button', { name: 'Buy Yes Shares' }).click()
   await expect(page.getByText('Shares Purchased!')).toBeVisible({ timeout: 120_000 })
   expect(await signCount(page)).toBe(signsAfterDeposit)
   await page.screenshot({ path: `${SHOTS}venue-buy.png` })
 
-  // MKT_SELL: back to the form, sell part of the position.
+  // MKT_SELL: back to the form, sell part of the position. The sell tab offers Yes and No with what is held of each;
+  // nothing is held on No, so its button is off.
   await page.getByRole('button', { name: 'Buy More Shares' }).click()
   await page.getByRole('button', { name: 'Sell', exact: true }).click()
-  await page.getByRole('button', { name: /Base.*shares/ }).first().click()
+  const sides = page.getByTestId('sell-sides')
+  await expect(sides.getByRole('button', { name: /^No.*0 shares held/ })).toBeDisabled()
+  await sides.getByRole('button', { name: /^Yes.*shares held/ }).click()
   await page.getByPlaceholder('0.00').first().fill('2')
   await page.getByRole('button', { name: /^Sell for 2/ }).click()
   await expect(page.getByText('Shares Sold!')).toBeVisible({ timeout: 120_000 })
@@ -241,7 +244,7 @@ test('create a venue market privately, trade it, add and withdraw liquidity', as
   await nav(page, 'Portfolio')
   await expect(page.getByText(QUESTION).first()).toBeVisible()
 
-  // The market is cancelled: the Base shares are refunded their part of what Base's buyers paid in, read from the
+  // The market is cancelled: the Yes shares are refunded their part of what Yes buyers paid in, read from the
   // market account (q × outcome_collateral / outcome_shares), and the row says how much before the claim.
   const refundRow = page.locator('[data-testid="venue-position"][data-state="refund"]').filter({ hasText: QUESTION })
   await expect(refundRow).toContainText(/Cancelled: refund [\d,]+\.\d\d USDC/, { timeout: 30_000 })

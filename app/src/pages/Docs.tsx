@@ -508,7 +508,7 @@ export function Docs() {
                 {
                   icon: Gavel,
                   title: pm ? 'Veiled’s own markets' : 'Veiled’s markets',
-                  desc: `The veiled_venue program: FPMM markets with 2 to 4 outcomes, created privately, with liquidity from the private balance and resolution by bonded vote, dispute and committee. ${status(FEATURES.venueMarkets)}`,
+                  desc: `The veiled_venue program: Yes/No FPMM markets (the program takes up to 4 outcomes; the app creates two), created privately, with liquidity from the private balance and resolution by bonded vote, dispute and committee. ${status(FEATURES.venueMarkets)}`,
                 },
                 ...(pm
                   ? []
@@ -862,14 +862,15 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
               </>
             ) : (
               <P>
-                Veiled&apos;s markets run on the FPMM in <C>veiled_venue</C>: 2, 3 or 4 outcomes in USDC, created
+                Veiled&apos;s markets run on the FPMM in <C>veiled_venue</C>: Yes/No questions in USDC, created
                 privately, traded and given liquidity from the private balance, and resolved by bonded vote.{' '}
                 {status(FEATURES.venueMarkets)}
               </P>
             )}
             <H3>{pm ? <>Veiled&apos;s own markets (FPMM)</> : <>Veiled&apos;s markets (FPMM)</>}</H3>
             <P muted>
-              A venue market has 2, 3 or 4 outcomes and one reserve per outcome. Its text (question, outcome labels,
+              A venue market in the app is a Yes/No question, with one reserve for Yes and one for No (the program takes up
+              to 4 outcomes; the app creates and lists two). Its text (question, outcome labels,
               description, category, resolution source) is stored by the API, and the chain keeps only its hash; the
               market id is the low 63 bits of that hash. A market is created privately (<C>MKT_CREATE</C>): the
               creator&apos;s USDC becomes the first liquidity and comes back as a private LP note. There is no creator
@@ -1472,10 +1473,10 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
  "price_before":0.5998,"price_after":0.669,"avg_price":0.641587,
  "fee_recipient":"CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85","valid_until_suggested":1796313659,
  "max_fee":"200000","buy_cap":"10203506","cu_limit":300000}`}</CodeBlock>
-                <CodeBlock title="GET /v1/venue/quote?market=6971941852176166373&action=buy&outcome=1&amount=1000000">{`{"market":"F1FZPkdJbYH7rWZsmRKvkeZZfV73rg4HbSuTRmeEVQyT","action":"buy","outcome":1,"amount_in":"1000000",
- "out":"2898790","gross":null,"min_output":"2869802","slippage_bps":100,
+                <CodeBlock title="GET /v1/venue/quote?market=3103259059688688541&action=buy&outcome=1&amount=1000000">{`{"market":"9fjasR5g58uDE9MW7DqKcbTkxLwvqhZGH19EybR2i7bR","action":"buy","outcome":1,"amount_in":"1000000",
+ "out":"1767422","gross":null,"min_output":"1749747","slippage_bps":100,
  "fees":{"protocol":"5000","creator":"5000","lp":"0"},
- "prices_before":[0.3107,0.2297,0.2297,0.2297],"prices_after":[0.3744,0.2085,0.2085,0.2085],"avg_price":0.344971}`}</CodeBlock>
+ "prices_before":[0.5514,0.4485],"prices_after":[0.5687,0.4312],"avg_price":0.565795}`}</CodeBlock>
                 <CodeBlock title="GET /v1/health (excerpt)">{`{"status":"ok","version":"0.1.0","cluster":"devnet",
  "indexer":{"enabled":true,"lag_slots":0,"leaves":274},
  "relayer":{"enabled":true,"paused":false,"fee_payer":"WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd","low_balance":false},

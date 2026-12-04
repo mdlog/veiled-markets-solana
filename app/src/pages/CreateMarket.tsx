@@ -51,7 +51,7 @@ import { SizeMeter } from '@/components/create/SizeMeter'
 type CreateStep = 'start' | 'details' | 'timing' | 'review' | 'creating' | 'success' | 'error'
 
 /**
- * Venue markets (veiled_venue): 2 to 4 outcomes, resolved by public bonded votes. The AI source check runs only where
+ * Venue markets (veiled_venue): Yes/No (the program takes 2 to 4 outcomes; the app creates two), resolved by public bonded votes. The AI source check runs only where
  * the AI resolver is deployed; otherwise the source is written down for the voters to check.
  */
 const VENUE = FEATURES.venueMarkets
@@ -709,7 +709,7 @@ export function CreateMarketPage() {
               {/* Header */}
               <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="mb-10">
                 <h1 className="font-display text-[2.5rem] leading-[1.1] tracking-tight text-white mb-2">Create Market</h1>
-                <p className="text-surface-400">{VENUE ? 'A market with 2 to 4 outcomes, created privately and resolved by public bonded votes' : 'A Yes/No market with a source the AI resolver can read'}</p>
+                <p className="text-surface-400">{VENUE ? 'A Yes/No market, created privately and resolved by public bonded votes' : 'A Yes/No market with a source the AI resolver can read'}</p>
               </motion.div>
 
               {/* Progress bar */}
@@ -812,25 +812,12 @@ export function CreateMarketPage() {
                       />
                       {VENUE ? (
                         <div data-testid="venue-outcomes">
-                          <span className="text-sm font-medium text-white mb-2 block">Outcomes *</span>
-                          <div className="space-y-2">
-                            {outcomesOf(formData).map((label, i, all) => (
-                              <div key={i} className="flex items-center gap-2">
-                                <input aria-label={`Outcome ${i + 1}`} value={(formData.outcomes ?? METADATA_OUTCOMES)[i] ?? label} maxLength={64}
-                                  onChange={(e) => { const next = [...(formData.outcomes ?? METADATA_OUTCOMES)]; next[i] = e.target.value; updateForm({ outcomes: next }) }}
-                                  className="input-field flex-1" />
-                                {all.length > 2 && (
-                                  <button type="button" onClick={() => updateForm({ outcomes: (formData.outcomes ?? METADATA_OUTCOMES).filter((_, j) => j !== i) })}
-                                    className="px-3 py-2 rounded-lg text-xs text-surface-400 hover:text-white hover:bg-white/[0.04]">Remove</button>
-                                )}
-                              </div>
-                            ))}
+                          <span className="text-sm font-medium text-white mb-2 block">Outcomes</span>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="rounded-lg border border-yes-500/30 bg-yes-500/10 px-3 py-2 text-sm font-semibold text-yes-400">Yes</div>
+                            <div className="rounded-lg border border-no-500/30 bg-no-500/10 px-3 py-2 text-sm font-semibold text-no-400">No</div>
                           </div>
-                          {outcomesOf(formData).length < 4 && (
-                            <button type="button" onClick={() => updateForm({ outcomes: [...(formData.outcomes ?? METADATA_OUTCOMES), ''] })}
-                              className="mt-2 text-xs font-medium text-brand-400 hover:text-brand-300">Add an outcome</button>
-                          )}
-                          <p className="text-2xs text-surface-500 mt-2">2 to 4 outcomes that cover every case; exactly one of them wins.</p>
+                          <p className="text-2xs text-surface-500 mt-2">Every market on Veiled is a Yes/No question. Ask it so that exactly one of the two wins.</p>
                         </div>
                       ) : (
                       <div>
