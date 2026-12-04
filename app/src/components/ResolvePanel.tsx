@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion'
+import { AGREE_TEXT, FINAL_TEXT, RESOLVER_CLAIMED_TEXT, resolvedRewardText, voteFormRewardText } from '@/lib/resolver-reward'
 import { voteButton, VOTE_CONFIRM_LABEL } from '@/lib/vote-confirm'
 import {
   Lock,
@@ -37,7 +38,7 @@ import {
 import { TransactionLink } from './TransactionLink'
 import { config } from '@/lib/config'
 import { getNearMarket, type NearMarket } from '@/lib/solana/chain'
-import { getNearConfig, getNearVote, getVoteEvidence } from '@/lib/solana/near-config'
+import { getNearConfig, getNearVote, getResolverRewardBps, getVoteEvidence } from '@/lib/solana/near-config'
 import { currentAccountId } from '@/lib/solana/wallet-store'
 import { isMockData } from '@/lib/solana/mode'
 import { FEATURES, PUBLIC_CALL_GAS_MICRO } from '@/lib/solana/config'
@@ -334,8 +335,15 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
     getNearVote(market.id, account).then((v) => { if (!cancelled) setMyVote(v) }).catch(() => {})
     return () => { cancelled = true }
   }, [market.id, account, market.status, transactionId])
+  // The reward set aside for the resolver at resolution (0 before it, and again once their bond claim took it).
   const resolverReward = BigInt(nearMarket?.resolver_reward ?? '0')
-  const rewardText = `${Number(resolverReward) / 1_000_000} ${tokenSymbol}`
+  // Its share of the protocol fees (VenueConfig.resolver_reward_bps): null until read, or when unreadable.
+  const [rewardBps, setRewardBps] = useState<number | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    getResolverRewardBps().then((b) => { if (!cancelled) setRewardBps(b) }).catch(() => {})
+    return () => { cancelled = true }
+  }, [])
 
   // The contract's views already show each market at its effective stage: a vote that has closed is counted, a
   // dispute window that has passed is confirmed, a committee decision is applied, and a market past its
@@ -980,7 +988,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                     {payee ? (
                       <>
                         Resolver: <span className="text-white font-mono">{payee}</span>, {proposer ? 'the first to vote for this outcome' : 'who disputed for it'}.
-                        The call that settled the market paid them their bond back plus <span className="text-white">{rewardText}</span> from the protocol fees.
+                        {' '}{resolvedRewardText({ setAside: resolverReward, fmt: nearAmount })}
                       </>
                     ) : votedForWinner ? (
                       'It resolved before resolver rewards existed, so each winning voter claims their own bond back here.'
@@ -1042,11 +1050,11 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                   <CheckCircle2 className="w-4 h-4 text-yes-400 flex-shrink-0 mt-0.5" />
                   <div>
                     <p className="text-xs font-medium text-yes-300">
-                      {account && account === proposer ? 'Paid when the market settled' : 'Bond already claimed'}
+                      Bond already claimed
                     </p>
                     <p className="text-xs text-surface-400 mt-1">
                       Your vote: <span className="text-white">{votedOutcomeLabel}</span>. Final outcome: <span className="text-white">{winningOutcomeLabel}</span>.
-                      {account && account === proposer && ` You voted it first, so your bond came back with the ${rewardText} resolver reward.`}
+                      {account && account === proposer && ` ${RESOLVER_CLAIMED_TEXT}`}
                     </p>
                   </div>
                 </div>
@@ -1259,8 +1267,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                   <Shield className="w-4 h-4 text-brand-400 flex-shrink-0 mt-0.5" />
                   <p className="text-xs text-brand-300">
                     Bond: <span className="font-mono font-medium">{nearAmount(rules.voteBond)}</span>, returned if your outcome wins.
-                    The first voter of the winning outcome is its resolver: the call that settles the market pays them the bond back
-                    plus <span className="font-mono font-medium">{rewardText}</span> from its protocol fees, with nothing to claim.
+                    {voteFormRewardText({ protocolFees: BigInt(nearMarket?.protocol_fees ?? '0'), bps: rewardBps, fmt: nearAmount })}
                   </p>
                 </div>
 
@@ -1386,8 +1393,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                 <div className="flex items-start gap-2 p-3 rounded-lg bg-yes-500/5 border border-yes-500/20">
                   <CheckCircle2 className="w-4 h-4 text-yes-400 flex-shrink-0 mt-0.5" />
                   <p className="text-xs text-yes-300">
-                    Agree with the result? Nothing to do. When the window ends the result stands, winners can redeem, and the first redeem
-                    settles the market on chain and pays its resolver.
+                    {AGREE_TEXT}
                   </p>
                 </div>
 
@@ -1510,8 +1516,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                       {market.status === STATUS_PENDING_FINALIZATION
                         ? 'The dispute window has ended without a dispute, so the voted outcome is final.'
                         : 'Voting has closed, so the vote is counted and its dispute window has begun.'}{' '}
-                      The next call that touches the market records it on chain (the first redeem does), and the resolver is paid
-                      their bond plus {rewardText} in that call. You can also settle it now.
+                      {FINAL_TEXT}
                     </p>
                   </div>
                 </div>
