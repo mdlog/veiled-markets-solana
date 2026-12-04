@@ -475,7 +475,8 @@ export function TurboMarketPanel({
     // so all charts freeze simultaneously.
     if (frozen || status === 'resolved' || status === 'cancelled') return
 
-    // The Pyth account's price, polled (the API serves the on-chain account, cached a few seconds).
+    // The Pyth price, polled each second: the API's live Pyth Hermes price (about 1/s) when it has one, else the
+    // on-chain account's (devnet updates it about every 30–60 s). The round still opens and settles on the account.
     let stopped = false
     const poll = async () => {
       try {
@@ -484,7 +485,8 @@ export function TurboMarketPanel({
         setCurrentPrice(q.price)
         setTicks((prev) => {
           const next = [...prev, { t: Date.now(), price: q.price }]
-          const capped = next.length > 200 ? next.slice(-200) : next
+          // A whole 5-minute round at one tick a second.
+          const capped = next.length > 360 ? next.slice(-360) : next
           // Persist to localStorage so a refresh during LOCKED recovers the
           // real tick path instead of a flat baseline→frozen synthetic line.
           // Scoped by marketId; the next market_id will overwrite this slot.
@@ -496,7 +498,7 @@ export function TurboMarketPanel({
       }
     }
     void poll()
-    const id = setInterval(poll, 3000)
+    const id = setInterval(poll, 1000)
     return () => {
       stopped = true
       clearInterval(id)

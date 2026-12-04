@@ -764,6 +764,12 @@ export interface TurboFeed {
   /** The latest price in the Pyth account (cached a few seconds); null with `price_error` when unreadable. */
   price: (TurboPrice & { age_sec: number; verification: 'full' | 'partial' }) | null;
   price_error: 'missing' | 'not_pyth' | 'unparsable' | null;
+  /**
+   * The same feed's live price from Pyth Hermes (about once a second), for display: rounds open and settle on `price`,
+   * the on-chain account, which devnet updates about every 30–60 s. Null or absent when the server has no Hermes
+   * access (no API key) or the stream is stale.
+   */
+  live?: (TurboPrice & { age_sec: number; source: 'pyth_hermes' }) | null;
 }
 
 export interface TurboFeedsResponse {

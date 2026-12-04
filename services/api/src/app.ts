@@ -59,6 +59,7 @@ import { requiredDisputeBond, requiredVoteBond, VENUE_ACTION, VENUE_STATUS, type
 import { checkClaim, checkSlip, legOpen, PARLAY_ERRORS } from './venue/parlay.js';
 import { quoteVenue, VENUE_QUOTE_ACTIONS, VenueQuoteError, withSlippage, type VenueQuoteAction } from './venue/quote.js';
 import type { VenueState } from './venue/state.js';
+import type { LivePrices } from './venue/hermes.js';
 import { parseHash, parseMarketId, type EvidenceService } from './venue/evidence.js';
 import {
   marketRef, metadataMatches, parlayLegView, parseActivityCursor, VENUE_PHASES, venueActivityView, venuePhase, venueSettingsView, voterView, parlayPoolView, parlayTicketView, parseSlip, ROUND_STATUS_FILTERS, roundRef, ticketRef,
@@ -94,6 +95,8 @@ export interface AppDeps {
   startedAt?: number;
   /** Evidence pots (EVIDENCE-DESIGN §5): /v1/evidence/*, /v1/ai/receipts/*, /internal/*. Absent = 503. */
   evidence?: EvidenceService;
+  /** The live Pyth price of each turbo feed (Pyth Hermes, venue/hermes.ts). Absent = the on-chain price only. */
+  livePrices?: LivePrices;
   /** Log destination (tests capture logs to check that no IP or wallet address is written). Default stdout. */
   logStream?: { write(line: string): void };
 }
@@ -848,7 +851,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const feeds = await v.state.getFeeds();
     const now = Math.floor(Date.now() / 1000);
     const prices = await Promise.all(feeds.map((f) => v.state.getPrice(f.priceAccount)));
-    return { updated_at: now, feeds: feeds.map((f, i) => turboFeedView(f, prices[i]!, now)) };
+    return { updated_at: now, feeds: feeds.map((f, i) => turboFeedView(f, prices[i]!, now, deps.livePrices?.latest(f.feedId, now) ?? null)) };
   });
 
   // ---- parlays (actions 14–15): read from chain, never from the index ----

@@ -541,6 +541,12 @@ https://veiled.mdloglabs.org still answers: its pages move to https://veiledmark
 pass to Railway, so links in votes cast before the move keep working. Both names of the new domain (`veiledmarkets.xyz`,
 `www.`) went live with Let's Encrypt certificates at about 10:20 UTC.
 
+**Live turbo price.** From 4 Dec 2026 the API also streams Pyth Hermes (`PYTH_API_KEY` on the api service) and serves
+each turbo feed's price from it as `live` in `GET /v1/venue/turbo/feeds`; the Turbo chart polls it each second. Before,
+the chart showed the on-chain Pyth account, which devnet's sponsored feed updates about every 30 s for SOL and 60 s for
+BTC (measured: 2 and 1 changes in a minute), so the line barely moved. Rounds still open and settle on that account.
+Hermes refuses requests without a key (HTTP 401).
+
 **Model.** From 4 Dec 2026 the resolver's AI steps (drafting, review, opening forecasts, the AI judge's verdicts and
 the AI voter's decisions) run on Claude Sonnet 5.5 (`claude-sonnet-5-5`, the `MARKET_AI_MODEL` default) instead of
 Claude Opus 5.5. Every receipt names the model that wrote it, so verdicts and votes made before the switch still say

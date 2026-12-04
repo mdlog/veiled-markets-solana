@@ -1448,7 +1448,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/ai/receipts/:hash', '—', 'an AI resolver vote receipt: sources read and reasoning, never redacted'],
                     ['GET /v1/venue/rounds', 'symbol, status = active | resolved | cancelled, offset, limit', 'turbo rounds, newest first, with per-side totals only'],
                     ['GET /v1/venue/rounds/:id', '—', 'one round: open and close prices, pools, betting deadline'],
-                    ['GET /v1/venue/turbo/feeds', '—', 'the turbo feeds with the latest Pyth price'],
+                    ['GET /v1/venue/turbo/feeds', '—', 'the turbo feeds with the on-chain Pyth price rounds settle on, and the live Pyth Hermes price'],
                     ['GET /v1/venue/parlay', '—', 'the parlay pool: balance, open exposure, limits'],
                     ['GET /v1/venue/parlay/legs', 'offset, limit', 'the markets a slip may use, with odds and caps'],
                     ['GET /v1/venue/parlay/quote', 'legs = <market_id>:<outcome>,…, stake, min_payout, slippage_bps', 'the slip priced as PARLAY_BUY would price it now, with the relayer fee'],

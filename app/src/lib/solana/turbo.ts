@@ -45,7 +45,8 @@ export const sideName = (n: number): TurboSideName => (n === 2 ? 'DOWN' : 'UP');
 /** The turbo feeds (one per symbol) with the latest Pyth price (the API caches it 5 s). */
 export function listTurboFeeds(): Promise<TurboFeed[]> {
   if (isMockData()) return Promise.resolve(mockTurboFeeds());
-  return cachedView('turbo:feeds', 3000, async () => (await call('/v1/venue/turbo/feeds', () => api.turboFeeds())).feeds);
+  // Short: the live price (Pyth Hermes) changes about once a second, and the Turbo chart polls each second.
+  return cachedView('turbo:feeds', 900, async () => (await call('/v1/venue/turbo/feeds', () => api.turboFeeds())).feeds);
 }
 
 /** The symbols with an enabled feed (SOL and BTC on devnet), in the API's order. */
@@ -53,11 +54,27 @@ export async function turboSymbols(): Promise<string[]> {
   return (await listTurboFeeds()).filter((f) => f.enabled).map((f) => f.symbol);
 }
 
-/** The latest Pyth price of a symbol, or null when the feed is unreadable. */
-export async function readTurboPrice(symbol: string): Promise<{ price: number; publishTime: number; conf: number } | null> {
-  const f = (await listTurboFeeds()).find((x) => x.symbol === symbol.toUpperCase());
-  if (!f?.price) return null;
-  return { price: pythNumber(f.price), publishTime: f.price.publish_time, conf: Number(f.price.conf) * 10 ** f.price.expo };
+export interface TurboDisplayPrice {
+  price: number;
+  publishTime: number;
+  conf: number;
+  /** live: Pyth Hermes (about once a second); onchain: the Pyth account the round opens and settles on. */
+  source: 'live' | 'onchain';
+}
+
+/**
+ * The price to show for a feed: its live Pyth Hermes price when the API has one (the same Pyth feed, about once a
+ * second), else the on-chain account's, which devnet updates about every 30–60 s. Null when neither is readable.
+ */
+export function turboDisplayPrice(f: TurboFeed | undefined): TurboDisplayPrice | null {
+  const p = f?.live ?? f?.price;
+  if (!f || !p) return null;
+  return { price: pythNumber(p), publishTime: p.publish_time, conf: Number(p.conf) * 10 ** p.expo, source: f.live ? 'live' : 'onchain' };
+}
+
+/** The latest Pyth price of a symbol (turboDisplayPrice), or null when the feed is unreadable. */
+export async function readTurboPrice(symbol: string): Promise<TurboDisplayPrice | null> {
+  return turboDisplayPrice((await listTurboFeeds()).find((x) => x.symbol === symbol.toUpperCase()));
 }
 
 /** Rounds, newest first (live ones from their accounts, closed ones from the index). */

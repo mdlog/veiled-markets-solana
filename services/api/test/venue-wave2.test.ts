@@ -476,6 +476,8 @@ beforeAll(async () => {
     balances: new WalletBalances(balancesRpc as never, new PublicKey(USDC), { ttlMs: 10_000 }),
     rpcStatus: async () => ({ ok: true, latencyMs: 1, slot: 1 }),
     version: 'test',
+    // Pyth Hermes has SOL's live price, not BTC's.
+    livePrices: { latest: (id, now) => (id === hex(SOL_FEED_ID) ? { price: 15012345678n, conf: 4200000n, expo: -8, publishTime: now - 1 } : null) },
   };
   app = await buildApp(deps);
 }, 60_000);
@@ -592,7 +594,7 @@ describe('GET /v1/venue/rounds, /v1/venue/rounds/:id, /v1/venue/turbo/feeds', ()
     expect((await get('/v1/venue/rounds/zz')).statusCode).toBe(400);
   });
 
-  it('feeds with the latest Pyth price (a real PriceUpdateV2 account), or the reason there is none', async () => {
+  it('feeds with the latest Pyth price (a real PriceUpdateV2 account), or the reason there is none, and the live one', async () => {
     const f = (await get('/v1/venue/turbo/feeds')).json();
     expect(f.feeds.map((x: { symbol: string }) => x.symbol)).toEqual(['BTC', 'SOL']);
     const [btc, sol] = f.feeds;
@@ -606,6 +608,9 @@ describe('GET /v1/venue/rounds, /v1/venue/rounds/:id, /v1/venue/turbo/feeds', ()
       price: { price: p.price.toString(), conf: p.conf.toString(), expo: p.expo, value: scaledPrice(p.price, p.expo), publish_time: p.publishTime },
     });
     expect(sol.price.age_sec).toBeGreaterThanOrEqual(0);
+    // The live price (Pyth Hermes) is a separate field: rounds still open and settle on `price`.
+    expect(sol.live).toMatchObject({ price: '15012345678', conf: '4200000', expo: -8, value: '150.12345678', age_sec: 1, source: 'pyth_hermes' });
+    expect(btc.live).toBeNull();
   });
 });
 

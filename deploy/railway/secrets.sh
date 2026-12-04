@@ -5,7 +5,8 @@
 #   bash deploy/railway/secrets.sh <railway project id>
 #
 # Reads (never prints): $DEVNET_KEYS/{helius.env,devnet-relayer.json,devnet-screening.json,devnet-keeper.json,
-# devnet-ai-judge.json,market-ai.key,market-ai.env} and $DEVNET_DIR/{admin-token,ai-internal-token}.
+# devnet-ai-judge.json,market-ai.key,market-ai.env}, $DEVNET_DIR/{admin-token,ai-internal-token}, and the PYTH_API_KEY
+# line of $PYTH_ENV_FILE (default: $DEVNET_KEYS/pyth.env, else the NEAR backend's .env).
 # Sets nothing it cannot read; reruns overwrite. Variables are set with --skip-deploys: deploy afterwards.
 set -euo pipefail
 P="${1:?usage: secrets.sh <railway project id>}"
@@ -33,6 +34,19 @@ set_from api RELAYER_KEYPAIR_JSON "$DEVNET_KEYS/devnet-relayer.json"
 set_from api SCREENING_KEYPAIR_JSON "$DEVNET_KEYS/devnet-screening.json"
 set_from api ADMIN_TOKEN "$DEVNET_DIR/admin-token"
 for s in api resolver keeper; do set_from "$s" AI_INTERNAL_TOKEN "$DEVNET_DIR/ai-internal-token"; done
+
+# api: the Pyth Hermes key (the live turbo price), from the PYTH_API_KEY line of an env file.
+pyth_env="${PYTH_ENV_FILE:-}"
+if [ -z "$pyth_env" ]; then
+  for f in "$DEVNET_KEYS/pyth.env" "$HOME/Project-MDlabs/veiled-markets-near/backend/.env"; do
+    if [ -s "$f" ]; then pyth_env="$f"; break; fi
+  done
+fi
+if [ -n "$pyth_env" ] && grep -q '^PYTH_API_KEY=.' "$pyth_env"; then
+  grep -m1 '^PYTH_API_KEY=' "$pyth_env" | cut -d= -f2- | tr -d "\"'\r\n" | set_value api PYTH_API_KEY
+else
+  echo "skip PYTH_API_KEY on api: no PYTH_API_KEY line found (the Turbo chart then shows the on-chain price only)"
+fi
 
 # resolver: the model key, and the two settings of market-ai.env (base URL and model; no secret in that file).
 if [ -s "$DEVNET_KEYS/market-ai.key" ]; then

@@ -17,7 +17,8 @@ vi.hoisted(() => {
 const mode = vi.hoisted(() => ({ mock: true }));
 vi.mock('./mode', async (importOriginal) => ({ ...(await importOriginal<typeof import('./mode')>()), isMockData: () => mode.mock }));
 
-import { chainedOf, currentTurboRound, invalidateTurbo, listTurboRounds, pythNumber, readTurboPrice, readTurboRound, sideName, sideNumber, turboClaimable, turboDue, turboNetStake, turboOdds, turboSymbols } from './turbo';
+import type { TurboFeed } from '@veiled/sdk/api/types';
+import { chainedOf, currentTurboRound, invalidateTurbo, listTurboRounds, pythNumber, readTurboPrice, turboDisplayPrice, readTurboRound, sideName, sideNumber, turboClaimable, turboDue, turboNetStake, turboOdds, turboSymbols } from './turbo';
 import { mockCancelTurboRound, mockTurboBet, mockTurboClaim, MOCK_TURBO_DURATION } from './mock/turbo';
 
 const price = (value: string, publish_time = 1_800_000_000) => ({ price: '0', conf: '0', expo: -8, value, publish_time });
@@ -122,6 +123,27 @@ describe('payouts (the program rules)', () => {
     expect(turboNetStake(1_000_000n, 10_000n)).toBe(985_050n);
     // Below the venue minimum after the relayer fee: no stake.
     expect(turboNetStake(10_500n, 10_000n)).toBe(0n);
+  });
+});
+
+describe('turboDisplayPrice', () => {
+  const feed = (live: TurboFeed['live']): TurboFeed => ({
+    feed: 'F', symbol: 'SOL', price_account: 'P', feed_id: 'ef'.repeat(32), duration: 300, close_window: 60, enabled: true,
+    price: { price: '6689405509', conf: '3100000', expo: -8, value: '66.89405509', publish_time: 1000, age_sec: 30, verification: 'full' },
+    price_error: null,
+    live,
+  });
+
+  it('shows the live Pyth Hermes price when the API has one', () => {
+    const live = { price: '6700000000', conf: '2000000', expo: -8, value: '67', publish_time: 1029, age_sec: 1, source: 'pyth_hermes' as const };
+    expect(turboDisplayPrice(feed(live))).toEqual({ price: 67, publishTime: 1029, conf: 0.02, source: 'live' });
+  });
+
+  it('falls back to the on-chain account the round settles on, and to null without either', () => {
+    expect(turboDisplayPrice(feed(null))).toEqual({ price: 66.89405509, publishTime: 1000, conf: 0.031, source: 'onchain' });
+    expect(turboDisplayPrice(feed(undefined))?.source).toBe('onchain');
+    expect(turboDisplayPrice({ ...feed(null), price: null, price_error: 'missing' })).toBeNull();
+    expect(turboDisplayPrice(undefined)).toBeNull();
   });
 });
 

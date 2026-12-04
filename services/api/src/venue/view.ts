@@ -22,6 +22,7 @@ import {
 import { legCapBps, legMaxPayout, outcomeOdds, PARLAY_ERRORS, pricingReserves, type ClaimCheck } from './parlay.js';
 import { scaledPrice, type PythPrice } from './pyth.js';
 import type { PriceRead } from './state.js';
+import type { LivePrice } from './hermes.js';
 import { advanceMarket } from './advance.js';
 import { pricesOf, withSlippage, type VenueQuote } from './quote.js';
 
@@ -493,7 +494,7 @@ export function turboRoundView(live: TurboRoundAccount | null, idx: IndexedRound
   };
 }
 
-export function turboFeedView(f: TurboFeedAccount, p: PriceRead, now: number): TurboFeed {
+export function turboFeedView(f: TurboFeedAccount, p: PriceRead, now: number, live: LivePrice | null = null): TurboFeed {
   const pr = (x: PythPrice) => ({
     ...price(x.price, x.conf, x.expo, x.publishTime),
     age_sec: Math.max(0, now - x.publishTime),
@@ -509,6 +510,7 @@ export function turboFeedView(f: TurboFeedAccount, p: PriceRead, now: number): T
     enabled: f.enabled,
     price: p.ok ? pr(p.price) : null,
     price_error: p.ok ? null : p.reason,
+    live: live ? { ...price(live.price, live.conf, live.expo, live.publishTime), age_sec: Math.max(0, now - live.publishTime), source: 'pyth_hermes' } : null,
   };
 }
 

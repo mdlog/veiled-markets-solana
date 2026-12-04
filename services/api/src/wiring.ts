@@ -24,6 +24,7 @@ import { VeiledProgram } from './veiled/program.js';
 import { VeiledState } from './veiled/state.js';
 import { VenueProgram } from './venue/program.js';
 import { VenueState } from './venue/state.js';
+import { HermesStream } from './venue/hermes.js';
 import { EvidenceService, EvidenceState } from './venue/evidence.js';
 
 export const VERSION = '0.1.0';
@@ -144,6 +145,16 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       onSent: (sig) => indexer?.notify(sig),
     });
   }
+  // The live turbo price (Pyth Hermes), for display, when the venue is on and a Pyth API key is set.
+  const livePrices =
+    venueState && cfg.pyth.apiKey
+      ? new HermesStream({
+          url: cfg.pyth.hermesUrl,
+          apiKey: cfg.pyth.apiKey,
+          feedIds: async () => (await venueState.getFeeds()).filter((f) => f.enabled).map((f) => f.feedId),
+          log: proxyLog,
+        })
+      : undefined;
   // Venue events change markets and VenueConfig: drop the cached views.
   const onVenueEvents = (names: string[]) => {
     if (!names.length) return;
@@ -206,6 +217,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
     venue,
     venueIndexer,
     evidence,
+    livePrices,
     rpcStatus: () => rpcStatus(conn),
     // The cluster's USDC (mUSDC on devnet): the Veiled Config's mint once deployed equals cfg.usdcMint.
     balances: new WalletBalances(conn, new PublicKey(cfg.usdcMint), { ttlMs: 10_000 }),
@@ -222,6 +234,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       for (const c of Object.values(clusters)) c?.index.start();
       indexer?.start();
       venueIndexer?.start();
+      livePrices?.start();
       if (relayer) {
         await relayer.balanceSol().catch(() => undefined);
         relayer.startTreeWatch(cfg.relayer.treeCheckSec);
@@ -237,6 +250,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
           idl: program?.idlSource ?? null,
           proofCheck: relayer?.opts.verifier ? (relayer.opts.verifier.setup ?? 'on') : 'off',
           venue: venueProgram?.programId.toBase58() ?? null,
+          livePrice: livePrices ? 'pyth hermes' : 'off',
           clusters: Object.keys(clusters),
         },
         'service started',
@@ -245,6 +259,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
     async stop() {
       for (const c of Object.values(clusters)) c?.index.stop();
       relayer?.stopTreeWatch();
+      await livePrices?.stop();
       await indexer?.stop();
       await venueIndexer?.stop();
       await app.close();

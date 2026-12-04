@@ -53,6 +53,10 @@ const Env = z.object({
   CORS_ORIGINS: z.string().default('*'),
   TRUSTED_PROXIES: int(1, 0, 10),
   ADMIN_TOKEN: optStr,
+  // Pyth Hermes (venue/hermes.ts): the live turbo price for display, about once a second. Rounds still open and settle
+  // on the on-chain Pyth account. Hermes needs an API key since 2026; without one there is no live price.
+  PYTH_API_KEY: optStr,
+  PYTH_HERMES_URL: z.string().url().default('https://hermes.pyth.network'),
 
   // Market index + Radar
   MARKETS_REFRESH_SEC: int(20, 5),
@@ -145,6 +149,8 @@ export interface Config {
   corsOrigins: string[] | '*';
   trustedProxies: number;
   adminToken?: string;
+  /** Pyth Hermes for the live turbo price (`apiKey` absent = off). The key is never logged. */
+  pyth: { hermesUrl: string; apiKey?: string };
   /** Evidence pots: the token of the internal routes (read from EVIDENCE_INTERNAL_TOKEN_FILE; never logged). */
   evidence: { internalToken?: string };
   markets: { refreshSec: number; historyMaxTx: number; radarCacheSec: number };
@@ -268,6 +274,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     corsOrigins: e.CORS_ORIGINS.trim() === '*' ? '*' : parseList(e.CORS_ORIGINS),
     trustedProxies: e.TRUSTED_PROXIES,
     adminToken: e.ADMIN_TOKEN,
+    pyth: { hermesUrl: e.PYTH_HERMES_URL, apiKey: e.PYTH_API_KEY },
     evidence: { internalToken },
     markets: { refreshSec: e.MARKETS_REFRESH_SEC, historyMaxTx: e.MARKET_HISTORY_MAX_TX, radarCacheSec: e.RADAR_CACHE_SEC },
     screening: {
@@ -347,6 +354,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
     venueProgramId: c.venueProgramId ?? null,
     indexer: c.indexer.enabled,
     relayer: c.relayer.enabled ? { paused: c.relayer.paused, feePayer: c.relayer.keypair?.publicKey.toBase58() } : false,
+    pythHermes: c.pyth.apiKey ? host(c.pyth.hermesUrl) : false,
     screening: { signer: !!c.screening.secretKey, provider: c.screening.range ? 'range' : 'denylist', denylist: c.screening.denylist.size },
   };
 }
