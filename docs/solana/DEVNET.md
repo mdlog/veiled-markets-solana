@@ -537,5 +537,6 @@ They now run as one Railway project with four services, so the deployment does n
   there is one of each. As before, the API reads Helius's devnet RPC and the keeper the public endpoint.
 
 Keys and tokens are Railway variables, set from the operator's machine through stdin (`deploy/railway/secrets.sh`).
-https://veiled.mdloglabs.org still answers: it serves the same app and passes `/v1` and `/ai` to Railway, so links in
-votes cast before the move keep working.
+https://veiled.mdloglabs.org still answers: its pages move to https://veiledmarkets.xyz with a 308, and `/v1` and `/ai`
+pass to Railway, so links in votes cast before the move keep working. Both names of the new domain (`veiledmarkets.xyz`,
+`www.`) went live with Let's Encrypt certificates at about 10:20 UTC.
