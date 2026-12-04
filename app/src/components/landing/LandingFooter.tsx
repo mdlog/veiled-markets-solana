@@ -15,7 +15,7 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
       { label: 'Trust & Safety', to: '/trust' },
       // Venue features: listed only while their FEATURES flag is on (NEAR-PORT §4.3).
       ...(FEATURES.turbo ? [{ label: 'Turbo', to: '/turbo' }] : []),
-      ...(FEATURES.committee ? [{ label: 'Governance', to: '/governance' }] : []),
+      ...(FEATURES.governance ? [{ label: 'Governance', to: '/governance' }] : []),
     ],
   },
   {

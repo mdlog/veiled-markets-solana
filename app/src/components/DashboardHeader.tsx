@@ -36,7 +36,7 @@ const baseNavItems = [
   { name: 'Markets', href: '/dashboard', icon: LayoutDashboard, adminOnly: false, flag: null },
   { name: 'Radar', href: '/radar', icon: Activity, adminOnly: false, flag: 'pmamm' },
   { name: 'Portfolio', href: '/portfolio', icon: TrendingUp, adminOnly: false, flag: null },
-  { name: 'Govern', href: '/governance', icon: Vote, adminOnly: false, flag: 'committee' },
+  { name: 'Govern', href: '/governance', icon: Vote, adminOnly: false, flag: 'governance' },
   { name: 'Trust', href: '/trust', icon: ShieldCheck, adminOnly: false, flag: null },
   { name: 'Verify', href: '/verify', icon: Eye, adminOnly: false, flag: null },
 ] as const

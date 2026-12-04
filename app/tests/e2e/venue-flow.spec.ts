@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import type { Page } from '@playwright/test'
 import { connect, expect, installWallet, nav, test } from './wallet'
 
-const FLAGS = 'venueMarkets,create,liquidity,resolution,committee'
+const FLAGS = 'venueMarkets,create,liquidity,resolution,committee,governance'
 const PORT = 4175
 const EXTERNAL = process.env.VENUE_E2E_URL
 const APP = fileURLToPath(new URL('../..', import.meta.url))

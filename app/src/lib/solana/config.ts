@@ -128,6 +128,13 @@ const DEFAULT_FEATURES = {
   resolution: false,
   /** The resolution committee's escalation and votes (public, wallet-signed). */
   committee: false,
+  /**
+   * The Govern page (/governance) and its entries in the menus and footers: the dispute desk where a dispute is sent to
+   * the committee and members vote. Off in releases since 5 Dec 2026 (hidden at the team's request); it needs
+   * `committee`, whose resolve-panel steps stay on. Without the page, escalation and committee votes go through
+   * scripts/devnet/venue-resolution.mts.
+   */
+  governance: false,
   /** Turbo rounds (veiled_venue, the keeper's SOL and BTC rounds on Pyth): private TURBO_BET / TURBO_CLAIM (kind-4 notes). */
   turbo: false,
   /** Parlays (veiled_venue's house pool): private PARLAY_BUY / PARLAY_CLAIM on approved venue legs (kind-5 notes). */
@@ -149,13 +156,15 @@ export type FeatureFlag = keyof typeof DEFAULT_FEATURES;
  * the source check works without a model key; "Describe it to AI" and the AI review show only when its /health
  * reports a key (drafting not off).
  */
-export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['pmamm', 'venueMarkets', 'create', 'liquidity', 'resolution', 'committee', 'turbo', 'parlays', 'aiResolver', 'evidence'];
+export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['pmamm', 'venueMarkets', 'create', 'liquidity', 'resolution', 'committee', 'governance', 'turbo', 'parlays', 'aiResolver', 'evidence'];
 
 /** The flags for a VITE_FEATURES value: the defaults, with each listed buildable flag turned on. Unknown names are ignored. */
 export function parseFeatures(list: string | undefined | null): Readonly<Record<FeatureFlag, boolean>> {
   const on = new Set((list ?? '').split(',').map((s) => s.trim()).filter(Boolean));
   const out: Record<FeatureFlag, boolean> = { ...DEFAULT_FEATURES };
   for (const flag of BUILDABLE_FEATURES) if (on.has(flag)) out[flag] = true;
+  // The Govern page is the committee's desk: without the committee there is nothing for it to show.
+  out.governance = out.governance && out.committee;
   // Read-only by type only: the component tests wrap FEATURES in a Proxy to flip a flag, which a frozen object refuses.
   return out;
 }

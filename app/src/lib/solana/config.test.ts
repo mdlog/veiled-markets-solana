@@ -41,9 +41,16 @@ describe('VITE_FEATURES', () => {
   });
 
   it('turns on the listed venue flags, trimming spaces', () => {
-    const f = parseFeatures(' pmamm, venueMarkets, create ,liquidity,resolution,committee, turbo,parlays, aiResolver, evidence');
+    const f = parseFeatures(' pmamm, venueMarkets, create ,liquidity,resolution,committee, governance, turbo,parlays, aiResolver, evidence');
     for (const flag of BUILDABLE_FEATURES) expect(f[flag], flag).toBe(true);
     expect(parseFeatures('venueMarkets').pmamm).toBe(false);
+  });
+
+  it('shows the Govern page only when the build names it, and only with the committee it serves', () => {
+    expect(parseFeatures('venueMarkets,resolution,committee').governance).toBe(false);
+    expect(parseFeatures('venueMarkets,resolution,committee').committee).toBe(true);
+    expect(parseFeatures('governance').governance).toBe(false);
+    expect(parseFeatures('committee,governance').governance).toBe(true);
   });
 
   it('turns on only what is listed', () => {

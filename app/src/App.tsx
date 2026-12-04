@@ -156,9 +156,9 @@ function App() {
         {/* My bets is the Portfolio page (MyBets). */}
         <Route path="/my-bets" element={<Navigate to="/portfolio" replace />} />
 
-        {/* Governance Page — accessible without wallet for viewing. Dispute escalation and the committee are a venue
-            feature (FEATURES.committee), so the route renders only when that flag is on. */}
-        {FEATURES.committee && (
+        {/* Governance Page — accessible without wallet for viewing. The committee's dispute desk: the route renders only
+            when FEATURES.governance is on (it needs FEATURES.committee; hidden in releases since 5 Dec 2026). */}
+        {FEATURES.governance && (
           <Route
             path="/governance"
             element={

@@ -9,7 +9,7 @@ const allItems = [
   { href: '/dashboard', icon: LayoutDashboard, label: 'Markets', adminOnly: false, flag: null },
   { href: '/radar', icon: Activity, label: 'Radar', adminOnly: false, flag: 'pmamm' },
   { href: '/portfolio', icon: TrendingUp, label: 'Portfolio', adminOnly: false, flag: null },
-  { href: '/governance', icon: Vote, label: 'Govern', adminOnly: false, flag: 'committee' },
+  { href: '/governance', icon: Vote, label: 'Govern', adminOnly: false, flag: 'governance' },
 ] as const
 
 export function MobileNav() {

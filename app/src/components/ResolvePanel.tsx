@@ -1461,6 +1461,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                   </div>
                 )}
 
+                {FEATURES.governance && (
                 <div className="flex items-start gap-3 p-4 rounded-xl bg-brand-500/5 border border-brand-500/20">
                   <Gavel className="w-5 h-5 text-brand-400 mt-0.5 flex-shrink-0" />
                   <div className="flex-1">
@@ -1478,6 +1479,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                     </a>
                   </div>
                 </div>
+                )}
               </div>
             )}
 
