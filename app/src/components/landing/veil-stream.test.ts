@@ -2,7 +2,16 @@
 // a trade's wallet dissolves as it reaches the veil.
 import { describe, expect, it } from 'vitest'
 import type { Market } from '@/lib/store'
-import { crossesVeil, EXAMPLE_QUESTIONS, exampleWallet, seeded, STREAM_INK, tradeSamples } from './veil-stream'
+import {
+  crossesVeil,
+  EXAMPLE_QUESTIONS,
+  exampleWallet,
+  SCRAMBLE_CHARS,
+  scrambled,
+  seeded,
+  STREAM_INK,
+  tradeSamples,
+} from './veil-stream'
 
 const market = (o: Partial<Market>): Market =>
   ({
@@ -60,6 +69,33 @@ describe('crossesVeil', () => {
     expect(crossesVeil(70, 76, 22, 90)).toBe(false)
     expect(crossesVeil(76, 80, 22, 90)).toBe(true)
     expect(crossesVeil(80, 84, 22, 90)).toBe(false)
+  })
+})
+
+describe('scrambled', () => {
+  const from = 'Ab3d…x9Kq'
+  const to = 'Veiled pool'
+
+  it('starts as random characters as long as the wallet, and ends as the pool', () => {
+    const start = scrambled(from, to, 0, 0, 1)
+    expect(start).toHaveLength(from.length)
+    for (const ch of start) expect(SCRAMBLE_CHARS).toContain(ch)
+    expect(scrambled(from, to, 1, 9, 1)).toBe(to)
+    expect(scrambled(from, to, 1.4, 9, 1)).toBe(to)
+  })
+
+  it('settles left to right, and is the same for the same tick', () => {
+    const mid = scrambled(from, to, 0.6, 3, 1)
+    expect(mid).toHaveLength(to.length)
+    expect(mid.startsWith('Veil')).toBe(true)
+    expect(mid.endsWith('pool')).toBe(false)
+    expect(scrambled(from, to, 0.6, 3, 1)).toBe(mid)
+    expect(scrambled(from, to, 0.1, 4, 1)).not.toBe(scrambled(from, to, 0.1, 5, 1))
+  })
+
+  it('decodes a text into itself, for the wordmark', () => {
+    expect(scrambled('Veiled Markets', 'Veiled Markets', 0.05, 0, 2)).toHaveLength(14)
+    expect(scrambled('Veiled Markets', 'Veiled Markets', 1, 0, 2)).toBe('Veiled Markets')
   })
 })
 

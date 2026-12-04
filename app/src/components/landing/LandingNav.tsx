@@ -7,6 +7,7 @@ import { btnPrimary, btnSm, Container } from './shared'
 import type { LaunchApp } from './data'
 import { FEATURES } from '@/lib/solana/config'
 import { ThemeToggle } from '@/components/ThemeToggle'
+import { scrambled } from './veil-stream'
 
 // Turbo is a venue feature: its entry shows only when FEATURES.turbo is on (NEAR-PORT §4.3).
 const NAV: { label: string; href: string; route?: boolean }[] = [
@@ -18,12 +19,53 @@ const NAV: { label: string; href: string; route?: boolean }[] = [
   { label: 'Docs', href: '/docs', route: true },
 ]
 
-export function Wordmark({ className }: { className?: string }) {
+const NAME = 'Veiled Markets'
+const DECODE_MS = 1100
+
+/**
+ * The name decoding once as the page opens, from random characters into itself, left to right, as a wallet decodes
+ * into the Veiled pool in the hero. Not for reduced motion, and only where `on`.
+ */
+function useDecodedName(on: boolean): string {
+  const [run] = useState(
+    () => on && typeof window !== 'undefined' && !(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false),
+  )
+  const [shown, setShown] = useState(() => (run ? scrambled(NAME, NAME, 0, 0, 3) : NAME))
+  useEffect(() => {
+    if (!run) return
+    let raf = 0
+    const t0 = performance.now() + 250
+    const tick = (now: number) => {
+      const p = Math.max(0, (now - t0) / DECODE_MS)
+      setShown(scrambled(NAME, NAME, p, Math.floor(now / 60), 3))
+      if (p < 1) raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(raf)
+      setShown(NAME)
+    }
+  }, [run])
+  return shown
+}
+
+export function Wordmark({ className, decode = false }: { className?: string; decode?: boolean }) {
+  const shown = useDecodedName(decode)
+  const decoding = shown !== NAME
   return (
     <span className={cn('flex items-center gap-2.5', className)}>
       <img src="/logo.png" alt="" width={34} height={34} className="h-[34px] w-[34px] rounded-[10px] object-cover" />
-      <span className="font-display text-[19px] tracking-[-0.01em] text-vl-ivory">
-        <span className="text-brand-300">Veiled</span> Markets
+      <span className="relative whitespace-nowrap font-display text-[19px] tracking-[-0.01em] text-vl-ivory">
+        {/* The name itself holds the width while the decoding characters, of other widths, sit over it. */}
+        <span className={decoding ? 'invisible' : undefined}>
+          <span className="text-brand-300">Veiled</span> Markets
+        </span>
+        {decoding && (
+          <span aria-hidden="true" className="absolute inset-0">
+            <span className="text-brand-300">{shown.slice(0, 6)}</span>
+            {shown.slice(6)}
+          </span>
+        )}
       </span>
     </span>
   )
@@ -77,7 +119,7 @@ export function LandingNav({ app }: { app: LaunchApp }) {
       </a>
       <Container className="flex h-16 items-center justify-between gap-6">
         <a href="#top" aria-label="Veiled Markets, back to top">
-          <Wordmark />
+          <Wordmark decode />
         </a>
 
         <nav aria-label="Primary" className="hidden items-center gap-7 lg:flex">

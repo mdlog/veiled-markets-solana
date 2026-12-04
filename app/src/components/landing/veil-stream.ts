@@ -101,6 +101,35 @@ export function crossesVeil(prevTop: number, top: number, h: number, veilY: numb
   return mid(prevTop) < veilY && mid(top) >= veilY
 }
 
+/** Characters a decoding text cycles through: the base58 of addresses and a few symbols. */
+export const SCRAMBLE_CHARS = BASE58 + '#%*+=<>/'
+
+/** A small integer hash, so a scrambled frame is the same for the same inputs. */
+function mix(n: number): number {
+  let h = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b)
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
+  return (h ^ (h >>> 16)) >>> 0
+}
+
+/**
+ * `from` decoding into `to`: at `p` 0 every character is a random one, as long as `from`; the length moves to `to`'s
+ * over the first half, and the characters of `to` settle one by one, left to right, until at `p` 1 it reads `to`.
+ * `tick` picks the random characters (it moves a few times a second), `id` keeps two texts from scrambling alike.
+ */
+export function scrambled(from: string, to: string, p: number, tick: number, id: number): string {
+  if (p >= 1) return to
+  const k = Math.max(0, p)
+  const n = Math.round(from.length + (to.length - from.length) * Math.min(1, k * 2))
+  let out = ''
+  for (let i = 0; i < n; i++) {
+    const settle = 0.2 + 0.75 * (to.length > 1 ? i / (to.length - 1) : 0)
+    if (i < to.length && k >= settle) out += to[i]
+    else if (to[i] === ' ' && k >= settle - 0.1) out += ' '
+    else out += SCRAMBLE_CHARS[mix(id * 7919 + i * 131 + tick * 31) % SCRAMBLE_CHARS.length]
+  }
+  return out
+}
+
 /** The stream's colours in one theme. */
 export interface StreamInk {
   question: string
