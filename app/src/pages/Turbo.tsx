@@ -12,7 +12,7 @@
 // ============================================================================
 
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import { TurboMarketPanel, type TurboSymbol } from '@/components/TurboMarketPanel'
 import { DashboardHeader } from '@/components/DashboardHeader'
@@ -53,23 +53,10 @@ async function fetchActiveTurboMarkets(): Promise<TurboMarketRow[]> {
 }
 
 export function Turbo() {
-  const [params] = useSearchParams()
   const [markets, setMarkets] = useState<TurboMarketRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // Manual override via URL: /turbo?market_id=...&symbol=BTC&baseline=71000&deadline=<unix_ms>
-  const overrideMarketId = params.get('market_id')
-  const override: TurboMarketRow | null = overrideMarketId
-    ? {
-        market_id: overrideMarketId,
-        symbol: (params.get('symbol') || 'BTC') as 'BTC',
-        baseline_price: Number(params.get('baseline') || '0'),
-        deadline_ms: Number(params.get('deadline') || Date.now() + 5 * 60 * 1000),
-      }
-    : null
-
   useEffect(() => {
-    if (override) return
     let cancelled = false
     const refresh = async () => {
       try {
@@ -82,22 +69,7 @@ export function Turbo() {
     refresh()
     const id = setInterval(refresh, 15_000)
     return () => { cancelled = true; clearInterval(id) }
-  }, [override])
-
-  if (override) {
-    return (
-      <div className="max-w-3xl mx-auto py-8 px-4">
-        <Header subtitle="Manual override mode (URL params)" />
-        <TurboMarketPanel
-          marketId={override.market_id}
-          symbol={override.symbol}
-          baselinePrice={override.baseline_price}
-          deadlineMs={override.deadline_ms}
-          status="active"
-        />
-      </div>
-    )
-  }
+  }, [])
 
   if (markets === null && !error) {
     return (
@@ -105,7 +77,7 @@ export function Turbo() {
       <DashboardHeader />
       <div className="h-20" aria-hidden />
       <div className="max-w-3xl mx-auto py-20 flex items-center justify-center text-surface-400 gap-2">
-        <Loader2 className="w-4 h-4 animate-spin" /> Loading active turbo markets…
+        <Loader2 className="w-4 h-4 animate-spin" /> Loading open turbo rounds…
       </div>
       </>
     )
@@ -117,31 +89,29 @@ export function Turbo() {
     <DashboardHeader />
     <div className="h-20" aria-hidden />
     <div className="max-w-5xl mx-auto py-8 px-4 space-y-6">
-      <Header subtitle={error ? `Error: ${error}` : `${markets?.length || 0} active`} />
+      <Header subtitle={error ? `Error: ${error}` : `${markets?.length || 0} open`} />
 
       {markets && markets.length === 0 && (
         <div className="bg-surface-900/40 border border-surface-700/30 rounded-xl p-8 text-center text-sm text-surface-400">
-          No active turbo markets right now. The keeper opens a fresh SOL and BTC
-          5-minute market every 5 minutes.
-          <div className="mt-3 text-xs text-surface-500">
-            For manual testing, append URL params:{' '}
-            <code className="bg-black/40 px-1 rounded">
-              ?market_id=&lt;id&gt;&amp;symbol=BTC&amp;baseline=71000
-            </code>
-          </div>
+          No round is open right now. The keeper opens a SOL round and a BTC round every 5 minutes; BTC sometimes
+          skips one when its devnet price is late.
         </div>
       )}
 
       <div className="grid gap-4 md:grid-cols-2">
         {markets?.map((m) => (
-          <TurboMarketPanel
-            key={m.market_id}
-            marketId={m.market_id}
-            symbol={m.symbol}
-            baselinePrice={m.baseline_price}
-            deadlineMs={m.deadline_ms}
-            status="active"
-          />
+          <div key={m.market_id} className="space-y-1.5">
+            <TurboMarketPanel
+              marketId={m.market_id}
+              symbol={m.symbol}
+              baselinePrice={m.baseline_price}
+              deadlineMs={m.deadline_ms}
+              status="active"
+            />
+            <Link to={`/verify/turbo/${m.market_id}`} className="inline-block px-1 text-xs text-surface-500 hover:text-brand-300">
+              Prices for this round
+            </Link>
+          </div>
         ))}
       </div>
     </div>
@@ -155,7 +125,12 @@ function Header({ subtitle }: { subtitle: string }) {
     <div>
       <h1 className="text-2xl font-bold text-white">Veiled Turbo</h1>
       <p className="text-xs text-surface-400 mt-1">
-        5-minute UP/DOWN markets · {source.label} · {subtitle}
+        5-minute UP/DOWN rounds · {source.label} · {subtitle}
+      </p>
+      <p className="text-sm text-surface-300 mt-3 max-w-3xl">
+        Rounds on SOL and BTC open and settle from Pyth price accounts on chain, by a keeper anyone can replace. Bets
+        are private and close 1 minute before the round ends. The fee is 0.5% of each bet, plus the relayer fee. A tie
+        goes DOWN. If nobody bet on the winning side, the round is cancelled and every stake is refunded.
       </p>
     </div>
   )

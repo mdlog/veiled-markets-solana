@@ -15,6 +15,32 @@ import { allTreeLeaves, treeLeafAt } from '@/lib/solana/tree';
 import { encodeBase58 } from '@/lib/solana/base58';
 import { formatShares, formatUsdc } from '@/lib/solana/format';
 import { fromHex } from '@/lib/solana/hex';
+import { KIND } from '@/lib/solana/config';
+
+/** A note in words, by its kind (lib/solana/config KIND): its amount, and what it is a position in. */
+function noteLabel(kind: number, amount: bigint, sub: number): string {
+  switch (kind) {
+    case KIND.BALANCE: return formatUsdc(amount);
+    case KIND.SHARE: return `${formatShares(amount)} ${sub === 2 ? 'NO' : 'YES'}`;
+    case KIND.LP: return `${formatShares(amount)} LP units`;
+    case KIND.TURBO: return `${formatUsdc(amount)} turbo stake on ${sub === 2 ? 'DOWN' : 'UP'}`;
+    case KIND.PARLAY: return 'Parlay ticket';
+    case KIND.VENUE_SHARE: return `${formatShares(amount)} ${sub === 1 ? 'Yes' : sub === 2 ? 'No' : `outcome ${sub}`} shares`;
+    case KIND.EVIDENCE: return `${formatUsdc(amount)} evidence stake`;
+    default: return `${formatShares(amount)} (note kind ${kind})`;
+  }
+}
+
+/** What the note's asset id names: a market, a turbo round, a parlay ticket or an evidence item. */
+function assetLabel(kind: number, asset: string | number | bigint): string | null {
+  switch (kind) {
+    case KIND.LP: case KIND.VENUE_SHARE: return `market #${asset}`;
+    case KIND.TURBO: return `round #${asset}`;
+    case KIND.PARLAY: return `ticket #${asset}`;
+    case KIND.EVIDENCE: return `item #${asset}`;
+    default: return null;
+  }
+}
 
 type Outcome =
   | { kind: 'receipt'; ok: boolean; receipt: NoteReceipt; reason?: string }
@@ -153,6 +179,10 @@ export function Verify() {
                     <li>Whether the note is still unspent.</li>
                     <li>Anything about the sender&apos;s other notes.</li>
                   </ul>
+                  <p className="mt-4 text-xs text-surface-400">
+                    Checking a turbo round instead? Each round&apos;s opening and closing Pyth prices are on its own page,{' '}
+                    <span className="font-mono">/verify/turbo/&lt;round&gt;</span>, linked from the round.
+                  </p>
                 </RecordPanel>
               ) : out.kind === 'error' ? (
                 <Notice tone="error" title={out.title}>{out.next}</Notice>
@@ -166,9 +196,10 @@ export function Verify() {
                     <div>
                       <dt className="text-xs text-surface-400">Note</dt>
                       <dd className="font-display text-2xl text-white">
-                        {out.receipt.kind === 1 ? formatUsdc(BigInt(out.receipt.amount)) : `${formatShares(BigInt(out.receipt.amount))} ${out.receipt.sub === 2 ? 'NO' : 'YES'}`}
+                        {noteLabel(out.receipt.kind, BigInt(out.receipt.amount), out.receipt.sub)}
                       </dd>
-                      {out.receipt.kind === 2 && <dd className="text-xs text-surface-400">{marketName(out.receipt.asset) ?? `market #${out.receipt.asset}`}</dd>}
+                      {out.receipt.kind === 2 && <dd className="text-xs text-surface-400">{marketName(out.receipt.asset) ?? `market #${out.receipt.asset}`} (pm-AMM)</dd>}
+                      {assetLabel(out.receipt.kind, out.receipt.asset) && <dd className="text-xs text-surface-400">{assetLabel(out.receipt.kind, out.receipt.asset)}</dd>}
                     </div>
                     <div>
                       <dt className="text-xs text-surface-400">From wallet</dt>
@@ -191,8 +222,9 @@ export function Verify() {
                       {out.notes.map((n) => (
                         <li key={`${n.tree}:${n.index}`} className="flex justify-between gap-3 py-2">
                           <span className="text-white">
-                            {n.kind === 1 ? formatUsdc(n.amount) : `${formatShares(n.amount)} ${n.sub === 2 ? 'NO' : 'YES'}`}
+                            {noteLabel(n.kind, n.amount, n.sub)}
                             {n.kind === 2 && <span className="ml-2 font-sans text-xs text-surface-400">{marketName(n.asset) ?? `market #${n.asset}`}</span>}
+                            {assetLabel(n.kind, n.asset) && <span className="ml-2 font-sans text-xs text-surface-400">{assetLabel(n.kind, n.asset)}</span>}
                           </span>
                           <span className="text-surface-400">tree {n.tree} · leaf {n.index}</span>
                         </li>

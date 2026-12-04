@@ -11,6 +11,7 @@ import { AlertCircle, ArrowRight, ArrowUpRight, Coins, Gavel, Loader2, Scale, Sh
 import { decodeMetadata, getNearHeight, listNearMarkets, type NearConfig, type NearMarket } from '@/lib/solana/chain'
 import { getGovernanceValues, getNearConfig, getResolverRewardBps } from '@/lib/solana/near-config'
 import { accountUrl, FEATURES, TOKEN_SYMBOL, VEILED_CONTRACT } from '@/lib/solana/config'
+import { VENUE_PROGRAM_ID } from '@veiled/sdk/constants'
 import { isVenueId, readVenueCommittee, readVenueCommitteeVote, readVenueMarket } from '@/lib/solana/venue'
 import type { VenueCommittee } from '@/lib/solana/venue-accounts'
 import { useAleoTransaction } from '@/hooks/useAleoTransaction'
@@ -94,12 +95,12 @@ export function NearGovernance() {
             </span>
           )}
           <a
-            href={accountUrl(VEILED_CONTRACT)}
+            href={accountUrl(VENUE_PROGRAM_ID)}
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] px-3 py-1.5 font-mono text-xs text-surface-300 transition-colors hover:border-white/20 hover:text-white"
           >
-            {VEILED_CONTRACT}
+            <span className="font-sans text-surface-500">veiled_venue</span> {VENUE_PROGRAM_ID}
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
             <span className="sr-only">(opens Solana Explorer in a new tab)</span>
           </a>
@@ -141,8 +142,15 @@ export function NearGovernance() {
             collateral when that is more. Voting stays open for{' '}
             <V>{config ? formatWindow(config.vote_window) : null}</V> and needs at least{' '}
             <V>{config ? `${config.min_voters} ${config.min_voters === 1 ? 'voter' : 'voters'}` : null}</V>. The outcome
-            with the most bonded USDC leads. Its first voter is the market's resolver, paid their bond back plus{' '}
-            <V>{rewardBps !== null ? percentOfBps(rewardBps) : null}</V> of the market's protocol fees when it settles.
+            with the most bonded USDC leads; a tie goes to the committee. Its first voter is the market's resolver, who
+            also gets <V>{rewardBps !== null ? percentOfBps(rewardBps) : null}</V> of the market's protocol fees.
+            {FEATURES.evidence && (
+              <>
+                {' '}The AI resolver votes like anyone else, with a bond: after the close it reads the resolution source and
+                the revealed evidence, votes only when it is at least 90% sure, and links a public receipt of its reasoning.
+                It counts as one of the voters and can be disputed and lose its bond.
+              </>
+            )}
           </Step>
           <Step n={2} icon={ShieldAlert} title="Dispute window">
             For <V>{config ? formatWindow(config.dispute_window) : null}</V> the leading outcome can be challenged in
@@ -151,16 +159,25 @@ export function NearGovernance() {
             challenge, the result is final when the window ends: nobody has to confirm it.
           </Step>
           <Step n={3} icon={Scale} title="Committee">
-            Anyone can send a disputed market to the committee. An outcome with{' '}
-            <V>{config ? `${config.committee_quorum} votes` : null}</V> and no tie settles it, with no further call. Without
-            a decision after <V>{config ? formatWindow(config.disputed_timeout) : null}</V>, the market is cancelled and
-            every position and bond is refunded.
+            A disputed market goes to the committee: anyone can send it, and it goes by itself{' '}
+            <V>{config ? formatWindow(config.disputed_timeout) : null}</V> after the dispute. A tied vote goes there
+            directly. An outcome with <V>{config ? `${config.committee_quorum} committee votes` : null}</V> and no tie
+            settles it, with no further call. If the committee has not decided{' '}
+            <V>{config ? formatWindow(config.disputed_timeout) : null}</V> after the market reached it, the market is
+            cancelled and every position and bond is refunded.
           </Step>
           <Step n={4} icon={Coins} title="Payout">
-            Winners redeem their shares privately; the first redeem also records the result on chain and pays the
-            resolver. Other voters on the winning outcome take their bond back, and bonds on a losing outcome go to
-            the treasury. Liquidity and creator fees can be withdrawn{' '}
-            <V>{config ? formatWindow(config.winner_claim_priority) : null}</V> after the result is final.
+            Winners redeem their shares privately; the first redeem also records the result on chain. Voters and a
+            disputer on the winning outcome take back their bond plus a share of the losing bonds, in proportion to
+            their bond, and the resolver also claims its reward. Bonds on a losing outcome are lost; they go to the
+            protocol fee pot only if nobody bonded the winning outcome. Liquidity and creator fees can be withdrawn{' '}
+            {config && config.winner_claim_priority > 0 ? (
+              <>
+                <V>{formatWindow(config.winner_claim_priority)}</V> after the result is final.
+              </>
+            ) : (
+              'as soon as the result is final.'
+            )}
           </Step>
         </ol>
       </section>
@@ -193,7 +210,7 @@ export function NearGovernance() {
           <h2 id="gov-settings" className={sectionTitle}>
             Contract settings
           </h2>
-          <p className="text-xs text-surface-500">Read from the venue's config. Only its admin can change them.</p>
+          <p className="text-xs text-surface-500">Read from the venue's config. Only its admin can change them, after a public delay (10 min on devnet, 72 h on mainnet); the committee is set without a delay.</p>
         </div>
         <div className="mt-5 grid gap-3 lg:grid-cols-3">
           <Settings
@@ -221,7 +238,7 @@ export function NearGovernance() {
               ['Dispute window', config && formatWindow(config.dispute_window)],
               ['Committee votes needed', config && String(config.committee_quorum)],
               ['Dispute time limit', config && formatWindow(config.disputed_timeout)],
-              ['Winners-first window', config && formatWindow(config.winner_claim_priority)],
+              ['Winners-first window', config && (config.winner_claim_priority > 0 ? formatWindow(config.winner_claim_priority) : 'none')],
               ['Resolver reward', rewardBps !== null ? `${percentOfBps(rewardBps)} of protocol fees` : null],
             ]}
           />
@@ -229,9 +246,10 @@ export function NearGovernance() {
       </section>
 
       <p className="border-t border-white/[0.06] pt-6 text-xs leading-relaxed text-surface-500">
-        Governance proposals and resolver staking are part of the Aleo product and are not deployed on Solana. The
-        settings above are devnet's: the windows are short, so a market nobody disputes resolves{' '}
-        {config ? formatWindow(config.vote_window + config.dispute_window) : 'soon'} after its first vote.
+        Veiled on Solana has no governance proposals or resolver staking. The settings above are devnet's: the
+        windows are short, so a market nobody disputes resolves{' '}
+        {config ? formatWindow(config.vote_window + config.dispute_window) : 'soon'} after its first vote, once{' '}
+        {config ? config.min_voters : 'enough'} voters have voted in the vote window.
       </p>
     </div>
   )
@@ -476,7 +494,7 @@ function CommitteeDesk({ chain, onChange }: { chain: { markets: NearMarket[]; he
             ? 'Reading the committee...'
             : committee === null
               ? 'The venue has no resolution committee yet.'
-              : `${committee.members.length} members, ${committee.quorum} votes decide. `}
+              : `${committee.members.length} members, ${committee.quorum} votes decide. On devnet the operator holds every key (${committee.members.map((m) => `${m.slice(0, 8)}…`).join(', ')}), so the operator decides disputes. `}
           {committee && (member ? 'Your wallet is a member: your committee votes are public and signed by it.' : 'Only members vote; anyone can send a dispute to the committee or count its votes.')}
         </p>
       </div>

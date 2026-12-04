@@ -18,7 +18,7 @@ export function CookiesPolicy() {
       {/* Content */}
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <h1 className="font-display text-3xl sm:text-4xl text-white mb-2">Cookie Policy</h1>
-        <p className="text-sm text-surface-500 mb-12">Last updated: April 9, 2026</p>
+        <p className="text-sm text-surface-500 mb-12">Last updated: December 5, 2026</p>
 
         <div className="space-y-10 text-sm leading-relaxed">
           <section>
@@ -51,7 +51,8 @@ export function CookiesPolicy() {
                 <p className="text-surface-400 mb-2">Required for the Protocol to function properly.</p>
                 <ul className="list-disc list-inside space-y-1.5 text-surface-400">
                   <li><strong className="text-surface-300">Wallet Connection State:</strong> Remembers your connected wallet to enable auto-reconnection.</li>
-                  <li><strong className="text-surface-300">Encrypted User Data:</strong> Locally cached transaction records and portfolio data, encrypted with AES-256-GCM.</li>
+                  <li><strong className="text-surface-300">Your Trades:</strong> A record of the trades made from this browser (market, question, side, amount and shares), stored in readable form under your wallet address.</li>
+                  <li><strong className="text-surface-300">Evidence You Sent:</strong> The text, links and salt of each evidence item you send, kept until the API has taken them.</li>
                   <li><strong className="text-surface-300">UI Preferences:</strong> Theme settings, display preferences, and interface state.</li>
                 </ul>
               </div>
@@ -61,15 +62,14 @@ export function CookiesPolicy() {
                 <p className="text-surface-400 mb-2">Enhances your experience but is not strictly necessary.</p>
                 <ul className="list-disc list-inside space-y-1.5 text-surface-400">
                   <li><strong className="text-surface-300">Market Question Mappings:</strong> Cached mappings between market IDs and question text (stored as <code className="text-surface-300 bg-white/[0.04] px-1 rounded">veiled_markets_questions</code> in localStorage).</li>
-                  <li><strong className="text-surface-300">Zustand Store:</strong> Application state persistence for market data, portfolio, and UI state via Zustand's persist middleware.</li>
+                  <li><strong className="text-surface-300">Saved State:</strong> Your theme, sidebar settings, the parlay slip and ticket addresses, bookmarks, a draft of a market you are creating, a cache of recent turbo prices, and, if you add one, your Pyth API key.</li>
                 </ul>
               </div>
 
               <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.04]">
                 <h3 className="text-base font-medium text-white mb-2">Session Storage</h3>
-                <p className="text-surface-400 mb-2">Temporary data that is cleared when you close the browser tab.</p>
-                <ul className="list-disc list-inside space-y-1.5 text-surface-400">
-                  <li><strong className="text-surface-300">Encryption Key Cache:</strong> A wallet-derived signature used for AES-256-GCM encryption is temporarily cached in sessionStorage (key: <code className="text-surface-300 bg-white/[0.04] px-1 rounded">vm_enc_sig</code>). This is cleared automatically when you close the tab and is never persisted to disk.</li>
+                                <ul className="list-disc list-inside space-y-1.5 text-surface-400">
+                  <li><strong className="text-surface-300">Not Used:</strong> The Protocol does not use sessionStorage. Your note key is kept only in the page&apos;s memory while your balance is unlocked, and is never written to any storage.</li>
                 </ul>
               </div>
 
@@ -101,7 +101,8 @@ export function CookiesPolicy() {
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
               <li><strong className="text-surface-300">Wallet Extensions:</strong> Browser wallet extensions may use their own storage mechanisms.</li>
-              <li><strong className="text-surface-300">Hosting Provider (Vercel):</strong> May set minimal performance and security cookies.</li>
+              <li><strong className="text-surface-300">Hosting Provider (Railway):</strong> Serves this site and its API; its responses set no cookies.</li>
+              <li><strong className="text-surface-300">Google Fonts:</strong> The fonts load from Google&apos;s servers, which receive your IP address.</li>
             </ul>
             <p className="mt-3">
               We have no control over third-party cookies. Please refer to their respective privacy policies.
@@ -113,7 +114,7 @@ export function CookiesPolicy() {
             <p className="mb-3">You have full control over locally stored data:</p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
               <li><strong className="text-surface-300">Browser Settings:</strong> Clear localStorage and cookies through your browser's privacy settings.</li>
-              <li><strong className="text-surface-300">Disconnect Wallet:</strong> Disconnecting your wallet removes the active session data.</li>
+              <li><strong className="text-surface-300">Lock or Disconnect:</strong> Locking your balance or disconnecting your wallet wipes the note key from memory. The data listed above stays until you clear this site&apos;s data.</li>
               <li><strong className="text-surface-300">Incognito Mode:</strong> Use your browser's private browsing mode to prevent any data from being stored persistently.</li>
             </ul>
           </section>

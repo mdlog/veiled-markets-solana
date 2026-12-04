@@ -980,7 +980,7 @@ export function TurboMarketPanel({
             loading="lazy"
           />
           <button
-            onClick={() => navigate(`/market/${marketId}`)}
+            onClick={() => navigate(`/turbo/${symbol}`)}
             className="text-base font-bold text-white hover:text-amber-400 transition-colors text-left"
           >
             {SYMBOL_NAMES[symbol] || symbol} Up or Down — 5 Minutes
@@ -1127,8 +1127,9 @@ export function TurboMarketPanel({
           Both share handleBet, busy, betAmount, and selectedSide state. */}
       {!hideBetUI && isActive && !bettingOpen && (
         <div className="px-4 py-3 border-t border-surface-700/30 text-sm text-surface-400">
-          Betting is closed for this round. The last fifth of a round takes no new bets; the result is set at the
-          deadline.
+          Betting is closed for this round: the last fifth of a round takes no new bets. The round settles from the
+          first Pyth price published after the close, within 60 s for SOL and 150 s for BTC. If nobody bet on the
+          winning side, it is cancelled and every stake is refunded.
         </div>
       )}
       {!hideBetUI && bettingOpen && (() => {
@@ -1455,7 +1456,7 @@ export function TurboMarketPanel({
               {txPhase === 'failed' && <span className="text-sm">✕</span>}
               <span className="flex-1">
                 {txPhase === 'building' && `Preparing ${txSide} bet…`}
-                {txPhase === 'submitting' && `Signing & broadcasting ${txSide} bet…`}
+                {txPhase === 'submitting' && `Proving ${txSide} bet privately…`}
                 {txPhase === 'pending' && `Bet submitted! Waiting for on-chain confirmation…`}
                 {txPhase === 'confirmed' && `${txSide} bet confirmed on-chain ✓`}
                 {txPhase === 'failed' && (errorMsg || 'Transaction failed')}
@@ -1503,11 +1504,11 @@ export function TurboMarketPanel({
                 ) : (
                   <TrendingUp className="w-3 h-3" />
                 )}
-                <span className="text-[13px]">Buy UP</span>
+                <span className="text-[13px]">Bet UP</span>
               </div>
               {amountAleo > 0 && upPayout > 0 && (
                 <div className="relative text-[10px] text-emerald-300/80 tabular-nums leading-tight">
-                  Win {upPayout.toFixed(3)} · ×{(upPayout / amountAleo).toFixed(2)}
+                  If it wins now: {upPayout.toFixed(3)} (×{(upPayout / amountAleo).toFixed(2)})
                 </div>
               )}
             </button>
@@ -1539,11 +1540,11 @@ export function TurboMarketPanel({
                 ) : (
                   <TrendingDown className="w-3 h-3" />
                 )}
-                <span className="text-[13px]">Buy DOWN</span>
+                <span className="text-[13px]">Bet DOWN</span>
               </div>
               {amountAleo > 0 && dnPayout > 0 && (
                 <div className="relative text-[10px] text-rose-300/80 tabular-nums leading-tight">
-                  Win {dnPayout.toFixed(3)} · ×{(dnPayout / amountAleo).toFixed(2)}
+                  If it wins now: {dnPayout.toFixed(3)} (×{(dnPayout / amountAleo).toFixed(2)})
                 </div>
               )}
             </button>

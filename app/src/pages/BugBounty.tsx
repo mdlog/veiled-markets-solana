@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { ArrowLeft, Shield, Clock, ArrowRight } from 'lucide-react'
 import { Footer } from '../components/Footer'
 import { VEILED_PROGRAM } from '@/lib/solana/config'
+import { VENUE_PROGRAM_ID } from '@veiled/sdk/constants'
 
 export function BugBounty() {
   return (
@@ -42,15 +43,15 @@ export function BugBounty() {
               {[
                 {
                   title: 'Smart Contract Scope',
-                  desc: `The Veiled program on Solana devnet (${VEILED_PROGRAM}): the private note pool, private trades routed to pm-AMM markets, the relayer's fee bounds, USDC deposits (screened) and withdrawals to the depositing wallet`,
+                  desc: `The two programs on Solana devnet: veiled (${VEILED_PROGRAM}), the private note pool with its relayer fee bounds, screened USDC deposits and withdrawals to the depositing wallet; and veiled_venue (${VENUE_PROGRAM_ID}), its markets, bonded resolution, turbo rounds, parlays and evidence pots`,
                 },
                 {
                   title: 'Zero-Knowledge Scope',
                   desc: 'The spend circuit (Groth16, Poseidon note commitments and nullifiers), its binding of the action data, and the verifier in the contract',
                 },
                 {
-                  title: 'Relayer, Oracle & Operator Scope',
-                  desc: 'The relayer that submits private transactions, the turbo oracle (Pyth Hermes prices, create/resolve flow), audit log integrity at /verify/turbo/:marketId, and divergence between on-chain prices and Pyth historical data',
+                  title: 'Relayer, Keeper & Operator Scope',
+                  desc: 'The relayer that submits private transactions, the keeper that opens and settles turbo rounds from Pyth price accounts on chain, each round\'s price check on its verify page, and the AI judge and resolver that the operator runs',
                 },
                 {
                   title: 'Frontend Scope',

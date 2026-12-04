@@ -115,11 +115,17 @@ export function resolutionCounts(
   return counts;
 }
 
-/** The outcome with the most bonded USDC; a tie goes to the lower outcome, as in the contract. */
-function leadingOutcome(bonds: string[]): number {
+/** The outcome with the most bonded USDC, or null when two or more share the top: the venue sends a tie to the committee. */
+function leadingOutcome(bonds: string[]): number | null {
   let best = 0;
-  for (let k = 1; k < bonds.length; k++) if (BigInt(bonds[k]) > BigInt(bonds[best])) best = k;
-  return best + 1;
+  let tie = false;
+  for (let k = 1; k < bonds.length; k++) {
+    if (BigInt(bonds[k]) > BigInt(bonds[best])) {
+      best = k;
+      tie = false;
+    } else if (BigInt(bonds[k]) === BigInt(bonds[best])) tie = true;
+  }
+  return tie ? null : best + 1;
 }
 
 /**
@@ -138,17 +144,25 @@ export function stageSummary(
   const stage = resolutionStage(m, height);
   const tally = m.tally;
   const ticksUntil = (tick: string) => Number(BigInt(tick) - height);
-  // A dispute the committee has not decided within the limit cancels the market.
-  const overdue =
-    timeout !== undefined && m.dispute && height > BigInt(m.dispute.disputed_at) + BigInt(timeout)
-      ? ' The time limit for a decision has passed: the market is cancelled, and every position and bond can be refunded.'
-      : '';
+  // A dispute nobody sends to the committee goes there by itself `timeout` after it was raised; the committee then
+  // has `timeout` to decide, or the market is cancelled. The read has no time of escalation, so the cancel is stated
+  // only once it is certain: two limits after the dispute.
+  const past = (limits: number) =>
+    timeout !== undefined && m.dispute !== null && height > BigInt(m.dispute.disputed_at) + BigInt(timeout) * BigInt(limits);
+  const escalated = past(1) ? ' The dispute has waited its time limit, so it now goes to the committee.' : '';
+  const overdue = past(2)
+    ? ' The committee did not decide in time: the market is cancelled, and every position and bond can be refunded.'
+    : '';
   switch (stage) {
     case 'awaiting_vote':
       return `Trading closed ${formatWindow(Number(height - BigInt(m.deadline)))} ago. Nobody has voted yet.`;
     case 'voting': {
       if (!tally) return 'A vote has opened.';
-      const lead = `${label(leadingOutcome(tally.outcome_bonds))} leads with ${microToUnits(tally.total_bonded)} USDC bonded by ${plural(tally.total_voters, 'voter')}.`;
+      const top = leadingOutcome(tally.outcome_bonds);
+      const lead =
+        top === null
+          ? `Tied, with ${microToUnits(tally.total_bonded)} USDC bonded by ${plural(tally.total_voters, 'voter')}. If it is still tied when voting closes, it goes to the committee.`
+          : `${label(top)} leads with ${microToUnits(tally.total_bonded)} USDC bonded by ${plural(tally.total_voters, 'voter')}.`;
       const left = ticksUntil(tally.voting_deadline);
       // A vote that met its quorum is counted when the window closes (the view shows the dispute window then).
       return left >= 0
@@ -164,8 +178,8 @@ export function stageSummary(
     }
     case 'disputed':
       return tally && m.dispute
-        ? `Voted ${label(tally.winning_outcome)}, disputed in favour of ${label(m.dispute.proposed_outcome)} with a bond of ${microToUnits(m.dispute.dispute_bond)} USDC. Not yet sent to the committee.${overdue}`
-        : `The voted result has been disputed.${overdue}`;
+        ? `Voted ${label(tally.winning_outcome)}, disputed in favour of ${label(m.dispute.proposed_outcome)} with a bond of ${microToUnits(m.dispute.dispute_bond)} USDC. Not yet sent to the committee.${escalated}`
+        : `The voted result has been disputed.${escalated}`;
     case 'committee':
       if (m.committee_finalized) return `The committee chose ${label(m.committee_outcome)}, which settles the market.`;
       return tally && m.dispute
@@ -175,7 +189,9 @@ export function stageSummary(
       if (!tally) return 'Resolved.';
       return m.dispute
         ? `Result: ${label(tally.winning_outcome)}, decided by the committee after a dispute.`
-        : `Result: ${label(tally.winning_outcome)}, by vote.`;
+        : m.committee_finalized
+          ? `Result: ${label(tally.winning_outcome)}, decided by the committee after a tie.`
+          : `Result: ${label(tally.winning_outcome)}, by vote.`;
     case 'cancelled':
       return 'Cancelled. Every position can be refunded.';
     default:

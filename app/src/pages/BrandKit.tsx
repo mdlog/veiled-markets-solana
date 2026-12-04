@@ -82,30 +82,34 @@ export function BrandKit() {
           <section>
             <h2 className="text-lg font-semibold text-white mb-6">Brand Colors</h2>
 
-            <h3 className="text-sm font-medium text-surface-300 mb-3">Primary / Brand</h3>
+            <h3 className="text-sm font-medium text-surface-300 mb-3">Primary / Brand (gold)</h3>
             <div className="grid grid-cols-3 sm:grid-cols-5 gap-4 mb-8">
-              <ColorSwatch name="Brand 300" hex="#93c5fd" className="bg-brand-300" />
-              <ColorSwatch name="Brand 400" hex="#60a5fa" className="bg-brand-400" />
-              <ColorSwatch name="Brand 500" hex="#3b82f6" className="bg-brand-500" />
-              <ColorSwatch name="Brand 600" hex="#2563eb" className="bg-brand-600" />
-              <ColorSwatch name="Brand 700" hex="#1d4ed8" className="bg-brand-700" />
+              <ColorSwatch name="Brand 300" hex="#e7bf63" className="bg-brand-300" />
+              <ColorSwatch name="Brand 400" hex="#c9a84c" className="bg-brand-400" />
+              <ColorSwatch name="Brand 500" hex="#b8922e" className="bg-brand-500" />
+              <ColorSwatch name="Brand 600" hex="#9a7424" className="bg-brand-600" />
+              <ColorSwatch name="Brand 700" hex="#7a5720" className="bg-brand-700" />
             </div>
 
             <h3 className="text-sm font-medium text-surface-300 mb-3">Outcome Colors</h3>
             <div className="grid grid-cols-3 sm:grid-cols-4 gap-4 mb-8">
-              <ColorSwatch name="Yes / Green" hex="#4ade80" className="bg-yes-400" />
-              <ColorSwatch name="Yes Dark" hex="#16a34a" className="bg-yes-600" />
-              <ColorSwatch name="No / Red" hex="#f87171" className="bg-no-400" />
-              <ColorSwatch name="No Dark" hex="#dc2626" className="bg-no-600" />
+              <ColorSwatch name="Yes / Green" hex="#00dc82" className="bg-yes-400" />
+              <ColorSwatch name="Yes Dark" hex="#059669" className="bg-yes-600" />
+              <ColorSwatch name="No / Red" hex="#ff4757" className="bg-no-400" />
+              <ColorSwatch name="No Dark" hex="#e11d48" className="bg-no-600" />
             </div>
 
-            <h3 className="text-sm font-medium text-surface-300 mb-3">Surface / Background</h3>
+            <h3 className="text-sm font-medium text-surface-300 mb-1">Surface / Background</h3>
+            <p className="text-xs text-surface-500 mb-3">
+              These follow the theme. The values shown are the light theme&apos;s; in the dark theme 950 is #0b0d12, 900 #0f1118,
+              800 #161a24, 600 #252b3a and 400 #3b4252.
+            </p>
             <div className="grid grid-cols-3 sm:grid-cols-5 gap-4">
-              <ColorSwatch name="Surface 950" hex="#0a0a0f" className="bg-surface-950" />
-              <ColorSwatch name="Surface 900" hex="#111118" className="bg-surface-900" />
-              <ColorSwatch name="Surface 800" hex="#1a1a24" className="bg-surface-800" />
-              <ColorSwatch name="Surface 600" hex="#4a4a5c" className="bg-surface-600" />
-              <ColorSwatch name="Surface 400" hex="#8a8aa0" className="bg-surface-400" />
+              <ColorSwatch name="Surface 950" hex="#f4f5f7" className="bg-surface-950" />
+              <ColorSwatch name="Surface 900" hex="#ffffff" className="bg-surface-900" />
+              <ColorSwatch name="Surface 800" hex="#f1f3f5" className="bg-surface-800" />
+              <ColorSwatch name="Surface 600" hex="#d1d5db" className="bg-surface-600" />
+              <ColorSwatch name="Surface 400" hex="#6b7280" className="bg-surface-400" />
             </div>
           </section>
 
@@ -116,17 +120,17 @@ export function BrandKit() {
               <div className="p-5 rounded-xl bg-white/[0.02] border border-white/[0.04]">
                 <p className="text-xs text-surface-500 mb-2">Display / Headings</p>
                 <p className="font-display text-2xl text-white">Veiled Markets</p>
-                <p className="text-xs text-surface-500 mt-2">Font: Display font (configured in Tailwind as <code className="bg-white/[0.04] px-1 rounded">font-display</code>)</p>
+                <p className="text-xs text-surface-500 mt-2">Font: DM Serif Display (<code className="bg-white/[0.04] px-1 rounded">font-display</code>)</p>
               </div>
               <div className="p-5 rounded-xl bg-white/[0.02] border border-white/[0.04]">
                 <p className="text-xs text-surface-500 mb-2">Body Text</p>
                 <p className="text-base text-surface-300">Privacy-preserving prediction market built on Solana. Predict freely, bet privately.</p>
-                <p className="text-xs text-surface-500 mt-2">Font: System sans-serif stack</p>
+                <p className="text-xs text-surface-500 mt-2">Font: Instrument Sans (<code className="bg-white/[0.04] px-1 rounded">font-sans</code>)</p>
               </div>
               <div className="p-5 rounded-xl bg-white/[0.02] border border-white/[0.04]">
                 <p className="text-xs text-surface-500 mb-2">Code / Technical</p>
                 <p className="font-mono text-base text-surface-300 break-all">{VEILED_PROGRAM}</p>
-                <p className="text-xs text-surface-500 mt-2">Font: Monospace stack (configured as <code className="bg-white/[0.04] px-1 rounded">font-mono</code>)</p>
+                <p className="text-xs text-surface-500 mt-2">Font: JetBrains Mono (<code className="bg-white/[0.04] px-1 rounded">font-mono</code>)</p>
               </div>
             </div>
           </section>

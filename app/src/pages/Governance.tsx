@@ -91,7 +91,27 @@ function proposalMatchesLane(proposal: GovernanceProposal, lane: GovernancePropo
   }
 }
 
+/**
+ * /governance. Proposals are off on Solana (FEATURES.proposals): the page is the venue's dispute desk, the committee
+ * and escalation (NearGovernance), and it mounts nothing of the proposal workspace, whose hooks read the old Aleo
+ * governance program over the network.
+ */
 export function Governance() {
+  if (!FEATURES.proposals) {
+    return (
+      <div className="min-h-screen bg-surface-950 flex flex-col">
+        <DashboardHeader />
+        <main className="flex-1 pt-20 pb-20 md:pb-0">
+          <NearGovernance />
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+  return <ProposalWorkspace />;
+}
+
+function ProposalWorkspace() {
   const { executeTransaction, pollTransactionStatus } = useAleoTransaction();
   const governance = useGovernance();
   const { wallet } = useWalletStore();
@@ -682,20 +702,6 @@ export function Governance() {
     setView('list');
   }, [governance]);
 
-  // On this deployment the page is about pm-AMM resolution: proposals, resolver staking and rewards are a venue
-  // feature (FEATURES.proposals and FEATURES.resolution are false), so those panels would only show zeros.
-  // Everything below the flag stays in the file for the build that turns it on.
-  if (!FEATURES.proposals) {
-    return (
-      <div className="min-h-screen bg-surface-950 flex flex-col">
-        <DashboardHeader />
-        <main className="flex-1 pt-20 pb-20 md:pb-0">
-          <NearGovernance />
-        </main>
-        <Footer />
-      </div>
-    );
-  }
   // The proposal workspace below is unreachable while FEATURES.proposals is false, and it was written against the
   // Aleo governance program whose modules are gone from this app (NEAR-PORT §1.9). It is kept in the file for the
   // build that turns the flag on, and type-checked out of this one.

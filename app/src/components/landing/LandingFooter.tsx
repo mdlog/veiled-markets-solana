@@ -24,13 +24,14 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
       { label: 'How it works', to: '/how-it-works' },
       { label: 'Docs', to: '/docs' },
       { label: 'FAQ', to: '/faq' },
-      { label: 'API', to: '/api-docs' },
+      { label: 'API', to: '/docs#api' },
+      { label: 'For agents', to: '/agents' },
     ],
   },
   {
     title: 'Verify',
     links: [
-      { label: 'Program', href: LINKS.contract },
+      { label: 'Pool program', href: LINKS.contract },
       { label: 'Verify a disclosure', to: '/verify' },
       // Solana has no Turbo oracle operator or audit log: rounds settle from Pyth in veiled_venue (devnet address).
       ...(FEATURES.venueMarkets ? [{ label: 'Venue program', href: accountUrl('8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos') }] : []),
@@ -95,7 +96,7 @@ export function LandingFooter() {
 
         <div className="mt-14 flex flex-col gap-3 border-t border-white/[0.06] pt-6 text-[13px] text-vl-muted sm:flex-row sm:items-center sm:justify-between">
           <p>© 2026 Veiled Markets. Built on Solana.</p>
-          <p className="font-mono text-[11px] uppercase tracking-[0.16em]">Solana devnet · test tokens only</p>
+          <p className="font-mono text-[11px] uppercase tracking-[0.16em]">Solana devnet · test tokens only · unaudited</p>
         </div>
       </Container>
     </footer>

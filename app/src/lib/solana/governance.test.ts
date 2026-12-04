@@ -129,20 +129,29 @@ describe('stageSummary', () => {
     ).toBe('The committee chose No, which settles the market.');
   });
 
-  it('says when a dispute has outlived its time limit and the market is cancelled', () => {
+  it('says when a dispute goes to the committee by itself, and when the committee ran out of time', () => {
     const voted = tally({ winning_outcome: 1 });
     const withCommittee = { ...base, status: 7, escalation_tier: 2, committee_votes: 0, tally: voted, dispute };
-    // Disputed at tick 950 with a limit of 900 ticks: over once the height passes 1850.
-    expect(stageSummary(withCommittee, 1850n, { ...options, timeout: 900 })).toBe(
-      'Voted Yes, disputed in favour of No. The committee has cast 0 of the 3 votes needed.',
-    );
-    expect(stageSummary(withCommittee, 1851n, { ...options, timeout: 900 })).toBe(
-      'Voted Yes, disputed in favour of No. The committee has cast 0 of the 3 votes needed. ' +
-        'The time limit for a decision has passed: the market is cancelled, and every position and bond can be refunded.',
+    // Disputed at tick 950 with a limit of 900 ticks: it escalates after 1850, and is surely cancelled after 2750.
+    expect(stageSummary({ ...withCommittee, escalation_tier: 0 }, 1850n, { ...options, timeout: 900 })).toBe(
+      'Voted Yes, disputed in favour of No with a bond of 0.3 USDC. Not yet sent to the committee.',
     );
     expect(stageSummary({ ...withCommittee, escalation_tier: 0 }, 1851n, { ...options, timeout: 900 })).toBe(
       'Voted Yes, disputed in favour of No with a bond of 0.3 USDC. Not yet sent to the committee. ' +
-        'The time limit for a decision has passed: the market is cancelled, and every position and bond can be refunded.',
+        'The dispute has waited its time limit, so it now goes to the committee.',
+    );
+    expect(stageSummary(withCommittee, 2750n, { ...options, timeout: 900 })).toBe(
+      'Voted Yes, disputed in favour of No. The committee has cast 0 of the 3 votes needed.',
+    );
+    expect(stageSummary(withCommittee, 2751n, { ...options, timeout: 900 })).toBe(
+      'Voted Yes, disputed in favour of No. The committee has cast 0 of the 3 votes needed. ' +
+        'The committee did not decide in time: the market is cancelled, and every position and bond can be refunded.',
+    );
+  });
+
+  it('says when a vote is tied, which sends it to the committee', () => {
+    expect(stageSummary({ ...base, status: 5, tally: tally({ outcome_bonds: ['100000', '100000'], total_voters: 2, total_bonded: '200000' }) }, HEIGHT, options)).toBe(
+      'Tied, with 0.2 USDC bonded by 2 voters. If it is still tied when voting closes, it goes to the committee. Voting closes in 5 min.',
     );
   });
 
@@ -150,6 +159,9 @@ describe('stageSummary', () => {
     expect(stageSummary({ ...base, status: 3, tally: tally({ winning_outcome: 1 }) }, HEIGHT, options)).toBe('Result: Yes, by vote.');
     expect(stageSummary({ ...base, status: 3, tally: tally({ winning_outcome: 2 }), dispute }, HEIGHT, options)).toBe(
       'Result: No, decided by the committee after a dispute.',
+    );
+    expect(stageSummary({ ...base, status: 3, committee_finalized: true, tally: tally({ winning_outcome: 1 }) }, HEIGHT, options)).toBe(
+      'Result: Yes, decided by the committee after a tie.',
     );
     expect(stageSummary({ ...base, status: 4 }, HEIGHT, options)).toBe('Cancelled. Every position can be refunded.');
   });

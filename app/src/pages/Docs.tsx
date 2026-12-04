@@ -407,7 +407,7 @@ const MARKET = '3046565608907295194' // "Will SOL be above $67 at 07:40 UTC on 3
 
 const { pot, forecast, items } = await fetch(API + '/v1/evidence/' + MARKET).then((r) => r.json())
 const usdc = (s) => Number(s) / 1e6
-const pct = (p) => p.slice(0, pot.n).map((x) => x / 100 + '%').join(' / ')
+const pct = (p) => (p ? p.slice(0, pot.n).map((x) => x / 100 + '%').join(' / ') : '—')
 const VERDICT = ['not judged yet', 'new information', 'duplicate', 'unverifiable', 'irrelevant']
 console.log('stake', usdc(pot.stake), 'mUSDC, subsidy', usdc(pot.subsidy), 'mUSDC, judge', pot.judge)
 console.log('forecast', pct(pot.forecast), 'after', forecast.length, 'updates on chain;', pot.judged, 'of', pot.items, 'items judged')
@@ -522,7 +522,7 @@ export function Docs() {
                 {
                   icon: Radio,
                   title: 'Turbo rounds',
-                  desc: `Short UP/DOWN rounds on a crypto price in veiled_venue, opened and settled from Pyth price accounts on chain. Winners split the pool. ${status(FEATURES.turbo)}`,
+                  desc: `5-minute UP/DOWN rounds on SOL and BTC in veiled_venue, opened and settled from Pyth price accounts on chain. Winners split the pool; the fee is 0.5% of each bet. ${status(FEATURES.turbo)}`,
                 },
                 {
                   icon: Shield,
@@ -701,7 +701,8 @@ services/keeper           turbo rounds; with AI_AGENT=1 it sends the judge's for
             )}
             <P muted>
               The app and the API share one origin. <C>scripts/deploy/serve-web.mjs</C> serves the built app and
-              proxies <C>/v1/*</C> to the services API on <C>127.0.0.1</C>, behind a Cloudflare Tunnel.
+              proxies <C>/v1/*</C> to the services API and <C>/ai/*</C> to the AI resolver. Both run on Railway&apos;s
+              private network; only the web server is public.
             </P>
             <Table
               head={['Call', 'Signed by', 'Public']}
@@ -867,6 +868,13 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
                 {status(FEATURES.venueMarkets)}
               </P>
             )}
+            {!pm && (
+              <P muted>
+                Until 3 December 2026 the pool also traded pm-AMM markets (actions 1–3, note kind 2). The app no longer
+                lists them or takes new buys. Shares you already hold can still be sold from their market page and
+                redeemed on Portfolio.
+              </P>
+            )}
             <H3>{pm ? <>Veiled&apos;s own markets (FPMM)</> : <>Veiled&apos;s markets (FPMM)</>}</H3>
             <P muted>
               A venue market in the app is a Yes/No question, with one reserve for Yes and one for No (the program takes up
@@ -923,7 +931,7 @@ sell outcome i, releasing t (gross) for the shares offered:
               <li>One private buy can use at most 20% of the market&apos;s reserves (<C>max_buy_bps</C> 2,000).</li>
               <li>Buying, selling and adding liquidity stop at the market&apos;s close time, even if nobody has written Closed yet.</li>
               <li>Create bounds: the close at least 1 hour and at most 366 days away; the resolution deadline at least two vote windows plus one dispute window after the close, and at most 90 days.</li>
-              <li>Pauses (admin or guardian) stop buys and sells, creation, adding liquidity or turbo bets. Redeem, refund and LP withdrawal have no pause.</li>
+              <li>Pauses (admin or guardian) stop buys and sells, market creation, adding liquidity, turbo opens and bets, and parlay buys. Redeem, refund, LP withdrawal and turbo and parlay claims have no pause.</li>
               <li>LP withdrawal opens when the market is resolved (after the winner-claim priority window, 0 on devnet) or cancelled.</li>
             </Bullets>
             <H3>Market statuses</H3>
@@ -973,7 +981,7 @@ sell outcome i, releasing t (gross) for the shares offered:
             />
             <Callout tone="warn">
               On devnet the committee is three keys the operator holds, with a quorum of 2, so the operator can decide a
-              disputed market. Mainnet needs distinct signers or a multisig (R-9 in the port plan).
+              disputed market. Mainnet needs distinct signers or a multisig (risk R-9 in <C>docs/solana/NEAR-PORT.md</C>).
             </Callout>
             {!pm && (
               <>
@@ -1024,6 +1032,11 @@ sell outcome i, releasing t (gross) for the shares offered:
                 market resolves the program pays each item by how far it moved that forecast toward the real outcome.{' '}
                 {status(FEATURES.evidence)}
               </P>
+              <P>
+                In the app, a market&apos;s AI forecast and evidence panel shows the judge&apos;s forecast next to the
+                price and every item with its verdict. Send evidence commits an item from your private balance; your
+                wallet signs nothing. Portfolio takes the advance and claims the payout.
+              </P>
               <Table
                 head={['Step', 'What happens']}
                 rows={[
@@ -1054,8 +1067,8 @@ pay     = stake × (1 + r·Δ)      if Δ > 0`}</CodeBlock>
               <Callout tone="tip">
                 Building an agent that sends evidence? The{' '}
                 <Link to="/agents" className="text-brand-400 hover:text-brand-300">For agents</Link> page has a
-                one-command starter that lists the open pots, the skill file to hand the agent, and the send and claim
-                commands. The <A href="#recipe-evidence">evidence recipe</A> below reads a pot.
+                one-command starter that lists the open pots, the skill file to hand the agent, and the send, advance and
+                claim commands. The <A href="#recipe-evidence">evidence recipe</A> below reads a pot.
               </Callout>
             </section>
           )}
@@ -1065,7 +1078,7 @@ pay     = stake × (1 + r·Δ)      if Δ > 0`}</CodeBlock>
             <P>
               Parimutuel UP/DOWN rounds on a crypto price, in <C>veiled_venue</C>. No one submits a price: the program
               reads the baseline and the close from a Pyth price account on chain. {status(FEATURES.turbo)} On devnet the
-              admin has set two feeds, SOL/USD (300-second rounds) and BTC/USD, and a keeper opens, settles and closes
+              admin has set two feeds, SOL/USD and BTC/USD, both with 300-second rounds, and a keeper opens, settles and closes
               their rounds. Bets and claims go through the note pool like trades (actions 12 and 13)
               {FEATURES.turbo ? '.' : '; the relayer does not accept them yet.'}
             </P>
@@ -1096,7 +1109,7 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
               head={['Symbol', 'Pyth account', 'On devnet']}
               rows={[
                 ['SOL/USD', <C key="s">7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE</C>, 'updates every 31–35 s; feed set: 300 s rounds, close window 60 s'],
-                ['BTC/USD', <C key="b">4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo</C>, 'updates every 62–89 s; feed set: close window 150 s'],
+                ['BTC/USD', <C key="b">4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo</C>, 'updates every 62–89 s; feed set: 300 s rounds, close window 150 s'],
                 ['ETH/USD', <C key="e">42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC</C>, 'stale on devnet: not set, and an open would be refused'],
               ]}
             />
@@ -1179,7 +1192,9 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
             <P>
               Both programs are built with Anchor 1.2.2. Users reach the markets only through <C>veiled::transact</C>;{' '}
               <C>veiled_venue::execute</C> accepts calls only from the Veiled program&apos;s Authority PDA. The SDK
-              (<C>packages/sdk</C>, <C>planTransact</C>) builds every argument below.
+              builds every argument below (<C>planTransact</C>). It is on npm as <C>@veiled-markets/solana</C> (Node 22
+              or later); its <C>veiled-agent</C> command lists the open evidence pots and sends, advances and claims
+              evidence: <C>npx -y -p @veiled-markets/solana veiled-agent pots</C>. The source is <C>packages/sdk</C>.
             </P>
             <H3>veiled: transact</H3>
             <CodeBlock title="transact(nf1: [u8; 32], nf2: [u8; 32], args: TransactArgs)">{`TransactArgs {
@@ -1284,7 +1299,7 @@ remaining accounts: parlays (14–15) the parlay pool, then the leg markets; evi
                 { name: 'set_early_close(allowed)', tag: 'admin', desc: 'Withdraws a market from early close by the trading closer, or reopens it.' },
                 { name: 'cancel_market', tag: 'admin before any bonded vote; anyone once the clock cancelled it', desc: 'Opens MKT_REFUND.' },
                 { name: 'withdraw_fees(market, amount)', tag: 'admin', desc: 'Moves protocol fees to Veiled’s Treasury USDC only.' },
-                { name: 'set_paused(paused, bits)', tag: 'admin or guardian', desc: 'PAUSE_TRADING, PAUSE_CREATE, PAUSE_LP_ADD, PAUSE_TURBO. Redeem, refund and LP withdrawal have no pause.' },
+                { name: 'set_paused(paused, bits)', tag: 'admin or guardian', desc: 'PAUSE_TRADING, PAUSE_CREATE, PAUSE_LP_ADD, PAUSE_TURBO, PAUSE_PARLAY. Redeem, refund, LP withdrawal and claims have no pause.' },
                 { name: 'set_guardian, set_trading_closer, propose_admin, accept_admin', tag: 'admin', desc: 'Roles; the admin handover takes two steps.' },
                 { name: 'propose_config, apply_config, cancel_config', tag: 'admin', desc: 'Timelocked change of fees (total at most 10%), limits and resolution parameters.' },
                 { name: 'initialize(params)', tag: 'upgrade authority', desc: 'Creates VenueConfig and the USDC vault, and fixes the caller authority for good.' },
@@ -1374,9 +1389,10 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
             <SectionHeader id="api" icon={Send} title="Services API (/v1)" />
             <P>
               The app&apos;s own API, on the same origin: <C>{SITE}/v1/…</C>. Amounts are decimal strings in micro
-              units, times are Unix seconds, and fields are snake_case. Errors have the shape{' '}
-              <C>{'{"error":{"code","message","details?"}}'}</C>. Requests are rate-limited per IP (by default 600 reads a
-              minute, 10 relays and 20 screenings{pm ? '' : ', and 20 evidence texts an hour'}).
+              units, times are Unix seconds, and fields are snake_case
+              {pm ? '' : <>, except in the evidence routes (<C>/v1/evidence/…</C> and the receipts) and in market metadata, which use camelCase (<C>marketId</C>, <C>contentHash</C>, <C>pRefresh</C>, <C>outcomeLabels</C>)</>}. Errors have the shape{' '}
+              <C>{'{"error":{"code","message","details?"}}'}</C>. Requests are rate-limited per IP (by default 600 reads,
+              10 relays, 20 screenings and 10 metadata posts a minute{pm ? '' : ', and 20 evidence texts an hour'}).
             </P>
             {pm ? (
               <>
@@ -1432,14 +1448,14 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                   rows={[
                     ['GET /v1/health', '—', 'RPC, database, indexer, relayer, screening and tree status'],
                     ['GET /v1/config', '—', 'program ids, PDAs, fee bounds, caps, lookup tables, the venue’s accounts, fees, limits and resolution rules'],
-                    ['GET /v1/venue/markets', 'status, phase, category (1–8), listed, q, limit (≤ 200), offset', 'markets with metadata, prices, reserves, volume, phase and resolution state'],
+                    ['GET /v1/venue/markets', 'status, phase, category (1–8), listed, q, include_hidden, limit (≤ 200), offset', 'markets with metadata, prices, reserves, volume, phase and resolution state; hidden test markets only with include_hidden=true'],
                     ['GET /v1/venue/markets/:id', 'id = decimal market id or address', 'one market: the list fields, its limits and fees, and the last 20 trades'],
                     ['GET /v1/venue/markets/:id/trades', 'limit (≤ 200), before', 'trades and liquidity changes, newest first; no wallet'],
                     ['GET /v1/venue/markets/:id/history', 'limit (≤ 2,000), from_slot', 'outcome prices after each trade or liquidity change'],
                     ['GET /v1/venue/markets/:id/votes', '—', 'the resolution stage, the bonds required now, the votes, the dispute, the committee and the bond claims'],
                     ['GET /v1/venue/votes', 'voter, limit', 'a wallet’s votes, disputes and committee votes, with each bond’s claim state'],
                     ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, slippage_bps', 'output, min_output, fees, prices before and after'],
-                    ['GET /v1/quote', 'action, amount, side, market (address), recipient, slippage_bps (default 100, at most 5,000)', 'the relayer’s figures: expected output, min_output, relayer and venue fees, rent, buy cap'],
+                    ['GET /v1/quote', 'action, amount, side, market (address), recipient, legs (parlay_buy only), slippage_bps (default 100, at most 5,000)', 'the relayer’s figures: expected output, min_output, relayer and venue fees, rent, buy cap'],
                     ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
                     ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
                     ['GET /v1/evidence/:marketId', '—', 'the pot, the forecast path and every item; texts and salts from the cutoff'],
@@ -1464,7 +1480,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                 <P muted>
                   <C>/v1/quote</C> takes <C>action</C> = withdraw, mkt_buy, mkt_sell, mkt_redeem, mkt_refund, lp_add,
                   lp_withdraw, mkt_create, turbo_bet, turbo_claim, parlay_buy, parlay_claim, evidence_commit or
-                  evidence_claim. The <C>/v1/admin/*</C> routes (relayer pause, lookup tables) need the operator&apos;s
+                  evidence_claim{pm ? '' : ' (sell and redeem also still quote, for pm-AMM shares already held)'}. The <C>/v1/admin/*</C> routes (relayer pause, lookup tables) need the operator&apos;s
                   bearer token.
                 </P>
                 <CodeBlock title="GET /v1/quote?action=mkt_buy&market=9E51vjJsCkbDafoiXNrkQ19oqjWqVHfQDxt3nDVdtVsA&side=1&amount=5000000 (excerpt)">{`{"action":"mkt_buy","market":"9E51vjJsCkbDafoiXNrkQ19oqjWqVHfQDxt3nDVdtVsA","side":1,"amount":"5000000",
@@ -1542,8 +1558,8 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
             <SectionHeader id="recipe-read-markets" icon={Terminal} title="Read markets and prices" />
             <P muted>
               Building an agent? The <Link to="/agents" className="text-brand-400 hover:text-brand-300">For agents</Link> page
-              has a one-command starter for the venue's markets and evidence pots, the skill file to hand the agent, and the
-              limits it will meet.
+              has a one-command starter for the venue's markets and evidence pots, the skill file to hand the agent
+              (<C>/skill.md</C>), the <C>veiled-agent</C> commands from the npm package, and the limits it will meet.
             </P>
             {pm ? (
               <>
@@ -1697,10 +1713,10 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
               </P>
             ) : (
               <P muted>
-                The devnet deployment itself is run with <C>scripts/devnet/</C> (<C>run.mjs bootstrap</C>,{' '}
+                The devnet deployment is set up with <C>scripts/devnet/</C> (<C>run.mjs bootstrap</C>,{' '}
                 <C>venue-init</C>, <C>venue-smoke</C>, <C>venue-demo-markets</C>, <C>venue-resolution</C>,{' '}
-                <C>evidence-pots</C>, and <C>run-service.sh</C>, <C>run-keeper.sh</C>), which need the operator&apos;s
-                keys. Both programs&apos; instructions run on a local runtime in the LiteSVM suite:{' '}
+                <C>evidence-pots</C>), which need the operator&apos;s keys. It runs as four Railway services that{' '}
+                <C>deploy/railway/stage.mjs</C> builds. Both programs&apos; instructions run on a local runtime in the LiteSVM suite:{' '}
                 <C>cd solana &amp;&amp; ./scripts/build.sh &amp;&amp; ./scripts/test.sh</C>.
               </P>
             )}
@@ -1797,7 +1813,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
             {pm ? (
               <Bullets>
                 <li><B>Unaudited.</B> The programs, the circuit and the relayer have had internal review and tests only. An external audit is a condition for mainnet.</li>
-                <li><B>Devnet only.</B> No real money. Mainnet is gated on a new ceremony, an audit and legal review.</li>
+                <li><B>Devnet only.</B> No real money. A new ceremony, an external audit and a legal review come before mainnet. Today only the relayer&apos;s refusal to run on mainnet, and the operator, hold it back.</li>
                 <li><B>Trusted setup.</B> The proving key comes from a ceremony whose three contributions came from one party. See <A href="#circuit">Circuit</A>.</li>
                 <li><B>Resolution trust.</B> Veiled&apos;s admin, a single key on devnet, resolves curated markets. On Veiled&apos;s own markets the committee is three keys the operator holds (quorum 2). See <A href="#resolution">Resolution</A>.</li>
                 <li><B>Central roles.</B> The admin lists and delists markets, changes caps at once and fees or the screening key after the timelock, pauses deposits and venue trading, and upgrades both programs. It cannot freeze withdrawals, take more than the capped fee, send fees anywhere but the Treasury, or spend notes.</li>
@@ -1810,7 +1826,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
             ) : (
               <Bullets>
                 <li><B>Unaudited.</B> The programs, the circuit and the relayer have had internal review and tests only. An external audit is a condition for mainnet.</li>
-                <li><B>Devnet only.</B> No real money. Mainnet is gated on a new ceremony, an audit and legal review.</li>
+                <li><B>Devnet only.</B> No real money. A new ceremony, an external audit and a legal review come before mainnet. Today only the relayer&apos;s refusal to run on mainnet, and the operator, hold it back.</li>
                 <li><B>Trusted setup.</B> The proving key comes from a ceremony whose three contributions came from one party. See <A href="#circuit">Circuit</A>.</li>
                 <li><B>Resolution trust.</B> The committee is three keys the operator holds (quorum 2), so the operator can decide a disputed market. See <A href="#resolution">Resolution</A>.</li>
                 <li><B>The AI judge.</B> One key the operator runs, trusted for its forecasts only; its model call is not verified on chain. Every forecast is on chain before the outcome is known, with a receipt that is public from the cutoff. See <A href="#evidence">Evidence pots</A>.</li>

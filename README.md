@@ -414,7 +414,7 @@ The pool hides your positions from the public. It does not hide them from the la
 | A1 Screened deposits | Signed attestation for the depositing wallet (Range risk API when a key is set; a deny list on devnet) | program + services |
 | A2 Caps | Minimum and maximum per deposit, 24-hour cap per wallet, pool cap measured on the USDC the pool holds | program |
 | A3 Screened exits | Every WITHDRAW needs an attestation for the recipient | program |
-| A4 Pause deposits only | The guardian can pause deposits; trades, redemptions and withdrawals can never be paused | program |
+| A4 Pauses stop entries, never exits | The guardian can pause deposits; the guardian or the admin can pause the venue's buying and selling, market creation, liquidity adds, turbo bets and parlay buys. Withdrawals, redemptions, refunds, liquidity withdrawals and turbo and parlay claims can never be paused | program |
 | A5 Selective disclosure | A receipt for one note, or a viewing key for the full history, checkable at `/verify` | SDK + app |
 | B1 Origin-bound notes | Value never changes owner inside the pool; a withdrawal pays only the wallet that deposited | circuit + program |
 

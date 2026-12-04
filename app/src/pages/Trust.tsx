@@ -13,7 +13,7 @@ import { API_URL, FEATURES, SETUP_LEVEL, VEILED_PROGRAM, ZK_WASM_URL } from '@/l
 import { mockVenueMarkets, mockVenuePublic } from '@/lib/solana/mock/venue';
 import { mockCancelTurboRound, mockTurbo, mockTurboRound } from '@/lib/solana/mock/turbo';
 import { invalidateTurbo } from '@/lib/solana/turbo';
-import { invalidateVenue } from '@/lib/solana/venue';
+import { invalidateVenue, readVenueRules } from '@/lib/solana/venue';
 import { invalidateReads } from '@/lib/solana/chain';
 import { ACTION_RENT_LAMPORTS, formatSol } from '@/lib/solana/fees';
 import { useHealth, useMarkets } from '@/lib/solana/market-hooks';
@@ -29,7 +29,7 @@ import type { ScheduledChange } from '@/lib/solana/types';
 const TRUST: [string, string, string, string][] = [
   ['Public / explorers', 'Deposits and withdrawals (wallet, amount); every pool trade (market, side, amount, time)', 'Correlate by timing if a user trades right after depositing', 'Link a trade or a position to a wallet'],
   ['Relayer', 'Same as public, plus request metadata (IP)', 'Delay or refuse to relay', 'Change the action, amount, fee or recipient (bound by the proof); steal funds'],
-  ['Admin (one key on devnet; mainnet needs a multisig)', 'Same as public', 'Pause deposits, list/delist markets for new buys, change caps; change fees or the screening key only after a public timelock (72 h on mainnet); upgrade both programs, veiled and veiled_venue (one devnet key holds both upgrade authorities); resolve curated markets', 'Freeze withdrawals instantly; take more than the capped fee; send fees anywhere but Treasury; spend user notes'],
+  ['Admin (one key on devnet; mainnet needs a multisig)', 'Same as public', 'Pause deposits, list/delist markets for new buys, change caps; change fees or the screening key only after a public timelock (10 min on devnet, 72 h on mainnet); upgrade both programs, veiled and veiled_venue (one devnet key holds both upgrade authorities); resolve curated markets', 'Freeze withdrawals instantly; take more than the capped fee; send fees anywhere but Treasury; spend user notes'],
   ['Venue resolution committee (3 operator-held keys on devnet, quorum 2; disclosed)', 'Same as public', 'Decide a venue market whose vote was disputed or tied: any 2 of the 3 keys decide. On devnet the operator holds all 3, so the operator decides disputes', 'Decide a market that was not disputed or tied; decide after its 24-hour window (the market is then cancelled and refunded); touch notes or bonds'],
   ['Turbo keeper (anyone may settle)', 'Same as public', 'Open turbo rounds and settle them first, choosing among the real Pyth prices published inside the close window (60 s for SOL, 150 s for BTC)', 'Type in a price; settle with a price from outside the window; touch stakes'],
   ['Screening service', 'Depositing/withdrawing wallet', "Refuse an attestation for a specific wallet (this can block that wallet's exit: the compliance trade-off)", 'See positions'],
@@ -42,17 +42,34 @@ const TRUST: [string, string, string, string][] = [
  * only while FEATURES.pmamm is on; a venue-only build states the venue's own rules instead.
  */
 const VENUE_VOTERS: [string, string, string, string] = [
-  'Bonded voters, the AI resolver among them',
+  'Bonded voters',
   'Same as public',
   "Vote an outcome after the close with a bond; the outcome with the most bonded wins the count, and a wrong vote's bond goes to the right ones",
   "Change a market's rules, which are hashed on chain at creation; settle a disputed or tied count, which goes to the committee",
 ];
+/** The operator's two AI keys, on markets with an evidence pot. */
+const VENUE_AI: [string, string, string, string][] = [
+  [
+    'AI resolver (one key the operator runs)',
+    'Same as public, plus the evidence revealed at the cutoff',
+    'Cast one bonded vote on a market whose pot it judges, only when it is at least 90% sure, with a public receipt of its reasoning and sources. It counts as one of the 3 voters a market needs',
+    'Vote without a bond; escape a dispute or the loss of its bond; decide a disputed or tied market',
+  ],
+  [
+    'AI judge of evidence pots (one key the operator runs)',
+    "Each item's text once its commit is on chain, not who sent it",
+    'Post its forecast before and after each item, in commit order, on chain with the hash of a public receipt; judge an item a duplicate',
+    'Take a stake, change how a payout is computed, or see who sent an item. Its model call is not verified on chain, so it is trusted for its forecasts',
+  ],
+];
+const VENUE_ADMIN_CAN =
+  "Pause deposits and, like the guardian, the venue's entry actions; change caps; change fees, bonds, windows or the screening key only after a public timelock (10 min on devnet, 72 h on mainnet); name the venue committee and its quorum, with no timelock; upgrade both programs, veiled and veiled_venue (one devnet key holds both upgrade authorities); resolve or cancel a venue market only before anyone has cast a bonded vote (a cancel refunds every position); fund the parlay pool and approve parlay legs";
 const trustRows = (): [string, string, string, string][] =>
   FEATURES.pmamm
     ? TRUST
     : TRUST.flatMap((r) =>
-        r[0].startsWith('Market creator') ? [VENUE_VOTERS]
-          : r[0].startsWith('Admin') ? [[r[0], r[1], r[2].replace('; resolve curated markets', '; cancel a venue market, which refunds every position'), r[3]]]
+        r[0].startsWith('Market creator') ? [VENUE_VOTERS, ...(FEATURES.evidence ? VENUE_AI : [])]
+          : r[0].startsWith('Admin') ? [[r[0], r[1], VENUE_ADMIN_CAN, r[3]]]
           : [r],
       );
 
@@ -60,7 +77,7 @@ const CONTROLS: [string, string, string][] = [
   ['A1', 'Screened deposits', 'Every deposit carries a signed screening attestation for the depositing wallet, bound to this program and cluster and checked on chain (Range risk API; a deny list on devnet).'],
   ['A2', 'Caps', 'A minimum and a maximum per deposit, a per-wallet cap over 24 hours, and a pool cap measured on the USDC the pool actually holds, all enforced on chain.'],
   ['A3', 'Screened exits', 'Every withdrawal needs an attestation for the recipient wallet.'],
-  ['A4', 'Pause deposits only', 'The guardian can pause deposits. Trades, redemptions and withdrawals can never be paused.'],
+  ['A4', 'Pauses stop entries, never exits', "The guardian can pause deposits. The guardian or the admin can pause the venue's buying and selling, market creation, liquidity adds, turbo bets and parlay buys. Withdrawals, redemptions, refunds, liquidity withdrawals and turbo and parlay claims can never be paused."],
   ['A5', 'Selective disclosure', 'A receipt for any single note, or a viewing key for your full history, verifiable against the chain.'],
   ['B1', 'Origin-bound notes', 'Value never changes owner inside the pool. A withdrawal can only pay the wallet that deposited, enforced by the proof.'],
 ];
@@ -75,7 +92,7 @@ const REVIEW_FIXES: [string, string, string][] = [
   ['F-06', 'A pool cap that measures the pool', 'The deposit cap reads the USDC the pool holds, so trading losses and fees cannot block deposits.'],
 ];
 
-const VENUE_F05: [string, string, string] = ['F-05', 'Capped buys', "One private buy can put at most 20% of the market's liquidity into the swap (the venue's max_buy_bps on devnet). Selling, claiming and refunds never depend on listing."];
+const VENUE_F05: [string, string, string] = ['F-05', 'Vetted markets, capped buys', "Private pm-AMM buys only in vetted markets, at most 10% of the market's vault per buy; pm-AMM markets are off the list since 3 Dec, and selling and redeeming held shares never depended on it. The venue, which this review did not cover, has its own cap: one private buy can put at most 20% of a market's liquidity into the swap."];
 const reviewRows = () => (FEATURES.pmamm ? REVIEW_FIXES : REVIEW_FIXES.map((r) => (r[0] === 'F-05' ? VENUE_F05 : r)));
 
 /** Known limits and residual risks. */
@@ -84,8 +101,8 @@ const LIMITS: [string, string][] = [
   ['Pooled settlement is all-or-nothing per market', "The pool claims a resolved market's winnings for every private holder at once. If that claim fails, no private winner of that market can redeem until it succeeds."],
   ['An unresolved market locks its shares', 'A market that expires and is never resolved locks its shares until it resolves.'],
   ['Timing correlation', 'If you deposit and trade a minute later while nobody else is active, an observer can guess. Wait, and vary amounts.'],
-  ['Unaudited program', 'The program, circuit and relayer have not had an external audit.'],
-  ['Devnet only', 'No real money. Mainnet is gated on the ceremony, an audit and legal review.'],
+  ['Unaudited programs', 'Neither program (veiled, veiled_venue), the circuit, the relayer nor the other services have had an external audit.'],
+  ['Devnet only', 'No real money. A public ceremony, an external audit and a legal review come before mainnet.'],
   ['Counterparties can win your stake', 'Trading on any market can move value to the other side economically, as it would without Veiled. B1 holds per note: value never changes owner inside the pool.'],
   ['Screening can block an exit', "The screening service can refuse a specific wallet's attestation, and with it that wallet's withdrawal. This is the compliance trade-off of screened exits."],
 ];
@@ -96,7 +113,10 @@ const limitRows = (): [string, string][] =>
         k.startsWith('Pooled settlement') ? []
           : k === 'An unresolved market locks its shares' ? [['A market nobody settles is cancelled', 'If no outcome is settled by its settlement deadline, the market is cancelled and each position is refunded its share of what its outcome took in.']]
           : [[k, v]],
-      );
+      ).concat([
+        ['A trading pause also stops selling', 'While the venue pauses trading, you leave a market by redeeming after it resolves, or by a refund if it is cancelled.'],
+        ...(FEATURES.turbo ? ([['Unclaimed turbo stakes go to the Treasury', "A round's unclaimed stakes are swept to the Treasury 30 days after it ends. A stake whose payout is not above the relayer fee cannot be claimed through the relayer."]] as [string, string][]) : []),
+      ]);
 
 interface Manifest {
   constraints: number;
@@ -114,17 +134,20 @@ function Ceremony() {
       <RecordPanel title={<span id="ceremony-h">Trusted setup</span>}>
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <SetupBadge />
-          <span className="text-sm text-white">{state === 'ceremony' ? 'Ceremony complete (one party, not yet public)' : 'Ceremony not yet run'}</span>
+          <span className="text-sm text-white">{state === 'ceremony' ? 'Ceremony complete (one party)' : 'Ceremony not yet run'}</span>
         </div>
         <p className="mb-5 max-w-3xl text-sm text-surface-200">
-          Groth16 proofs need a proving key made in a setup. The key shipped here comes from a phase-2 ceremony: three contributions, all made by the project owner on two machines, then a Solana mainnet slot-hash beacon. With one party you are trusting that party to have discarded its randomness; a public multi-party ceremony (where one honest contributor is enough) is needed before mainnet. The
+          Groth16 proofs need a proving key made in a setup. The key shipped here comes from a phase-2 ceremony: three contributions, all made by the project owner on two machines, then a Solana mainnet blockhash beacon announced in advance. With one party you are trusting that party to have discarded its randomness; a public multi-party ceremony (where one honest contributor is enough) is needed before mainnet. The
           transcript is in <span className="font-mono text-xs">circuits/ceremony/</span>. It is for devnet: mainnet use also needs an audit.
         </p>
         {manifest.isLoading ? (
           <Skeleton className="h-20 w-full" />
         ) : manifest.data ? (
           <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="Contributors" value={manifest.data.contributions?.length ?? 'n/a'} />
+            <Stat
+              label="Contributions"
+              value={manifest.data.contributions ? `${manifest.data.contributions.filter((c) => !/beacon/i.test(typeof c === 'string' ? c : c.name ?? '')).length}, one party, plus a beacon` : 'n/a'}
+            />
             <Stat label="Constraints" value={manifest.data.constraints.toLocaleString('en-US')} />
             <Stat label="Proving key sha256" value={<span title={manifest.data.sha256['spend_v2_final.zkey']}>{manifest.data.sha256['spend_v2_final.zkey']?.slice(0, 16)}…</span>} />
             <Stat label="Circuit wasm sha256" value={<span title={manifest.data.sha256['spend_v2.wasm']}>{manifest.data.sha256['spend_v2.wasm']?.slice(0, 16)}…</span>} />
@@ -199,7 +222,7 @@ function ScheduledChangeRow({ timelock, minFee, maxFee, configAccount }: { timel
           ) : (
             'Reading scheduled changes…'
           )}{' '}
-          A change to the fee bounds, the screening key or the attestation lifetime is published on chain and shown here {timelock === 'Immediate (localnet)' ? 'before it applies' : `${timelock} before it can apply`}.
+          A change to the fee bounds, the screening key or the attestation lifetime is published on chain and shown here {timelock === 'Immediate (localnet)' ? 'before it applies' : `${timelock} before it can apply`}. Changes to the venue&apos;s fees, bonds and windows wait out a delay too, but are not shown here yet.
         </p>
       )}
     </div>
@@ -212,6 +235,7 @@ function Status() {
   const cfg = usePrivateConfig();
   const mode = usePrivateMode();
   const health = useHealth();
+  const venue = useQuery(['venue-rules'], readVenueRules, { enabled: !FEATURES.pmamm });
   useEffect(() => {
     readConfig().then(
       (c) => {
@@ -234,7 +258,11 @@ function Status() {
           <Stat label="Pool total" value={formatUsdc(cfg.tvl, { compact: true })} sub={`cap ${formatUsdc(cfg.tvlCap, { compact: true })}`} />
           <Stat label="Per deposit / per wallet 24 h" value={`${formatUsdc(cfg.maxDeposit, { unit: false })} / ${formatUsdc(cfg.walletCap24h, { unit: false })}`} sub={`USDC; at least ${formatUsdc(cfg.minDeposit)} per deposit`} />
           <Stat label="Relayer fee" value={`${formatUsdc(cfg.minFee, { unit: false })} to ${formatUsdc(cfg.maxFee)}`} sub={`minimum to cap per action, paid to Treasury; covers ${formatSol(ACTION_RENT_LAMPORTS)} of nullifier rent`} />
-          <Stat label="Private buy cap" value={`${((cfg.maxBuyBps ?? DEFAULT_MAX_BUY_BPS) / 100).toFixed(0)}%`} sub="of a market's liquidity per buy" />
+          {FEATURES.pmamm ? (
+            <Stat label="Private buy cap" value={`${((cfg.maxBuyBps ?? DEFAULT_MAX_BUY_BPS) / 100).toFixed(0)}%`} sub="of a market's liquidity per buy" />
+          ) : (
+            <Stat label="Private buy cap (venue)" value={venue.data ? `${(venue.data.maxBuyBps / 100).toFixed(0)}%` : '…'} sub="of a market's liquidity per buy" />
+          )}
           <Stat label="Fee and key changes" value={timelockLabel(cfg.configTimelockSec)} sub="public delay before they apply" />
           <Stat label="Active note tree" value={`#${cfg.activeTree ?? 0}`} sub="closed trees stay spendable" />
           <Stat label="RPC" value={health.data?.rpc ?? (health.error ? 'unreachable' : '…')} />
@@ -403,8 +431,9 @@ export function Trust() {
             <section id="review" aria-labelledby="review-h" className="scroll-mt-24">
               <h2 id="review-h" className="mb-2 text-xl text-white">Security review fixes</h2>
               <p className="mb-4 max-w-3xl text-sm text-surface-200">
-                An internal review of the program on 2 December 2026 found one critical, one high, three medium and one low issue. It found no way to steal notes,
-                double-spend or drain the pool, but the fee and market paths could move value between people. These rules answer every finding.
+                An internal review of the veiled program and the circuit on 2 December 2026 found one critical, one high, three medium and one low issue. It found no way to steal notes,
+                double-spend or drain the pool, but the fee and market paths could move value between people. These rules answer every finding. The venue program&apos;s
+                first stage had its own review (seven findings, all fixed); its resolution, turbo, parlay and evidence code has tests only.
               </p>
               <ul className="grid gap-3 md:grid-cols-2" data-testid="review-fixes">
                 {reviewRows().map(([id, name, rule]) => (
@@ -423,7 +452,7 @@ export function Trust() {
 
             <RecordPanel title="Audit">
               <p className="text-sm text-surface-200">
-                <span className="font-semibold text-warn">Not audited.</span> The program, the spend circuit and the relayer have had an internal review (above) and tests only. An external audit is a condition for mainnet.
+                <span className="font-semibold text-warn">Not audited.</span> Neither program (veiled, veiled_venue), the spend circuit nor the services have had an external audit; they have had the internal reviews above and tests. An external audit is a condition for mainnet.
               </p>
             </RecordPanel>
 
@@ -449,7 +478,7 @@ export function Trust() {
             </section>
 
             <Status />
-            {mode === 'mock' ? <DemoControls /> : <Notice tone="info" title="Live mode">Controls belong to the guardian and the admin on chain (one devnet key each; a multisig on mainnet).</Notice>}
+            {mode === 'mock' ? <DemoControls /> : <Notice tone="info" title="Live mode">Controls belong to the guardian and the admin on chain: one devnet key each, not a multisig. Mainnet would need a multisig.</Notice>}
             <p className="text-xs text-surface-500">
               Program <Address value={VEILED_PROGRAM} copy={false} /> · API <span className="font-mono">{API_URL || '/v1 on this site'}</span>
             </p>

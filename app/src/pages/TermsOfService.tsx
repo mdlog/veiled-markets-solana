@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import { Footer } from '../components/Footer'
+import { GITHUB_URL } from '@/components/landing/data'
 
 export function TermsOfService() {
   return (
@@ -18,7 +19,7 @@ export function TermsOfService() {
       {/* Content */}
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <h1 className="font-display text-3xl sm:text-4xl text-white mb-2">Terms of Service</h1>
-        <p className="text-sm text-surface-500 mb-12">Last updated: November 12, 2026</p>
+        <p className="text-sm text-surface-500 mb-12">Last updated: December 5, 2026</p>
 
         <div className="space-y-10 text-sm leading-relaxed">
           <section>
@@ -47,10 +48,12 @@ export function TermsOfService() {
               Veiled Markets is a prediction market protocol with private positions. The Protocol:
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li>Runs as a program on Solana and uses zero-knowledge proofs to keep positions private.</li>
-              <li>Holds deposits in that smart contract as private notes, which only the holder of the note key can spend. The Risk Disclosure describes the powers of the contract owner, including upgrades.</li>
+              <li>Runs as two programs on Solana devnet: veiled, the private note pool, and veiled_venue, which holds markets, resolution, turbo rounds, parlays and evidence pots. It uses zero-knowledge proofs to keep positions private.</li>
+              <li>Holds deposits in the note pool as private notes, which only the holder of the note key can spend. Deposits and withdrawals are screened, and a withdrawal pays only the wallet that deposited. The Risk Disclosure describes the powers of the program owner, including upgrades.</li>
+              <li>Uses mUSDC, a devnet test token with no monetary value.</li>
+              <li>Uses AI run by the operator to draft and review new markets, to judge evidence, and to cast one bonded vote on markets with an evidence pot. These AI steps are not verified on chain.</li>
               <li>Submits private transactions through a relayer, which cannot change them.</li>
-              <li>Provides a front-end interface to interact with the smart contract.</li>
+              <li>Provides a front-end interface to interact with the programs.</li>
               <li>Uses an Automated Market Maker (AMM) based on the Fixed Product Market Maker (FPMM) model.</li>
               <li>Is currently deployed on Solana devnet and may not reflect final production behavior.</li>
             </ul>
@@ -76,7 +79,7 @@ export function TermsOfService() {
               <li>Attempt to manipulate market outcomes or engage in market manipulation.</li>
               <li>Create markets related to illegal activities, harm to individuals, or other prohibited content.</li>
               <li>Attempt to exploit, hack, or disrupt the Protocol or its underlying smart contracts.</li>
-              <li>Use automated systems or bots to gain unfair advantage over other users.</li>
+              <li>Attack the Protocol or its services with automation, for example by flooding the relayer or the API. AI agents and scripts that use the public API and the SDK as described on the For agents page are welcome.</li>
               <li>Circumvent any access restrictions or security measures.</li>
             </ul>
           </section>
@@ -87,15 +90,16 @@ export function TermsOfService() {
               The Protocol charges fees on trading activities. The current fee structure is:
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li><strong className="text-surface-300">Protocol Fee:</strong> 0.5% of every buy and sell, sent to the protocol treasury.</li>
-              <li><strong className="text-surface-300">Market Creator Fee:</strong> 0.5% of every buy and sell, collected by the market creator after resolution.</li>
+              <li><strong className="text-surface-300">Protocol Fee:</strong> 0.5% of every buy and sell. Half of a market&apos;s protocol fees go to the first voter on the winning outcome; the rest goes to the protocol treasury.</li>
+              <li><strong className="text-surface-300">Creator Fee:</strong> 0.5% of every buy and sell, added to the market&apos;s liquidity pool and shared by its liquidity providers; it is not paid to the creator&apos;s wallet.</li>
               <li><strong className="text-surface-300">Liquidity Provider Fee:</strong> 1.0% of every sell, retained in the AMM pool.</li>
               <li><strong className="text-surface-300">Total:</strong> 1.0% per buy and 2.0% per sell.</li>
               <li><strong className="text-surface-300">Turbo Fee:</strong> 0.5% of every turbo bet, sent to the protocol treasury.</li>
-              <li><strong className="text-surface-300">Parlay Fee:</strong> 2% of the payout of a winning parlay, sent to the protocol treasury.</li>
+              <li><strong className="text-surface-300">Parlay Fee:</strong> 2% of the payout of a winning parlay, sent to the protocol treasury; each ticket keeps the fee it was bought with.</li>
+              <li><strong className="text-surface-300">Relayer Fee:</strong> each private action pays the relayer 0.01 to 0.2 mUSDC on devnet, bound into its proof and capped at 1 USDC by the program.</li>
             </ul>
             <p className="mt-3 text-surface-400">
-              The contract owner may change these rates. Changes apply to transactions made after the change.
+              The market fee rates change only after a public timelock (10 minutes on devnet).
             </p>
           </section>
 
@@ -106,10 +110,11 @@ export function TermsOfService() {
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
               <li>Prediction markets are resolved by bonded voting from Solana wallets, with a dispute window.</li>
-              <li>Disputed markets are decided by a 5-member committee; a market the committee does not decide in time can be cancelled and refunded.</li>
-              <li>Turbo rounds are resolved by the oracle operator from market price data, without voting or disputes.</li>
+              <li>A disputed or tied market goes to a committee; on devnet it is three keys the operator holds, any two of which decide. A market the committee does not decide in time is cancelled and refunded.</li>
+              <li>On markets with an evidence pot, an AI resolver run by the operator may cast one of the bonded votes. Its vote can be disputed like any other.</li>
+              <li>Turbo rounds open and settle from Pyth price accounts read on chain; nobody submits a price. Anyone can settle a round (on devnet a keeper does). There is no voting or dispute, and a round nobody settles in its window can be cancelled by anyone and refunded.</li>
               <li>Parlays settle from the outcomes of their leg markets.</li>
-              <li>The contract owner can pause trading, change fees and minimum amounts, manage the treasury and the parlay payout pool, and upgrade the contract.</li>
+              <li>The program owner (one key on devnet) can pause deposits, trading and market creation, resolve or cancel a market before any bonded vote, end trading early, change fees and minimum amounts after a timelock, manage the treasury and the parlay payout pool, and upgrade both programs. It cannot pause redeems, refunds, claims or withdrawals.</li>
             </ul>
             <p className="mt-3 text-surface-400">
               Community governance proposals and token voting are not available on Solana. By using the Protocol, you acknowledge that resolution outcomes and administrative decisions may affect your positions and experience.
@@ -120,8 +125,8 @@ export function TermsOfService() {
             <h2 className="text-lg font-semibold text-white mb-4">8. Intellectual Property</h2>
             <p>
               The Veiled Markets name and logo identify the Protocol and may not be used to imply endorsement.
-              The source code of the smart contract, the zero-knowledge circuit and the front-end interface is
-              published under the MIT License, which governs its use.
+              The source code of the programs, the zero-knowledge circuit, the services and the front-end interface
+              is licensed under the MIT License, which governs its use.
             </p>
           </section>
 
@@ -169,8 +174,8 @@ export function TermsOfService() {
           <section>
             <h2 className="text-lg font-semibold text-white mb-4">13. Contact</h2>
             <p>
-              For questions about these Terms, please reach out through our official communication channels
-              listed on the Protocol's website.
+              For questions about these Terms, open an issue in the Protocol&apos;s{' '}
+              <a href={`${GITHUB_URL}/issues`} target="_blank" rel="noreferrer" className="text-brand-400 hover:text-brand-300">source repository</a>.
             </p>
           </section>
         </div>

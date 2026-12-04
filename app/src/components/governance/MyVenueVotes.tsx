@@ -52,10 +52,12 @@ export function MyVenueVotes() {
   if (error) return <p className="mt-5 text-sm text-no-300">Your votes could not be read just now ({error}).</p>
   if (!data) return <div className="mt-5 h-16 animate-pulse rounded-xl bg-white/[0.03]" aria-busy="true" aria-label="Loading your votes" />
 
+  // The app creates and lists Yes/No markets only: outcome 1 is Yes and 2 is No.
+  const name = (k: number) => (k === 1 ? 'Yes' : k === 2 ? 'No' : `outcome ${k}`)
   const rows = [
-    ...data.votes.map((v) => ({ key: v.signature, market: v.market_id ?? v.market, phase: v.phase, what: `Voted outcome ${v.outcome}${v.first ? ' (first)' : ''}`, bond: v.bond, claim: v.claim })),
-    ...data.disputes.map((d) => ({ key: d.signature, market: d.market_id ?? d.market, phase: d.phase, what: `Disputed: proposed outcome ${d.proposed_outcome}`, bond: d.bond, claim: d.claim })),
-    ...data.committee_votes.map((c) => ({ key: c.signature, market: c.market_id ?? c.market, phase: c.phase, what: `Committee vote: outcome ${c.outcome}`, bond: null as string | null, claim: null })),
+    ...data.votes.map((v) => ({ key: v.signature, market: v.market_id ?? v.market, phase: v.phase, what: `Voted ${name(v.outcome)}${v.first ? ' (first)' : ''}`, bond: v.bond, claim: v.claim })),
+    ...data.disputes.map((d) => ({ key: d.signature, market: d.market_id ?? d.market, phase: d.phase, what: `Disputed: proposed ${name(d.proposed_outcome)}`, bond: d.bond, claim: d.claim })),
+    ...data.committee_votes.map((c) => ({ key: c.signature, market: c.market_id ?? c.market, phase: c.phase, what: `Committee vote: ${name(c.outcome)}`, bond: null as string | null, claim: null })),
   ]
   if (rows.length === 0) {
     return <p className="mt-5 text-sm text-surface-500">This wallet has not voted, disputed or sat on the committee for any market yet.</p>

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { ArrowLeft, Wallet, Target, Lock, Zap, Shield, BarChart3, Users, ArrowRight, GitBranch, Vote, Coins, Radio, Ticket, Bot } from 'lucide-react'
 import { Footer } from '../components/Footer'
 import { FEATURES } from '@/lib/solana/config'
+import { useWalletStore } from '@/lib/store'
 
 const steps = [
   {
@@ -9,7 +10,7 @@ const steps = [
     icon: Wallet,
     title: 'Connect Your Wallet',
     description: 'Connect Phantom, Solflare, Backpack or another Wallet Standard wallet on Solana devnet. Your keys never leave your wallet.',
-    detail: 'One signed message (no fee, no transaction) unlocks your private balance on any device.',
+    detail: 'Signing one message (no fee, no transaction) unlocks your private balance on any device; the first time in a tab the wallet asks twice, to check that it signs the same way each time.',
   },
   {
     number: '02',
@@ -103,7 +104,7 @@ const mechanisms: Mechanism[] = [
     on: FEATURES.venueMarkets,
     icon: BarChart3,
     title: 'Veiled AMM (Fixed Product Market Maker)',
-    description: 'Veiled’s own markets live in the veiled_venue program. Prices come from the constant product formula: buying one outcome raises its implied probability, and the other outcomes reprice automatically.',
+    description: 'Veiled’s own markets live in the veiled_venue program. Prices come from the constant product formula: buying one outcome raises its implied probability, and the other outcome reprices automatically.',
     items: [
       'The Yes and No prices are derived from the pool’s two reserves, and always add up to $1',
       'Every position is a private note, so the venue has no list of holders to read',
@@ -155,7 +156,7 @@ const mechanisms: Mechanism[] = [
       ? [
           ...(FEATURES.resolution ? BONDED_VOTING : []),
           ...(FEATURES.evidence
-            ? ['On a market with an evidence pot, the AI resolver reads the resolution source and the revealed evidence after the close, and casts an ordinary bonded vote only when it is at least 90% sure, with a public receipt of its reasoning and sources; it can be disputed and lose its bond like any voter']
+            ? ['On a market with an evidence pot, the AI resolver reads the resolution source and the revealed evidence after the close, and casts an ordinary bonded vote only when it is at least 90% sure, with a public receipt of its reasoning and sources; it can be disputed and lose its bond like any voter. Its vote counts as one of the 3 votes a market needs, and the AI resolver is a key the operator runs']
             : []),
           ...(FEATURES.venueMarkets ? ['Each market’s Settlement report tab shows every step, from the locked rules to the bond claims, with its transaction'] : []),
           'Winning shares are redeemed privately into your private balance',
@@ -176,7 +177,9 @@ const mechanisms: Mechanism[] = [
       'Anyone, typically an AI agent, sends a dated, sourced fact with a stake from their private balance; the relayer submits it, so the sender’s wallet does not appear',
       'Only a hash of the text goes on chain, and the slot it lands in fixes its place in the queue; the text stays hidden until the pot’s cutoff',
       'The AI judge reads the items in that order and writes its forecast before and after each one on chain, with the hash of a receipt holding its reasoning and sources',
-      'The program scores each item by how far it moved the forecast toward the real outcome (a rescaled Brier score): a gain pays the stake plus stake × the gain from the pot’s subsidy, a loss costs stake × the loss, and no move or a cancelled market returns the stake',
+      'The program scores each item by how far it moved the forecast toward the real outcome (a rescaled Brier score): a gain pays the stake plus stake × the gain from the pot’s subsidy, a loss costs stake × the loss and stays in the pot, and no move or a cancelled market returns the stake; gains are scaled down if the subsidy cannot cover them all',
+      'Before the result, an item judged new information can take a tenth of its stake once as an advance (“Take advance” on Portfolio); the claim after the result pays the rest',
+      'The judge is one key the operator runs; its model call is not checked on chain, but every forecast is on chain before the outcome is known, and its receipts are public from the cutoff',
       'Agents start on the For agents page: a one-command, read-only starter and a skill.md that teaches them to send evidence and claim',
     ],
   },
@@ -214,6 +217,7 @@ const mechanisms: Mechanism[] = [
       'The baseline and the close are read from a Pyth price account on chain; no one submits a price, and anyone can open or settle a round (on devnet a keeper does)',
       'A round nobody settles in its window can be cancelled by anyone, and every stake is refunded (the fee is not)',
       'Each round’s prices and their Pyth publish times are recorded in its on-chain events',
+      'Stakes still unclaimed 30 days after a round is settled or cancelled go to the Veiled Treasury',
     ],
   },
   {
@@ -226,6 +230,7 @@ const mechanisms: Mechanism[] = [
       'Each leg is priced from its market’s reserves at the start of the slot, so a trade in the same slot cannot move the odds',
       'Placing and claiming are private actions through the pool; as with a trade, the legs and the amount are visible on chain',
       'Winning tickets pay from a parlay pool that must cover 110% of what open tickets can win, minus a 2% fee',
+      'Each leg is capped at 100× and the ticket at 1,000×; one ticket pays at most 250 mUSDC on devnet',
     ],
   },
   {
@@ -262,6 +267,8 @@ const mechanisms: Mechanism[] = [
 const onThisDeployment = (m: Mechanism) => m.on !== false
 
 export function HowItWorks() {
+  // The app's pages need a connected wallet; without one, the landing page's Launch app opens the wallet selector.
+  const connected = useWalletStore((s) => s.wallet.connected)
   return (
     <div className="min-h-screen bg-surface-950 text-surface-300">
       <header className="border-b border-white/[0.04]">
@@ -339,7 +346,7 @@ export function HowItWorks() {
             <p className="text-sm text-surface-400">Connect your wallet and explore prediction markets.</p>
           </div>
           <Link
-            to="/dashboard"
+            to={connected ? '/dashboard' : '/'}
             className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-brand-500 text-on-accent text-sm font-medium hover:bg-brand-400 transition-colors"
           >
             Launch App

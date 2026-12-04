@@ -68,7 +68,8 @@ export const getGovernanceValues = () =>
         lp_fee_bps: String(v.lpFeeBps),
         min_trade_amount: String(v.minTrade),
         min_liquidity: String(v.minLiquidity),
-        paused: (v.paused & 1) !== 0 || cfg.depositsPaused,
+        // The page's pill is about trading: the venue's PAUSE_TRADING bit. A deposit pause stops no trade.
+        paused: (v.paused & 1) !== 0,
       };
     }
     return {

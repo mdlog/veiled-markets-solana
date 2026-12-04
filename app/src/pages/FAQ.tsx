@@ -32,7 +32,7 @@ const RULES_LOCKED =
   ' The market id is derived from that hash, and before you trade your browser checks the rules the page shows against the hash on chain (“Rules locked”).'
 /** With pm-AMM off: the AI resolver's bonded vote (services/keeper AI_AGENT=1) and the market's Settlement report tab. */
 const AI_VOTE =
-  ' On a market with an evidence pot, the AI resolver also votes after trading closes: it reads the resolution source and the revealed evidence, votes with a bond only when it is at least 90% sure, and publishes a receipt with its reasoning and sources. It can be disputed and lose its bond like any voter, and the market still needs 3 voters.'
+  ' On a market with an evidence pot, the AI resolver also votes after trading closes: it reads the resolution source and the revealed evidence, votes with a bond only when it is at least 90% sure, and publishes a receipt with its reasoning and sources. It can be disputed and lose its bond like any voter. Its vote counts as one of the 3 votes a market needs, and the AI resolver is a key the operator runs.'
 const REPORT = ' Each market’s Settlement report tab shows every step of its resolution, with the transaction behind it.'
 
 const faqs: FAQItem[] = [
@@ -49,17 +49,17 @@ const faqs: FAQItem[] = [
     question: 'What network does Veiled Markets run on?',
     answer: PMAMM
       ? `Solana devnet. The Veiled program is ${VEILED_PROGRAM}, and the pm-AMM program is ${PMAMM_PROGRAM}${VENUE ? `; Veiled’s own markets live in the veiled_venue program, ${VENUE_PROGRAM}` : ''}. Devnet tokens have no monetary value, and there is no mainnet deployment.`
-      : `Solana devnet. The Veiled program is ${VEILED_PROGRAM}, and Veiled’s own markets live in the veiled_venue program, ${VENUE_PROGRAM}. Devnet tokens have no monetary value, and there is no mainnet deployment.`,
+      : `Solana devnet. The Veiled program is ${VEILED_PROGRAM}, and Veiled’s own markets live in the veiled_venue program, ${VENUE_PROGRAM}. Devnet tokens have no monetary value, and there is no mainnet deployment. Neither program nor the circuit has been audited, and the trusted setup comes from a ceremony with three contributions by one party.`,
   },
   {
     category: 'General',
     question: 'Which wallets are supported?',
-    answer: 'Phantom, Solflare, Backpack or another Solana wallet that supports the Wallet Standard, on Solana devnet. Your keys stay in your wallet. The app asks you to sign one message (no fee, no transaction) to unlock your private balance.',
+    answer: 'Phantom, Solflare, Backpack or another Solana wallet that supports the Wallet Standard, on Solana devnet. Your keys stay in your wallet. The app asks you to sign one message (no fee, no transaction) to unlock your private balance; the first time in a tab it asks twice, to check that your wallet signs it the same way each time.',
   },
   {
     category: 'General',
     question: 'Is Veiled Markets custodial?',
-    answer: 'No one but you can spend your funds. Deposits sit in the Veiled program as notes, and spending a note needs a proof made from your note key. The relayer only submits proofs and cannot change or redirect them, or take more than the fee the proof binds. A withdrawal always goes back to the wallet that deposited. Veiled’s admin can pause deposits, but redeems and withdrawals have no pause.',
+    answer: 'No one but you can spend your funds. Deposits sit in the Veiled program as notes, and spending a note needs a proof made from your note key. The relayer only submits proofs and cannot change or redirect them, or take more than the fee the proof binds. A withdrawal always goes back to the wallet that deposited, and it needs a fresh screening check for that wallet, so the screening service can block an exit. Veiled’s admin can pause deposits and, on Veiled’s own markets, buying, selling and market creation; redeems, refunds, claims and withdrawals have no pause. The admin is also the upgrade authority of both programs, one key on devnet, so these rules hold only as long as the code is not changed.',
   },
   // Trading
   {
@@ -131,14 +131,14 @@ const faqs: FAQItem[] = [
     category: 'Markets',
     question: 'What happens if a market is cancelled?',
     on: FEATURES.resolution,
-    answer: 'One of Veiled’s own markets is cancelled by Veiled’s admin before any bonded vote, or by the clock when nobody decides it by its resolution deadline or the committee does not act in time. Your shares are then refunded pro rata from the USDC paid into their outcome, every bond is returned in full, and liquidity providers withdraw their share of what is left. Fees already paid are not refunded.',
+    answer: 'One of Veiled’s own markets is cancelled by Veiled’s admin before any bonded vote, or by the clock when nobody decides it by its resolution deadline or the committee does not act in time. Your shares are then refunded pro rata from the USDC paid into their outcome, every bond is returned in full, and liquidity providers withdraw their share of what is left. Fees already paid are not refunded. Evidence stakes on a cancelled market are returned.',
   },
   // Evidence pots and agents (FEATURES.evidence): answered here once pm-AMM is off, so the page with it on reads as before.
   {
     category: 'Markets',
     question: 'What is an evidence pot?',
     on: !PMAMM && FEATURES.evidence,
-    answer: 'A pot on one of Veiled’s own markets that pays for facts. Anyone, typically an AI agent, sends a dated, sourced fact with a stake from their private balance; only a hash of it goes on chain, and the text stays hidden until the pot’s cutoff. An AI judge reads the items in the order the chain recorded them and writes its forecast before and after each one on chain, with a receipt of its reasoning and sources. An item that moved the forecast toward the real outcome gets its stake back plus a share of the pot’s subsidy; one that moved it away loses part of its stake; no move, or a cancelled market, returns the stake. Sending and claiming are private, like trades.',
+    answer: 'A pot on one of Veiled’s own markets that pays for facts. Anyone, typically an AI agent, sends a dated, sourced fact with a stake from their private balance; only a hash of it goes on chain, and the text stays hidden until the pot’s cutoff. An AI judge reads the items in the order the chain recorded them and writes its forecast before and after each one on chain, with a receipt of its reasoning and sources. An item that moved the forecast toward the real outcome gets its stake back plus a share of the pot’s subsidy; one that moved it away loses part of its stake; no move, or a cancelled market, returns the stake. An item judged new information can take a tenth of its stake once before the result, as an advance; the claim afterwards pays the rest. Gains come only from the subsidy and are scaled down if it cannot cover them all. The judge is one key the operator runs; its model call is not checked on chain, but each forecast is written on chain before the outcome is known. Sending and claiming are private, like trades.',
   },
   {
     category: 'Markets',
@@ -155,7 +155,7 @@ const faqs: FAQItem[] = [
   {
     category: 'Liquidity',
     question: 'What is impermanent loss?',
-    answer: 'Impermanent loss occurs when the market price diverges significantly from when you provided liquidity. As the FPMM formula (x * y = k) adjusts reserves, LP value can decrease compared to simply holding the tokens. This is a standard risk in all AMM-based protocols.',
+    answer: 'Impermanent loss is the value a liquidity provider gives up when prices move away from where they added liquidity: the FPMM (x × y = k) shifts the pool’s reserves, so the LP’s share can be worth less than holding the deposit. In a prediction market it does not reverse: liquidity stays locked until the market resolves or is cancelled, and at resolution the losing outcome’s reserves are worth nothing.',
   },
   {
     category: 'Liquidity',
@@ -198,7 +198,7 @@ const faqs: FAQItem[] = [
   {
     category: 'Turbo Markets',
     question: 'What are Turbo Markets?',
-    answer: 'Rolling UP/DOWN rounds on a crypto price: on devnet, SOL/USD in 5-minute rounds and BTC/USD. A round can open at every boundary of its length, and you predict whether the price at the close will be higher than the baseline at the open. Both prices are read on chain from a Pyth price account, so there is no voting and no operator price.',
+    answer: 'Rolling UP/DOWN rounds on a crypto price: on devnet, SOL/USD and BTC/USD, in 5-minute rounds. A round can open at every boundary of its length, and you predict whether the price at the close will be higher than the baseline at the open. Both prices are read on chain from a Pyth price account, so there is no voting and no operator price.',
   },
   {
     category: 'Turbo Markets',
@@ -316,7 +316,9 @@ export function FAQ() {
         <div className="mt-12 p-6 rounded-2xl bg-white/[0.02] border border-white/[0.04] text-center">
           <p className="text-sm text-surface-400 mb-1">Still have questions?</p>
           <p className="text-sm text-surface-500">
-            Join our community on Discord or reach out through our official channels.
+            The <Link to="/docs" className="text-brand-400 hover:text-brand-300">Docs</Link> explain the programs and the
+            API in more detail, and <Link to="/trust" className="text-brand-400 hover:text-brand-300">Trust &amp; Safety</Link>{' '}
+            lists who can do what.
           </p>
         </div>
       </main>

@@ -51,7 +51,7 @@ function fetchSource(): Promise<TurboPriceSource | null> {
   return pending
 }
 
-/** The price source the running oracle reports; CoinGecko (the keyless default) until it answers. */
+/** The price source of the rounds: Pyth, read on chain (CoinGecko only for the NEAR-era oracle, which is gone). */
 export function useTurboPriceSource(): TurboSourceInfo {
   const [source, setSource] = useState<TurboPriceSource | null>(null)
   useEffect(() => {
@@ -63,5 +63,5 @@ export function useTurboPriceSource(): TurboSourceInfo {
       cancelled = true
     }
   }, [])
-  return TURBO_SOURCES[source ?? 'coingecko']
+  return TURBO_SOURCES[source ?? 'pyth']
 }
