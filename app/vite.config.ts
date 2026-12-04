@@ -1,8 +1,9 @@
 /// <reference types="vitest/config" />
-import { defineConfig, searchForWorkspaceRoot } from 'vite'
+import { defineConfig, loadEnv, searchForWorkspaceRoot, type UserConfig } from 'vite'
 import { realpathSync } from 'fs'
 import { resolve } from 'path'
 import react from '@vitejs/plugin-react'
+import { secretEnvError, secretLikeViteEnv } from './src/lib/build-env-guard'
 
 // @veiled/sdk (packages/sdk) is bundled from source, as web/vite.config.ts does: its runtime dependencies are installed
 // in app/ and deduped, so the build does not depend on the SDK's gitignored dist/. The typecheck reads the SDK's
@@ -18,7 +19,7 @@ const nodeModules = (() => {
   }
 })()
 
-export default defineConfig({
+const config: UserConfig = {
   plugins: [react()],
   resolve: {
     alias: [
@@ -77,4 +78,14 @@ export default defineConfig({
     environment: 'node',
     css: false,
   },
+}
+
+export default defineConfig(({ command, mode }) => {
+  // Every VITE_* variable ends up in the public bundle. A build refuses one named like a credential
+  // (src/lib/build-env-guard.ts); the dev server, which only this machine reads, does not check.
+  if (command === 'build') {
+    const secrets = secretLikeViteEnv(loadEnv(mode, __dirname, 'VITE_'))
+    if (secrets.length) throw new Error(secretEnvError(secrets))
+  }
+  return config
 })
