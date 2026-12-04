@@ -1,6 +1,7 @@
 import { explorerAddress, explorerTx } from '@/lib/solana/explorer'
 import { creatorDisplay, PRIVATE_CREATOR_NOTE } from '@/lib/market-creator'
 import { closedPanelCopy } from '@/lib/market-closed-copy'
+import { marketTimeRows } from '@/lib/market-info-times'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -87,7 +88,6 @@ import type { TurboSymbol } from '@/components/TurboMarketPanel'
 import { FEATURES, isChainTxId, txUrl as nearTxUrl, VEILED_CONTRACT as NEAR_CONTRACT_ID } from '@/lib/solana/config'
 import { marketPath, useMarketPath, useMarketTx } from '@/lib/solana/market-tx'
 import { nearId, routeMarketId } from '@/lib/solana/ids'
-import { formatDeadline } from '@/lib/solana/market-time'
 
 const nearIdOrSelf = (id: string) => {
   try { return nearId(id) } catch { return id }
@@ -508,6 +508,8 @@ export function MarketDetail() {
   const isExpired = market ? (liveExpired || market.timeRemaining === 'Ended' || market.status !== 1) : false
   // Once trading is over the panel names the market's stage (waiting for the result, resolved, cancelled).
   const closedCopy = closedPanelCopy(market?.status ?? 0)
+  // Market Info's moments: created, trading closes/closed, and the last moment a venue market can be resolved.
+  const times = market ? marketTimeRows(market, Math.floor(Date.now() / 1000)) : null
   const tokenType = (market?.tokenType || 'NEAR') as 'NEAR' | 'USDCX' | 'USAD'
   const marketProgramId = market ? getProgramIdForMarket(tokenType, market.programId) : getProgramIdForToken(tokenType)
   const governanceConfig = useMarketGovernanceConfig(tokenType)
@@ -2307,17 +2309,19 @@ export function MarketDetail() {
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     ) : (
-                      <span className="text-xs font-medium text-white tabular-nums">
-                        {createdTimestamp || 'On-chain'}
+                      <span className="text-xs font-medium text-white tabular-nums" data-testid="market-created">
+                        {times?.created || createdTimestamp || 'On-chain'}
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-surface-500">Deadline</span>
-                    <span className="text-xs font-medium text-white tabular-nums">
-                      {formatDeadline(market.deadline)}
-                    </span>
-                  </div>
+                  {times?.rows.map((row) => (
+                    <div key={row.testId} className="flex items-center justify-between" title={row.title}>
+                      <span className="text-xs text-surface-500">{row.label}</span>
+                      <span className="text-xs font-medium text-white tabular-nums" data-testid={row.testId}>
+                        {row.value}
+                      </span>
+                    </div>
+                  ))}
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-surface-500">Token</span>
                     <span className="flex items-center gap-1.5 text-xs font-medium text-white"><TokenIcon token={tokenType} className="h-4 w-4" />{tokenSymbol}</span>

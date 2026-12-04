@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion'
+import { voteButton, VOTE_CONFIRM_LABEL } from '@/lib/vote-confirm'
 import {
   Lock,
   Gavel,
@@ -259,6 +260,8 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
   const [transactionId, setTransactionId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [selectedOutcome, setSelectedOutcome] = useState<number | null>(null)
+  // The voter's confirmation that the moment the question names has passed (lib/vote-confirm.ts).
+  const [eventOverConfirmed, setEventOverConfirmed] = useState(false)
   const [evidence, setEvidence] = useState('')
   const [currentBlock, setCurrentBlock] = useState<bigint>(0n)
   const [bondIndicator, setBondIndicator] = useState<BondIndicatorState>({ status: 'idle', receipt: null })
@@ -533,7 +536,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
   }
 
   const handleSubmitOutcome = async () => {
-    if (!selectedOutcome) return
+    if (!selectedOutcome || !eventOverConfirmed) return
     setIsSubmitting(true)
     setError(null)
     try {
@@ -869,6 +872,8 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
     || bondIndicator.status === 'checking'
     || bondIndicator.status === 'slashed'
     || bondIndicator.status === 'claimed'
+
+  const voteBtn = voteButton({ outcome: selectedOutcome, confirmed: eventOverConfirmed, submitting: isSubmitting, labels: outcomeLabels, bond: nearAmount(voteBondNow) })
 
   return (
     <div className="glass-card overflow-hidden">
@@ -1296,9 +1301,20 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                   </div>
                 </div>
 
-                <button onClick={handleSubmitOutcome} disabled={isSubmitting || !selectedOutcome}
-                  className={cn('w-full flex items-center justify-center gap-2 btn-primary', !selectedOutcome && 'opacity-50 cursor-not-allowed')}>
-                  {isSubmitting ? <><Loader2 className="w-5 h-5 animate-spin" /><span>Confirm in Wallet...</span></> : <><Gavel className="w-5 h-5" /><span>{selectedOutcome ? `Vote: ${outcomeLabels[selectedOutcome - 1]} Wins (${nearAmount(voteBondNow)} bond)` : 'Select Outcome'}</span></>}
+                <label className="flex items-start gap-3 p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={eventOverConfirmed}
+                    onChange={(e) => setEventOverConfirmed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 flex-shrink-0 accent-brand-500"
+                    data-testid="vote-event-over"
+                  />
+                  <span className="text-xs text-surface-300">{VOTE_CONFIRM_LABEL}</span>
+                </label>
+
+                <button onClick={handleSubmitOutcome} disabled={voteBtn.disabled}
+                  className={cn('w-full flex items-center justify-center gap-2 btn-primary', voteBtn.disabled && !isSubmitting && 'opacity-50 cursor-not-allowed')}>
+                  {isSubmitting ? <><Loader2 className="w-5 h-5 animate-spin" /><span>Confirm in Wallet...</span></> : <><Gavel className="w-5 h-5" /><span>{voteBtn.text}</span></>}
                 </button>
               </div>
             )}
