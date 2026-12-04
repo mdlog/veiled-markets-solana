@@ -1,7 +1,7 @@
 // The resolver reward as the venue pays it: set aside from the protocol fees when the market resolves, and paid with
 // the resolver's own bond claim (veiled_venue claim_voter_bond pulls it; nothing pays it at settlement).
 import { describe, expect, it } from 'vitest';
-import { AGREE_TEXT, FINAL_TEXT, RESOLVER_CLAIMED_TEXT, resolvedRewardText, voteFormRewardText } from './resolver-reward';
+import { AGREE_TEXT, DISPUTE_OUTCOMES_TEXT, FINAL_TEXT, RESOLVER_CLAIMED_TEXT, resolvedRewardText, voteFormRewardText } from './resolver-reward';
 
 const fmt = (x: bigint) => `${Number(x) / 1_000_000} USDC`;
 
@@ -44,5 +44,18 @@ describe('the wording never says the settlement pays the resolver', () => {
     expect(text).not.toMatch(/settle[sd]? the market (on chain )?(and )?pa(ys|id)/i);
     expect(text).not.toMatch(/resolver is paid/i);
     expect(text).toMatch(/claim/);
+  });
+});
+
+describe('DISPUTE_OUTCOMES_TEXT', () => {
+  it('pays a winning dispute its bond, a share of the losing bonds and, if nobody voted its outcome, the reward', () => {
+    expect(DISPUTE_OUTCOMES_TEXT).toMatch(/your bond comes back with a share of the losing bonds/);
+    expect(DISPUTE_OUTCOMES_TEXT).toMatch(/resolver reward if nobody voted for your outcome/);
+  });
+
+  it('gives a losing dispute bond to the right voters, and to the fee pot only when nobody voted the winner', () => {
+    expect(DISPUTE_OUTCOMES_TEXT).toMatch(/shared among the voters on the winning outcome/);
+    expect(DISPUTE_OUTCOMES_TEXT).toMatch(/fee pot when nobody voted for it/);
+    expect(DISPUTE_OUTCOMES_TEXT).not.toMatch(/the bond goes to the protocol\./);
   });
 });

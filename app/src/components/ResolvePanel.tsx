@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { AGREE_TEXT, FINAL_TEXT, RESOLVER_CLAIMED_TEXT, resolvedRewardText, voteFormRewardText } from '@/lib/resolver-reward'
+import { AGREE_TEXT, DISPUTE_OUTCOMES_TEXT, FINAL_TEXT, RESOLVER_CLAIMED_TEXT, resolvedRewardText, voteFormRewardText } from '@/lib/resolver-reward'
 import { voteButton, VOTE_CONFIRM_LABEL } from '@/lib/vote-confirm'
 import {
   Lock,
@@ -1266,7 +1266,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                 <div className="flex items-start gap-2 p-3 rounded-lg bg-brand-500/5 border border-brand-500/20">
                   <Shield className="w-4 h-4 text-brand-400 flex-shrink-0 mt-0.5" />
                   <p className="text-xs text-brand-300">
-                    Bond: <span className="font-mono font-medium">{nearAmount(rules.voteBond)}</span>, returned if your outcome wins.
+                    Bond: <span className="font-mono font-medium">{nearAmount(rules.voteBond)}</span>, returned if your outcome wins.{' '}
                     {voteFormRewardText({ protocolFees: BigInt(nearMarket?.protocol_fees ?? '0'), bps: rewardBps, fmt: nearAmount })}
                   </p>
                 </div>
@@ -1405,8 +1405,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                       <p className="text-sm font-medium text-no-300">Disagree? File a Dispute!</p>
                       <p className="text-xs text-surface-400 mt-1">
                         Contest the vote with a <span className="text-white font-medium">{nearAmount(minChallengeBond)} bond</span> ({rules.disputeMultiplier.toString()}× the bonds posted).
-                        The market then waits for the committee. If it decides for your outcome, your bond comes back, with the resolver
-                        reward if nobody voted for that outcome. If it decides otherwise, the bond goes to the protocol.
+                        The market then waits for the committee. {DISPUTE_OUTCOMES_TEXT}
                         {rules.disputedTimeout > 0 && ` If the committee does not decide within ${formatWindow(rules.disputedTimeout)}, the market is cancelled and every position and bond is refunded.`}
                       </p>
                     </div>

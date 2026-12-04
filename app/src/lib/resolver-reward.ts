@@ -30,3 +30,10 @@ export const RESOLVER_CLAIMED_TEXT = 'You voted it first, so this claim also pai
 /** The result stands: the next call records it, then the winners claim. */
 export const FINAL_TEXT =
   'The next call that touches the market records it on chain (the first redeem does). Then each winning voter claims their bond back here, and the resolver\u2019s claim adds the resolver reward. You can also settle it now.'
+
+/**
+ * What a dispute's bond does once the committee decides (advance::resolve, K-2: the winning stake W against the losing
+ * stake L; claim_dispute_bond).
+ */
+export const DISPUTE_OUTCOMES_TEXT =
+  'If it decides for your outcome, your bond comes back with a share of the losing bonds, plus the resolver reward if nobody voted for your outcome. If it decides otherwise, your bond is shared among the voters on the winning outcome (it goes to the protocol fee pot when nobody voted for it).'
