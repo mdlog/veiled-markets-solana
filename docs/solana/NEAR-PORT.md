@@ -83,7 +83,7 @@ Columns: **Contract** = methods and state (file:line). **UI** = `frontend/src/�
 |---|---|---|---|---|---|
 | N-11 | Create a market. The creator's wallet pays the liquidity in public; the LP note is private | `create_market` markets.rs:454 (NEAR); `ft_on_transfer` FtMsg::CreateMarket lib.rs:136-140, :196 (USDC); min liquidity 10,000 | `pages/CreateMarket.tsx` `handleCreate` :422, which calls `stashMarketMetadata` :480 and then `executeTransaction(create_market*)` :481; `near/market-tx.waitForCreatedMarket` | — | public tx; mints 3 |
 | N-12 | Templates: crypto price (Coinbase), stock close (Nasdaq), FX rate (Frankfurter) | — | `create/TemplateForm`, `lib/create/templates.ts` | `source-catalog.ts` probes | — |
-| N-13 | AI drafting (Claude, `MARKET_AI_MODEL` default `claude-opus-5-5`, at most 2 model calls) | — | `create/AiDraftForm` → POST `/draft` | `market-ai.ts`, `market-ai-http.ts`, `anthropic-model.ts`; `validateDraft` rules | — |
+| N-13 | AI drafting (Claude, `MARKET_AI_MODEL` default `claude-sonnet-5-5`, at most 2 model calls) | — | `create/AiDraftForm` → POST `/draft` | `market-ai.ts`, `market-ai-http.ts`, `anthropic-model.ts`; `validateDraft` rules | — |
 | N-14 | AI review gate: ready when all 4 scores are ≥ 7 | — | `create/AiReviewPanel` → POST `/review` | `market-ai.ts`; 10 per client per hour, 150 per day | — |
 | N-15 | Source-page check (≥ 200 chars of readable text) | — | `create/SourceCheckPanel` → GET `/check-source` | `source-check.ts`, `source-reader.ts` | — |
 | N-16 | Metadata `{v,q,d,s,o}` ≤ 2,048 B stored on chain; keyword thumbnails; optional Pinata/IPFS and Supabase registry | `MAX_METADATA` markets.rs:18 | `create/SizeMeter`, `lib/ipfs.ts`, `lib/supabase.ts` (optional, `VITE_NEAR_SUPABASE_*`) | — | — |

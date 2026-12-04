@@ -540,3 +540,8 @@ Keys and tokens are Railway variables, set from the operator's machine through s
 https://veiled.mdloglabs.org still answers: its pages move to https://veiledmarkets.xyz with a 308, and `/v1` and `/ai`
 pass to Railway, so links in votes cast before the move keep working. Both names of the new domain (`veiledmarkets.xyz`,
 `www.`) went live with Let's Encrypt certificates at about 10:20 UTC.
+
+**Model.** From 4 Dec 2026 the resolver's AI steps (drafting, review, opening forecasts, the AI judge's verdicts and
+the AI voter's decisions) run on Claude Sonnet 5.5 (`claude-sonnet-5-5`, the `MARKET_AI_MODEL` default) instead of
+Claude Opus 5.5. Every receipt names the model that wrote it, so verdicts and votes made before the switch still say
+`claude-opus-5-5`. The request is unchanged: structured JSON output at medium effort, with server-side refusal fallback.

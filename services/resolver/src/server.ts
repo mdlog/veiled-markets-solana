@@ -33,7 +33,7 @@ export interface ResolverConfig {
 
 export const DEFAULT_PORT = 18791;
 export const DEFAULT_HOST = '127.0.0.1';
-export const DEFAULT_MODEL = 'claude-opus-5-5';
+export const DEFAULT_MODEL = 'claude-sonnet-5-5';
 const DEFAULT_CHECK_PER_MIN = 30;const DEFAULT_AI_PER_HOUR = 10;
 const DEFAULT_AI_DAILY_CAP = 150;
 const DEFAULT_INTERNAL_PER_HOUR = 60;

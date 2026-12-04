@@ -1,13 +1,15 @@
 // Copied from backend/src/anthropic-model.ts (pre-hackathon NEAR code).
 // The model behind AI drafting and review: Claude through the official SDK, with the owner's key (MARKET_AI_API_KEY,
-// always passed in, never read from the environment here) and model (MARKET_AI_MODEL, claude-opus-5-5 by default).
+// always passed in, never read from the environment here) and model (MARKET_AI_MODEL, claude-sonnet-5-5 by default:
+// Claude Sonnet 5.5 since 4 Dec 2026, Claude Opus 5.5 before).
 // The base URL is configurable (MARKET_AI_BASE_URL, the SDK's default otherwise): the operator may point it at an
 // Anthropic-compatible endpoint (e.g. https://api.meta.ai with a muse-* model). The request options only Anthropic's
 // own API accepts — the server-side-fallback beta plus `fallbacks`, and the `effort` in `output_config` — are sent
 // only when the base URL is Anthropic's; other hosts get a plain structured-outputs request (see isAnthropicBaseUrl).
-// Each call asks for JSON in the caller's schema (structured outputs) at medium effort; Claude Opus 5.5 always thinks,
-// and effort is how much. A refusal that remains is ModelRefusal; an API error, an answer cut off at the token limit,
-// or one that is not JSON is ModelFailure.
+// Each call asks for JSON in the caller's schema (structured outputs) at medium effort, set explicitly (Sonnet 5.5's own
+// default is high); the request sends no `thinking`, so the model thinks adaptively, and effort is how much. A refusal
+// that remains is ModelRefusal; an API error, an answer cut off at the token limit, or one that is not JSON is
+// ModelFailure.
 import Anthropic, { APIError } from '@anthropic-ai/sdk';
 import { ModelFailure, ModelRefusal, type ModelCall } from './market-ai.js';
 

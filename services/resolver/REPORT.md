@@ -31,7 +31,7 @@ API body and the review prompt budget.
 
 `PORT` (18791), `HOST` (127.0.0.1), `MARKET_AI_ORIGINS` (none), `MARKET_AI_CLIENT_PER_HOUR` (10),
 `MARKET_AI_DAILY_CAP` (150), `MARKET_AI_API_KEY` (none → `/draft` and `/review` answer 503),
-`MARKET_AI_MODEL` (`claude-opus-5-5`), `MARKET_AI_BASE_URL` (SDK default). Source-check limits stay at the NEAR
+`MARKET_AI_MODEL` (`claude-sonnet-5-5`; `claude-opus-5-5` until 4 Dec 2026), `MARKET_AI_BASE_URL` (SDK default). Source-check limits stay at the NEAR
 values (30/client/min, 4 in flight, 2 per client, 60 s / 5 s cache). `GET /health` answers
 `{ ok: true, ai: <key set>, drafting: <model | 'off'> }` — the extra `drafting` field keeps the app client's
 `draftingAvailable()` working unchanged.

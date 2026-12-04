@@ -45,7 +45,7 @@ test('isAnthropicBaseUrl treats an unset base URL (the SDK default) as Anthropic
 
 test("Anthropic's own API gets the fallback beta, fallbacks and effort", () => {
   for (const baseURL of [undefined, ANTHROPIC_BASE_URL]) {
-    const params = buildMessageParams(REQ, 'claude-opus-5-5', baseURL) as unknown as Record<string, unknown>;
+    const params = buildMessageParams(REQ, 'claude-sonnet-5-5', baseURL) as unknown as Record<string, unknown>;
     assert.deepEqual(params.betas, ['server-side-fallback-2026-07-01']);
     assert.equal(params.fallbacks, 'default');
     const output = params.output_config as Record<string, unknown>;
@@ -67,7 +67,7 @@ test('other hosts lose the Anthropic-only options but keep the JSON schema contr
 
 test('anthropicModel sends the same split over the wire and parses the answer on both hosts', async () => {
   const plain = fakeClient();
-  await anthropicModel({ apiKey: 'k', model: 'claude-opus-5-5' }, plain.client)(REQ);
+  await anthropicModel({ apiKey: 'k', model: 'claude-sonnet-5-5' }, plain.client)(REQ);
   assert.deepEqual((plain.seen[0] as unknown as Record<string, unknown>).betas, ['server-side-fallback-2026-07-01']);
 
   const other = fakeClient();

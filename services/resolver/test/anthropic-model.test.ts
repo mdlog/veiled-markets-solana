@@ -23,7 +23,7 @@ const reply = (over: Record<string, unknown> = {}): Record<string, unknown> => (
   id: 'msg_test',
   type: 'message',
   role: 'assistant',
-  model: 'claude-opus-5-5',
+  model: 'claude-sonnet-5-5',
   content: [{ type: 'text', text: '{"ok":true}' }],
   stop_reason: 'end_turn',
   stop_sequence: null,
@@ -41,12 +41,12 @@ const REQ = {
 test('the request carries the model, the fallback beta, effort and the JSON schema', async () => {
   const { client, seen } = fakeClient(() => reply());
   const logged: string[] = [];
-  const model = anthropicModel({ apiKey: 'sk-ant-test', model: 'claude-opus-5-5', log: (line) => logged.push(line) }, client);
+  const model = anthropicModel({ apiKey: 'sk-ant-test', model: 'claude-sonnet-5-5', log: (line) => logged.push(line) }, client);
   assert.deepEqual(await model(REQ), { ok: true });
   assert.equal(FALLBACK_BETA, 'server-side-fallback-2026-07-01');
   assert.deepEqual(seen, [
     {
-      model: 'claude-opus-5-5',
+      model: 'claude-sonnet-5-5',
       max_tokens: 16000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
@@ -56,7 +56,7 @@ test('the request carries the model, the fallback beta, effort and the JSON sche
     },
   ]);
   assert.equal(logged.length, 1);
-  assert.match(logged[0], /claude-opus-5-5: 1200 in, 340 out/);
+  assert.match(logged[0], /claude-sonnet-5-5: 1200 in, 340 out/);
   assert.doesNotMatch(logged[0], /sk-ant-test/);
 });
 
@@ -68,11 +68,11 @@ test('a refusal throws ModelRefusal without reading content', async () => {
     },
   });
   const { client } = fakeClient(() => refused);
-  await assert.rejects(anthropicModel({ apiKey: 'k', model: 'claude-opus-5-5' }, client)(REQ), ModelRefusal);
+  await assert.rejects(anthropicModel({ apiKey: 'k', model: 'claude-sonnet-5-5' }, client)(REQ), ModelRefusal);
 });
 
 test('the answer is the first text block, after the last fallback block when a model declined', async () => {
-  const call = (content: unknown[]) => anthropicModel({ apiKey: 'k', model: 'claude-opus-5-5' }, fakeClient(() => reply({ content })).client)(REQ);
+  const call = (content: unknown[]) => anthropicModel({ apiKey: 'k', model: 'claude-sonnet-5-5' }, fakeClient(() => reply({ content })).client)(REQ);
   assert.deepEqual(
     await call([
       { type: 'thinking', thinking: '', signature: 'sig' },
@@ -87,9 +87,9 @@ test('the answer is the first text block, after the last fallback block when a m
     await call([
       { type: 'thinking', thinking: '', signature: 'sig' },
       { type: 'text', text: '{"scores":{"cla' },
-      hop('claude-opus-5-5', 'claude-opus-5'),
+      hop('claude-sonnet-5-5', 'claude-sonnet-5'),
       { type: 'text', text: 'Partial text from the second model.' },
-      hop('claude-opus-5', 'claude-sonnet-5-5'),
+      hop('claude-sonnet-5', 'claude-opus-5-5'),
       { type: 'thinking', thinking: '', signature: 'sig2' },
       { type: 'text', text: '{"scores":{"clarity":7}}' },
     ]),
@@ -104,7 +104,7 @@ test('an answer cut off at max_tokens, without text, or not JSON is a ModelFailu
     reply({ content: [{ type: 'text', text: 'Here is the market: …' }] }),
   ]) {
     const { client } = fakeClient(() => answer);
-    await assert.rejects(anthropicModel({ apiKey: 'k', model: 'claude-opus-5-5' }, client)(REQ), ModelFailure, JSON.stringify(answer));
+    await assert.rejects(anthropicModel({ apiKey: 'k', model: 'claude-sonnet-5-5' }, client)(REQ), ModelFailure, JSON.stringify(answer));
   }
 });
 
@@ -114,6 +114,6 @@ test('an APIError becomes ModelFailure', async () => {
     const { client } = fakeClient(() => {
       throw error;
     });
-    await assert.rejects(anthropicModel({ apiKey: 'k', model: 'claude-opus-5-5' }, client)(REQ), ModelFailure);
+    await assert.rejects(anthropicModel({ apiKey: 'k', model: 'claude-sonnet-5-5' }, client)(REQ), ModelFailure);
   }
 });

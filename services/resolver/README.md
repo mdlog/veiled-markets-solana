@@ -20,7 +20,7 @@ npm install
 npm run build
 PORT=18791 HOST=127.0.0.1 \
 MARKET_AI_ORIGINS=https://app.example \
-MARKET_AI_API_KEY=... MARKET_AI_MODEL=claude-opus-5-5 \
+MARKET_AI_API_KEY=... MARKET_AI_MODEL=claude-sonnet-5-5 \
 node dist/server.js
 ```
 
@@ -41,7 +41,7 @@ curl -s "http://127.0.0.1:18791/check-source?url=https://api.coinbase.com/v2/pri
 | `MARKET_AI_CLIENT_PER_HOUR` | `10` | AI calls allowed per client per hour (NEAR value) |
 | `MARKET_AI_DAILY_CAP` | `150` | AI calls allowed across all clients per UTC day (NEAR value) |
 | `MARKET_AI_API_KEY` | (none) | Owner's model key. Unset → `/draft` and `/review` answer 503 |
-| `MARKET_AI_MODEL` | `claude-opus-5-5` | Model name sent to the API |
+| `MARKET_AI_MODEL` | `claude-sonnet-5-5` | Model name sent to the API (`claude-opus-5-5` until 4 Dec 2026) |
 | `MARKET_AI_BASE_URL` | SDK default (`https://api.anthropic.com`) | Point at an Anthropic-compatible endpoint (e.g. `https://api.meta.ai` with a `muse-*` model) |
 | `AI_INTERNAL_TOKEN_FILE` | (none) | File holding the `x-internal-token` of `POST /internal/judge` and `POST /internal/vote-decision` (the keeper's AI judge and voter, `src/evidence-ai.ts`). Unset → they answer 503 |
 | `AI_INTERNAL_PER_HOUR` | `60` | `/internal/*` requests per hour, all callers together |

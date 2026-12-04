@@ -11,7 +11,7 @@ programs, following the parlay pattern; judge instructions on the venue; an API 
 voter loop in `services/resolver`; an evidence panel in the app.
 
 **Tech Stack:** Anchor 1.2.2 (SBPF v3), LiteSVM tests with the real prover, TypeScript SDK (`@veiled/sdk`), Fastify
-API, Anthropic SDK (claude-opus-5-5), React + Vite app, Playwright.
+API, Anthropic SDK (claude-sonnet-5-5; claude-opus-5-5 until 4 Dec 2026), React + Vite app, Playwright.
 
 **Spec:** `docs/solana/EVIDENCE-DESIGN.md` (read it first; this plan does not repeat its reasoning).
 

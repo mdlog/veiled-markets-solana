@@ -45,7 +45,7 @@ test('loadConfig defaults to the NEAR values and parses the env', () => {
   assert.deepEqual(d.origins, []);
   assert.equal(d.aiPerHour, 10);
   assert.equal(d.aiDailyCap, 150);
-  assert.equal(d.model, 'claude-opus-5-5');
+  assert.equal(d.model, 'claude-sonnet-5-5');
   assert.equal(d.apiKey, undefined);
   assert.equal(d.baseURL, undefined);
 

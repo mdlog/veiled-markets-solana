@@ -72,7 +72,7 @@ describe('judgeEvidence', () => {
       { probabilities: [60, 40], reasoning: 'Inflation at target makes a cut likely.' },
       { verdict: 'new', duplicate_of: -1, probabilities: [80, 20], reasoning: 'A dated poll, consistent with the source.' },
     ]);
-    const d = await judgeEvidence(judgeInput(), { model, read, modelName: 'claude-opus-5-5' });
+    const d = await judgeEvidence(judgeInput(), { model, read, modelName: 'claude-sonnet-5-5' });
     assert.equal(model.calls.length, 2);
     const [c1, c2] = model.calls;
     assert.ok(c1!.user.includes(MARKET.question) && c1!.user.includes(EARLIER[0]!.note));
@@ -83,7 +83,7 @@ describe('judgeEvidence', () => {
     assert.deepEqual(d.pAfter, [8000, 2000]);
     assert.equal(d.verdict, 1);
     assert.equal(d.duplicateOf, null);
-    assert.equal(d.model, 'claude-opus-5-5');
+    assert.equal(d.model, 'claude-sonnet-5-5');
     assert.equal(d.promptSha256.length, 2);
     assert.ok(d.promptSha256.every((h) => /^[0-9a-f]{64}$/.test(h)));
     assert.deepEqual(d.sources, [{ url: 'https://example.org/poll', sha256: 'ab'.repeat(32), fetchedAt: NOW }]);
@@ -129,14 +129,14 @@ describe('judgeEvidence', () => {
 describe('openingForecast (POST /forecast)', () => {
   test('asks the judge\'s house-forecast prompt with no evidence: the same prompt hash as a pot\'s first refresh', async () => {
     const opening = fakeModel([{ probabilities: [62, 38], reasoning: 'Cuts are priced in.' }]);
-    const f = await openingForecast(MARKET, { model: opening, modelName: 'claude-opus-5-5', now: () => new Date(NOW) });
+    const f = await openingForecast(MARKET, { model: opening, modelName: 'claude-sonnet-5-5', now: () => new Date(NOW) });
     assert.deepEqual(f.bps, [6200, 3800]);
     assert.equal(f.reasoning, 'Cuts are priced in.');
-    assert.equal(f.model, 'claude-opus-5-5');
+    assert.equal(f.model, 'claude-sonnet-5-5');
     assert.equal(f.at, NOW);
     assert.match(f.prompt_sha256, /^[0-9a-f]{64}$/);
     const judge = fakeModel([{ probabilities: [62, 38], reasoning: 'x' }]);
-    const d = await judgeEvidence({ market: MARKET, earlier: [], item: null, now: NOW }, { model: judge, read, modelName: 'claude-opus-5-5' });
+    const d = await judgeEvidence({ market: MARKET, earlier: [], item: null, now: NOW }, { model: judge, read, modelName: 'claude-sonnet-5-5' });
     assert.equal(opening.calls[0]!.system, judge.calls[0]!.system);
     assert.equal(opening.calls[0]!.user, judge.calls[0]!.user);
     assert.equal(f.prompt_sha256, d.promptSha256[0]);
