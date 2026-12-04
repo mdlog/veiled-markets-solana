@@ -20,6 +20,9 @@ const AI = process.env.AI_URL ? new URL(process.env.AI_URL) : null;
 // UPSTREAM_URL, when set, takes /v1/* and /ai/* as they are to another Veiled web origin (http or https), in place of
 // API_URL and AI_URL: an old host keeps its domain working while the services run elsewhere (deploy/railway).
 const UPSTREAM = process.env.UPSTREAM_URL ? new URL(process.env.UPSTREAM_URL) : null;
+// REDIRECT_ORIGIN, when set, sends every page and file request (not /v1 or /ai) there with a 308 and the same path: an
+// old domain moves its visitors to the new one while API clients and links to /v1 keep working through UPSTREAM_URL.
+const REDIRECT = process.env.REDIRECT_ORIGIN ? new URL(process.env.REDIRECT_ORIGIN).origin : null;
 const HOST = process.env.HOST ?? '127.0.0.1';
 const PORT = Number(process.env.PORT ?? 8797);
 const MAX_BODY = 256 * 1024; // relay bodies are a few KB
@@ -173,6 +176,10 @@ const server = http.createServer((req, res) => {
   const isApi = req.url === '/v1' || req.url?.startsWith('/v1/') || req.url?.startsWith('/v1?');
   if (UPSTREAM && (isApi || req.url?.startsWith('/ai/'))) return proxy(req, res, UPSTREAM);
   if (isApi) return proxy(req, res);
+  if (REDIRECT && !req.url?.startsWith('/ai/')) {
+    res.writeHead(308, { location: REDIRECT + (req.url?.startsWith('/') ? req.url : '/'), ...SECURITY_HEADERS });
+    return res.end();
+  }
   if (AI && req.url?.startsWith('/ai/')) return proxy(req, res, AI, req.url.slice(3));
   serveStatic(req, res).catch(() => {
     if (!res.headersSent) res.writeHead(500, SECURITY_HEADERS);
