@@ -539,8 +539,9 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
   month). The keeper and the devnet scripts read the public endpoint, which rate-limits hard ("429 Connection rate
   limits exceeded"); both retry with backoff, and the keeper budgets its requests. Browsers read the public endpoint
   directly for the wallet's balances, the deposit and some chain reads.
-- **Pyth on devnet.** The ETH price account is stale, so turbo runs SOL and BTC only. BTC updates every 62–89 s, so
-  the keeper sometimes skips a boundary. The chart's live price needs a Pyth Hermes key on the API; without it the
+- **Pyth on devnet.** Turbo runs SOL and BTC only. Pyth's ETH account on devnet was stale for weeks and, measured on
+  4 Dec, updates only about every 5 minutes: too slow for a round, which opens on a price at most 60 s old and settles
+  inside a close window of at most 300 s. BTC updates every 62–89 s, so the keeper sometimes skips a boundary. The chart's live price needs a Pyth Hermes key on the API; without it the
   chart falls back to the slower on-chain price.
 - **Each action's nullifier rent (2 × 946,560 lamports) is not recovered.**
 

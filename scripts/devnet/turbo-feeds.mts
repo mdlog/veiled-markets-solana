@@ -1,8 +1,9 @@
 // Configures veiled_venue's turbo feeds on devnet (admin `set_turbo_feed`): SOL/USD and BTC/USD from Pyth's sponsored
 // push-oracle accounts, with the addresses, feed ids and close windows of docs/solana/research/pyth-devnet.md §1–§2
 // (SOL updates every 31–35 s: 60 s window; BTC every 62–89 s: 150 s, the program's floor for the BTC feed id).
-// ETH/USD is not configured: its account is ~15 days stale. The keeper (services/keeper) then opens a round per
-// symbol every 300 s.
+// ETH/USD is not configured: its account was ~15 days stale on 2 Dec, and on 4 Dec it updated only every ~300 s
+// (4 updates in 9 min), too slow for open_round (baseline ≤ 60 s old) and a close window of ≤ 300 s. The keeper
+// (services/keeper) then opens a round per symbol every 300 s.
 //
 //   source scripts/devnet/env.sh && node scripts/devnet/run.mjs turbo-feeds --check   # read-only, no key read
 //   source scripts/devnet/env.sh && node scripts/devnet/run.mjs turbo-feeds           # send (the venue admin signs)
