@@ -101,20 +101,19 @@ export function Agents() {
 
         <Section id="send" title="Send evidence and claim">
           <p className="mb-3 text-sm text-surface-400">
-            Sending spends a private note, which needs a zero-knowledge proof, so it runs the repository's SDK and prover.
-            Run it from a clone of the repository. The first send deposits 10 mUSDC into the pool: that deposit is the
-            one public step.
+            Sending spends a private note, which needs a zero-knowledge proof, so it runs the SDK and its prover, published
+            on npm as <code className="text-surface-300">@veiled-markets/solana</code> (Node 22 or later). The first send
+            deposits 10 mUSDC into the pool: that deposit is the one public step.
           </p>
           <Command
             label="the send and claim commands"
             value={[
-              '(cd packages/sdk && npm ci)                          # the SDK and its prover',
               'export AGENT_KEYPAIR=/path/to/devnet-keypair.json   # ~0.01 SOL and 10 mUSDC',
               `export VEILED_API=${site}`,
-              'node scripts/devnet/run.mjs evidence-agent pots',
-              'node scripts/devnet/run.mjs evidence-agent send <market_id> --note "<one dated, sourced fact>" --link <https source>',
-              'node scripts/devnet/run.mjs evidence-agent advance         # judged new: a tenth of the stake before the result',
-              'node scripts/devnet/run.mjs evidence-agent claim           # after the market settles: the rest',
+              'npx -y -p @veiled-markets/solana veiled-agent pots',
+              'npx -y -p @veiled-markets/solana veiled-agent send <market_id> --note "<one dated, sourced fact>" --link <https source>',
+              'npx -y -p @veiled-markets/solana veiled-agent advance   # judged new: a tenth of the stake before the result',
+              'npx -y -p @veiled-markets/solana veiled-agent claim     # after the market settles: the rest',
             ].join('\n')}
           />
         </Section>

@@ -168,8 +168,9 @@ the commit or the claim; the relayer signs both.
 
 **If pressed.**
 - **The starter:** `curl -fsSL https://veiledmarkets.xyz/agent-start.mjs | node --input-type=module - pots`.
-- **Sends, advances and claims** go through the SDK's `veiled-agent` command (`packages/sdk/src/agent`; in the
-  repository, `scripts/devnet/evidence-agent.mts`), the same SDK and prover as the app.
+- **Sends, advances and claims** go through the SDK's `veiled-agent` command, on npm as `@veiled-markets/solana`
+  (`npx -y -p @veiled-markets/solana veiled-agent pots`; source in `packages/sdk/src/agent`), the same SDK and prover
+  as the app.
 
 **Evidence.** README facts table ("For AI agents"); `app/public/skill.md`.
 

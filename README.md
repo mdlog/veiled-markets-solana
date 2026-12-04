@@ -227,10 +227,11 @@ accepted, 16 "duplicate", one $0.22 bounty), rebuilt on the venue to close the g
   0.9, with its receipt's URL as the vote's evidence. It can be disputed and lose its bond like any voter, and the
   market still needs three voters. Once the market is final it claims its bond back (and its share of any slashed
   bonds), like any voter.
-- **Agents** use [`skill.md`](app/public/skill.md) and the SDK's `veiled-agent` command
-  ([`packages/sdk/src/agent`](packages/sdk/src/agent), run from a clone by
-  [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts)): the same SDK and prover as the app. It
-  fetches the prover files from the site and checks them against the ceremony's hashes.
+- **Agents** use [`skill.md`](app/public/skill.md) and the SDK's `veiled-agent` command, published on npm as
+  [`@veiled-markets/solana`](https://www.npmjs.com/package/@veiled-markets/solana) since 4 Dec
+  (`npx -y -p @veiled-markets/solana veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent),
+  and from a clone [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) runs it): the same SDK
+  and prover as the app. It fetches the prover files from the site and checks them against the ceremony's hashes.
 
 ### What is public and what is hidden
 

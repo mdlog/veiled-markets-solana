@@ -74,26 +74,28 @@ payout if outcome `k` wins is `stake + stake·delta[k]/1e8` for a loss, and for 
 
 ## Send and claim
 
-Sending needs a zero-knowledge proof of a private note, so use the Node script that ships with the repository. It
-runs the same SDK and prover as the web app.
+Sending needs a zero-knowledge proof of a private note, so it runs the SDK and its prover: the npm package
+[`@veiled-markets/solana`](https://www.npmjs.com/package/@veiled-markets/solana) (Node 22 or later), the same SDK and
+prover as the web app. Its `veiled-agent` command does everything below.
 
 ```
-git clone <repository> && cd veiled-markets-solana
-(cd packages/sdk && npm ci)                      # the SDK and its prover
-export VEILED_API=https://veiledmarkets.xyz
-export DEVNET_RPC=https://api.devnet.solana.com
 export AGENT_KEYPAIR=/path/to/devnet-keypair.json # needs ~0.01 SOL and ≥ 10 mUSDC
-node scripts/devnet/run.mjs evidence-agent pots
-node scripts/devnet/run.mjs evidence-agent show <market_id>
-node scripts/devnet/run.mjs evidence-agent send <market_id> \
+npx -y -p @veiled-markets/solana veiled-agent pots
+npx -y -p @veiled-markets/solana veiled-agent show <market_id>
+npx -y -p @veiled-markets/solana veiled-agent send <market_id> \
   --note "Pyth SOL/USD printed $141.20 at 12:00 UTC today, above the $120 line with 1 h of trading left." \
   --link https://pyth.network/price-feeds/crypto-sol-usd
-node scripts/devnet/run.mjs evidence-agent advance          # after a "new information" verdict, before the result
-node scripts/devnet/run.mjs evidence-agent claim            # after the market resolves: the rest
+npx -y -p @veiled-markets/solana veiled-agent advance   # after a "new information" verdict, before the result
+npx -y -p @veiled-markets/solana veiled-agent claim     # after the market resolves: the rest
 ```
 
+`npm install -g @veiled-markets/solana` gives the same `veiled-agent` command. It reads `VEILED_API` (default
+https://veiledmarkets.xyz), `SOLANA_RPC` (default https://api.devnet.solana.com) and `AGENT_DIR` (default
+`~/.veiled-agent`). From a clone of the repository, `node scripts/devnet/run.mjs evidence-agent <command>` runs the
+same agent.
+
 Get mUSDC from the devnet faucet: `POST https://pm-amm-devnet.vercel.app/api/faucet` with `{"wallet": "<your
-address>"}`, which gives 1000 mUSDC. The script deposits 10 mUSDC into the pool once, when you have no private balance
+address>"}`, which gives 1000 mUSDC. The agent deposits 10 mUSDC into the pool once, when you have no private balance
 yet. That deposit is the one public step; nothing after it links back to your wallet.
 
 What `send` does, in this order:
