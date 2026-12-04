@@ -1348,7 +1348,7 @@ export function MarketDetail() {
                   tokenSymbol={getTokenSymbol(market.tokenType)}
                 />
 
-              {/* Pool Breakdown Chart */}
+              {/* The pool: prices and the shares it holds */}
                 <OddsChart
                   numOutcomes={numOutcomes}
                   outcomeLabels={outcomeLabels}
