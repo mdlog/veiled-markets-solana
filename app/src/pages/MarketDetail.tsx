@@ -213,8 +213,6 @@ function MarketNewsTicker({ markets, currentMarketId }: { markets: Market[]; cur
     [markets, currentMarketId]
   )
 
-  if (otherMarkets.length === 0) return null
-
   // Build ticker items — show leading outcome label + price
   const items = useMemo(() => {
     const list: Array<{ id: string; text: string; token: string; leadLabel: string; leadPercentage: number; styles: { dot: string; text: string } }> = []
@@ -238,6 +236,9 @@ function MarketNewsTicker({ markets, currentMarketId }: { markets: Market[]; cur
   const doubled = useMemo(() => [...items, ...items], [items])
   const itemHeight = 36 // px per item
   const totalHeight = items.length * itemHeight
+
+  // After every hook: returning before them would change the hook count once the market list arrives (React throws).
+  if (items.length === 0) return null
 
   return (
     <div className="mt-6 pt-5 border-t border-white/[0.04]">
