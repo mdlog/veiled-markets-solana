@@ -18,7 +18,8 @@ fi
 export DEVNET_SERVICE_RPC="${DEVNET_SERVICE_RPC:-$DEVNET_RPC}"
 export DEVNET_SERVICE_RPC_NAME="${DEVNET_SERVICE_RPC_NAME:-$DEVNET_RPC_NAME}"
 export DEVNET_API_PORT="${DEVNET_API_PORT:-18790}"
-export DEVNET_API="http://127.0.0.1:${DEVNET_API_PORT}"
+# Since the move to Railway (deploy/railway) the API runs there: export DEVNET_API=https://veiledmarkets.xyz first.
+export DEVNET_API="${DEVNET_API:-http://127.0.0.1:${DEVNET_API_PORT}}"
 export VEILED_PROGRAM_ID="${VEILED_PROGRAM_ID:-DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i}"
 export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
 mkdir -p "$DEVNET_DIR" && chmod 700 "$DEVNET_DIR"

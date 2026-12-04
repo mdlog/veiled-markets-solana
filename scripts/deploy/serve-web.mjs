@@ -7,6 +7,7 @@
 // Client IP: the tunnel connects from localhost, so the visitor's address arrives in CF-Connecting-IP. It is passed
 // to the API as X-Forwarded-For (the API trusts 127.0.0.1 via TRUSTED_PROXIES) for per-IP rate limits.
 import http from 'node:http';
+import https from 'node:https';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -15,6 +16,9 @@ const DIST = path.resolve(process.env.WEB_DIST ?? 'web/dist');
 const API = new URL(process.env.API_URL ?? 'http://127.0.0.1:8796');
 // The AI create helper (services/resolver), served under /ai on the same origin when AI_URL is set.
 const AI = process.env.AI_URL ? new URL(process.env.AI_URL) : null;
+// UPSTREAM_URL, when set, takes /v1/* and /ai/* as they are to another Veiled web origin (http or https), in place of
+// API_URL and AI_URL: an old host keeps its domain working while the services run elsewhere (deploy/railway).
+const UPSTREAM = process.env.UPSTREAM_URL ? new URL(process.env.UPSTREAM_URL) : null;
 const HOST = process.env.HOST ?? '127.0.0.1';
 const PORT = Number(process.env.PORT ?? 8797);
 const MAX_BODY = 256 * 1024; // relay bodies are a few KB
@@ -70,8 +74,9 @@ function proxy(req, res, target = API, upstreamPath = req.url) {
   delete headers.connection;
   headers['x-forwarded-for'] = clientIp(req);
   headers['x-forwarded-proto'] = 'https';
-  const upstream = http.request(
-    { protocol: target.protocol, hostname: target.hostname, port: target.port, method: req.method, path: upstreamPath, headers, timeout: 60_000 },
+  const client = target.protocol === 'https:' ? https : http;
+  const upstream = client.request(
+    { protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, method: req.method, path: upstreamPath, headers, timeout: 60_000 },
     (up) => {
       res.writeHead(up.statusCode ?? 502, { ...up.headers, ...SECURITY_HEADERS });
       up.pipe(res);
@@ -141,7 +146,9 @@ async function serveStatic(req, res) {
 }
 
 const server = http.createServer((req, res) => {
-  if (req.url === '/v1' || req.url?.startsWith('/v1/') || req.url?.startsWith('/v1?')) return proxy(req, res);
+  const isApi = req.url === '/v1' || req.url?.startsWith('/v1/') || req.url?.startsWith('/v1?');
+  if (UPSTREAM && (isApi || req.url?.startsWith('/ai/'))) return proxy(req, res, UPSTREAM);
+  if (isApi) return proxy(req, res);
   if (AI && req.url?.startsWith('/ai/')) return proxy(req, res, AI, req.url.slice(3));
   serveStatic(req, res).catch(() => {
     if (!res.headersSent) res.writeHead(500, SECURITY_HEADERS);
@@ -151,5 +158,5 @@ const server = http.createServer((req, res) => {
 server.headersTimeout = 20_000;
 server.requestTimeout = 90_000;
 server.listen(PORT, HOST, () => {
-  console.log(`veiled web on http://${HOST}:${PORT} (dist ${DIST}, api ${API.origin}${AI ? `, ai ${AI.origin}` : ''})`);
+  console.log(`veiled web on http://${HOST}:${PORT} (dist ${DIST}, ${UPSTREAM ? `upstream ${UPSTREAM.origin}` : `api ${API.origin}${AI ? `, ai ${AI.origin}` : ''}`})`);
 });
