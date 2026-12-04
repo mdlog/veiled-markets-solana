@@ -54,9 +54,14 @@ function cacheControl(rel) {
   return 'public, max-age=300';
 }
 
+// Behind Cloudflare the visitor is CF-Connecting-IP. On a host whose own edge proxy sits in front (Railway), set
+// TRUST_X_REAL_IP=1 so a request that did not come through Cloudflare is counted by the edge's X-Real-IP rather than
+// by the edge's own address.
+const TRUST_X_REAL_IP = process.env.TRUST_X_REAL_IP === '1';
+const first = (h) => (Array.isArray(h) ? h[0] : h) || '';
+
 function clientIp(req) {
-  const cf = req.headers['cf-connecting-ip'];
-  return (Array.isArray(cf) ? cf[0] : cf) || req.socket.remoteAddress || '';
+  return first(req.headers['cf-connecting-ip']) || (TRUST_X_REAL_IP && first(req.headers['x-real-ip'])) || req.socket.remoteAddress || '';
 }
 
 function proxy(req, res, target = API, upstreamPath = req.url) {

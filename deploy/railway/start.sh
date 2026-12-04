@@ -1,0 +1,74 @@
+#!/bin/sh
+# Entry point of the Railway images (deploy/railway/README.md): turns the secrets Railway passes as variables into the
+# files the services read by path (mode 600, in a private tmp dir), seeds the API's SQLite database once from the
+# snapshot baked into a cutover image, and starts the service named by $1 (api, resolver, keeper or web).
+#
+# Secret variables (set with deploy/railway/secrets.sh, never printed):
+#   AI_INTERNAL_TOKEN        api, resolver, keeper: the token of the AI judge's internal routes
+#   RELAYER_KEYPAIR_JSON     api: the relayer's keypair (Solana CLI JSON)
+#   SCREENING_KEYPAIR_JSON   api: the screening attestation key
+#   KEEPER_KEYPAIR_JSON      keeper: the turbo keeper's key
+#   AI_JUDGE_KEYPAIR_JSON    keeper: the AI judge and voter's key
+# and, read directly by the services: RPC_URL (api), ADMIN_TOKEN (api), MARKET_AI_API_KEY (resolver).
+set -eu
+svc="${1:?usage: start.sh api|resolver|keeper|web}"
+S="$(mktemp -d /tmp/veiled-secrets.XXXXXX)"
+chmod 700 "$S"
+umask 077
+
+put() { # put VAR FILE: write $VAR to FILE when set, then drop it from the environment
+  eval "v=\${$1:-}"
+  if [ -n "$v" ]; then printf '%s' "$v" >"$S/$2"; fi
+  unset "$1"
+  v=''
+}
+
+case "$svc" in
+  api)
+    put AI_INTERNAL_TOKEN ai-internal-token
+    put RELAYER_KEYPAIR_JSON relayer.json
+    put SCREENING_KEYPAIR_JSON screening.json
+    [ -s "$S/ai-internal-token" ] && export EVIDENCE_INTERNAL_TOKEN_FILE="$S/ai-internal-token"
+    [ -s "$S/relayer.json" ] && export RELAYER_KEYPAIR_PATH="$S/relayer.json"
+    [ -s "$S/screening.json" ] && export SCREENING_KEYPAIR_PATH="$S/screening.json"
+    data="${DATA_DIR:-/data}"
+    mkdir -p "$data"
+    # A cutover image carries seed/api.db and seed/id. It replaces the volume's database once per seed id; the
+    # database it replaces is kept beside it. Images built without a seed never touch the volume.
+    if [ -s /app/seed/api.db ] && [ -s /app/seed/id ]; then
+      id="$(cat /app/seed/id)"
+      if [ "$(cat "$data/.seed-id" 2>/dev/null || true)" != "$id" ]; then
+        if [ -f "$data/api.db" ]; then
+          for f in api.db api.db-wal api.db-shm; do [ -f "$data/$f" ] && mv "$data/$f" "$data/$f.before-$id"; done
+        fi
+        cp /app/seed/api.db "$data/api.db"
+        printf '%s' "$id" >"$data/.seed-id"
+        echo "seeded $data/api.db from snapshot $id"
+      fi
+    fi
+    export DATABASE_URL="${DATABASE_URL:-sqlite:$data/api.db}"
+    export VK_PATH="${VK_PATH:-/app/vk/verification_key.json}"
+    cd /app && exec node --enable-source-maps --disable-warning=ExperimentalWarning dist/server.js
+    ;;
+  resolver)
+    put AI_INTERNAL_TOKEN ai-internal-token
+    [ -s "$S/ai-internal-token" ] && export AI_INTERNAL_TOKEN_FILE="$S/ai-internal-token"
+    cd /app && exec node --enable-source-maps --disable-warning=ExperimentalWarning dist/server.js
+    ;;
+  keeper)
+    put AI_INTERNAL_TOKEN ai-internal-token
+    put KEEPER_KEYPAIR_JSON keeper.json
+    put AI_JUDGE_KEYPAIR_JSON ai-judge.json
+    [ -s "$S/ai-internal-token" ] && export AI_INTERNAL_TOKEN_FILE="$S/ai-internal-token"
+    [ -s "$S/keeper.json" ] && export KEEPER_KEYPAIR_PATH="$S/keeper.json"
+    [ -s "$S/ai-judge.json" ] && export AI_JUDGE_KEYPAIR="$S/ai-judge.json"
+    cd /app && exec node --enable-source-maps --disable-warning=ExperimentalWarning dist/main.js
+    ;;
+  web)
+    cd /app && exec node serve-web.mjs
+    ;;
+  *)
+    echo "unknown service: $svc" >&2
+    exit 2
+    ;;
+esac
