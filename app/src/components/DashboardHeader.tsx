@@ -1,4 +1,5 @@
 import { explorerAddress } from '@/lib/solana/explorer'
+import { PAGE_CONTAINER } from '@/lib/layout'
 import { motion } from 'framer-motion'
 import {
   Shield,
@@ -147,7 +148,7 @@ export function DashboardHeader() {
           ? 'bg-surface-950/90 backdrop-blur-xl border-b border-white/[0.04]'
           : 'bg-surface-950/70 backdrop-blur-xl border-b border-white/[0.02]'
       )}>
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
+        <div className={PAGE_CONTAINER} data-testid="app-header-inner">
           <div className="flex items-center justify-between h-16 lg:h-[72px]">
             {/* Logo — Left */}
               <Link to="/dashboard" className="flex items-center gap-3 group">

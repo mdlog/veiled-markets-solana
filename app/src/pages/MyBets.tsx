@@ -9,6 +9,7 @@
 // one list, read from the notes, and each claim happens in its row (components/solana/PrivateAccount.tsx). The
 // watchlist stays on the dashboard; parlay tickets are listed here and claimed in My Parlays.
 import { RefreshCw } from 'lucide-react'
+import { PAGE_CONTAINER } from '@/lib/layout'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useWalletStore } from '@/lib/store'
@@ -99,7 +100,7 @@ export function MyBets() {
       <DashboardHeader />
 
       <main className="flex-1 pt-20 pb-20 md:pb-0">
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className={`${PAGE_CONTAINER} py-8`} data-testid="page-body">
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
             <div>
               <h1 className="font-display text-[2rem] leading-[1.15] tracking-tight text-white mb-1">Portfolio</h1>

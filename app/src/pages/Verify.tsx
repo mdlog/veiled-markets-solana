@@ -4,6 +4,7 @@
 // NEAR-origin: web/src/pages/Verify.tsx, re-skinned in this app's design system (the app's DashboardHeader and
 // Footer instead of web's AppShell).
 import { CheckCircle2, FileUp, XCircle } from 'lucide-react';
+import { PAGE_CONTAINER } from '@/lib/layout'
 import { useState } from 'react';
 import type { NoteReceipt, ViewingKeyExport } from '@veiled/sdk/wallet';
 import { Address } from '@/components/solana/Address';
@@ -128,7 +129,7 @@ export function Verify() {
     <div className="min-h-screen bg-surface-950 flex flex-col">
       <DashboardHeader />
       <main className="flex-1 pt-20 pb-20 md:pb-0">
-        <div className="mx-auto w-full max-w-[1240px] px-5 pt-8 sm:px-8">
+        <div className={`${PAGE_CONTAINER} w-full pt-8`} data-testid="page-body">
           <header className="mb-8 max-w-3xl">
             <p className="mb-3 font-mono text-xs uppercase tracking-wider text-surface-400">Selective disclosure</p>
             <h1 className="font-display text-4xl text-white">Verify a disclosure</h1>

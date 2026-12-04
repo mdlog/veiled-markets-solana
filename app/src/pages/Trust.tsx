@@ -4,6 +4,7 @@
 // NEAR-origin: web/src/pages/Trust.tsx, re-skinned in this app's design system. Every row is a fact about this
 // deployment; the ceremony line reads the circuit MANIFEST the prover uses.
 import { useEffect, useState } from 'react';
+import { PAGE_CONTAINER } from '@/lib/layout'
 import { useQuery } from '@/lib/solana/use-query';
 import { Address } from '@/components/solana/Address';
 import { Button, Notice, RecordPanel, SetupBadge, Skeleton, Stat } from '@/components/solana/primitives';
@@ -377,7 +378,7 @@ export function Trust() {
     <div className="min-h-screen bg-surface-950 flex flex-col">
       <DashboardHeader />
       <main className="flex-1 pt-20 pb-20 md:pb-0">
-        <div className="mx-auto w-full max-w-[1240px] px-5 pt-8 sm:px-8">
+        <div className={`${PAGE_CONTAINER} w-full pt-8`} data-testid="page-body">
           <header className="mb-8 max-w-3xl">
             <p className="mb-3 font-mono text-xs uppercase tracking-wider text-surface-400">What we promise and what we don&apos;t</p>
             <h1 className="font-display text-4xl text-white">Trust &amp; Safety</h1>
