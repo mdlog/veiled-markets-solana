@@ -47,6 +47,8 @@ import {
   parseEvidenceView,
   readEvidenceFee,
   sendEvidence,
+  VERDICT_HELP,
+  VERDICT_LABEL,
   type EvidenceItem,
   type EvidencePot,
   type EvidenceViewWire,
@@ -341,5 +343,23 @@ describe('duplicateOfReceipt names the earlier item', () => {
   it('is null for no receipt, or a verdict that names none', () => {
     expect(duplicateOfReceipt(null)).toBeNull();
     expect(duplicateOfReceipt({ ...head, redacted: true, index: 0, verdict: 1, pRefresh: [5000, 5000], pAfter: [6600, 3400], duplicateOf: null })).toBeNull();
+  });
+});
+
+describe('what each verdict means, in one line under the item', () => {
+  it('has a line for every verdict that has a label', () => {
+    expect(Object.keys(VERDICT_HELP)).toEqual(Object.keys(VERDICT_LABEL));
+    for (const line of Object.values(VERDICT_HELP)) expect(line.length).toBeGreaterThan(20);
+  });
+
+  it('says the forecast did not move for every verdict but "new"', () => {
+    for (const v of [2, 3, 4] as const) expect(VERDICT_HELP[v]).toMatch(/forecast did not move/);
+    expect(VERDICT_HELP[1]).not.toMatch(/did not move/);
+  });
+
+  it('names the three ways an item cannot be checked: no date, links that do not back it, content that never arrived', () => {
+    expect(VERDICT_HELP[3]).toMatch(/date/);
+    expect(VERDICT_HELP[3]).toMatch(/links/);
+    expect(VERDICT_HELP[3]).toMatch(/never reached/);
   });
 });

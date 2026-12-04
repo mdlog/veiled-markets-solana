@@ -1,4 +1,5 @@
 import { explorerAddress, explorerTx } from '@/lib/solana/explorer'
+import { creatorDisplay, PRIVATE_CREATOR_NOTE } from '@/lib/market-creator'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -512,6 +513,8 @@ export function MarketDetail() {
   // Buys pay only the protocol and creator fees; the LP fee is charged on sells (markets.rs act_buy / act_sell).
   const buyFeePercent = Number(governanceConfig.protocolFeeBps + governanceConfig.creatorFeeBps) / 100
   const feeSummary = `${buyFeePercent.toFixed(1)}% buy · ${totalFeePercent.toFixed(1)}% sell`
+  // A venue market is created privately (no creator on chain): the Market Info card says so instead of "...".
+  const creator = creatorDisplay(market?.creator)
 
   // Live countdown with seconds
   const liveTimeRemaining = useLiveCountdown(market?.deadlineTimestamp, market?.timeRemaining)
@@ -2317,13 +2320,13 @@ export function MarketDetail() {
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-surface-500">Creator</span>
-                    {market.creator ? (
-                      <a href={explorerAddress(market.creator ?? '')} target="_blank" rel="noopener noreferrer"
+                    {creator.kind === 'wallet' ? (
+                      <a href={explorerAddress(creator.address)} target="_blank" rel="noopener noreferrer"
                         className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1">
-                        {market.creator.length > 24 ? `${market.creator.slice(0, 8)}...${market.creator.slice(-4)}` : market.creator} <ExternalLink className="w-3 h-3" />
+                        {creator.short} <ExternalLink className="w-3 h-3" />
                       </a>
                     ) : (
-                      <span className="text-xs text-surface-400">{market.creator?.slice(0, 8)}...{market.creator?.slice(-4)}</span>
+                      <span className="text-xs text-surface-300 cursor-help" title={PRIVATE_CREATOR_NOTE} data-testid="market-creator-private">Private</span>
                     )}
                   </div>
                   <div className="flex items-center justify-between">

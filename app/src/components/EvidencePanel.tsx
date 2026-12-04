@@ -22,6 +22,7 @@ import { useOneActionFunding } from '@/lib/solana/funding'
 import {
   EVIDENCE_LINKS_MAX,
   EVIDENCE_NOTE_MAX,
+  VERDICT_HELP,
   VERDICT_LABEL,
   checkEvidenceInput,
   duplicateOfReceipt,
@@ -210,7 +211,7 @@ function ItemRow({ item, pot, labels, outcome, label, mine, revealed }: { item: 
     <li className="py-3.5" data-testid="evidence-item" data-index={item.index} data-verdict={item.verdict}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="w-8 shrink-0 font-mono text-xs tabular-nums text-surface-500">#{item.index}</span>
-        <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-2xs font-medium', VERDICT_TONE[item.verdict])}>
+        <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-2xs font-medium', VERDICT_TONE[item.verdict])} title={VERDICT_HELP[item.verdict]}>
           {item.verdict === 0 && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-300" aria-hidden />}
           {VERDICT_LABEL[item.verdict]}
         </span>
@@ -234,6 +235,9 @@ function ItemRow({ item, pot, labels, outcome, label, mine, revealed }: { item: 
           )}
         </span>
       </div>
+      {item.judged && item.verdict > 1 && (
+        <p className="mt-1.5 pl-11 text-xs text-surface-400" data-testid="evidence-verdict-help">{VERDICT_HELP[item.verdict]}</p>
+      )}
       <ItemPayout item={item} pot={pot} labels={labels} />
       <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 pl-11 text-xs text-surface-500">
         <span>Sent {ago(item.committedAt)}</span>

@@ -163,6 +163,16 @@ export const VERDICT_LABEL: Record<EvidenceVerdict, string> = {
   4: 'Not about this market',
 };
 
+/** What a verdict means for the sender, in one plain line under the item (design §3.3: anything but "new" keeps the
+ * forecast where it was, so the item neither gains nor loses). */
+export const VERDICT_HELP: Record<EvidenceVerdict, string> = {
+  0: 'The AI judge reads items one at a time, in the order they were sent.',
+  1: 'The judge found dated, checkable information that the earlier evidence did not have, and moved its forecast.',
+  2: 'An earlier item already said this, so the forecast did not move.',
+  3: 'The judge could not confirm it: the claim has no date, its links do not back it, or its content never reached the judge. The forecast did not move.',
+  4: 'The judge found it does not bear on how this market resolves, so the forecast did not move.',
+};
+
 /** GET /v1/evidence/:marketId into the app's types: the amounts as bigints, everything else as the API sends it. */
 export function parseEvidenceView(raw: EvidenceViewWire): EvidenceView {
   if (!raw || !Array.isArray(raw.items) || !Array.isArray(raw.forecast)) {
