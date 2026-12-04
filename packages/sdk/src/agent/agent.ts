@@ -42,7 +42,7 @@ export interface AgentConfig {
   log?: (line: string) => void;
 }
 
-export const DEFAULT_API = 'https://veiled.mdloglabs.org';
+export const DEFAULT_API = 'https://veiledmarkets.xyz';
 export const DEFAULT_RPC = 'https://api.devnet.solana.com';
 
 /** The agent's settings from the environment: VEILED_API, SOLANA_RPC (or DEVNET_RPC), AGENT_KEYPAIR, AGENT_DIR. */

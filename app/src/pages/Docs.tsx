@@ -25,7 +25,7 @@ const MUSDC = '3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ'
 const AI_JUDGE = '2W4b5Vx3xyaBPsTTsiUBn12aUWxke2zqvcc2krvFi7VQ'
 /** The parlay pool, ParlayGlobals `["parlay"]` (DEVNET.md; GET /v1/venue/parlay). */
 const PARLAY_POOL = 'Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes'
-const SITE = 'https://veiled.mdloglabs.org'
+const SITE = 'https://veiledmarkets.xyz'
 const REPO = 'https://github.com/mdlog/veiled-markets-solana'
 const EXPLORER = 'https://explorer.solana.com'
 const addressUrl = (id: string) => `${EXPLORER}/address/${id}?cluster=devnet`
@@ -326,7 +326,7 @@ function TocLinks({ toc, active, onPick }: { toc: TocGroup[]; active: string; on
 // ---------------------------------------------------------------- code samples
 
 const READ_MARKETS = `// Lists live pm-AMM markets that Veiled has registered, with their YES price. Node 18+: node read-markets.mjs
-const API = 'https://veiled.mdloglabs.org' // or http://127.0.0.1:18790 for a services API of your own
+const API = 'https://veiledmarkets.xyz' // or http://127.0.0.1:18790 for a services API of your own
 
 const { count, markets } = await fetch(API + '/v1/markets?status=live&registered=true&limit=5').then((r) => r.json())
 console.log(count + ' live registered markets')
@@ -337,7 +337,7 @@ for (const m of markets) {
 }`
 
 const POOL_STATE = `// The note pool as anyone can read it: program, caps, fee bounds, the tree and its first leaves. Node 18+.
-const API = 'https://veiled.mdloglabs.org'
+const API = 'https://veiledmarkets.xyz'
 const get = (path) => fetch(API + path).then((r) => r.json())
 
 const cfg = await get('/v1/config')
@@ -353,7 +353,7 @@ const { leaves } = await get('/v1/tree?from=0&limit=3')
 for (const l of leaves) console.log('leaf', l.index, l.commitment.slice(0, 16) + '…', 'memo', l.memo.length / 2, 'bytes')`
 
 const QUOTE = `// What a private buy of 5 mUSDC of YES would get now, and every fee on it. Read-only. Node 18+.
-const API = 'https://veiled.mdloglabs.org'
+const API = 'https://veiledmarkets.xyz'
 const MARKET = 'aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C' // a listed external market (ends 20 Dec)
 
 const q = await fetch(API + '/v1/quote?action=buy&market=' + MARKET + '&side=1&amount=5000000').then((r) => r.json())
@@ -368,7 +368,7 @@ console.log('buy cap       ', usdc(q.buy_cap), 'mUSDC per private buy')`
 // The venue-only build's recipes (FEATURES.pmamm off). Their outputs below are real runs against the devnet API.
 
 const VENUE_MARKETS = `// Lists Veiled's markets open for trading with each outcome's price, then reads one by its id. Node 18+.
-const API = 'https://veiled.mdloglabs.org' // or http://127.0.0.1:18790 for a services API of your own
+const API = 'https://veiledmarkets.xyz' // or http://127.0.0.1:18790 for a services API of your own
 const get = (path) => fetch(API + path).then((r) => r.json())
 
 const { count, markets } = await get('/v1/venue/markets?status=active&limit=5')
@@ -387,7 +387,7 @@ console.log('phase   ', m.phase + ' until', new Date(m.close_ts * 1000).toISOStr
 console.log('trades  ', m.trades + ', volume', Number(m.volume) / 1e6, 'mUSDC; one private buy at most', Number(m.max_buy) / 1e6, 'mUSDC')`
 
 const VENUE_QUOTE = `// What a private buy of 5 mUSDC of Yes would get now, and every fee on it. Read-only. Node 18+.
-const API = 'https://veiled.mdloglabs.org'
+const API = 'https://veiledmarkets.xyz'
 const MARKET = '8877569551314935789' // the Fed funds market (trading closes 9 Dec 18:00 UTC)
 
 // The relayer quotes by the market's address, which the market's own record gives.
@@ -402,7 +402,7 @@ console.log('price Yes     ', q.price_before.toFixed(4), '→', q.price_after.to
 console.log('buy cap       ', usdc(q.buy_cap), 'mUSDC per private buy')`
 
 const EVIDENCE_POT = `// One market's evidence pot: its terms, the AI judge's forecast and every item with its verdict. Read-only. Node 18+.
-const API = 'https://veiled.mdloglabs.org'
+const API = 'https://veiledmarkets.xyz'
 const MARKET = '3046565608907295194' // "Will SOL be above $67 at 07:40 UTC on 3 December 2026?" (settled: No)
 
 const { pot, forecast, items } = await fetch(API + '/v1/evidence/' + MARKET).then((r) => r.json())
@@ -564,7 +564,7 @@ export function Docs() {
                 ...(pm ? [['pm-AMM program', <A key="p" href={addressUrl(PMAMM_PROGRAM)}>{PMAMM_PROGRAM}</A>]] : []),
                 ['Token', pm ? 'mUSDC, pm-AMM’s devnet USDC (6 decimals)' : 'mUSDC, a devnet test dollar (6 decimals)'],
                 ['Wallet', 'Phantom, Solflare, Backpack or another Wallet Standard wallet'],
-                ['App and API', <A key="s" href={SITE}>veiled.mdloglabs.org</A>],
+                ['App and API', <A key="s" href={SITE}>veiledmarkets.xyz</A>],
                 ['Source', <A key="g" href={REPO}>github.com/mdlog/veiled-markets-solana</A>],
                 ['Explorer', <A key="e" href={EXPLORER}>explorer.solana.com</A>],
               ]}
@@ -1771,7 +1771,8 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
             )}
             <P muted>
               The app is built with <C>npm run build</C> in <C>app/</C> and served with the API on one origin by{' '}
-              <C>scripts/deploy/serve-web.mjs</C>, behind a Cloudflare Tunnel, at <A href={SITE}>veiled.mdloglabs.org</A>.
+              <C>scripts/deploy/serve-web.mjs</C> at <A href={SITE}>veiledmarkets.xyz</A>. The web server, the API, the AI
+              resolver and the keeper run as four Railway services (<C>deploy/railway</C>); only the web server is public.
             </P>
           </section>
 

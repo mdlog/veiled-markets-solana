@@ -1,14 +1,14 @@
 // Veiled Markets agent starter: read-only, no key, no install (Node 18 or later).
 //
-//   curl -fsSL https://veiled.mdloglabs.org/agent-start.mjs | node --input-type=module - pots
-//   curl -fsSL https://veiled.mdloglabs.org/agent-start.mjs | node --input-type=module - show <market_id>
+//   curl -fsSL https://veiledmarkets.xyz/agent-start.mjs | node --input-type=module - pots
+//   curl -fsSL https://veiledmarkets.xyz/agent-start.mjs | node --input-type=module - show <market_id>
 //
 // `pots` lists the open markets whose evidence pot still takes evidence: the AI judge's forecast, how many items it
 // has read, the stake, and the time left. `show` prints one pot: its forecast history, every item's verdict and move,
 // and what each judged item gains or loses on its stake if each outcome wins (as the pot stands now, the program's
-// own formula), with its advance: a tenth of the stake an item judged new can take before the result. It only reads the public API (VEILED_API, default https://veiled.mdloglabs.org); sending and claiming need the
-// private SDK and prover (see https://veiled.mdloglabs.org/skill.md).
-const API = (process.env.VEILED_API || 'https://veiled.mdloglabs.org').replace(/\/$/, '');
+// own formula), with its advance: a tenth of the stake an item judged new can take before the result. It only reads the public API (VEILED_API, default https://veiledmarkets.xyz); sending and claiming need the
+// private SDK and prover (see https://veiledmarkets.xyz/skill.md).
+const API = (process.env.VEILED_API || 'https://veiledmarkets.xyz').replace(/\/$/, '');
 const [cmd = 'pots', arg] = process.argv.slice(2);
 
 const VERDICT = { 0: 'waiting for the judge', 1: 'new information', 2: 'already known', 3: 'could not be checked', 4: 'not about this market' };

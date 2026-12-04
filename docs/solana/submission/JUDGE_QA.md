@@ -167,7 +167,7 @@ agent reads the open pots, sends dated, sourced facts privately and claims what 
 the commit or the claim; the relayer signs both.
 
 **If pressed.**
-- **The starter:** `curl -fsSL https://veiled.mdloglabs.org/agent-start.mjs | node --input-type=module - pots`.
+- **The starter:** `curl -fsSL https://veiledmarkets.xyz/agent-start.mjs | node --input-type=module - pots`.
 - **Sends, advances and claims** go through the SDK's `veiled-agent` command (`packages/sdk/src/agent`; in the
   repository, `scripts/devnet/evidence-agent.mts`), the same SDK and prover as the app.
 

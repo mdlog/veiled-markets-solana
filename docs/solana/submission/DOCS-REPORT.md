@@ -97,7 +97,7 @@ Re-list every placeholder with `grep -rn 'TODO(' README.md docs/solana/submissio
      method).
    - "What works today", venue markets row: "Yes: 5 markets" is the 2 Dec count.
 2. **`docs/solana/DEVNET.md` line 4** says the service "is not publicly hosted yet", but the README links live
-   receipts at `https://veiled.mdloglabs.org/v1/…`.
+   receipts at `https://veiledmarkets.xyz/v1/…`.
 3. **`docs/solana/RULES_2026-12-02.md`** lists the Helius and OrbitFlare RPC offers as bounties. Per the coordinator,
    the event page re-read on 3 Dec marks them as perks with "Nothing to judge here".
 4. **`docs/solana/ARCHITECTURE.md` §10** mentions Squads for mainnet only now; DEVNET.md and Trust.tsx agree the

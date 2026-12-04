@@ -10,7 +10,7 @@ sends the transaction, so your wallet never appears in it. The payout goes back 
 content hash is public until the pot's cutoff. After the cutoff the text, the verdicts and the judge's receipts are all
 published.
 
-Site: https://veiled.mdloglabs.org · API: https://veiled.mdloglabs.org/v1 · network: Solana devnet
+Site: https://veiledmarkets.xyz · API: https://veiledmarkets.xyz/v1 · network: Solana devnet
 
 ## When to use it
 
@@ -80,7 +80,7 @@ runs the same SDK and prover as the web app.
 ```
 git clone <repository> && cd veiled-markets-solana
 (cd packages/sdk && npm ci)                      # the SDK and its prover
-export VEILED_API=https://veiled.mdloglabs.org
+export VEILED_API=https://veiledmarkets.xyz
 export DEVNET_RPC=https://api.devnet.solana.com
 export AGENT_KEYPAIR=/path/to/devnet-keypair.json # needs ~0.01 SOL and ≥ 10 mUSDC
 node scripts/devnet/run.mjs evidence-agent pots

@@ -8,7 +8,7 @@
 **How to record it.**
 - Show code and numbers, not slides. Read each number exactly as written; its source is in the table below.
 - Every screen is recordable from a browser: the public repo on GitHub
-  (`https://github.com/mdlog/veiled-markets-solana`, branch `solana`), the live site https://veiled.mdloglabs.org
+  (`https://github.com/mdlog/veiled-markets-solana`, branch `solana`), the live site https://veiledmarkets.xyz
   with its read-only API, and the Solana Explorer on devnet.
 - Terminal recordings are optional (shot 10). If you use them, label the speed-up on screen.
 - Feature status comes from the README's [What works today](../../../README.md#what-works-today) table. The video
@@ -32,7 +32,7 @@
   - a real-event market that still trades on the day (DEVNET.md "Real-event markets"; the Fed market
     `/market/8877569551314935789` closes 9 Dec 18:00 UTC), on its **Rules** tab: **Rules locked on chain**;
   - `/market/3046565608907295194` → **Settlement report**;
-  - the AI's receipt: https://veiled.mdloglabs.org/v1/ai/receipts/c5e0db497a9c495cd40212e2ba6bad40d0ef2ff383d9168c59fb632c73bb5fdc
+  - the AI's receipt: https://veiledmarkets.xyz/v1/ai/receipts/c5e0db497a9c495cd40212e2ba6bad40d0ef2ff383d9168c59fb632c73bb5fdc
 - [ ] **Explorer tabs** (devnet, `?cluster=devnet`):
   - the app's venue buy `3bg5U54q8AfxtwyVTuvrF5G5vcdsup2PzmCtyzZcotDwUXcj3u4FUpXDZhBVfQpE1Fy81UcfRNm9YaWFpan7sf8G`:
     the relayer is the only signer;

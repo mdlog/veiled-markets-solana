@@ -10,7 +10,7 @@ import { seededAddress } from './fixtures';
 export const MOCK_AI_VOTER = AI_VOTER || seededAddress(5301);
 
 /** Where a vote's evidence string points: the API's vote receipts (GET /v1/ai/receipts/:hash). */
-export const AI_RECEIPT_BASE = 'https://veiled.mdloglabs.org/v1/ai/receipts/';
+export const AI_RECEIPT_BASE = 'https://veiledmarkets.xyz/v1/ai/receipts/';
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 /** A receipt's hash: sha256 of its JSON, as the agent loop keys the receipts it posts. */

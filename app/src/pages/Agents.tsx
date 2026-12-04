@@ -9,7 +9,7 @@ import { CopyButton } from '@/components/solana/Address'
 import { duration } from '@/lib/solana/rules-lock'
 import { readVenueRules, type VenueParams } from '@/lib/solana/venue'
 
-const origin = () => (typeof window === 'undefined' ? 'https://veiled.mdloglabs.org' : window.location.origin)
+const origin = () => (typeof window === 'undefined' ? 'https://veiledmarkets.xyz' : window.location.origin)
 const usdc = (micro: bigint) => `${(Number(micro) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 })} mUSDC`
 
 function Command({ value, label }: { value: string; label: string }) {

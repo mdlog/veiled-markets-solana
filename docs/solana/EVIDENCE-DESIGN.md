@@ -209,7 +209,7 @@ routes that are pure functions of their input: `POST /internal/judge` and `POST 
   a few items per pot per hour; a pending item past `close_ts` is simply refunded.
 - Voter loop: for each venue market **with an evidence pot**, past `close_ts` and within its resolution deadline,
   that the AI key has not voted on: read the resolution source and the revealed evidence; vote only at confidence
-  ≥ 0.9, with evidence `https://veiled.mdloglabs.org/v1/ai/receipts/<sha256>` (≤ 300 B). Devnet keeps
+  ≥ 0.9, with evidence `https://veiledmarkets.xyz/v1/ai/receipts/<sha256>` (≤ 300 B). Devnet keeps
   `min_voters = 3`: the AI is one bonded voter among three, never the resolver on its own (one vote also stops the
   admin path, so it votes only where the pot gives it something to read).
 - Keys: `devnet-ai-judge.json` (judge and voter, one key), funded with devnet SOL and mUSDC for vote bonds. Never logged.

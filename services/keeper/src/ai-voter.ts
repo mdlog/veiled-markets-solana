@@ -18,7 +18,7 @@ import type { Sender } from './sender.js';
 import type { Venue } from './venue.js';
 
 /** Where the vote's evidence link points (the public site proxies /v1 to the API). */
-export const RECEIPT_BASE_URL = 'https://veiled.mdloglabs.org';
+export const RECEIPT_BASE_URL = 'https://veiledmarkets.xyz';
 export const VOTE_MIN_CONFIDENCE = 0.9;
 export const VOTE_COOLDOWN_SEC = 1_800;
 /** Statuses in which vote_outcome is accepted (past close_ts): ACTIVE until someone closes it, CLOSED, PENDING_RESOLUTION. */

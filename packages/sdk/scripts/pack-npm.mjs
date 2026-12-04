@@ -55,7 +55,7 @@ const pkg = {
   files: ['dist', 'src', 'README.md', 'LICENSE'],
   dependencies: src.dependencies,
   keywords: ['solana', 'prediction-markets', 'zero-knowledge', 'groth16', 'privacy', 'ai-agents', 'evidence'],
-  homepage: 'https://veiled.mdloglabs.org',
+  homepage: 'https://veiledmarkets.xyz',
   repository: { type: 'git', url: 'git+https://github.com/mdlog/veiled-markets-solana.git', directory: 'packages/sdk' },
   publishConfig: { access: 'public' },
 };

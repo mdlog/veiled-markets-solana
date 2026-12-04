@@ -131,7 +131,7 @@ describe('a send on the demo market, judged, resolved and claimed', () => {
     // The AI resolver votes Yes with a receipt; the vote and dispute windows (10 s each) pass; Yes wins.
     const ai = mockVenueVotes(id)!.votes.find((v) => v.voter === MOCK_AI_VOTER);
     expect(ai).toMatchObject({ outcome: 1 });
-    expect(ai!.evidence).toMatch(/^https:\/\/veiled\.mdloglabs\.org\/v1\/ai\/receipts\/[0-9a-f]{64}$/);
+    expect(ai!.evidence).toMatch(/^https:\/\/veiledmarkets\.xyz\/v1\/ai\/receipts\/[0-9a-f]{64}$/);
     at(MOCK_EVIDENCE_DEMO_CLOSE + 25);
     expect(mockVenueMarkets().find((m) => m.market_id === id)).toMatchObject({ status: 'resolved', winner: 1 });
     // The claim quote: the item's payout less the fee.

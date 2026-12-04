@@ -2,7 +2,7 @@
 
 Bootstrapped on 2 December 2026, 09:49–09:58 UTC. A smoke test ran at 09:59 UTC, and its private round trip
 passed. The service runs on `127.0.0.1:18790`, reads the chain through a Helius devnet RPC since 3 Dec, and is served
-publicly at https://veiled.mdloglabs.org/v1.
+publicly at https://veiledmarkets.xyz/v1.
 
 Every figure below comes from the run's state files, which live outside the repo:
 - `/media/mdlog/mdlog/build-cache/veiled-solana/c/devnet/bootstrap.json`
@@ -523,3 +523,19 @@ endpoint, which saves the plan's credits for the service. The pm-AMM market inde
 - **Still to do.** The running service gets the fix on its next `run-service.sh` restart.
 
 Setting `HELIUS_RPC_URL` before `run-service.sh` switches the service to Helius. The scripts never echo that URL.
+
+## Hosting: Railway (since 4 Dec 2026)
+
+Until 4 Dec 2026 the API, the AI resolver and the keeper ran on the operator's desktop, behind a Cloudflare Tunnel.
+They now run as one Railway project with four services, so the deployment does not depend on one machine being on
+(`deploy/railway/README.md`):
+
+- `web`, the only public service: the built app and `serve-web.mjs`, at https://veiledmarkets.xyz;
+- `api`, with its SQLite database on a volume: moved at 09:52 UTC by stopping the desktop API and copying its
+  database (snapshot `20261204T095250-61d8327a`), so no evidence text or AI receipt was lost;
+- `resolver`, and `keeper` with the AI judge and voter (`AI_AGENT=1`), started after the desktop ones were stopped, so
+  there is one of each. As before, the API reads Helius's devnet RPC and the keeper the public endpoint.
+
+Keys and tokens are Railway variables, set from the operator's machine through stdin (`deploy/railway/secrets.sh`).
+https://veiled.mdloglabs.org still answers: it serves the same app and passes `/v1` and `/ai` to Railway, so links in
+votes cast before the move keep working.

@@ -4,7 +4,7 @@
   worked to: 3:00 for the pitch, 5:00 for the technical video (`docs/solana/research/01-judges-organizer.md` §4).
 - **The first 15 seconds.** Judges skim, so they must show the wedge on screen, not a title card: a settled market's
   **Settlement report**.
-- **Where it is recorded.** Every shot comes from the live site, https://veiled.mdloglabs.org, or from the Solana
+- **Where it is recorded.** Every shot comes from the live site, https://veiledmarkets.xyz, or from the Solana
   Explorer on devnet.
 - **What it shows.** The venue-only app of 3 Dec: real-event markets, the rules locked on chain, a private trade, the
   evidence pot, the AI's bonded vote, the AI review, the settlement report, a Portfolio refund and the For agents
@@ -23,7 +23,7 @@
 
 ## Before recording
 
-- [ ] **The live site is on the real engine.** Open https://veiled.mdloglabs.org/v1/config. It must show
+- [ ] **The live site is on the real engine.** Open https://veiledmarkets.xyz/v1/config. It must show
   `"deployed": true` and the relayer enabled, and the app must show no DEMO banner.
 - [ ] **A recording wallet** (Phantom or Solflare) on devnet.
   - It must not be the admin, relayer, keeper, screening or AI judge key (`2W4b5V…`).

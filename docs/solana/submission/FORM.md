@@ -35,7 +35,7 @@ The `TODO(traction)` line has 78 characters of room. Count again after replacing
 ```markdown
 **Every prediction-market position on Solana is public, and you cannot always check how a market was decided.** Veiled is a prediction-market venue on Solana that answers both. You deposit once; every trade, market, liquidity position and piece of evidence then goes through one zero-knowledge note pool, so the chain shows the pool, not your wallet. Money only returns to the wallet it came from. The resolution stays public, and you can check it.
 
-Status: **devnet only, unaudited, trusted setup from a one-party ceremony** (3 contributions, all by the project owner, then a mainnet beacon). Live demo: https://veiled.mdloglabs.org
+Status: **devnet only, unaudited, trusted setup from a one-party ceremony** (3 contributions, all by the project owner, then a mainnet beacon). Live demo: https://veiledmarkets.xyz
 
 ### Who it is for
 Traders whose wallet is known, so each position gets copied or traded against; people whose bet could become news because their wallet is public; agents that find facts.
@@ -110,7 +110,7 @@ line, and never round up:
 | Field | Value |
 |---|---|
 | GitHub Repository | `https://github.com/mdlog/veiled-markets-solana` (default branch `solana`) |
-| Demo URL | `https://veiled.mdloglabs.org` (devnet) |
+| Demo URL | `https://veiledmarkets.xyz` (devnet) |
 | Pitch Video URL | TODO(video): pitch video URL (script in `PITCH_VIDEO.md`, ≤ 3:00) |
 | Technical Video URL | TODO(video): technical video URL (script in `TECH_VIDEO.md`, ≤ 5:00) |
 
