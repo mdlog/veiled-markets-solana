@@ -1,6 +1,6 @@
-import { useRef, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import { Activity, ArrowRight, ArrowUpRight, Bot, Code2, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { Market } from '@/lib/store'
@@ -8,7 +8,7 @@ import { btnPrimary, btnSecondary, btnLg, Container, CountUp, EASE, Stagger, Sta
 import { formatPct, LINKS, useProtocolFacts, type LaunchApp } from './data'
 import { FEATURES } from '@/lib/solana/config'
 import { formatUsdc } from '@/lib/solana/format'
-import { HeroOrrery } from './HeroOrrery'
+import { VeilStream } from './VeilStream'
 
 const PROOF_POINTS = [
   { icon: ShieldCheck, text: 'Groth16 proofs' },
@@ -41,20 +41,17 @@ export function Hero({ app, markets, loading }: { app: LaunchApp; markets: Marke
       ? {}
       : { initial: { opacity: 0, y }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.8, ease: EASE, delay } }
 
-  // The visual drifts up a little slower than the page as the hero is scrolled away.
-  const section = useRef<HTMLElement>(null)
-  const { scrollYProgress } = useScroll({ target: section, offset: ['start start', 'end start'] })
-  const drift = useTransform(scrollYProgress, [0, 1], [0, -70])
-
   return (
-    <section ref={section} aria-labelledby="hero-title" className="relative overflow-hidden pb-16 pt-32 sm:pb-20 sm:pt-40">
+    <section aria-labelledby="hero-title" className="relative overflow-hidden pb-16 pt-32 sm:pb-20 sm:pt-40">
       <div aria-hidden className="vl-hero-light">
         <div className="vl-hero-glow" />
         <div className="vl-hero-beams" />
       </div>
 
-      <Container className="relative grid items-center gap-14 lg:grid-cols-12 lg:gap-10">
-        <div className="lg:col-span-6">
+      {/* On large screens the stream fills the right of the hero to the window's edge, behind the copy's column. */}
+      <div className="relative">
+      <Container className="grid items-center gap-10 lg:min-h-[620px] lg:grid-cols-12 lg:gap-10">
+        <div className="relative z-10 lg:col-span-6">
           <motion.a
             {...rise(0)}
             href={LINKS.contract}
@@ -162,15 +159,18 @@ export function Hero({ app, markets, loading }: { app: LaunchApp; markets: Marke
         </div>
 
         <motion.div
-          className="lg:col-span-6"
-          style={reduce ? undefined : { y: drift }}
-          {...(reduce
-            ? {}
-            : { initial: { opacity: 0, x: 36 }, animate: { opacity: 1, x: 0 }, transition: { duration: 1, ease: EASE, delay: 0.3 } })}
+          className="relative -mx-5 h-[520px] sm:-mx-8 sm:h-[580px] lg:absolute lg:-bottom-4 lg:-top-20 lg:right-0 lg:mx-0 lg:h-auto lg:w-[56vw]"
+          {...(reduce ? {} : { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 1.4, ease: EASE, delay: 0.35 } })}
         >
-          <HeroOrrery market={markets[0] ?? null} loading={loading} />
+          <VeilStream markets={markets} className="vl-stream-stage absolute inset-x-0 bottom-10 top-0 h-auto" />
+          <p className="absolute bottom-0 right-5 max-w-[24rem] text-right text-[12px] leading-snug text-vl-muted sm:right-8 lg:right-10">
+            {loading || markets.length === 0
+              ? 'Example trades: wallets, markets and amounts are made up.'
+              : 'Markets and prices are live from devnet; wallets and amounts are examples.'}
+          </p>
         </motion.div>
       </Container>
+      </div>
 
       <Container className="relative mt-20 sm:mt-24">
         <FactsStrip openMarkets={loading ? null : markets.length} />
