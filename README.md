@@ -544,8 +544,8 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
 - **Each action's nullifier rent (2 × 946,560 lamports) is not recovered.**
 
 **Privacy and product**
-- **The anonymity set is small.** A position hides among the pool's other users, and today they are almost all our
-  own test wallets. Timing gives things away: a deposit followed by a trade a minute later can be linked. Deposits and
+- **The anonymity set is small.** A position hides among the pool's other users, and today they are all our own
+  test wallets. Timing gives things away: a deposit followed by a trade a minute later can be linked. Deposits and
   withdrawals are public, so the net result of each deposit-to-exit is visible.
 - **Pooled pm-AMM settlement is all-or-nothing per market.** If pm-AMM's claim fails for a market, no private winner
   of that market can redeem until it succeeds. An expired market that is never resolved locks its shares.
@@ -750,14 +750,14 @@ File counts are at commit `33a7052` (2 Dec).
 
 ### Traction
 
-**Devnet only, no real money, and as far as we know all of it our own testing.** Read from the live indexer
+**Devnet only, no real money, and all of it our own testing.** Read from the live indexer
 (`/v1/tree`, `/v1/venue/*`) on 4 Dec 2026 at about 16:15 UTC; the depositing wallets come from each deposit
 transaction.
 
 | What | Count |
 |---|--:|
-| Wallets that deposited | 6: 4 are the team's (3 test keys and the team lead's wallet), 2 we cannot attribute |
-| Screened deposits into the pool | 32 (30 from the team's wallets) |
+| Wallets that deposited | 6, all the team's: 3 test keys, the team lead's wallet and 2 wallets for agent tests |
+| Screened deposits into the pool | 32 |
 | Relayed private actions | 122 |
 | … venue MKT_CREATE / MKT_BUY / MKT_SELL | 24 / 33 / 6 |
 | … venue LP_ADD / LP_WITHDRAW / MKT_REDEEM | 4 / 1 / 1 |
@@ -771,7 +771,7 @@ transaction.
 | Turbo rounds opened by the keeper from Pyth, SOL and BTC (since 2 Dec 22:20 UTC) | 908. Five took bets (6 bets): 3 settled, and 2 were cancelled and refunded because the winning side had no stake. Every other round had no bet and was cancelled |
 | Parlay pool | 303 mUSDC; open exposure 17.84 mUSDC on 2 tickets |
 
-We know of no outside user and count none of these wallets as users. Turbo rounds open and settle every 5 minutes
+Every wallet that deposited is the team's, so we count no users yet. Turbo rounds open and settle every 5 minutes
 from Pyth whether or not anyone bets.
 
 <!-- TODO(traction): final counts at submission. -->
