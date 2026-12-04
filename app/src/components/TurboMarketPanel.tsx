@@ -42,7 +42,10 @@ import { useThemeInk } from '@/lib/theme-colors'
 import { isChainTxId } from '@/lib/solana/config'
 import { betTurbo, claimTurbo, readTurboPrice, readTurboRound, turboNetStake } from '@/lib/solana/turbo'
 import { explainError } from '@/lib/solana/errors'
-import { drawPriceAxis } from '@/lib/turbo-chart'
+import { drawPriceAxis, easeToward, visibleCurve } from '@/lib/turbo-chart'
+
+/** The live line's tip trails the newest tick by this much, so it always has the next stretch of curve to slide along. */
+const LIVE_LAG_MS = 1100
 import { FundingNotice } from '@/components/solana/FundingNotice'
 import { useFunding } from '@/lib/solana/funding'
 import { usePrivateConfig } from '@/lib/solana/mode'
@@ -378,6 +381,11 @@ export function TurboMarketPanel({
    */
   const [selectedSide, setSelectedSide] = useState<TurboSide | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  // Where the live line is drawn up to and the price range on screen, eased frame by frame (a ref: a frame must not
+  // re-render the panel), and the canvas size its backing store was made for.
+  const viewRef = useRef<{ upTo: number | null; yMin: number | null; yMax: number | null; w: number; h: number; dpr: number }>({
+    upTo: null, yMin: null, yMax: null, w: 0, h: 0, dpr: 0,
+  })
   const navigate = useNavigate()
 
   // ── Subscribe to Pyth Hermes SSE for live ticks ──
@@ -575,233 +583,279 @@ export function TurboMarketPanel({
   // ── Draw chart (Polymarket Turbo style: right-axis price
   //    labels, bottom-axis time labels, dashed baseline with Target badge,
   //    orange line + soft fill, current-price dot + circle outline) ──
+  //    While a round is live the chart is redrawn every animation frame: x is a tick's time, the line is a monotone
+  //    curve through the prices, and its tip slides along that curve LIVE_LAG_MS behind the newest tick, so the line
+  //    grows smoothly instead of jumping a step each second. Reduced motion, candles and a frozen round draw once.
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || ticks.length < 2) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    const live = chartType === 'line' && !frozen && status === 'active' && !reduceMotion
+    const view = viewRef.current
 
-    const dpr = window.devicePixelRatio || 1
-    const rect = canvas.getBoundingClientRect()
-    canvas.width = rect.width * dpr
-    canvas.height = rect.height * dpr
-    ctx.scale(dpr, dpr)
-    ctx.textBaseline = 'alphabetic'
-
-    const w = rect.width
-    const h = rect.height
-    const PAD_RIGHT = 76   // room for right-axis price labels (wider for decimals)
-    const PAD_BOTTOM = 22  // room for bottom-axis time labels
-    const PAD_TOP = 12
-    const PAD_LEFT = 6
-    const plotW = w - PAD_LEFT - PAD_RIGHT
-    const plotH = h - PAD_TOP - PAD_BOTTOM
-
-    const prices = ticks.map((t) => t.price)
-    const times = ticks.map((t) => t.t)
-    const allPrices = [...prices, baselinePrice]
-    const minP = Math.min(...allPrices)
-    const maxP = Math.max(...allPrices)
-    const rawRange = maxP - minP || 1
-    // Pad range slightly so the line doesn't sit flush against the borders
-    const padRange = rawRange * 0.15
-    const yMin = minP - padRange
-    const yMax = maxP + padRange
-    const yRange = yMax - yMin
-
-    const xToCanvas = (i: number) =>
-      PAD_LEFT + (i / Math.max(1, prices.length - 1)) * plotW
-    const yToCanvas = (price: number) =>
-      PAD_TOP + (1 - (price - yMin) / yRange) * plotH
-
-    // Background — transparent (inherits dark container bg)
-    ctx.clearRect(0, 0, w, h)
-
-    // ── Right-aligned price labels, with grid lines unless the embed turns them off ──
-    drawPriceAxis(ctx, { yMin, yMax, plotLeft: PAD_LEFT, plotWidth: plotW, toY: yToCanvas, gridLines: showGrid, ink: themeColors.ink })
-
-    // ── Baseline (Target) — orange dashed line + label pill at top-right ──
-    const baselineY = yToCanvas(baselinePrice)
-    ctx.setLineDash([4, 4])
-    ctx.strokeStyle = '#f59e0b'   // amber-500
-    ctx.lineWidth = 1.25
-    ctx.beginPath()
-    ctx.moveTo(PAD_LEFT, baselineY + 0.5)
-    ctx.lineTo(PAD_LEFT + plotW, baselineY + 0.5)
-    ctx.stroke()
-    ctx.setLineDash([])
-
-    // "Target ↑" pill at the top edge of the baseline, anchored right
-    const targetText = 'Target'
-    ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif'
-    const tW = ctx.measureText(targetText).width + 18
-    const tH = 16
-    const tX = PAD_LEFT + plotW - tW - 4
-    const tY = Math.max(2, baselineY - tH - 2)
-    roundRect(ctx, tX, tY, tW, tH, 8)
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.25)'  // amber, translucent
-    ctx.fill()
-    ctx.fillStyle = themeColors.amberText
-    ctx.fillText(targetText, tX + 6, tY + 11)
-    // Tiny up-arrow
-    ctx.beginPath()
-    ctx.moveTo(tX + tW - 9, tY + 11)
-    ctx.lineTo(tX + tW - 5, tY + 5)
-    ctx.lineTo(tX + tW - 1, tY + 11)
-    ctx.closePath()
-    ctx.fillStyle = themeColors.amberText
-    ctx.fill()
-
-    // ── Price line / candles ──
-    const last = prices[prices.length - 1]
-    const lineColor = '#f59e0b'           // orange
-
-    if (chartType === 'candle') {
-      // ── Candlestick chart ──
-      // Use absolute 15-second buckets aligned to Unix epoch so bucket
-      // boundaries never shift as new ticks arrive. Only the last open
-      // candle changes; all closed candles are frozen.
-      const CANDLE_INTERVAL_MS = 15_000
-
-      // Align bucket start to epoch multiples of CANDLE_INTERVAL_MS
-      const firstBucket = Math.floor(times[0] / CANDLE_INTERVAL_MS) * CANDLE_INTERVAL_MS
-      const lastBucket = Math.floor(times[times.length - 1] / CANDLE_INTERVAL_MS) * CANDLE_INTERVAL_MS
-      const totalSlots = Math.max(1, (lastBucket - firstBucket) / CANDLE_INTERVAL_MS + 1)
-
-      // Build candles by fixed time bucket
-      const candleMap = new Map<number, { o: number; h: number; l: number; c: number }>()
-      for (let ti = 0; ti < times.length; ti++) {
-        const bucket = Math.floor(times[ti] / CANDLE_INTERVAL_MS) * CANDLE_INTERVAL_MS
-        const existing = candleMap.get(bucket)
-        if (existing) {
-          existing.h = Math.max(existing.h, prices[ti])
-          existing.l = Math.min(existing.l, prices[ti])
-          existing.c = prices[ti]
-        } else {
-          candleMap.set(bucket, { o: prices[ti], h: prices[ti], l: prices[ti], c: prices[ti] })
-        }
+    const draw = (now: number, dt: number) => {
+      // The backing store is resized only when the box or the pixel ratio changes, not every frame.
+      const dpr = window.devicePixelRatio || 1
+      const rect = canvas.getBoundingClientRect()
+      if (view.w !== rect.width || view.h !== rect.height || view.dpr !== dpr) {
+        canvas.width = rect.width * dpr
+        canvas.height = rect.height * dpr
+        view.w = rect.width
+        view.h = rect.height
+        view.dpr = dpr
       }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.textBaseline = 'alphabetic'
 
-      // Convert to sorted array
-      const candles = Array.from(candleMap.entries())
-        .sort((a, b) => a[0] - b[0])
-        .map(([bucket, c]) => ({ ...c, bucket }))
+      const w = rect.width
+      const h = rect.height
+      const PAD_RIGHT = 76   // room for right-axis price labels (wider for decimals)
+      const PAD_BOTTOM = 22  // room for bottom-axis time labels
+      const PAD_TOP = 12
+      const PAD_LEFT = 6
+      const plotW = w - PAD_LEFT - PAD_RIGHT
+      const plotH = h - PAD_TOP - PAD_BOTTOM
 
-      // Use total 5-min slots (20 candles) for consistent width
-      const expectedSlots = Math.max(totalSlots, 20)
-      const candleW = Math.max(4, Math.min(14, (plotW / expectedSlots) * 0.7))
+      const prices = ticks.map((t) => t.price)
+      const times = ticks.map((t) => t.t)
+      const firstT = times[0]
+      const lastT = times[times.length - 1]
 
-      for (let ci = 0; ci < candles.length; ci++) {
-        const c = candles[ci]
-        // Position by slot index from firstBucket
-        const slotIdx = (c.bucket - firstBucket) / CANDLE_INTERVAL_MS
-        const x = PAD_LEFT + ((slotIdx + 0.5) / expectedSlots) * plotW
-        const isUp = c.c >= c.o
-        const color = isUp ? '#10b981' : '#f43f5e' // green / red
+      // The time the line is drawn up to: LIVE_LAG_MS behind now while live (eased, so a late tick slows the tip
+      // instead of making it jump), the last tick otherwise.
+      const upToTarget = live ? Math.min(now - LIVE_LAG_MS, lastT) : lastT
+      view.upTo = live && view.upTo != null ? easeToward(view.upTo, upToTarget, dt, 250) : upToTarget
+      const upTo = Math.max(firstT, Math.min(view.upTo, lastT))
+      const curve = visibleCurve(ticks.map((t) => ({ x: t.t, y: t.price })), upTo)
 
-        // Wick (high-low line)
-        ctx.strokeStyle = color
-        ctx.lineWidth = 1
-        ctx.beginPath()
-        ctx.moveTo(x, yToCanvas(c.h))
-        ctx.lineTo(x, yToCanvas(c.l))
-        ctx.stroke()
-
-        // Body (open-close rect)
-        const bodyTop = yToCanvas(Math.max(c.o, c.c))
-        const bodyBot = yToCanvas(Math.min(c.o, c.c))
-        const bodyH = Math.max(1, bodyBot - bodyTop)
-        ctx.fillStyle = color
-        ctx.fillRect(x - candleW / 2, bodyTop, candleW, bodyH)
-
-        // Highlight last candle with a border
-        if (ci === candles.length - 1) {
-          ctx.strokeStyle = themeColors.ink(0.3)
-          ctx.lineWidth = 1
-          ctx.strokeRect(x - candleW / 2, bodyTop, candleW, bodyH)
-        }
+      // The price range of what is drawn (the curve never leaves its prices), padded so the line does not sit on the
+      // border; eased while live so the scale glides instead of jumping when a new high or low arrives.
+      let minP = Math.min(baselinePrice, curve.head.y)
+      let maxP = Math.max(baselinePrice, curve.head.y)
+      for (let k = 0; k < ticks.length && ticks[k].t <= upTo; k++) {
+        minP = Math.min(minP, ticks[k].price)
+        maxP = Math.max(maxP, ticks[k].price)
       }
-    } else {
-      // ── Line chart with fill ──
-      const fillTop = 'rgba(249, 115, 22, 0.18)'
-      const fillBot = 'rgba(249, 115, 22, 0.0)'
-      const grad = ctx.createLinearGradient(0, PAD_TOP, 0, PAD_TOP + plotH)
-      grad.addColorStop(0, fillTop)
-      grad.addColorStop(1, fillBot)
+      const padRange = (maxP - minP || 1) * 0.15
+      view.yMin = live && view.yMin != null ? easeToward(view.yMin, minP - padRange, dt, 350) : minP - padRange
+      view.yMax = live && view.yMax != null ? easeToward(view.yMax, maxP + padRange, dt, 350) : maxP + padRange
+      const yMin = view.yMin
+      const yMax = view.yMax
+      const yRange = yMax - yMin || 1
 
+      // x is a tick's time, from the first tick to where the line is drawn up to.
+      const tEnd = Math.max(upTo, firstT + 1)
+      const xToCanvas = (t: number) => PAD_LEFT + ((t - firstT) / (tEnd - firstT)) * plotW
+      const yToCanvas = (price: number) =>
+        PAD_TOP + (1 - (price - yMin) / yRange) * plotH
+
+      // Background — transparent (inherits dark container bg)
+      ctx.clearRect(0, 0, w, h)
+
+      // ── Right-aligned price labels, with grid lines unless the embed turns them off ──
+      drawPriceAxis(ctx, { yMin, yMax, plotLeft: PAD_LEFT, plotWidth: plotW, toY: yToCanvas, gridLines: showGrid, ink: themeColors.ink })
+
+      // ── Baseline (Target) — orange dashed line + label pill at top-right ──
+      const baselineY = yToCanvas(baselinePrice)
+      ctx.setLineDash([4, 4])
+      ctx.strokeStyle = '#f59e0b'   // amber-500
+      ctx.lineWidth = 1.25
       ctx.beginPath()
-      ctx.moveTo(xToCanvas(0), PAD_TOP + plotH)
-      for (let i = 0; i < prices.length; i++) {
-        ctx.lineTo(xToCanvas(i), yToCanvas(prices[i]))
-      }
-      ctx.lineTo(xToCanvas(prices.length - 1), PAD_TOP + plotH)
+      ctx.moveTo(PAD_LEFT, baselineY + 0.5)
+      ctx.lineTo(PAD_LEFT + plotW, baselineY + 0.5)
+      ctx.stroke()
+      ctx.setLineDash([])
+
+      // "Target ↑" pill at the top edge of the baseline, anchored right
+      const targetText = 'Target'
+      ctx.font = 'bold 10px ui-sans-serif, system-ui, sans-serif'
+      const tW = ctx.measureText(targetText).width + 18
+      const tH = 16
+      const tX = PAD_LEFT + plotW - tW - 4
+      const tY = Math.max(2, baselineY - tH - 2)
+      roundRect(ctx, tX, tY, tW, tH, 8)
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.25)'  // amber, translucent
+      ctx.fill()
+      ctx.fillStyle = themeColors.amberText
+      ctx.fillText(targetText, tX + 6, tY + 11)
+      // Tiny up-arrow
+      ctx.beginPath()
+      ctx.moveTo(tX + tW - 9, tY + 11)
+      ctx.lineTo(tX + tW - 5, tY + 5)
+      ctx.lineTo(tX + tW - 1, tY + 11)
       ctx.closePath()
-      ctx.fillStyle = grad
+      ctx.fillStyle = themeColors.amberText
       ctx.fill()
 
-      // Line
+      // ── Price line / candles ──
+      // The price at the line's tip (candles: the last tick).
+      const last = chartType === 'candle' ? prices[prices.length - 1] : curve.head.y
+      const lineColor = '#f59e0b'           // orange
+
+      if (chartType === 'candle') {
+        // ── Candlestick chart ──
+        // Use absolute 15-second buckets aligned to Unix epoch so bucket
+        // boundaries never shift as new ticks arrive. Only the last open
+        // candle changes; all closed candles are frozen.
+        const CANDLE_INTERVAL_MS = 15_000
+
+        // Align bucket start to epoch multiples of CANDLE_INTERVAL_MS
+        const firstBucket = Math.floor(times[0] / CANDLE_INTERVAL_MS) * CANDLE_INTERVAL_MS
+        const lastBucket = Math.floor(times[times.length - 1] / CANDLE_INTERVAL_MS) * CANDLE_INTERVAL_MS
+        const totalSlots = Math.max(1, (lastBucket - firstBucket) / CANDLE_INTERVAL_MS + 1)
+
+        // Build candles by fixed time bucket
+        const candleMap = new Map<number, { o: number; h: number; l: number; c: number }>()
+        for (let ti = 0; ti < times.length; ti++) {
+          const bucket = Math.floor(times[ti] / CANDLE_INTERVAL_MS) * CANDLE_INTERVAL_MS
+          const existing = candleMap.get(bucket)
+          if (existing) {
+            existing.h = Math.max(existing.h, prices[ti])
+            existing.l = Math.min(existing.l, prices[ti])
+            existing.c = prices[ti]
+          } else {
+            candleMap.set(bucket, { o: prices[ti], h: prices[ti], l: prices[ti], c: prices[ti] })
+          }
+        }
+
+        // Convert to sorted array
+        const candles = Array.from(candleMap.entries())
+          .sort((a, b) => a[0] - b[0])
+          .map(([bucket, c]) => ({ ...c, bucket }))
+
+        // Use total 5-min slots (20 candles) for consistent width
+        const expectedSlots = Math.max(totalSlots, 20)
+        const candleW = Math.max(4, Math.min(14, (plotW / expectedSlots) * 0.7))
+
+        for (let ci = 0; ci < candles.length; ci++) {
+          const c = candles[ci]
+          // Position by slot index from firstBucket
+          const slotIdx = (c.bucket - firstBucket) / CANDLE_INTERVAL_MS
+          const x = PAD_LEFT + ((slotIdx + 0.5) / expectedSlots) * plotW
+          const isUp = c.c >= c.o
+          const color = isUp ? '#10b981' : '#f43f5e' // green / red
+
+          // Wick (high-low line)
+          ctx.strokeStyle = color
+          ctx.lineWidth = 1
+          ctx.beginPath()
+          ctx.moveTo(x, yToCanvas(c.h))
+          ctx.lineTo(x, yToCanvas(c.l))
+          ctx.stroke()
+
+          // Body (open-close rect)
+          const bodyTop = yToCanvas(Math.max(c.o, c.c))
+          const bodyBot = yToCanvas(Math.min(c.o, c.c))
+          const bodyH = Math.max(1, bodyBot - bodyTop)
+          ctx.fillStyle = color
+          ctx.fillRect(x - candleW / 2, bodyTop, candleW, bodyH)
+
+          // Highlight last candle with a border
+          if (ci === candles.length - 1) {
+            ctx.strokeStyle = themeColors.ink(0.3)
+            ctx.lineWidth = 1
+            ctx.strokeRect(x - candleW / 2, bodyTop, candleW, bodyH)
+          }
+        }
+      } else {
+        // ── Line chart with fill ──
+        const fillTop = 'rgba(249, 115, 22, 0.18)'
+        const fillBot = 'rgba(249, 115, 22, 0.0)'
+        const grad = ctx.createLinearGradient(0, PAD_TOP, 0, PAD_TOP + plotH)
+        grad.addColorStop(0, fillTop)
+        grad.addColorStop(1, fillBot)
+
+        // The monotone curve through the prices: rounded joins, never a high or a low that no tick had.
+        const traceCurve = () => {
+          ctx.moveTo(xToCanvas(curve.start.x), yToCanvas(curve.start.y))
+          for (const sg of curve.segs) {
+            ctx.bezierCurveTo(xToCanvas(sg.c1.x), yToCanvas(sg.c1.y), xToCanvas(sg.c2.x), yToCanvas(sg.c2.y), xToCanvas(sg.end.x), yToCanvas(sg.end.y))
+          }
+        }
+        ctx.beginPath()
+        traceCurve()
+        ctx.lineTo(xToCanvas(curve.head.x), PAD_TOP + plotH)
+        ctx.lineTo(xToCanvas(curve.start.x), PAD_TOP + plotH)
+        ctx.closePath()
+        ctx.fillStyle = grad
+        ctx.fill()
+
+        // Line
+        ctx.beginPath()
+        traceCurve()
+        ctx.strokeStyle = lineColor
+        ctx.lineWidth = 2
+        ctx.lineJoin = 'round'
+        ctx.lineCap = 'round'
+        ctx.stroke()
+      }
+
+      // ── X-axis time labels (5 evenly spaced ticks) ──
+      if (times.length >= 2) {
+        ctx.fillStyle = themeColors.ink(0.35)
+        ctx.font = '10px ui-monospace, SFMono-Regular, monospace'
+        ctx.textAlign = 'center'
+        const labels = 5
+        for (let i = 0; i < labels; i++) {
+          const at = firstT + (i / (labels - 1)) * (tEnd - firstT)
+          const x = xToCanvas(at)
+          const t = new Date(at)
+          const label = t.toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: true,
+          })
+          ctx.fillText(label, x, h - 6)
+        }
+        ctx.textAlign = 'left'
+      }
+
+      // ── Current price dot + outer circle outline at the rightmost point ──
+      const lastX = chartType === 'candle' ? PAD_LEFT + plotW : xToCanvas(curve.head.x)
+      const lastY = yToCanvas(last)
+
+      // Horizontal dashed line at current price level (color-coded vs baseline)
+      const currentLineColor = last >= baselinePrice ? '#10b981' : '#f43f5e' // emerald-500 / rose-500
+      ctx.setLineDash([4, 4])
+      ctx.strokeStyle = currentLineColor
+      ctx.lineWidth = 1.25
       ctx.beginPath()
-      for (let i = 0; i < prices.length; i++) {
-        const x = xToCanvas(i)
-        const y = yToCanvas(prices[i])
-        if (i === 0) ctx.moveTo(x, y)
-        else ctx.lineTo(x, y)
-      }
-      ctx.strokeStyle = lineColor
-      ctx.lineWidth = 2
-      ctx.lineJoin = 'round'
-      ctx.lineCap = 'round'
+      ctx.moveTo(PAD_LEFT, lastY + 0.5)
+      ctx.lineTo(PAD_LEFT + plotW, lastY + 0.5)
       ctx.stroke()
+      ctx.setLineDash([])
+
+      // Outer circle outline (the "ring" in the screenshot)
+      ctx.beginPath()
+      ctx.arc(lastX, lastY, 7, 0, Math.PI * 2)
+      ctx.strokeStyle = lineColor
+      ctx.lineWidth = 1.5
+      ctx.stroke()
+      // Filled inner dot
+      ctx.beginPath()
+      ctx.arc(lastX, lastY, 3.5, 0, Math.PI * 2)
+      ctx.fillStyle = lineColor
+      ctx.fill()
     }
 
-    // ── X-axis time labels (5 evenly spaced ticks) ──
-    if (times.length >= 2) {
-      ctx.fillStyle = themeColors.ink(0.35)
-      ctx.font = '10px ui-monospace, SFMono-Regular, monospace'
-      ctx.textAlign = 'center'
-      const ticks = 5
-      for (let i = 0; i < ticks; i++) {
-        const idx = Math.round((i / (ticks - 1)) * (times.length - 1))
-        const x = xToCanvas(idx)
-        const t = new Date(times[idx])
-        const label = t.toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-          hour12: true,
-        })
-        ctx.fillText(label, x, h - 6)
-      }
-      ctx.textAlign = 'left'
+    if (!live) {
+      draw(Date.now(), Infinity)
+      return
     }
-
-    // ── Current price dot + outer circle outline at the rightmost point ──
-    const lastX = xToCanvas(prices.length - 1)
-    const lastY = yToCanvas(last)
-
-    // Horizontal dashed line at current price level (color-coded vs baseline)
-    const currentLineColor = last >= baselinePrice ? '#10b981' : '#f43f5e' // emerald-500 / rose-500
-    ctx.setLineDash([4, 4])
-    ctx.strokeStyle = currentLineColor
-    ctx.lineWidth = 1.25
-    ctx.beginPath()
-    ctx.moveTo(PAD_LEFT, lastY + 0.5)
-    ctx.lineTo(PAD_LEFT + plotW, lastY + 0.5)
-    ctx.stroke()
-    ctx.setLineDash([])
-
-    // Outer circle outline (the "ring" in the screenshot)
-    ctx.beginPath()
-    ctx.arc(lastX, lastY, 7, 0, Math.PI * 2)
-    ctx.strokeStyle = lineColor
-    ctx.lineWidth = 1.5
-    ctx.stroke()
-    // Filled inner dot
-    ctx.beginPath()
-    ctx.arc(lastX, lastY, 3.5, 0, Math.PI * 2)
-    ctx.fillStyle = lineColor
-    ctx.fill()
-  }, [ticks, baselinePrice, chartType, showGrid, themeColors])
+    let raf = 0
+    let prev = performance.now()
+    const frame = (ts: number) => {
+      const dt = Math.max(0, ts - prev)
+      prev = ts
+      draw(Date.now(), dt)
+      raf = requestAnimationFrame(frame)
+    }
+    raf = requestAnimationFrame(frame)
+    return () => cancelAnimationFrame(raf)
+  }, [ticks, baselinePrice, chartType, showGrid, themeColors, frozen, status])
 
   // ── Private funding: the bet spends private notes; short of them, deposit first (a separate public step) ──
   const betMicro = BigInt(Math.max(0, Math.round((parseFloat(betAmount) || 0) * 1_000_000)))
