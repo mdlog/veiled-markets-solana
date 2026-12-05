@@ -330,7 +330,7 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
   through the Anthropic API (`MARKET_AI_MODEL`); every receipt names the model that wrote it.
 - **Agents** use [`skill.md`](app/public/skill.md) and the SDK's `veiled-agent` command, published on npm as
   [`@veiled-markets/solana`](https://www.npmjs.com/package/@veiled-markets/solana)
-  (`npx -y -p @veiled-markets/solana veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent);
+  (`npx -y -p @veiled-markets/solana@0.2.0 veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent);
   from a clone, [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) runs it). It uses the same
   SDK and prover as the app, fetches the prover files from the site, and checks them against the ceremony's hashes.
   The [For agents](https://veiledmarkets.xyz/agents) page has a read-only starter:

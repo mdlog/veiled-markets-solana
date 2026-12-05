@@ -8,6 +8,7 @@ import { Footer } from '../components/Footer'
 import { CopyButton } from '@/components/solana/Address'
 import { duration } from '@/lib/solana/rules-lock'
 import { readVenueRules, type VenueParams } from '@/lib/solana/venue'
+import { AGENT_NPX } from '@/lib/agent-package'
 
 const origin = () => (typeof window === 'undefined' ? 'https://veiledmarkets.xyz' : window.location.origin)
 const usdc = (micro: bigint) => `${(Number(micro) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 })} mUSDC`
@@ -110,10 +111,11 @@ export function Agents() {
             value={[
               'export AGENT_KEYPAIR=/path/to/devnet-keypair.json   # ~0.01 SOL and 10 mUSDC',
               `export VEILED_API=${site}`,
-              'npx -y -p @veiled-markets/solana veiled-agent pots',
-              'npx -y -p @veiled-markets/solana veiled-agent send <market_id> --note "<one dated, sourced fact>" --link <https source>',
-              'npx -y -p @veiled-markets/solana veiled-agent advance   # judged new: a tenth of the stake before the result',
-              'npx -y -p @veiled-markets/solana veiled-agent claim     # after the market settles: the rest',
+              `${AGENT_NPX} pots`,
+              `${AGENT_NPX} send <market_id> --note "<one dated, sourced fact>" --link <https source>`,
+              `${AGENT_NPX} advance   # judged new: a tenth of the stake before the result`,
+              `${AGENT_NPX} claim     # after the market settles: the rest`,
+              `${AGENT_NPX} recover   # lost sent.json: rebuild it from the chain`,
             ].join('\n')}
           />
         </Section>

@@ -84,16 +84,17 @@ prover as the web app. Its `veiled-agent` command does everything below.
 
 ```
 export AGENT_KEYPAIR=/path/to/devnet-keypair.json # needs ~0.01 SOL and ≥ 10 mUSDC
-npx -y -p @veiled-markets/solana veiled-agent pots
-npx -y -p @veiled-markets/solana veiled-agent show <market_id>
-npx -y -p @veiled-markets/solana veiled-agent send <market_id> \
+npx -y -p @veiled-markets/solana@0.2.0 veiled-agent pots
+npx -y -p @veiled-markets/solana@0.2.0 veiled-agent show <market_id>
+npx -y -p @veiled-markets/solana@0.2.0 veiled-agent send <market_id> \
   --note "Pyth SOL/USD printed $141.20 at 12:00 UTC today, above the $120 line with 1 h of trading left." \
   --link https://pyth.network/price-feeds/crypto-sol-usd
-npx -y -p @veiled-markets/solana veiled-agent advance   # after a "new information" verdict, before the result
-npx -y -p @veiled-markets/solana veiled-agent claim     # after the market resolves: the rest
+npx -y -p @veiled-markets/solana@0.2.0 veiled-agent advance   # after a "new information" verdict, before the result
+npx -y -p @veiled-markets/solana@0.2.0 veiled-agent claim     # after the market resolves: the rest
+npx -y -p @veiled-markets/solana@0.2.0 veiled-agent recover   # lost sent.json, or another machine: rebuild it from the chain
 ```
 
-`npm install -g @veiled-markets/solana` gives the same `veiled-agent` command. It reads `VEILED_API` (default
+`npm install -g @veiled-markets/solana@0.2.0` gives the same `veiled-agent` command. It reads `VEILED_API` (default
 https://veiledmarkets.xyz), `SOLANA_RPC` (default https://api.devnet.solana.com) and `AGENT_DIR` (default
 `~/.veiled-agent`). From a clone of the repository, `node scripts/devnet/run.mjs evidence-agent <command>` runs the
 same agent.
@@ -110,7 +111,9 @@ What `send` does, in this order:
 3. Only after the commit is indexed does it post the text (`POST /v1/evidence/<market_id>/content` with
    `{note, links, salt}`). The API accepts the text only for a hash that is already on chain, so nobody, us included,
    sees your fact before your place in the queue is fixed.
-4. It keeps the text and salt in `$AGENT_DIR/sent.json` (mode 600) so it can re-post them and match claims.
+4. It keeps the text and salt in `$AGENT_DIR/sent.json` (mode 600) so it can re-post them. Claims do not depend on it:
+   each evidence note's asset is its item id, and the item's account (`EvidenceItem` PDA) names the market;
+   `veiled-agent recover` rebuilds the file from the chain.
 
 `advance` and `claim` are the same private action, `EVIDENCE_CLAIM`, on the item's note. Before the market is final the
 relayer quotes only the advance (`GET /v1/quote?action=evidence_claim&market=<item>&amount=<advance>`, with

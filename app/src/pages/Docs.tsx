@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { Footer } from '../components/Footer'
 import { FEATURES, PMAMM_PROGRAM, SETUP_LEVEL, USDC_FAUCET_URL, VEILED_PROGRAM } from '@/lib/solana/config'
+import { AGENT_NPX } from '@/lib/agent-package'
 
 // ============================================================================
 // Docs: the developer reference for Veiled Markets on Solana devnet. Route /docs (/api-docs redirects here).
@@ -1203,7 +1204,7 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
               <C>veiled_venue::execute</C> accepts calls only from the Veiled program&apos;s Authority PDA. The SDK
               builds every argument below (<C>planTransact</C>). It is on npm as <C>@veiled-markets/solana</C> (Node 22
               or later); its <C>veiled-agent</C> command lists the open evidence pots and sends, advances and claims
-              evidence: <C>npx -y -p @veiled-markets/solana veiled-agent pots</C>. The source is <C>packages/sdk</C>.
+              evidence: <C>{AGENT_NPX} pots</C>. The source is <C>packages/sdk</C>.
             </P>
             <H3>veiled: transact</H3>
             <CodeBlock title="transact(nf1: [u8; 32], nf2: [u8; 32], args: TransactArgs)">{`TransactArgs {
