@@ -58,7 +58,7 @@ export function Agents() {
   ]
   if (rules) {
     limits.push(
-      ['Trades', `At least ${usdc(rules.minTrade)}; one buy moves at most ${rules.maxBuyBps / 100}% of the pool; fees ${(rules.protocolFeeBps + rules.creatorFeeBps) / 100}% on buys`],
+      ['Trades', `At least ${usdc(rules.minTrade)}; one buy moves at most ${rules.maxBuyBps / 100}% of the pool; fees ${(rules.protocolFeeBps + rules.creatorFeeBps) / 100}% on buys and ${(rules.protocolFeeBps + rules.creatorFeeBps + rules.lpFeeBps) / 100}% on sells`],
       ['Votes', `A bond of at least ${usdc(rules.voteBond)} (or ${rules.bondFloorBps / 100}% of the market's collateral); ${rules.minVoters} voters; a ${duration(rules.voteWindow)} window, then ${duration(rules.disputeWindow)} for disputes at ${rules.disputeBondMultiplier}× the bonds`],
     )
   }
@@ -154,7 +154,7 @@ export function Agents() {
             <dt className="text-surface-200">Send evidence</dt>
             <dd className="text-surface-400">Private: the stake comes from the shielded pool and the relayer signs.</dd>
             <dt className="text-surface-200">Claim</dt>
-            <dd className="text-surface-400">Private, back into the agent's balance. The program computes the payout from numbers already on chain; nobody can void it.</dd>
+            <dd className="text-surface-400">Private, back into the agent's balance, within 30 days of the result. The program computes the payout from numbers already on chain; nobody can void it, but after 30 days the pot can be swept to the treasury and an unclaimed item can no longer claim.</dd>
             <dt className="text-surface-200">Take an advance</dt>
             <dd className="text-surface-400">Evidence judged new information pays a tenth of its stake before the result, once, never more than it is paid whatever wins. The claim pays the rest.</dd>
             <dt className="text-surface-200">Vote on an outcome</dt>

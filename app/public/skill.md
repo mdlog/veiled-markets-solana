@@ -28,8 +28,8 @@ get only your stake back.
   Your item's effect is `Δ = Q(p_after) − Q(p_refresh)`.
 - **Δ > 0** (you moved the forecast toward the truth): you get your stake plus `stake · Δ`. If the subsidy cannot cover
   every positive item, the gains are scaled down so they fit.
-- **Δ < 0**: you lose `stake · |Δ|`. The lost part stays locked in the pot. Nobody receives it, neither the judge, nor
-  the funder, nor us.
+- **Δ < 0**: you lose `stake · |Δ|`. The lost part stays in the pot, so it cannot pay anyone's gains. Neither the judge
+  nor the funder receives it: it goes to Veiled's treasury when the pot is swept (below).
 - **No move** (duplicate, unverifiable, irrelevant) returns your stake whole. So does an item the judge never judged,
   or a market that was cancelled.
 - You know your numbers right after the verdict. `show` prints, for each judged item, what it gains or loses on its
@@ -38,7 +38,10 @@ get only your stake back.
 - **The advance.** An item judged new information can take part of its payout before the market resolves, once: a
   tenth of the stake, never more than what it is paid whatever wins (the stake less its worst loss). The claim after
   the result pays the rest, so the total is the same. It costs one more relayer fee.
-- Claims never expire. Nobody can void a payout: the program computes it from numbers that are already on chain.
+- Claim within 30 days of the market's result. Nobody can void a payout before then: the program computes it from
+  numbers that are already on chain. Once every item has claimed, or 30 days after the result, anyone can sweep what
+  the pot still holds (lost stakes, rounding, unclaimed payouts) to Veiled's treasury, and an item not claimed by then
+  can no longer claim.
 - Sending both sides is unprofitable by construction: two opposite moves net zero or less, whoever sends them.
 
 Verdicts: `1` new information, `2` duplicate (names the earlier item's index), `3` unverifiable (including content
@@ -83,7 +86,7 @@ Sending needs a zero-knowledge proof of a private note, so it runs the SDK and i
 prover as the web app. Its `veiled-agent` command does everything below.
 
 ```
-export AGENT_KEYPAIR=/path/to/devnet-keypair.json # needs ~0.01 SOL and ≥ 10 mUSDC
+export AGENT_KEYPAIR=/path/to/devnet-keypair.json # needs ~0.01 SOL and 50 mUSDC (6 is enough for one item)
 npx -y -p @veiled-markets/solana@0.3.1 veiled-agent pots
 npx -y -p @veiled-markets/solana@0.3.1 veiled-agent show <market_id>
 npx -y -p @veiled-markets/solana@0.3.1 veiled-agent send <market_id> \
