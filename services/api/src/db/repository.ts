@@ -1460,8 +1460,8 @@ export class Repository {
   /** Stores an item's content under its hash. False when that hash was already stored (content never changes). */
   async putEvidenceContent(row: Omit<EvidenceContentRow, 'createdAt'>): Promise<boolean> {
     const changed = await this.db.run(
-      'INSERT INTO evidence_content (hash, market_id, item, item_id, item_index, note, links, salt, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (hash) DO NOTHING',
-      [row.hash, row.marketId, row.item, row.itemId, row.index, row.note, JSON.stringify(row.links), row.salt, Date.now()],
+      'INSERT INTO evidence_content (hash, market_id, item, item_id, item_index, note, links, salt, author_key, author_sig, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (hash) DO NOTHING',
+      [row.hash, row.marketId, row.item, row.itemId, row.index, row.note, JSON.stringify(row.links), row.salt, row.authorKey ?? null, row.authorSig ?? null, Date.now()],
     );
     return changed > 0;
   }
@@ -1470,7 +1470,51 @@ export class Repository {
     return {
       hash: String(r.hash), marketId: String(r.market_id), item: String(r.item), itemId: String(r.item_id), index: n(r.item_index),
       note: String(r.note), links: JSON.parse(String(r.links)) as string[], salt: String(r.salt), createdAt: n(r.created_at),
+      ...(r.author_key != null && r.author_sig != null ? { authorKey: String(r.author_key), authorSig: String(r.author_sig) } : {}),
     };
+  }
+
+  /** Every content signed with a handle key (the board filters them to revealed pots). */
+  async authoredEvidenceContents(): Promise<EvidenceContentRow[]> {
+    const rows = await this.db.all('SELECT * FROM evidence_content WHERE author_key IS NOT NULL ORDER BY created_at');
+    return rows.map((r) => this.evidenceContentRow(r));
+  }
+
+  /**
+   * Registers a handle: first come, one name per key and one key per name, never changed. `same` when this exact pair
+   * is already registered.
+   */
+  async putEvidenceHandle(row: Omit<EvidenceHandleRow, 'createdAt'>): Promise<'created' | 'same' | 'name_taken' | 'key_named'> {
+    const check = async (): Promise<'same' | 'name_taken' | 'key_named' | null> => {
+      const [byName] = await this.db.all('SELECT author_key FROM evidence_handles WHERE name = $1', [row.name]);
+      if (byName) return String(byName.author_key) === row.key ? 'same' : 'name_taken';
+      const [byKey] = await this.db.all('SELECT name FROM evidence_handles WHERE author_key = $1', [row.key]);
+      return byKey ? 'key_named' : null;
+    };
+    const before = await check();
+    if (before) return before;
+    const changed = await this.db.run(
+      'INSERT INTO evidence_handles (name, author_key, sig, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
+      [row.name, row.key, row.sig, Date.now()],
+    );
+    return changed > 0 ? 'created' : ((await check()) ?? 'name_taken');
+  }
+
+  async evidenceHandle(name: string): Promise<EvidenceHandleRow | null> {
+    const [r] = await this.db.all('SELECT * FROM evidence_handles WHERE name = $1', [name]);
+    return r ? { name: String(r.name), key: String(r.author_key), sig: String(r.sig), createdAt: n(r.created_at) } : null;
+  }
+
+  /** The registered name of each of `keys` that has one. */
+  async evidenceHandleNames(keys: readonly string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const uniq = [...new Set(keys)];
+    for (let i = 0; i < uniq.length; i += 200) {
+      const part = uniq.slice(i, i + 200);
+      const rows = await this.db.all(`SELECT name, author_key FROM evidence_handles WHERE author_key IN (${part.map((_, k) => `$${k + 1}`).join(', ')})`, part);
+      for (const r of rows) out.set(String(r.author_key), String(r.name));
+    }
+    return out;
   }
 
   async evidenceContent(marketId: string, hash: string): Promise<EvidenceContentRow | null> {
@@ -1548,6 +1592,19 @@ export interface EvidenceContentRow {
   note: string;
   links: string[];
   salt: string;
+  /** The handle key that signed the item, and its signature (absent: anonymous). */
+  authorKey?: string;
+  authorSig?: string;
+  createdAt: number;
+}
+
+/** A registered evidence handle. */
+export interface EvidenceHandleRow {
+  name: string;
+  /** The ed25519 key, base58. */
+  key: string;
+  /** The key's signature over the registration (evidence-author.ts `handleMessage`), hex. */
+  sig: string;
   createdAt: number;
 }
 

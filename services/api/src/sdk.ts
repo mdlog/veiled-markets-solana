@@ -35,8 +35,12 @@ export { ACTION as SDK_ACTION, KIND, VENUE_PROGRAM_ID as SDK_VENUE_PROGRAM_ID } 
 // payout twin of execute.rs `claim` (packages/sdk/src/venue/evidence.ts).
 export {
   EVIDENCE_ITEM_BYTES, EVIDENCE_ITEM_LEGACY_BYTES, EVIDENCE_POT_BYTES, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator,
-  evidenceAdvanceDue, evidenceClaimPayout, evidenceContentHash, evidenceItemAddress, evidenceItemId, evidenceItemPayout, evidencePotAddress,
-  VERDICT, type EvidenceItem, type EvidencePot,
+  evidenceAdvanceDue, evidenceAuthorBlind, evidenceClaimPayout, evidenceContentHash, evidenceItemAddress, evidenceItemId, evidenceItemPayout,
+  evidencePotAddress, VERDICT, type EvidenceItem, type EvidencePot,
 } from '../../../packages/sdk/src/venue/evidence.js';
+// Evidence handles (optional, the sender's choice): the naming rule and the two ed25519 checks.
+export {
+  HANDLE_NAME, RESERVED_HANDLES, verifyEvidenceAuthor, verifyHandle, type EvidenceAuthor, type HandleRegistration,
+} from '../../../packages/sdk/src/venue/evidence-author.js';
 // The accounts after transact's own for the parlay and evidence actions (EVIDENCE: `[EvidencePot (w), Market]`).
 export { transactRemainingAccounts } from '../../../packages/sdk/src/program/instructions.js';

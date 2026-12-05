@@ -58,6 +58,11 @@ export interface ApiContent {
   note: string;
   links: string[];
   salt: string;
+  /**
+   * For an item its sender signed with a handle: sha256(key ‖ salt), so the hash can be checked. The API never sends the
+   * key, and the judge never sees who sent the item.
+   */
+  blind?: string;
 }
 
 /** The market body behind `Market.metadata_hash` (GET /v1/venue/metadata/:hash). */
@@ -217,7 +222,7 @@ export class HttpEvidenceApi implements EvidenceApi {
     if (r.status === 404) return null;
     if (r.status !== 200) throw new HttpError(r.status, why(r.status, r.body));
     const b = r.body as ApiContent;
-    return { note: b.note, links: b.links, salt: b.salt };
+    return { note: b.note, links: b.links, salt: b.salt, ...(typeof b.blind === 'string' ? { blind: b.blind } : {}) };
   }
 
   async postReceipt(rec: ReceiptPost): Promise<void> {

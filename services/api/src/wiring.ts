@@ -23,7 +23,7 @@ import { PM_AMM_USDC, type ClusterName } from './sdk.js';
 import { ProofVerifier } from './veiled/ext.js';
 import { VeiledProgram } from './veiled/program.js';
 import { VeiledState } from './veiled/state.js';
-import { VenueProgram } from './venue/program.js';
+import { VENUE_STATUS, VenueProgram } from './venue/program.js';
 import { VenueState } from './venue/state.js';
 import { HermesStream } from './venue/hermes.js';
 import { EvidenceService, EvidenceState } from './venue/evidence.js';
@@ -49,7 +49,18 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
   const venueState = venueProgram ? new VenueState(venueProgram, conn, { marketsMs: cfg.venue.refreshSec * 1000, accountMs: cfg.venue.accountCacheMs }) : undefined;
   const venue = venueProgram && venueState ? { program: venueProgram, state: venueState } : undefined;
   // Evidence pots (EVIDENCE-DESIGN §5) live on the venue program: on with it.
-  const evidence = venueProgram ? new EvidenceService({ state: new EvidenceState(venueProgram.programId, conn), repo }) : undefined;
+  // The board settles an item once its market is final: the winner when resolved, 0 when cancelled.
+  const outcomes = venueState
+    ? async () => {
+        const out = new Map<string, number>();
+        for (const m of (await venueState.getMarkets()).values()) {
+          if (m.status === VENUE_STATUS.RESOLVED && m.winner > 0) out.set(m.id.toString(), m.winner);
+          else if (m.status === VENUE_STATUS.CANCELLED) out.set(m.id.toString(), 0);
+        }
+        return out;
+      }
+    : undefined;
+  const evidence = venueProgram ? new EvidenceService({ state: new EvidenceState(venueProgram.programId, conn), repo, ...(outcomes ? { outcomes } : {}) }) : undefined;
 
   const signer = cfg.screening.secretKey ? new ScreeningSigner(cfg.screening.secretKey) : undefined;
   const provider = cfg.screening.range ? new RangeProvider(cfg.screening.range) : new DenylistProvider(cfg.screening.denylist);

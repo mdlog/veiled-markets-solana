@@ -6,4 +6,5 @@ export * as turbo from './turbo.js';
 export * as parlay from './parlay.js';
 export * as instructions from './instructions.js';
 export * as evidence from './evidence.js';
+export * as evidenceAuthor from './evidence-author.js';
 export * as opening from './opening.js';

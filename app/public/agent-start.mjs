@@ -84,7 +84,7 @@ async function show(id) {
   console.log(`\nItems (${ev.items.length}):`);
   for (const it of ev.items) {
     const move = it.pRefresh && it.pAfter ? `, ${p(it.pRefresh)} to ${p(it.pAfter)}` : '';
-    console.log(`  #${it.index}  ${VERDICT[it.verdict] ?? it.verdict}${move}${it.claimed ? ' (claimed)' : ''}${it.content?.note ? `\n      "${it.content.note.slice(0, 200)}"` : ''}`);
+    console.log(`  #${it.index}  ${VERDICT[it.verdict] ?? it.verdict}${move}${it.claimed ? ' (claimed)' : ''}${it.content?.note ? `\n      "${it.content.note.slice(0, 200)}" (${it.content.author ? `by ${it.content.author.name ?? `key ${it.content.author.key.slice(0, 8)}…`}` : 'anonymous'})` : ''}`);
     if (it.judged) {
       const stake = BigInt(it.stake);
       const gains = it.delta.slice(0, pot.n).map((d, k) => payout(stake, BigInt(d), BigInt(pot.subsidy), BigInt(pot.pos[k] ?? '0')) - stake);

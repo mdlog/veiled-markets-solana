@@ -20,7 +20,7 @@ import {
 } from './evidence-agent.js';
 import type { Logger } from './log.js';
 import {
-  type EvidenceItem, type EvidencePot, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceContentHash, judgeEvidenceIx,
+  type EvidenceItem, type EvidencePot, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceAuthoredHash, evidenceContentHash, judgeEvidenceIx,
   marketPda,
 } from './sdk.js';
 import type { Sender } from './sender.js';
@@ -111,8 +111,14 @@ async function contentOf(d: JudgeDeps, marketId: bigint, item: EvidenceItem): Pr
   if (cached) return { status: 'ok', content: cached };
   const c = await d.api.content(marketId.toString(), h);
   if (!c) return { status: 'missing', content: null };
-  const ok = Array.isArray(c.links) && typeof c.note === 'string' && typeof c.salt === 'string'
-    && hex(evidenceContentHash({ market: marketId.toString(), note: c.note, links: c.links, salt: c.salt })) === h;
+  let ok = false;
+  if (Array.isArray(c.links) && typeof c.note === 'string' && typeof c.salt === 'string') {
+    const base = evidenceContentHash({ market: marketId.toString(), note: c.note, links: c.links, salt: c.salt });
+    // A signed item commits sha256(domain ‖ base ‖ blind); the blind hides the author's key.
+    ok = c.blind === undefined
+      ? hex(base) === h
+      : /^[0-9a-f]{64}$/.test(c.blind) && hex(evidenceAuthoredHash(base, Buffer.from(c.blind, 'hex'))) === h;
+  }
   if (!ok) return { status: 'mismatch', content: null };
   d.state.contents.set(h, c);
   return { status: 'ok', content: c };
