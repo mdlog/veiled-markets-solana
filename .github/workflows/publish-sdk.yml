@@ -52,6 +52,10 @@ jobs:
           have="$(node -p "require('./package.json').version")"
           [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME but packages/sdk/package.json says $have"; exit 1; }
       - run: npm ci
+      # The agent's tests pin the ceremony files the site serves: copied from circuits/build, checked against MANIFEST.
+      - name: Copy the ceremony files into app/public/zk
+        working-directory: .
+        run: node app/scripts/copy-zk.mjs
       - name: Typecheck
         run: npm run typecheck
       - name: Test
