@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { Keypair } from '@solana/web3.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { JudgeState, judgeNext, type JudgeDeps } from '../src/evidence-judge.js';
+import { evidenceAuthorBlind, evidenceAuthoredHash, evidenceContentHash } from '../../../packages/sdk/src/venue/evidence.js';
 import { memoryLogger } from '../src/log.js';
 import {
   content, FakeAi, FakeApi, FakeEvidenceChain, hex, judgeDecision, META_HASH, METADATA, PROGRAM, STATUS,
@@ -119,6 +120,28 @@ describe('judgeNext', () => {
     expect(await judgeNext(deps())).toBe('judged');
     expect(ai.judgeInputs[0]!.item).toBeNull();
     expect(judged(0).verdict).toBe(3);
+    expect(JSON.parse(api.receipts[0]!.body).answer.contentStatus).toBe('mismatch');
+  });
+
+  it('a signed item: its hash checks through the blind (no key), and the model gets only the text', async () => {
+    const c = content(0);
+    const blind = evidenceAuthorBlind(Keypair.generate().publicKey, c.salt);
+    const committed = evidenceAuthoredHash(evidenceContentHash({ market: MARKET.toString(), ...c }), blind);
+    chain.addItem(MARKET, 0, c, T0 - 600, { contentHash: committed });
+    api.contents.set(`${MARKET}:${hex(committed)}`, { ...c, blind: hex(blind) });
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[0]!.item).toEqual({ index: 0, note: c.note, links: c.links });
+    expect(judged(0).verdict).toBe(1);
+  });
+
+  it('a signed item with a wrong blind, or none, counts as missing', async () => {
+    const c = content(0);
+    const blind = evidenceAuthorBlind(Keypair.generate().publicKey, c.salt);
+    const committed = evidenceAuthoredHash(evidenceContentHash({ market: MARKET.toString(), ...c }), blind);
+    chain.addItem(MARKET, 0, c, T0 - 600, { contentHash: committed });
+    api.contents.set(`${MARKET}:${hex(committed)}`, { ...c, blind: '00'.repeat(32) });
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[0]!.item).toBeNull();
     expect(JSON.parse(api.receipts[0]!.body).answer.contentStatus).toBe('mismatch');
   });
 

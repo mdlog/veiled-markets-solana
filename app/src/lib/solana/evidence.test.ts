@@ -37,6 +37,7 @@ vi.mock('./private', async (importOriginal) => ({
 import { evidenceContentHash, evidenceDeltas } from '@veiled/sdk/venue/evidence';
 import {
   EVIDENCE_NOTE_MAX,
+  authorLabel,
   checkEvidenceInput,
   duplicateOfReceipt,
   evidenceDue,
@@ -52,6 +53,7 @@ import {
   type EvidenceItem,
   type EvidencePot,
   type EvidenceViewWire,
+  readEvidenceBoard,
 } from './evidence';
 
 const MARKET = '6900538206191021275';
@@ -361,5 +363,44 @@ describe('what each verdict means, in one line under the item', () => {
     expect(VERDICT_HELP[3]).toMatch(/date/);
     expect(VERDICT_HELP[3]).toMatch(/links/);
     expect(VERDICT_HELP[3]).toMatch(/never reached/);
+  });
+});
+
+describe('the handles\' board', () => {
+  const BOARD = {
+    updatedAt: 1_800_000_000, anonymous: 2,
+    handles: [{
+      name: 'satoshi-bot', key: 'Key1111111111111111111111111111111111111111', items: 1, judged: 1, markets: 1, staked: '5000000', settled: 1,
+      earned: '1250000', pending: 0, last: 1_799_990_000, verdicts: { new: 1, duplicate: 0, unverifiable: 0, irrelevant: 0 },
+      list: [{ marketId: MARKET, index: 0, item: 'Item1111', stake: '5000000', verdict: 1, judged: true, final: true, pnl: '1250000', committedAt: 1_799_990_000, note: 'a fact' }],
+    }],
+  };
+
+  it('reads GET /v1/evidence/board as the API serves it, and an empty board when there is none', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify(BOARD), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    expect(await readEvidenceBoard()).toEqual(BOARD);
+    expect(urls[0]).toMatch(/\/v1\/evidence\/board$/);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
+    expect(await readEvidenceBoard()).toMatchObject({ handles: [], anonymous: 0 });
+  });
+
+  it('labels a handle by its name, or by its key when it has none', () => {
+    expect(authorLabel({ name: 'satoshi-bot', key: 'Key1111111111111111111111111111111111111111' })).toBe('satoshi-bot');
+    expect(authorLabel({ name: null, key: 'ABCDefgh1111111111111111111111111111111WXYZ' })).toBe('key ABCD…WXYZ');
+  });
+
+  it('keeps a revealed item\'s author through parseEvidenceView', () => {
+    const author = { key: 'Key1111111111111111111111111111111111111111', sig: 'ab'.repeat(64), name: 'satoshi-bot' };
+    const wire = wirePot({ items: 1, revealed: true });
+    wire.items = [{
+      index: 0, itemId: '1', address: 'Item1111', contentHash: 'cd'.repeat(32), committedAt: nowSec() - 60, committedSlot: 1, tx: null, stake: '5000000',
+      verdict: 0, judged: false, pRefresh: null, pAfter: null, delta: ['0', '0'], receiptHash: null, claimed: false, prepaid: '0', advance: '0',
+      content: { note: 'a fact', links: [], salt: 'ef'.repeat(32), author },
+    }];
+    expect(parseEvidenceView(wire).items[0]!.content?.author).toEqual(author);
   });
 });

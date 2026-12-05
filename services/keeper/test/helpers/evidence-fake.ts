@@ -92,7 +92,7 @@ export interface MarketFields {
 }
 export const STATUS = { ACTIVE: 1, CLOSED: 2, RESOLVED: 3, CANCELLED: 4, PENDING_RESOLUTION: 5, PENDING_FINALIZATION: 6, DISPUTED: 7 } as const;
 
-export interface Content { note: string; links: string[]; salt: string }
+export interface Content { note: string; links: string[]; salt: string; blind?: string }
 
 /** The fake cluster and Sender (its payer is the AI key). */
 export class FakeEvidenceChain implements EvidenceChain, Sender {

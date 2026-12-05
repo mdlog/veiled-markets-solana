@@ -6,6 +6,7 @@
 // Colours follow the rest of the app: the market's public price is "day" blue (as on the price chart), the AI's
 // forecast is the brand gold, moves toward an outcome are yes-green and away from it no-red.
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { forecastTickGap, forecastTickLabel } from '@/lib/forecast-axis'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { ExternalLink, FileSearch, Loader2, Send } from 'lucide-react'
@@ -25,6 +26,7 @@ import {
   EVIDENCE_NOTE_MAX,
   VERDICT_HELP,
   VERDICT_LABEL,
+  authorLabel,
   checkEvidenceInput,
   duplicateOfReceipt,
   evidenceOpen,
@@ -240,7 +242,16 @@ function ItemRow({ item, pot, labels, outcome, label, mine, revealed }: { item: 
       )}
       <ItemPayout item={item} pot={pot} labels={labels} />
       <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 pl-11 text-xs text-surface-500">
-        <span>Sent {ago(item.committedAt)}</span>
+        <span>
+          Sent {ago(item.committedAt)}
+          {item.content && (
+            item.content.author ? (
+              <> by <Link to="/agents#board" className="text-surface-300 hover:text-brand-300" data-testid="evidence-author">{authorLabel(item.content.author)}</Link></>
+            ) : (
+              <span data-testid="evidence-author"> by an anonymous sender</span>
+            )
+          )}
+        </span>
         {item.tx && (
           <a href={explorerTx(item.tx)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-white">
             Transaction <ExternalLink aria-hidden className="h-3 w-3" />

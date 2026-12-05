@@ -103,6 +103,8 @@ export interface EvidenceContent {
   note: string;
   links: string[];
   salt: string;
+  /** The handle that signed the item (its key, signature and registered name), published at the cutoff; absent: anonymous. */
+  author?: { key: string; sig: string; name: string | null };
 }
 
 export interface EvidenceItem {
@@ -253,6 +255,54 @@ export function readEvidence(marketId: string): Promise<EvidenceView> {
   value.catch(() => views.delete(marketId));
   return value;
 }
+
+/** One revealed, signed item on the board (GET /v1/evidence/board). */
+export interface BoardItem {
+  marketId: string;
+  index: number;
+  item: string;
+  stake: string;
+  verdict: EvidenceVerdict;
+  judged: boolean;
+  /** The market is final: `pnl` is what the item's claim pays less its stake. */
+  final: boolean;
+  pnl: string | null;
+  committedAt: number;
+  note: string;
+}
+
+/** One handle's record, from revealed items only (micro-USDC as decimal strings). */
+export interface BoardHandle {
+  name: string | null;
+  key: string;
+  items: number;
+  judged: number;
+  verdicts: { new: number; duplicate: number; unverifiable: number; irrelevant: number };
+  markets: number;
+  staked: string;
+  settled: number;
+  earned: string;
+  pending: number;
+  last: number;
+  list: BoardItem[];
+}
+
+export interface EvidenceBoard {
+  updatedAt: number;
+  handles: BoardHandle[];
+  /** Revealed items no handle signed. */
+  anonymous: number;
+}
+
+/** The handles' record. Demo mode has no handles. */
+export async function readEvidenceBoard(): Promise<EvidenceBoard> {
+  if (isMockData()) return { updatedAt: Math.floor(Date.now() / 1000), handles: [], anonymous: 0 };
+  const raw = (await getJson('/v1/evidence/board')) as EvidenceBoard | null;
+  return raw ?? { updatedAt: Math.floor(Date.now() / 1000), handles: [], anonymous: 0 };
+}
+
+/** A handle's label: its name, or the start of its key when it signed without registering one. */
+export const authorLabel = (a: { key: string; name: string | null }): string => a.name ?? `key ${a.key.slice(0, 4)}…${a.key.slice(-4)}`;
 
 /** Forget cached pots (after a send or a claim). */
 export function invalidateEvidence(marketId?: string): void {

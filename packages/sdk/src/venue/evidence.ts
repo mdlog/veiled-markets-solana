@@ -9,7 +9,7 @@
 //   content hash  = sha256(UTF-8 JSON {"v":1,"market":"<id>","note":…,"links":[…],"salt":"<hex>"}, keys in that order)
 import { sha256 } from '@noble/hashes/sha256';
 import { PublicKey } from '@solana/web3.js';
-import { type PublicKeyLike, bytesToBigInt, concatBytes, equalBytes, pubkeyBytes, u64ToLeBytes } from '../bytes.js';
+import { type PublicKeyLike, bytesToBigInt, concatBytes, equalBytes, hexToBytes, pubkeyBytes, u64ToLeBytes } from '../bytes.js';
 import { VENUE_PROGRAM_ID } from '../constants.js';
 import { Reader } from '../program/borsh.js';
 
@@ -106,16 +106,41 @@ export interface EvidenceContent {
   links: string[];
   /** 32 random bytes, lowercase hex. */
   salt: string;
+  /**
+   * An evidence handle's ed25519 public key (base58), for an item its sender chose to sign; absent for an anonymous
+   * item. It changes the committed hash (`evidenceAuthoredHash`), so a handle cannot be added to an item later, nor
+   * taken off it.
+   */
+  authorKey?: string;
 }
 
-/** The canonical JSON whose sha256 is committed (EVIDENCE_COMMIT's `recipient`). */
+/** The canonical JSON whose sha256 is committed (EVIDENCE_COMMIT's `recipient`) for an anonymous item. */
 export function evidenceContentJson(c: EvidenceContent): string {
   return JSON.stringify({ v: 1, market: c.market, note: c.note, links: [...c.links], salt: c.salt });
 }
 
-/** sha256 of the canonical content JSON, UTF-8. */
+/** The domain of an authored item's committed hash. */
+export const EVIDENCE_AUTHOR_DOMAIN = 'veiled-evidence-author-v1';
+
+/**
+ * sha256(author key ‖ salt): what binds a signed item to its author without naming the author. The AI judge is given
+ * this, never the key, so it can check the hash and still not tell who sent the item; each item's salt makes each blind
+ * different, so blinds do not link one author's items either.
+ */
+export function evidenceAuthorBlind(authorKey: PublicKeyLike, salt: string): Uint8Array {
+  return sha256(concatBytes(pubkeyBytes(authorKey), hexToBytes(salt)));
+}
+
+/** The committed hash of a signed item: sha256(EVIDENCE_AUTHOR_DOMAIN ‖ sha256(content JSON) ‖ blind). */
+export function evidenceAuthoredHash(base: Uint8Array, blind: Uint8Array): Uint8Array {
+  if (base.length !== 32 || blind.length !== 32) throw new RangeError('base and blind are 32 bytes each');
+  return sha256(concatBytes(new TextEncoder().encode(EVIDENCE_AUTHOR_DOMAIN), base, blind));
+}
+
+/** The hash an item commits: sha256 of the canonical content JSON (UTF-8), or its authored form when it is signed. */
 export function evidenceContentHash(c: EvidenceContent): Uint8Array {
-  return sha256(new TextEncoder().encode(evidenceContentJson(c)));
+  const base = sha256(new TextEncoder().encode(evidenceContentJson(c)));
+  return c.authorKey ? evidenceAuthoredHash(base, evidenceAuthorBlind(c.authorKey, c.salt)) : base;
 }
 
 // ------------------------------------------------------------------ accounts (design §4.2)

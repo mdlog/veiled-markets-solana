@@ -111,8 +111,8 @@ const METADATA_PATH = '/v1/venue/metadata';
 const VENUE_RELAY_ACTION: Record<VenueQuoteAction, number> = { buy: 5, sell: 6, redeem: 7, refund: 8, lp_add: 9, lp_withdraw: 10 };
 
 const REGISTER_PATH = /^\/v1\/markets\/[^/]+\/register\/?$/;
-/** POST /v1/evidence/:marketId/content: its own per-IP limit per hour. */
-const EVIDENCE_CONTENT_PATH = /^\/v1\/evidence\/[^/]+\/content\/?$/;
+/** POST /v1/evidence/:marketId/content and POST /v1/evidence/handles: their own per-IP limit per hour. */
+const EVIDENCE_CONTENT_PATH = /^\/v1\/evidence\/(?:[^/]+\/content|handles)\/?$/;
 
 /** §12 F-02: health turns degraded and the relayer alerts from this fill of the active tree. */
 export const TREE_ALARM_FILL = 0.75;
@@ -1058,6 +1058,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     reply.status(r.created ? 201 : 200);
     return { hash: r.hash, index: r.index };
   });
+
+  // Evidence handles (optional): a name for an ed25519 key that signs items, first come and never changed.
+  app.post('/v1/evidence/handles', async (req, reply) => {
+    const r = await evidenceOf().registerHandle(req.body);
+    reply.status(r.created ? 201 : 200);
+    return { name: r.name, key: r.key };
+  });
+  app.get('/v1/evidence/handles/:name', async (req) => evidenceOf().handle((req.params as { name: string }).name));
+
+  // The handles' record: revealed signed items, their verdicts and what settled items earned (cached 60 s).
+  app.get('/v1/evidence/board', async () => evidenceOf().board());
 
   // Judge receipts: verdict and numbers until the pot's cutoff, whole after.
   app.get('/v1/evidence/receipts/:hash', async (req) => evidenceOf().receipt(parseHash((req.params as { hash: string }).hash), 'evidence'));

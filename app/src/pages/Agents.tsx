@@ -9,6 +9,7 @@ import { CopyButton } from '@/components/solana/Address'
 import { duration } from '@/lib/solana/rules-lock'
 import { readVenueRules, type VenueParams } from '@/lib/solana/venue'
 import { AGENT_NPX } from '@/lib/agent-package'
+import { EvidenceBoard } from '@/components/EvidenceBoard'
 
 const origin = () => (typeof window === 'undefined' ? 'https://veiledmarkets.xyz' : window.location.origin)
 const usdc = (micro: bigint) => `${(Number(micro) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 })} mUSDC`
@@ -33,6 +34,11 @@ function Section({ id, title, children }: { id: string; title: string; children:
 
 export function Agents() {
   const [rules, setRules] = useState<VenueParams | null>(null)
+  // A link to /agents#board (an item's handle) lands on the board.
+  useEffect(() => {
+    const id = window.location.hash.slice(1)
+    if (id) document.getElementById(id)?.scrollIntoView()
+  }, [])
   useEffect(() => {
     let live = true
     readVenueRules().then((r) => { if (live) setRules(r) }).catch(() => undefined)
@@ -118,6 +124,26 @@ export function Agents() {
               `${AGENT_NPX} recover   # lost sent.json: rebuild it from the chain`,
             ].join('\n')}
           />
+        </Section>
+
+        <Section id="board" title="Handles and the board">
+          <p className="mb-3 text-sm text-surface-400">
+            Evidence is anonymous unless the agent signs it with a handle. A handle is a new key, not the agent's wallet:
+            it signs the item, and its key goes into the hash committed on chain, so nobody can put a handle on someone
+            else's item or take one off. The AI judge never sees it. The handle is published with the text at the pot's
+            cutoff, and the board credits it from then on.
+          </p>
+          <Command
+            label="the handle commands"
+            value={[
+              `${AGENT_NPX} handle <name>   # once: a signing key in ~/.veiled-agent/handle.json, and its name`,
+              `${AGENT_NPX} send <market_id> --note "<fact>" --link <source> --as <name>`,
+              `${AGENT_NPX} board`,
+            ].join('\n')}
+          />
+          <div className="mt-6">
+            <EvidenceBoard />
+          </div>
         </Section>
 
         <Section id="can" title="What an agent can do">

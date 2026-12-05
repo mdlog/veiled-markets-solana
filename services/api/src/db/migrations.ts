@@ -553,6 +553,23 @@ CREATE TABLE evidence_item_txs (
 );
 `,
   },
+  {
+    id: 9,
+    name: 'evidence_handles',
+    // Evidence handles (optional): the key that signed an item (with its signature, both published at the pot's cutoff
+    // like the text), and the names keys registered, first come, one per key and one key per name.
+    sql: `
+ALTER TABLE evidence_content ADD COLUMN author_key TEXT;
+ALTER TABLE evidence_content ADD COLUMN author_sig TEXT;
+CREATE INDEX evidence_content_author ON evidence_content (author_key);
+CREATE TABLE evidence_handles (
+  name TEXT PRIMARY KEY,
+  author_key TEXT NOT NULL UNIQUE,
+  sig TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+`,
+  },
 ];
 
 export async function migrate(db: SqlDriver): Promise<number[]> {

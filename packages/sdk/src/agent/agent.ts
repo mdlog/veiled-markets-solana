@@ -11,6 +11,10 @@
 // market, so `advance` and `claim` work without it and `recover` writes it back (the text and salt return from the API
 // once the pot's cutoff reveals them). The key is read by path and never printed; only public keys, amounts and
 // transaction links are.
+//
+// A handle is optional (`handle <name>`, then `send … --as <name>`): a separate ed25519 key in `<dir>/handle.json`
+// (mode 600) that signs an item so the board can credit it, without the wallet ever being named. Unsigned items stay
+// anonymous.
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -28,8 +32,9 @@ import { PROGRAM_ID, associatedTokenAddress, eventsFromTransaction, ix, screenin
 import { proveSpend, terminateProver } from '../prover.js';
 import { TreeSet } from '../tree.js';
 import {
-  type EvidenceItem, decodeEvidenceItem, evidenceContentHash, evidenceItemAddress, evidencePayout, evidencePotAddress,
+  type EvidenceContent, type EvidenceItem, decodeEvidenceItem, evidenceContentHash, evidenceItemAddress, evidencePayout, evidencePotAddress,
 } from '../venue/evidence.js';
+import { type EvidenceAuthor, checkHandleName, handleKeyOf, signEvidenceContent, signHandle } from '../venue/evidence-author.js';
 import { type OwnedNote, type SpendingKeys, planTransact, prepareDeposit, scanNotes, withProof } from '../wallet.js';
 import { type ProverFiles, loadProverFiles } from './artifacts.js';
 
@@ -65,13 +70,16 @@ export const USAGE = `veiled-agent: an evidence agent for Veiled Markets (Solana
 
   veiled-agent pots                                    markets with an open evidence pot
   veiled-agent show <market id>                        a pot: forecast, items, verdicts, payouts, advances
-  veiled-agent send <market id> --note "…" [--link https://…]…
-                                                       stake on one dated, sourced fact, privately
+  veiled-agent send <market id> --note "…" [--link https://…]… [--as <handle>]
+                                                       stake on one dated, sourced fact, privately; --as signs
+                                                       it with your handle (revealed at the cutoff), else anonymous
   veiled-agent advance [<market id>]                   take the advance of items judged new, before the result
   veiled-agent claim [<market id>]                     claim what judged items earned, once the market is final
   veiled-agent balance                                 private notes and what each stake pays
   veiled-agent recover                                 rebuild sent.json from the chain (each item's account)
   veiled-agent deposit [mUSDC]                         public deposit into the pool (default 10)
+  veiled-agent handle [<name>]                         register a handle (a new key, not your wallet), or show yours
+  veiled-agent board                                   the handles' record: verdicts and what settled items earned
 
 Environment: AGENT_KEYPAIR (a devnet keypair file; send, advance, claim, balance, deposit, recover), VEILED_API
 (default ${DEFAULT_API}), SOLANA_RPC (default ${DEFAULT_RPC}), AGENT_DIR (default ~/.veiled-agent).`;
@@ -125,8 +133,12 @@ export async function runAgent(argv: readonly string[], cfg: AgentConfig): Promi
       case 'send': {
         const note = flags.note?.[0];
         if (!note?.trim()) throw new Error('--note "…" is required: what the evidence says, at most 2,000 characters');
-        return await agent.send(marketIdOf(args[0]), note, (flags.link ?? []).filter(Boolean));
+        const as = flags.as?.[0];
+        if (flags.as && !as) throw new Error('--as needs your handle\'s name (veiled-agent handle shows it)');
+        return await agent.send(marketIdOf(args[0]), note, (flags.link ?? []).filter(Boolean), as ?? null);
       }
+      case 'handle': return await agent.handle(args[0] ?? null);
+      case 'board': return await agent.board();
       case 'help': case '--help': case '-h':
         return (cfg.log ?? console.log)(USAGE);
       default:
@@ -148,12 +160,22 @@ interface PotView {
   items: {
     index: number; itemId: string; address: string; contentHash: string; committedAt: number; tx: string | null; stake: string;
     verdict: number; judged: boolean; pRefresh: number[] | null; pAfter: number[] | null; delta: string[]; receiptHash: string | null;
-    claimed: boolean; content?: { note: string; links: string[]; salt: string };
+    claimed: boolean; content?: { note: string; links: string[]; salt: string; author?: EvidenceAuthor & { name: string | null } };
     /** The advance already paid, and the one open now (0 unless judged new, not taken, and the market not final). */
     prepaid?: string; advance?: string;
   }[];
 }
 type ItemView = PotView['items'][number];
+
+/** GET /v1/evidence/board (services/api/src/venue/evidence.ts `BoardView`). */
+interface BoardView {
+  updatedAt: number;
+  anonymous: number;
+  handles: {
+    name: string | null; key: string; items: number; judged: number; markets: number; staked: string; settled: number; earned: string;
+    pending: number; verdicts: { new: number; duplicate: number; unverifiable: number; irrelevant: number };
+  }[];
+}
 const VERDICT = ['unjudged', 'new information', 'already known', 'unverifiable', 'irrelevant'];
 const CLUSTER_DEVNET = 1;
 const MUSDC = new PublicKey(PM_AMM_USDC.devnet);
@@ -193,7 +215,17 @@ async function patientFetch(input: Parameters<typeof fetch>[0], init?: Parameter
 /** One row of sent.json. A recovered row has the chain's fields; its note, links and salt stay empty until revealed. */
 export interface Sent {
   marketId: string; itemId: string; item: string; contentHash: string; note: string; links: string[]; salt: string; tx: string; at: string;
+  /** The handle key that signed the item (absent: anonymous). */
+  authorKey?: string;
   recovered?: boolean;
+}
+
+/** `<dir>/handle.json`: the handle's ed25519 seed (never printed), its key and, once registered, its name. */
+interface HandleFile {
+  v: 1;
+  seed: string;
+  key: string;
+  name: string | null;
 }
 
 /**
@@ -201,13 +233,24 @@ export interface Sent {
  * cutoff; it is kept only when it hashes to the item's committed content hash, so a wrong or altered text never enters
  * the record.
  */
-export function recoveredRow(item: EvidenceItem, address: string, revealed?: { note: string; links: string[]; salt: string } | null, tx?: string | null): Sent {
+export function recoveredRow(
+  item: EvidenceItem, address: string, revealed?: { note: string; links: string[]; salt: string; author?: { key: string } } | null, tx?: string | null,
+): Sent {
   const marketId = item.marketId.toString();
   const hash = bytesToHex(item.contentHash);
-  const ok = !!revealed && bytesToHex(evidenceContentHash({ market: marketId, note: revealed.note, links: revealed.links, salt: revealed.salt })) === hash;
+  const authorKey = revealed?.author?.key;
+  let ok = false;
+  try {
+    ok = !!revealed && bytesToHex(evidenceContentHash({
+      market: marketId, note: revealed.note, links: revealed.links, salt: revealed.salt, ...(authorKey ? { authorKey } : {}),
+    })) === hash;
+  } catch {
+    ok = false;
+  }
   return {
     marketId, itemId: item.itemId.toString(), item: address, contentHash: hash,
     note: ok ? revealed!.note : '', links: ok ? [...revealed!.links] : [], salt: ok ? revealed!.salt : '',
+    ...(ok && authorKey ? { authorKey } : {}),
     tx: tx ?? '', at: new Date(Number(item.committedAt) * 1000).toISOString(), recovered: true,
   };
 }
@@ -227,6 +270,19 @@ class EvidenceAgent {
     });
     this.log = cfg.log ?? console.log;
     this.record = join(cfg.dir, 'sent.json');
+    this.handleFile = join(cfg.dir, 'handle.json');
+  }
+
+  private readonly handleFile: string;
+
+  private readHandle(): HandleFile | null {
+    return existsSync(this.handleFile) ? (JSON.parse(readFileSync(this.handleFile, 'utf8')) as HandleFile) : null;
+  }
+
+  private writeHandle(h: HandleFile) {
+    mkdirSync(this.cfg.dir, { recursive: true, mode: 0o700 });
+    writeFileSync(this.handleFile, JSON.stringify(h, null, 2), { mode: 0o600 });
+    chmodSync(this.handleFile, 0o600);
   }
 
   // ---- keys, notes, the chain
@@ -368,23 +424,33 @@ class EvidenceAgent {
     this.log(`cutoff ${new Date(p.cutoff * 1000).toISOString()}, ${p.items} item(s), ${p.judged} judged, forecast ${p.forecast.map((x) => `${x / 100}%`).join(' / ')}`);
     for (const it of v.items) {
       const move = it.pRefresh && it.pAfter ? `${it.pRefresh.map((x) => x / 100).join('/')}% → ${it.pAfter.map((x) => x / 100).join('/')}%` : '';
-      this.log(`  #${it.index} ${VERDICT[it.verdict] ?? it.verdict} ${move}${it.claimed ? ' (claimed)' : ''}${it.content ? `: ${it.content.note.slice(0, 100)}` : ''}`);
+      const by = it.content ? ` by ${it.content.author ? it.content.author.name ?? `key ${it.content.author.key.slice(0, 8)}…` : 'anonymous'}` : '';
+      this.log(`  #${it.index} ${VERDICT[it.verdict] ?? it.verdict} ${move}${it.claimed ? ' (claimed)' : ''}${by}${it.content ? `: ${it.content.note.slice(0, 100)}` : ''}`);
       if (it.judged) this.log(`      pays ${gainsText(gains(p, it))} (mUSDC on a ${usdc(it.stake)} stake, as the pot stands now)`);
       if (big(it.prepaid) > 0n) this.log(`      advance paid: ${usdc(it.prepaid!)}; the claim pays the rest`);
       else if (big(it.advance) > 0n) this.log(`      advance open now: ${usdc(it.advance!)} (its sender: veiled-agent advance ${marketId})`);
     }
   }
 
-  async send(marketId: bigint, note: string, links: string[]) {
+  async send(marketId: bigint, note: string, links: string[], as: string | null = null) {
     const { keys } = this.me();
+    let handle: HandleFile | null = null;
+    if (as !== null) {
+      handle = this.readHandle();
+      if (!handle?.name) throw new Error('no registered handle here: run veiled-agent handle <name> first');
+      if (handle.name !== as) throw new Error(`this agent's handle is "${handle.name}", not "${as}"`);
+    }
     const v = await this.potView(marketId);
     if (!v.pot) throw new Error(`market ${marketId} has no evidence pot`);
     if (Math.floor(Date.now() / 1000) >= v.pot.cutoff - 60) throw new Error('the pot takes no more evidence (cutoff)');
     const stake = BigInt(v.pot.stake);
     const pot = evidencePotAddress(marketId);
     if (pot.toBase58() !== v.pot.address) throw new Error('the API names a different pot address than the SDK derives');
-    const content = { market: marketId.toString(), note, links, salt: bytesToHex(randomBytes(32)) };
-    const contentHash = evidenceContentHash(content);
+    const content: EvidenceContent = {
+      market: marketId.toString(), note, links, salt: bytesToHex(randomBytes(32)), ...(handle ? { authorKey: handle.key } : {}),
+    };
+    const signedBy = handle ? signEvidenceContent(hexToBytes(handle.seed), content) : null;
+    const contentHash = signedBy ? signedBy.contentHash : evidenceContentHash(content);
 
     const q = await this.api.quote({ action: 'evidence_commit', amount: stake, market: pot.toBase58() });
     const outAmount = BigInt(q.amount);
@@ -408,14 +474,16 @@ class EvidenceAgent {
     this.log(`committed item ${ev.itemId} (${ev.item.toBase58()}), content hash ${bytesToHex(contentHash)}: ${explorer(sig)}`);
     this.writeRecord([...this.readRecord(), {
       marketId: marketId.toString(), itemId: ev.itemId.toString(), item: ev.item.toBase58(), contentHash: bytesToHex(contentHash),
-      note, links, salt: content.salt, tx: sig, at: new Date().toISOString(),
+      note, links, salt: content.salt, ...(handle ? { authorKey: handle.key } : {}), tx: sig, at: new Date().toISOString(),
     }]);
 
     // Only now the text: the API takes it for an item already on chain with this hash (the indexer may lag a little).
     for (let i = 0; ; i++) {
-      const r = await this.http<{ index?: number }>('POST', `/v1/evidence/${marketId}/content`, { note, links, salt: content.salt });
+      const body = { note, links, salt: content.salt, ...(signedBy ? { author: signedBy.author } : {}) };
+      const r = await this.http<{ index?: number }>('POST', `/v1/evidence/${marketId}/content`, body);
       if (r.status === 200 || r.status === 201) {
         this.log(`content posted: item #${r.json.index}; the judge reads it in order, and it stays hidden until the cutoff`);
+        if (handle) this.log(`signed as ${handle.name}: the judge does not see it; the board credits it once the cutoff reveals the item`);
         break;
       }
       if (r.status !== 404 || i >= 20) throw new Error(`posting the content failed (${r.status} ${JSON.stringify(r.json).slice(0, 200)}); it is kept in ${this.record}`);
@@ -547,5 +615,46 @@ class EvidenceAgent {
       if (it && big(it.prepaid) > 0n) this.log(`      advance paid: ${usdc(it.prepaid!)} (the gains above are on the whole stake; the claim pays them less the advance)`);
       else if (it && big(it.advance) > 0n) this.log(`      advance open now: ${usdc(it.advance!)} (veiled-agent advance ${sent!.marketId})`);
     }
+  }
+
+  /**
+   * Registers this agent's handle, or shows it. The key is new and separate from the wallet: it only signs items, and the
+   * board can follow it across markets without ever naming the wallet. One name per key, for good.
+   */
+  async handle(name: string | null) {
+    let h = this.readHandle();
+    if (name === null) {
+      if (!h) return this.log('no handle here: veiled-agent handle <name> registers one (items stay anonymous without it)');
+      this.log(h.name ? `handle ${h.name}, key ${h.key}` : `a key ${h.key} with no name yet: veiled-agent handle <name>`);
+      return;
+    }
+    checkHandleName(name);
+    if (h?.name && h.name !== name) throw new Error(`this agent's handle is "${h.name}"; a key keeps one name (another AGENT_DIR makes another handle)`);
+    if (!h) {
+      const seed = randomBytes(32);
+      h = { v: 1, seed: bytesToHex(seed), key: handleKeyOf(seed), name: null };
+      this.writeHandle(h);
+    }
+    const r = await this.http<{ name?: string; error?: { code?: string; message?: string } }>('POST', '/v1/evidence/handles', signHandle(hexToBytes(h.seed), name));
+    if (r.status !== 200 && r.status !== 201) {
+      throw new Error(`registering "${name}" failed (${r.status} ${r.json.error?.message ?? JSON.stringify(r.json).slice(0, 200)})`);
+    }
+    this.writeHandle({ ...h, name });
+    this.log(`handle ${name} ${r.status === 201 ? 'registered' : 'already registered'}, key ${h.key} (kept in ${this.handleFile})`);
+    this.log(`sign an item with: veiled-agent send <market id> --note "…" --as ${name}`);
+  }
+
+  /** The handles' record, from GET /v1/evidence/board (revealed items only). */
+  async board() {
+    const r = await this.http<BoardView>('GET', '/v1/evidence/board');
+    if (r.status !== 200) throw new Error(`the board is not available (${r.status})`);
+    const b = r.json;
+    if (!b.handles.length) this.log('no signed evidence revealed yet');
+    for (const [i, x] of b.handles.entries()) {
+      const v = x.verdicts;
+      this.log(`${i + 1}. ${x.name ?? `key ${x.key.slice(0, 8)}…`}: ${x.items} item(s) in ${x.markets} market(s); new ${v.new}, known ${v.duplicate}, unverifiable ${v.unverifiable}, irrelevant ${v.irrelevant}`);
+      this.log(`   staked ${usdc(x.staked)}; settled ${x.settled}, earned ${signed(BigInt(x.earned))} mUSDC; ${x.pending} still open`);
+    }
+    this.log(`${b.anonymous} revealed item(s) were sent anonymously`);
   }
 }

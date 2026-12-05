@@ -8,6 +8,9 @@
 //   judge_evidence), stored once and read again only for what is new. They need no event layout.
 // - Content (note, ≤ 2 https links, salt) is accepted only for an item of that market already on chain with its hash,
 //   and stays private until the pot's cutoff. No IP and nothing about the sender is stored.
+// - A sender may sign an item with a handle key (evidence-author.ts): the key is inside the committed hash and its
+//   signature comes with the text; both are published at the cutoff with the text. The judge gets only the item's
+//   blind, never the key. The board (GET /v1/evidence/board) credits each key with its revealed items.
 // - Receipts of the AI judge and voter are stored as the exact JSON whose sha256 went on chain. A judge receipt is
 //   served redacted (verdict and numbers only) until its reveal time (the pot's cutoff); vote receipts are whole.
 import { createHash } from 'node:crypto';
@@ -15,10 +18,11 @@ import bs58 from 'bs58';
 import { PublicKey, type Connection, type VersionedTransactionResponse } from '@solana/web3.js';
 import type { EvidenceContentRow, EvidenceHistoryRow, Repository } from '../db/repository.js';
 import {
-  decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceContentHash, evidencePotAddress, type EvidenceItem,
-  type EvidencePot, evidenceAdvanceDue,
+  decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceAuthorBlind, evidenceContentHash, evidenceItemPayout,
+  evidencePotAddress, type EvidenceAuthor, type EvidenceItem, type EvidencePot, evidenceAdvanceDue, HANDLE_NAME, RESERVED_HANDLES,
+  VERDICT, verifyEvidenceAuthor, verifyHandle,
 } from '../sdk.js';
-import { badRequest, notFound } from '../util/errors.js';
+import { badRequest, conflict, notFound } from '../util/errors.js';
 import { hex, InputError } from '../util/bytes.js';
 
 /** Content limits (EVIDENCE-PLAN Task 5). */
@@ -31,6 +35,7 @@ const sha256 = (b: Uint8Array | string) => new Uint8Array(createHash('sha256').u
 /** Anchor's instruction discriminator, sha256("global:<name>")[0..8]. */
 const ixDisc = (name: string) => sha256(`global:${name}`).slice(0, 8);
 const ITEM_DISC = evidenceAccountDiscriminator('EvidenceItem');
+const POT_DISC = evidenceAccountDiscriminator('EvidencePot');
 const IX = { open: ixDisc('open_evidence_pot'), refresh: ixDisc('refresh_forecast'), judge: ixDisc('judge_evidence') };
 
 export type EvidenceRpc = Pick<Connection, 'getMultipleAccountsInfoAndContext' | 'getProgramAccounts' | 'getSignaturesForAddress' | 'getTransaction'>;
@@ -41,6 +46,16 @@ export interface EvidenceContent {
   note: string;
   links: string[];
   salt: string;
+  /** The handle key and its signature, for an item its sender signed. */
+  author?: EvidenceAuthor;
+}
+
+/** What GET /v1/evidence/:marketId publishes at the cutoff: the content, and its author's registered name. */
+export interface EvidenceContentView {
+  note: string;
+  links: string[];
+  salt: string;
+  author?: EvidenceAuthor & { name: string | null };
 }
 
 /** A market id in a path: a decimal u63 (the venue's ids are the low 63 bits of a hash). */
@@ -84,7 +99,38 @@ export function parseEvidenceContent(body: unknown): EvidenceContent {
   if (typeof b.salt !== 'string' || !new RegExp(`^[0-9a-f]{${EVIDENCE_LIMITS.SALT_BYTES * 2}}$`).test(b.salt)) {
     throw new InputError('salt', `${EVIDENCE_LIMITS.SALT_BYTES} bytes as lowercase hex`);
   }
-  return { note: b.note, links: links as string[], salt: b.salt };
+  const out: EvidenceContent = { note: b.note, links: links as string[], salt: b.salt };
+  if (b.author !== undefined) {
+    const a = b.author as Record<string, unknown> | null;
+    if (!a || typeof a !== 'object' || !isKey(a.key) || typeof a.sig !== 'string' || !/^[0-9a-f]{128}$/.test(a.sig)) {
+      throw new InputError('author', '{"key": a base58 ed25519 key, "sig": 64 bytes as lowercase hex}, or no author');
+    }
+    out.author = { key: a.key, sig: a.sig };
+  }
+  return out;
+}
+
+/** A base58 32-byte public key. */
+function isKey(v: unknown): v is string {
+  if (typeof v !== 'string' || v.length < 32 || v.length > 44) return false;
+  try {
+    return new PublicKey(v).toBase58() === v;
+  } catch {
+    return false;
+  }
+}
+
+/** POST /v1/evidence/handles: `{name, key, sig}`, the name under the rule and signed by its key. */
+export function parseHandleRegistration(body: unknown): { name: string; key: string; sig: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new InputError('body', 'send {"name", "key", "sig"}');
+  const b = body as Record<string, unknown>;
+  if (typeof b.name !== 'string' || !HANDLE_NAME.test(b.name)) throw new InputError('name', '3–24 characters: lowercase letters, digits and inner hyphens');
+  if (RESERVED_HANDLES.includes(b.name)) throw new InputError('name', `"${b.name}" is reserved`);
+  if (!isKey(b.key)) throw new InputError('key', 'a base58 ed25519 public key');
+  if (typeof b.sig !== 'string' || !/^[0-9a-f]{128}$/.test(b.sig)) throw new InputError('sig', '64 bytes as lowercase hex');
+  const r = { name: b.name, key: b.key, sig: b.sig };
+  if (!verifyHandle(r)) throw badRequest('bad_signature', 'sig is not the key\'s signature over this name');
+  return r;
 }
 
 // ---------------------------------------------------------------- chain
@@ -175,6 +221,40 @@ export class EvidenceState {
     } catch {
       return null;
     }
+  }
+
+  /** Every pot of the program, by market id (the board reads them all at once). */
+  async allPots(): Promise<Map<string, EvidencePot>> {
+    const res = await this.rpc.getProgramAccounts(this.programId, { commitment: 'confirmed', filters: [{ memcmp: { offset: 0, bytes: bs58.encode(POT_DISC) } }] });
+    const out = new Map<string, EvidencePot>();
+    for (const { account } of res as readonly { pubkey: PublicKey; account: { owner: PublicKey; data: Buffer } }[]) {
+      if (!account.owner.equals(this.programId)) continue;
+      try {
+        const pot = decodeEvidencePot(Uint8Array.from(account.data));
+        out.set(pot.marketId.toString(), pot);
+      } catch {
+        // Not this layout: skipped.
+      }
+    }
+    return out;
+  }
+
+  /** The items at `addresses` (missing or foreign accounts left out), by address. */
+  async itemsAt(addresses: readonly PublicKey[]): Promise<Map<string, EvidenceItem>> {
+    const out = new Map<string, EvidenceItem>();
+    for (let i = 0; i < addresses.length; i += 100) {
+      const part = addresses.slice(i, i + 100);
+      const infos = (await this.rpc.getMultipleAccountsInfoAndContext([...part], 'confirmed')).value;
+      infos.forEach((info, k) => {
+        if (!info || !info.owner.equals(this.programId)) return;
+        try {
+          out.set(part[k]!.toBase58(), decodeEvidenceItem(Uint8Array.from(info.data)));
+        } catch {
+          // Not this layout: skipped.
+        }
+      });
+    }
+    return out;
   }
 
   /** Every item of `marketId` on chain, by index. */
@@ -323,7 +403,7 @@ export interface EvidenceItemView {
    * exactly this many units of its note. "0" when none.
    */
   advance: string;
-  content?: EvidenceContent;
+  content?: EvidenceContentView;
 }
 
 export interface EvidenceView {
@@ -342,14 +422,19 @@ export function potView(address: PublicKey, p: EvidencePot, now: number): Eviden
   };
 }
 
-export function itemView(r: ItemRead, n: number, tx: string | null, content: EvidenceContentRow | undefined, revealed: boolean): EvidenceItemView {
+export function itemView(
+  r: ItemRead, n: number, tx: string | null, content: EvidenceContentRow | undefined, revealed: boolean, names: ReadonlyMap<string, string> = new Map(),
+): EvidenceItemView {
   const i = r.item;
+  const author = content?.authorKey && content.authorSig
+    ? { author: { key: content.authorKey, sig: content.authorSig, name: names.get(content.authorKey) ?? null } }
+    : {};
   return {
     index: i.index, itemId: i.itemId.toString(), address: r.address.toBase58(), contentHash: hex(i.contentHash), committedAt: Number(i.committedAt),
     committedSlot: Number(i.committedSlot), tx, stake: i.stake.toString(), verdict: i.verdict, judged: i.judged,
     pRefresh: i.judged ? i.pRefresh.slice(0, n) : null, pAfter: i.judged ? i.pAfter.slice(0, n) : null, delta: i.delta.slice(0, n).map(String),
     receiptHash: i.judged ? hex(i.receiptHash) : null, claimed: i.claimed, prepaid: i.prepaid.toString(), advance: evidenceAdvanceDue(i).toString(),
-    ...(revealed && content ? { content: { note: content.note, links: content.links, salt: content.salt } } : {}),
+    ...(revealed && content ? { content: { note: content.note, links: content.links, salt: content.salt, ...author } } : {}),
   };
 }
 
@@ -405,13 +490,67 @@ function redacted(body: Record<string, unknown>) {
 export interface EvidenceServiceDeps {
   state: EvidenceState;
   repo: Repository;
+  /**
+   * The result of each final venue market, by market id: the winning outcome 1..n, or 0 when cancelled. Markets not
+   * final are left out. Absent: the board settles nothing.
+   */
+  outcomes?: () => Promise<Map<string, number>>;
+  /** How long the board is kept before it is read again (ms). */
+  boardTtlMs?: number;
   /** Unix seconds (reveal decisions). */
   now?: () => number;
   /** How long a read waits for the history before it serves what is stored (ms). */
   historyWaitMs?: number;
 }
 
+/** One revealed, signed item on the board. */
+export interface BoardItem {
+  marketId: string;
+  index: number;
+  item: string;
+  stake: string;
+  verdict: number;
+  judged: boolean;
+  /** The market is final (resolved or cancelled): `pnl` is what the item's claim pays less its stake. */
+  final: boolean;
+  pnl: string | null;
+  committedAt: number;
+  /** The first 160 characters of the text. */
+  note: string;
+}
+
+/** One handle key's record: revealed items only, so nothing is credited before a pot's cutoff. */
+export interface BoardHandle {
+  /** The registered name, or null for a key that signed without registering one. */
+  name: string | null;
+  key: string;
+  items: number;
+  judged: number;
+  verdicts: { new: number; duplicate: number; unverifiable: number; irrelevant: number };
+  markets: number;
+  staked: string;
+  /** Items in final markets, and what they earned net of their stakes (micro-USDC, may be negative). */
+  settled: number;
+  earned: string;
+  pending: number;
+  last: number;
+  list: BoardItem[];
+}
+
+export interface BoardView {
+  /** Unix seconds. */
+  updatedAt: number;
+  handles: BoardHandle[];
+  /** Revealed items no handle signed. */
+  anonymous: number;
+}
+
+const BOARD_ITEMS = 50;
+
 export class EvidenceService {
+  private boardCache: { at: number; view: BoardView } | null = null;
+  private boardInflight: Promise<BoardView> | null = null;
+
   constructor(private readonly d: EvidenceServiceDeps) {}
 
   private now(): number {
@@ -432,21 +571,28 @@ export class EvidenceService {
     const now = this.now();
     const pot = potView(read.address, read.pot, now);
     const [history, contents, txs] = await Promise.all([this.d.repo.evidenceHistory(id), this.d.repo.evidenceContents(id), this.d.repo.evidenceItemTxs(id)]);
+    const keys = pot.revealed ? [...contents.values()].flatMap((c) => (c.authorKey ? [c.authorKey] : [])) : [];
+    const names = keys.length ? await this.d.repo.evidenceHandleNames(keys) : new Map<string, string>();
     return {
       pot,
       forecast: forecastPath(history, read.pot.n),
-      items: items.map((r) => itemView(r, read.pot.n, txs.get(r.address.toBase58())?.signature ?? null, contents.get(hex(r.item.contentHash)), pot.revealed)),
+      items: items.map((r) => itemView(r, read.pot.n, txs.get(r.address.toBase58())?.signature ?? null, contents.get(hex(r.item.contentHash)), pot.revealed, names)),
     };
   }
 
   /** POST /v1/evidence/:marketId/content: stored only when an item of that market carries its hash on chain. */
   async postContent(marketId: bigint, body: unknown): Promise<{ created: boolean; hash: string; index: number }> {
     const c = parseEvidenceContent(body);
-    const hash = hex(evidenceContentHash({ market: marketId.toString(), note: c.note, links: c.links, salt: c.salt }));
+    const base = { market: marketId.toString(), note: c.note, links: c.links, salt: c.salt };
+    const hashBytes = evidenceContentHash({ ...base, ...(c.author ? { authorKey: c.author.key } : {}) });
+    const hash = hex(hashBytes);
     const hit = (await this.d.state.items(marketId)).find((r) => hex(r.item.contentHash) === hash);
     if (!hit) throw notFound('evidence_item_not_found', 'no evidence item of this market carries this content hash on chain (commit first, then send the content)');
+    // Checked after the hash: a signature for an item that is not on chain says nothing.
+    if (c.author && !verifyEvidenceAuthor(base, c.author, hashBytes)) throw badRequest('bad_signature', 'author.sig is not the key\'s signature over this item');
     const created = await this.d.repo.putEvidenceContent({
-      hash, marketId: marketId.toString(), item: hit.address.toBase58(), itemId: hit.item.itemId.toString(), index: hit.item.index, ...c,
+      hash, marketId: marketId.toString(), item: hit.address.toBase58(), itemId: hit.item.itemId.toString(), index: hit.item.index,
+      note: c.note, links: c.links, salt: c.salt, ...(c.author ? { authorKey: c.author.key, authorSig: c.author.sig } : {}),
     });
     return { created, hash, index: hit.item.index };
   }
@@ -455,7 +601,104 @@ export class EvidenceService {
   async internalContent(marketId: bigint, hash: string) {
     const row = await this.d.repo.evidenceContent(marketId.toString(), hash);
     if (!row) throw notFound('evidence_content_not_found', 'no content was posted for this item');
-    return { hash: row.hash, marketId: row.marketId, index: row.index, itemId: row.itemId, item: row.item, note: row.note, links: row.links, salt: row.salt, createdAt: row.createdAt };
+    // A signed item: the blind lets the judge check the hash; the key, and so the author, is never sent.
+    const blind = row.authorKey ? { blind: hex(evidenceAuthorBlind(row.authorKey, row.salt)) } : {};
+    return { hash: row.hash, marketId: row.marketId, index: row.index, itemId: row.itemId, item: row.item, note: row.note, links: row.links, salt: row.salt, ...blind, createdAt: row.createdAt };
+  }
+
+  /** POST /v1/evidence/handles: 201 registered, 200 already this pair, 409 when the name or the key is taken. */
+  async registerHandle(body: unknown): Promise<{ created: boolean; name: string; key: string }> {
+    const r = parseHandleRegistration(body);
+    const out = await this.d.repo.putEvidenceHandle(r);
+    if (out === 'name_taken') throw conflict('handle_taken', `"${r.name}" belongs to another key`);
+    if (out === 'key_named') throw conflict('key_has_handle', 'this key already has a name; a key keeps one name');
+    return { created: out === 'created', name: r.name, key: r.key };
+  }
+
+  /** GET /v1/evidence/handles/:name. */
+  async handle(name: string) {
+    const row = HANDLE_NAME.test(name) ? await this.d.repo.evidenceHandle(name) : null;
+    if (!row) throw notFound('handle_not_found', `no handle "${name}"`);
+    return { name: row.name, key: row.key, sig: row.sig, createdAt: Math.floor(row.createdAt / 1000) };
+  }
+
+  /** GET /v1/evidence/board: kept `boardTtlMs` (60 s by default); one read at a time. */
+  async board(): Promise<BoardView> {
+    const ttl = this.d.boardTtlMs ?? 60_000;
+    if (this.boardCache && Date.now() - this.boardCache.at < ttl) return this.boardCache.view;
+    this.boardInflight ??= this.readBoard()
+      .then((view) => {
+        this.boardCache = { at: Date.now(), view };
+        return view;
+      })
+      .finally(() => {
+        this.boardInflight = null;
+      });
+    return this.boardInflight;
+  }
+
+  private async readBoard(): Promise<BoardView> {
+    const now = this.now();
+    const [rows, pots, outcomes] = await Promise.all([
+      this.d.repo.authoredEvidenceContents(), this.d.state.allPots(), this.d.outcomes ? this.d.outcomes() : Promise.resolve(new Map<string, number>()),
+    ]);
+    const revealedPot = (marketId: string) => {
+      const p = pots.get(marketId);
+      return p && now >= Number(p.cutoff) ? p : null;
+    };
+    // Only items whose pot has passed its cutoff: before it, even a count would tell who is sending to which market.
+    const shown = rows.filter((r) => revealedPot(r.marketId));
+    const items = await this.d.state.itemsAt(shown.map((r) => new PublicKey(r.item)));
+    const names = await this.d.repo.evidenceHandleNames(shown.map((r) => r.authorKey!));
+    const byKey = new Map<string, BoardHandle & { marketSet: Set<string> }>();
+    const signedPerMarket = new Map<string, number>();
+    for (const r of shown) {
+      const item = items.get(r.item);
+      const pot = revealedPot(r.marketId)!;
+      if (!item || item.marketId.toString() !== r.marketId) continue;
+      signedPerMarket.set(r.marketId, (signedPerMarket.get(r.marketId) ?? 0) + 1);
+      const key = r.authorKey!;
+      let h = byKey.get(key);
+      if (!h) {
+        h = {
+          name: names.get(key) ?? null, key, items: 0, judged: 0, verdicts: { new: 0, duplicate: 0, unverifiable: 0, irrelevant: 0 }, markets: 0,
+          staked: '0', settled: 0, earned: '0', pending: 0, last: 0, list: [], marketSet: new Set(),
+        };
+        byKey.set(key, h);
+      }
+      const winner = outcomes.get(r.marketId);
+      const final = winner !== undefined;
+      const pnl = final ? evidenceItemPayout(pot, item, winner) - item.stake : null;
+      h.items++;
+      h.marketSet.add(r.marketId);
+      h.staked = (BigInt(h.staked) + item.stake).toString();
+      if (item.judged) {
+        h.judged++;
+        if (item.verdict === VERDICT.NEW) h.verdicts.new++;
+        else if (item.verdict === VERDICT.DUPLICATE) h.verdicts.duplicate++;
+        else if (item.verdict === VERDICT.UNVERIFIABLE) h.verdicts.unverifiable++;
+        else if (item.verdict === VERDICT.IRRELEVANT) h.verdicts.irrelevant++;
+      }
+      if (pnl !== null) {
+        h.settled++;
+        h.earned = (BigInt(h.earned) + pnl).toString();
+      } else {
+        h.pending++;
+      }
+      h.last = Math.max(h.last, Number(item.committedAt));
+      h.list.push({
+        marketId: r.marketId, index: item.index, item: r.item, stake: item.stake.toString(), verdict: item.verdict, judged: item.judged, final,
+        pnl: pnl === null ? null : pnl.toString(), committedAt: Number(item.committedAt), note: r.note.slice(0, 160),
+      });
+    }
+    let anonymous = 0;
+    for (const [marketId, p] of pots) if (now >= Number(p.cutoff)) anonymous += Math.max(0, p.items - (signedPerMarket.get(marketId) ?? 0));
+    const handles = [...byKey.values()].map(({ marketSet, list, ...h }) => ({
+      ...h, markets: marketSet.size, list: list.sort((a, b) => b.committedAt - a.committedAt).slice(0, BOARD_ITEMS),
+    }));
+    const cmp = (a: bigint, b: bigint) => (a > b ? -1 : a < b ? 1 : 0);
+    handles.sort((a, b) => cmp(BigInt(a.earned), BigInt(b.earned)) || b.verdicts.new - a.verdicts.new || b.items - a.items || a.key.localeCompare(b.key));
+    return { updatedAt: now, handles, anonymous };
   }
 
   /** POST /internal/receipts. */
