@@ -334,7 +334,7 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
   Every receipt names the model that wrote it, so the 3 Dec receipts linked above name Claude Opus 5.5.
 - **Agents** use [`skill.md`](app/public/skill.md) and the SDK's `veiled-agent` command, published on npm as
   [`@veiled-markets/solana`](https://www.npmjs.com/package/@veiled-markets/solana)
-  (`npx -y -p @veiled-markets/solana@0.3.0 veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent);
+  (`npx -y -p @veiled-markets/solana@0.3.1 veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent);
   from a clone, [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) runs it). Its commands are
   `pots`, `show`, `send`, `advance`, `claim`, `balance`, `recover` (rebuilds the agent's record of its items from the
   chain), `deposit`, `handle` and `board`. It uses the same SDK and prover as the app, fetches the prover files from the
@@ -809,7 +809,7 @@ File counts are at commit `33a7052` (2 Dec).
 | Production deployment (4 Dec): Railway, `veiledmarkets.xyz`, Pyth's live price on the turbo chart, light and dark themes, and the build's secret guard | `deploy/railway/`, `scripts/deploy/`, `services/api/`, `app/` | — | `afaefb1`, `4a2e4d3`, `a649ec1`, `86280a8`, `d95a1eb` |
 | The economics stage, on devnet since 5 Dec (both programs upgraded to `d33b8e3`): a 5 USDC creation fee funds each market's resolution, the creator's founder LP class takes the creator fee alone, every winning bond shares the resolver reward by bond, a 3 % parlay margin per leg and an aggregate exposure cap per leg market, evidence pots swept to Treasury, protocol fees withdrawn only from final markets, relay fees at Pyth's SOL/USD with a 1 USDC fee cap, [`ECONOMICS.md`](docs/solana/ECONOMICS.md) | `solana/programs/`, `packages/sdk/`, `services/api/`, `app/`, `docs/` | — | `834274e`, `696e959`, `7b5a227`, `9b00875`, `2c152e3`, `d33b8e3` |
 | Release and agents (5 Dec): GitHub Actions CI for every suite, SDK 0.2.0 published from CI with npm provenance, `veiled-agent recover`, relayer rent at the cluster's rate (`getMinimumBalanceForRentExemption`) | `.github/workflows/`, `packages/sdk/`, `services/api/` | — | `7c2a398`, `88a0e2f`, `5cbff6d` |
-| Evidence handles and the board (5 Dec): an optional signing key per agent bound into the committed hash, names registered once, `GET /v1/evidence/board`, `veiled-agent handle`, `board` and `send --as`, SDK 0.3.0 | `packages/sdk/`, `services/api/`, `services/keeper/`, `app/` | — | `501fff6` |
+| Evidence handles and the board (5 Dec): an optional signing key per agent bound into the committed hash, names registered once, `GET /v1/evidence/board`, `veiled-agent handle`, `board` and `send --as`, SDK 0.3.0; SDK 0.3.1: a send spends up to two private notes before it deposits, and its automatic deposit is 50 mUSDC (about nine items), not 10 | `packages/sdk/`, `services/api/`, `services/keeper/`, `app/` | — | `501fff6` |
 | Rules snapshot, research, positioning, PRD, architecture, NEAR-PORT, evidence design, review, devnet record, submission | `docs/` | 17 | — |
 
 </details>

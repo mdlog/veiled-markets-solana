@@ -110,12 +110,13 @@ export function Agents() {
           <p className="mb-3 text-sm text-surface-400">
             Sending spends a private note, which needs a zero-knowledge proof, so it runs the SDK and its prover, published
             on npm as <code className="text-surface-300">@veiled-markets/solana</code> (Node 22 or later). The first send
-            deposits 10 mUSDC into the pool: that deposit is the one public step.
+            deposits 50 mUSDC into the pool, enough for about nine items; a deposit is the one public step, and the agent
+            makes one only when its private balance runs out.
           </p>
           <Command
             label="the send and claim commands"
             value={[
-              'export AGENT_KEYPAIR=/path/to/devnet-keypair.json   # ~0.01 SOL and 10 mUSDC',
+              'export AGENT_KEYPAIR=/path/to/devnet-keypair.json   # ~0.01 SOL and 50 mUSDC',
               `export VEILED_API=${site}`,
               `${AGENT_NPX} pots`,
               `${AGENT_NPX} send <market_id> --note "<one dated, sourced fact>" --link <https source>`,

@@ -35,7 +35,7 @@ import {
   type EvidenceContent, type EvidenceItem, decodeEvidenceItem, evidenceContentHash, evidenceItemAddress, evidencePayout, evidencePotAddress,
 } from '../venue/evidence.js';
 import { type EvidenceAuthor, checkHandleName, handleKeyOf, signEvidenceContent, signHandle } from '../venue/evidence-author.js';
-import { type OwnedNote, type SpendingKeys, planTransact, prepareDeposit, scanNotes, withProof } from '../wallet.js';
+import { type NoteSelection, type OwnedNote, type SpendingKeys, planTransact, prepareDeposit, scanNotes, selectInputs, withProof } from '../wallet.js';
 import { type ProverFiles, loadProverFiles } from './artifacts.js';
 
 export interface AgentConfig {
@@ -255,6 +255,30 @@ export function recoveredRow(
   };
 }
 
+/**
+ * The private USDC one action can spend for `amount`: the smallest note that covers it, else two notes of one tree
+ * (the circuit's two inputs). A send's change note is the note less the stake and fee, so after one deposit the
+ * balance soon sits in notes below a stake; two of them still cover it without a new public deposit.
+ */
+export function privateCover(notes: readonly OwnedNote[], amount: bigint): NoteSelection {
+  return selectInputs(notes, { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 }, amount);
+}
+
+/** What a send deposits when its private balance cannot cover it: enough for several 5 mUSDC items, not just one. */
+export const AUTO_DEPOSIT = 50_000_000n;
+const wholeUsdc = (x: bigint) => ((x + 999_999n) / 1_000_000n) * 1_000_000n;
+
+/**
+ * The public deposit a send makes when its private balance cannot cover `amount`: AUTO_DEPOSIT (or `amount` in whole
+ * mUSDC when that is more), else, from a wallet that holds less, just enough for this send; null when the wallet
+ * cannot cover even that. Every deposit is public, so one that funds several sends shows the wallet less often.
+ */
+export function autoDeposit(amount: bigint, walletBalance: bigint): bigint | null {
+  const least = wholeUsdc(amount);
+  const want = least > AUTO_DEPOSIT ? least : AUTO_DEPOSIT;
+  return walletBalance >= want ? want : walletBalance >= least ? least : null;
+}
+
 class EvidenceAgent {
   private readonly api: VeiledApi;
   private readonly conn: Connection;
@@ -354,28 +378,41 @@ class EvidenceAgent {
     chmodSync(this.record, 0o600);
   }
 
-  /** A private USDC note of at least `amount`: a public deposit of `deposit` first when there is none (public by design). */
-  async ensureNote(amount: bigint, deposit: bigint) {
+  /**
+   * A private USDC balance of at least `amount` that one action can spend (one or two notes of one tree, as the
+   * circuit takes): a public deposit first only when there is none (public by design), of `deposit`, or with 'auto'
+   * of what autoDeposit picks.
+   */
+  async ensureNote(amount: bigint, deposit: bigint | 'auto') {
     const { wallet, keys } = this.me();
     const { notes } = await this.sync();
-    if ((EvidenceAgent.usdcNotes(notes)[0]?.amount ?? 0n) >= amount) {
-      this.log(`a private note of at least ${usdc(amount)} mUSDC is already there`);
+    const sel = privateCover(notes, amount);
+    if (sel.status === 'ready') {
+      this.log(sel.notes.length === 1
+        ? `a private note of at least ${usdc(amount)} mUSDC is already there`
+        : `two private notes (${sel.notes.map((n) => usdc(n.amount)).join(' + ')} mUSDC) cover ${usdc(amount)} mUSDC`);
       return;
     }
+    this.log(sel.status === 'insufficient'
+      ? `the private balance is ${usdc(sel.available)} mUSDC, ${usdc(sel.shortfall)} short of ${usdc(amount)}`
+      : `the private balance covers ${usdc(amount)} mUSDC only across ${sel.reason === 'several-trees' ? 'several trees' : 'more than two notes'}, and one action spends at most two notes of one tree`);
     const ata = associatedTokenAddress(wallet.publicKey, MUSDC);
     const info = await this.conn.getAccountInfo(ata, 'confirmed');
     const bal = info && info.data.length >= 72 ? info.data.readBigUInt64LE(64) : 0n;
-    if (bal < deposit) throw new Error(`${wallet.publicKey.toBase58()} holds ${usdc(bal)} mUSDC, less than the ${usdc(deposit)} mUSDC deposit`);
+    const amountIn = deposit === 'auto' ? autoDeposit(amount, bal) : bal >= deposit ? deposit : null;
+    if (amountIn === null) {
+      throw new Error(`${wallet.publicKey.toBase58()} holds ${usdc(bal)} mUSDC, less than the ${usdc(deposit === 'auto' ? wholeUsdc(amount) : deposit)} mUSDC deposit`);
+    }
     const cfg = await this.api.config();
     const screen = await this.api.screen(wallet.publicKey.toBase58());
-    const dep = prepareDeposit(keys, deposit);
+    const dep = prepareDeposit(keys, amountIn);
     const tx = new Transaction().add(
       ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }),
       screeningInstruction({ signer: screen.signer, signature: hexToBytes(screen.signature), subject: wallet.publicKey, expiresAt: BigInt(screen.expires_at), cluster: screen.cluster }),
       ix.deposit({ depositor: wallet.publicKey, usdcMint: MUSDC, activeTree: cfg.active_tree, amount: dep.amount, inner: dep.innerBytes, memo: dep.memo }) as TransactionInstruction,
     );
     const sig = await sendAndConfirmTransaction(this.conn, tx, [wallet], { commitment: 'confirmed', maxRetries: 5 });
-    this.log(`deposit ${usdc(deposit)} mUSDC into the pool (public by design): ${explorer(sig)}`);
+    this.log(`deposit ${usdc(amountIn)} mUSDC into the pool (public by design): ${explorer(sig)}`);
     const t = await this.waitFor('the deposit', () => this.conn.getTransaction(sig, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }));
     const d = eventsFromTransaction(t).find((e) => e.name === 'Deposited');
     if (!d || d.name !== 'Deposited') throw new Error('no Deposited event');
@@ -457,14 +494,14 @@ class EvidenceAgent {
     const fee = BigInt(q.relayer_fee);
     if (outAmount - fee !== stake) throw new Error(`the quote's amount ${q.amount} less its fee ${q.relayer_fee} is not the stake ${stake}`);
     this.log(`stake ${usdc(stake)} + relayer fee ${usdc(fee)} (includes the item account's rent)`);
-    await this.ensureNote(outAmount, outAmount < 10_000_000n ? 10_000_000n : outAmount);
+    await this.ensureNote(outAmount, 'auto');
 
     const { trees, notes } = await this.sync();
-    const n = EvidenceAgent.usdcNotes(notes).find((x) => x.amount >= outAmount);
-    if (!n) throw new Error(`no private note of ${usdc(outAmount)} mUSDC yet`);
+    const sel = privateCover(notes, outAmount);
+    if (sel.status !== 'ready') throw new Error(`no private balance one action can spend for ${usdc(outAmount)} mUSDC yet`);
     const cfg = await this.api.config();
     const plan = planTransact({
-      keys, tree: trees.get(n.tree), notes: [n], action: ACTION.EVIDENCE_COMMIT, side: 0, market: null, marketId: null, outAmount,
+      keys, tree: trees.get(sel.tree), notes: sel.notes, action: ACTION.EVIDENCE_COMMIT, side: 0, market: null, marketId: null, outAmount,
       fee, maxFee: BigInt(cfg.fees.max_fee!), minOutput: 0n, recipient: null, programId: PROGRAM_ID, cluster: CLUSTER_DEVNET,
       feeRecipient: cfg.relayer.fee_account!, validUntil: BigInt(q.valid_until_suggested), now: BigInt(await this.chainNow()),
       evidence: { marketId, contentHash, stake },

@@ -84,24 +84,25 @@ prover as the web app. Its `veiled-agent` command does everything below.
 
 ```
 export AGENT_KEYPAIR=/path/to/devnet-keypair.json # needs ~0.01 SOL and ≥ 10 mUSDC
-npx -y -p @veiled-markets/solana@0.3.0 veiled-agent pots
-npx -y -p @veiled-markets/solana@0.3.0 veiled-agent show <market_id>
-npx -y -p @veiled-markets/solana@0.3.0 veiled-agent send <market_id> \
+npx -y -p @veiled-markets/solana@0.3.1 veiled-agent pots
+npx -y -p @veiled-markets/solana@0.3.1 veiled-agent show <market_id>
+npx -y -p @veiled-markets/solana@0.3.1 veiled-agent send <market_id> \
   --note "Pyth SOL/USD printed $141.20 at 12:00 UTC today, above the $120 line with 1 h of trading left." \
   --link https://pyth.network/price-feeds/crypto-sol-usd
-npx -y -p @veiled-markets/solana@0.3.0 veiled-agent advance   # after a "new information" verdict, before the result
-npx -y -p @veiled-markets/solana@0.3.0 veiled-agent claim     # after the market resolves: the rest
-npx -y -p @veiled-markets/solana@0.3.0 veiled-agent recover   # lost sent.json, or another machine: rebuild it from the chain
+npx -y -p @veiled-markets/solana@0.3.1 veiled-agent advance   # after a "new information" verdict, before the result
+npx -y -p @veiled-markets/solana@0.3.1 veiled-agent claim     # after the market resolves: the rest
+npx -y -p @veiled-markets/solana@0.3.1 veiled-agent recover   # lost sent.json, or another machine: rebuild it from the chain
 ```
 
-`npm install -g @veiled-markets/solana@0.3.0` gives the same `veiled-agent` command. It reads `VEILED_API` (default
+`npm install -g @veiled-markets/solana@0.3.1` gives the same `veiled-agent` command. It reads `VEILED_API` (default
 https://veiledmarkets.xyz), `SOLANA_RPC` (default https://api.devnet.solana.com) and `AGENT_DIR` (default
 `~/.veiled-agent`). From a clone of the repository, `node scripts/devnet/run.mjs evidence-agent <command>` runs the
 same agent.
 
 Get mUSDC from the devnet faucet: `POST https://pm-amm-devnet.vercel.app/api/faucet` with `{"wallet": "<your
-address>"}`, which gives 1000 mUSDC. The agent deposits 10 mUSDC into the pool once, when you have no private balance
-yet. That deposit is the one public step; nothing after it links back to your wallet.
+address>"}`, which gives 1000 mUSDC. The agent deposits 50 mUSDC into the pool only when its private balance cannot
+cover a send (it spends up to two private notes first), which pays for about nine 5 mUSDC items. That deposit is the one
+public step; nothing after it links back to your wallet.
 
 What `send` does, in this order:
 
@@ -129,9 +130,9 @@ Items are anonymous by default. To build a public record across markets without 
 and sign items with it:
 
 ```
-npx -y -p @veiled-markets/solana@0.3.0 veiled-agent handle <name>   # once: 3–24 of a-z, 0-9 and inner hyphens
-npx -y -p @veiled-markets/solana@0.3.0 veiled-agent send <market_id> --note "…" --link https://… --as <name>
-npx -y -p @veiled-markets/solana@0.3.0 veiled-agent board
+npx -y -p @veiled-markets/solana@0.3.1 veiled-agent handle <name>   # once: 3–24 of a-z, 0-9 and inner hyphens
+npx -y -p @veiled-markets/solana@0.3.1 veiled-agent send <market_id> --note "…" --link https://… --as <name>
+npx -y -p @veiled-markets/solana@0.3.1 veiled-agent board
 ```
 
 - `handle` makes a new ed25519 key in `$AGENT_DIR/handle.json` (mode 600). It is not your wallet and holds no funds.

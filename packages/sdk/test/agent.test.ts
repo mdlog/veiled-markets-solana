@@ -4,7 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_API, DEFAULT_RPC, USAGE, configFromEnv, parseAgentArgs, recoveredRow } from '../src/agent/agent.js';
+import { AUTO_DEPOSIT, DEFAULT_API, DEFAULT_RPC, USAGE, autoDeposit, configFromEnv, parseAgentArgs, privateCover, recoveredRow } from '../src/agent/agent.js';
+import { KIND, USDC_ASSET } from '../src/constants.js';
+import type { OwnedNote } from '../src/wallet.js';
 import { type EvidenceItem, evidenceContentHash } from '../src/venue/evidence.js';
 import { SPEND_ARTIFACTS, loadProverFiles } from '../src/agent/artifacts.js';
 
@@ -46,6 +48,40 @@ describe('veiled-agent', () => {
     }
     expect(USAGE).toMatch(/veiled-agent recover/);
     expect(parseAgentArgs(['recover'])).toEqual({ cmd: 'recover', args: [], flags: {} });
+  });
+
+  it('spends two private notes before it asks for a public deposit', () => {
+    const note = (amount: bigint, index: number, tree = 0, extra: Partial<OwnedNote> = {}) =>
+      ({ kind: KIND.USDC, asset: USDC_ASSET, sub: 0, amount, tree, index, status: 'unspent', ...extra }) as unknown as OwnedNote;
+    const send = 5_102_580n; // a 5 mUSDC stake and its relayer fee
+    // One deposit of 10, two sends: each leaves a change note below a stake.
+    const change = 10_000_000n - send;
+    const two = privateCover([note(change, 1), note(change, 2)], send);
+    expect(two.status).toBe('ready');
+    expect(two.status === 'ready' && two.notes.map((n) => n.index)).toEqual([1, 2]);
+    // A single note that covers is preferred, the smallest one.
+    const one = privateCover([note(change, 1), note(20_000_000n, 2), note(6_000_000n, 3)], send);
+    expect(one.status === 'ready' && one.notes.map((n) => n.index)).toEqual([3]);
+    // A deposit is needed only when the balance is short, or spread wider than one action spends.
+    expect(privateCover([note(change, 1)], send).status).toBe('insufficient');
+    expect(privateCover([note(2_000_000n, 1), note(2_000_000n, 2), note(2_000_000n, 3)], send).status).toBe('split');
+    expect(privateCover([note(change, 1, 0), note(change, 2, 1)], send).status).toBe('split');
+    // Spent notes, other classes and the founder LP class do not count.
+    expect(privateCover([note(change, 1), note(change, 2, 0, { status: 'spent' } as Partial<OwnedNote>)], send).status).toBe('insufficient');
+    expect(privateCover([note(change, 1), note(change, 2, 0, { kind: KIND.SHARES } as Partial<OwnedNote>)], send).status).toBe('insufficient');
+  });
+
+  it('deposits enough for several sends, or what the wallet can spare for this one', () => {
+    const send = 5_102_580n;
+    expect(autoDeposit(send, 1_000_000_000n)).toBe(AUTO_DEPOSIT);
+    expect(autoDeposit(send, 10_000_000n)).toBe(6_000_000n);
+    expect(autoDeposit(send, 5_000_000n)).toBeNull();
+    expect(autoDeposit(80_100_000n, 1_000_000_000n)).toBe(81_000_000n);
+    // A send's balance after one auto deposit: nine 5 mUSDC items before the next deposit, not one.
+    let left = AUTO_DEPOSIT;
+    let sends = 0;
+    while (left >= send) { left -= send; sends++; }
+    expect(sends).toBe(9);
   });
 
   it('pins the ceremony files the site serves (app/public/zk/MANIFEST.json)', () => {
