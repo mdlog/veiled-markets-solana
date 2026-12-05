@@ -245,6 +245,25 @@ export function lpPoolCancelled(marketCredits: bigint, traderCollateral: bigint)
   return satSub(marketCredits, traderCollateral);
 }
 
+/**
+ * `veiled_venue` market_ops.rs `lp_withdraw_split` (the founder LP tranche): what `lp` units of LP class `side` (0
+ * regular, 1 founder: the creator's MKT_CREATE units) are paid out of `pool`. Every unit gets `lp × (pool − unpaid) /
+ * totalLp`; a founder unit also `unpaid × lp / founderLp`, where `unpaid = min(creatorFees − creatorPaid, pool)`, or 0
+ * when `founderLp` is 0 (a market created before the tranche: every unit shares the whole pool, as before).
+ */
+export function lpWithdrawSplit(
+  m: { totalLp: bigint; founderLp: bigint; creatorFees: bigint; creatorPaid: bigint },
+  side: number,
+  lp: bigint,
+  pool: bigint,
+): { regular: bigint; extra: bigint } {
+  const owed = m.founderLp > 0n ? satSub(m.creatorFees, m.creatorPaid) : 0n;
+  const unpaid = owed < pool ? owed : pool;
+  const regular = lpTokensOut(lp, m.totalLp, pool - unpaid);
+  const extra = side === 1 && m.founderLp > 0n ? mul(unpaid, lp) / m.founderLp : 0n;
+  return { regular, extra };
+}
+
 /** Rust `refund_pro_rata` (NEAR markets.rs:1299): q * collateral / outcome_shares, floored. */
 export function refundProRata(q: bigint, collateral: bigint, outcomeShares: bigint): bigint {
   chk(q); chk(collateral); chk(outcomeShares);
@@ -301,5 +320,6 @@ export const sell_fee_split = sellFeeSplit;
 export const lp_pool_resolved = lpPoolResolved;
 export const lp_pool_cancelled = lpPoolCancelled;
 export const lp_tokens_out = lpTokensOut;
+export const lp_withdraw_split = lpWithdrawSplit;
 export const refund_pro_rata = refundProRata;
 export const refund_legacy = refundLegacy;

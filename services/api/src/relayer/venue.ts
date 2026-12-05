@@ -127,8 +127,11 @@ export function checkVenueShape(input: RelayInput): void {
     if (a.minOutput !== 0n) throw badRequest('bad_min_output', 'min_output must be 0 for TURBO_BET and TURBO_CLAIM');
     if (!input.market) throw badRequest('market_required', 'market (the TurboRound account) is required');
   } else {
-    if (act === VENUE_ACTION.LP_ADD || act === VENUE_ACTION.LP_WITHDRAW) {
-      if (a.side !== 0) throw badRequest('bad_side', 'side must be 0 for LP_ADD and LP_WITHDRAW');
+    if (act === VENUE_ACTION.LP_ADD) {
+      if (a.side !== 0) throw badRequest('bad_side', 'side must be 0 for LP_ADD');
+    } else if (act === VENUE_ACTION.LP_WITHDRAW) {
+      // The side is the LP class the proof spends (the notes' sub): 0 regular, 1 founder (the creator's).
+      if (a.side !== 0 && a.side !== 1) throw badRequest('bad_side', 'side must be the LP class for LP_WITHDRAW: 0 (regular) or 1 (founder)');
     } else if (a.side < 1 || a.side > 4) {
       throw badRequest('bad_side', 'side must be an outcome, 1..4');
     }
@@ -192,9 +195,16 @@ export async function checkVenueChain(
 
   // The amount that enters the venue: USDC after the fee (buy, LP add), or the full shares / LP units (V1, F4).
   const amountIn = venueSpendsUsdc(act) ? a.outAmount - a.fee : a.outAmount;
+  const lpWithdraw = act === VENUE_ACTION.LP_WITHDRAW;
   let q: VenueQuote;
   try {
-    q = quoteVenue(m, cfg, { action: QUOTE_ACTION[act]!, outcome: a.side === 0 ? null : a.side, amountIn, now: o.now });
+    q = quoteVenue(m, cfg, {
+      action: QUOTE_ACTION[act]!,
+      outcome: a.side === 0 || lpWithdraw ? null : a.side,
+      amountIn,
+      now: o.now,
+      ...(lpWithdraw ? { lpClass: a.side } : {}),
+    });
   } catch (e) {
     throw quoteError(e);
   }
@@ -203,8 +213,8 @@ export async function checkVenueChain(
   const [kind, asset, sub] =
     act === VENUE_ACTION.MKT_BUY || act === VENUE_ACTION.LP_ADD
       ? [KIND_USDC, USDC_ASSET, 0n]
-      : act === VENUE_ACTION.LP_WITHDRAW
-        ? [KIND_VENUE_LP, m.id, 0n]
+      : lpWithdraw
+        ? [KIND_VENUE_LP, m.id, BigInt(a.side)]
         : [KIND_VENUE_SHARES, m.id, BigInt(a.side)];
   return { action: act, market, marketId: m.id, kind, asset, sub, extRecipient: null, marketRentLamports: 0, remaining: [] };
 }

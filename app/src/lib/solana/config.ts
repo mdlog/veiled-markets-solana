@@ -86,6 +86,11 @@ export type TokenId = (typeof TOKEN)[keyof typeof TOKEN];
  * the evidence item id, sub 0; EVIDENCE-DESIGN §4.1).
  */
 export const KIND = { BALANCE: 1, SHARE: 2, LP: 3, TURBO: 4, PARLAY: 5, VENUE_SHARE: 6, EVIDENCE: 7 } as const;
+/**
+ * A venue LP note's sub is its class: LP_ADD mints regular units (0), MKT_CREATE the creator's founder units (1), the
+ * "Creator LP" that alone earns the market's creator fee. LP_WITHDRAW's side names the class it spends.
+ */
+export const LP_CLASS = { REGULAR: 0, FOUNDER: 1 } as const;
 
 export const TOKEN_SYMBOL: Record<number, string> = { 3: 'USDC' };
 /** Internal key of an on-chain token slot: the app's own name for the USDC slot. */

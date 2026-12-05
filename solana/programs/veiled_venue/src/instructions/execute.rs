@@ -22,7 +22,8 @@ pub struct VenueCall {
     /// USDC in (BUY, LP_ADD, CREATE: already in the vault when this runs), shares in (SELL, REDEEM, REFUND), LP
     /// units in (LP_WITHDRAW).
     pub amount_in: u64,
-    /// Outcome 1..4 (0 for the LP and create actions).
+    /// Outcome 1..4; LP_WITHDRAW: the LP class it spends (0 regular, 1 founder); LP_ADD 0; CREATE the outcome
+    /// count n (also in `extra`, which the venue reads).
     pub side: u8,
     /// Slippage bound: min shares (BUY), min USDC (SELL, LP_WITHDRAW), min LP (LP_ADD, CREATE).
     pub min_output: u64,
@@ -245,7 +246,7 @@ fn lp_add(ctx: &Context<Execute>, cfg: &VenueConfig, m: &mut Market, call: &Venu
 }
 
 fn lp_withdraw(ctx: &Context<Execute>, cfg: &VenueConfig, m: &mut Market, call: &VenueCall, now: i64) -> Result<VenueResult> {
-    let out = market_ops::lp_withdraw(m, call.amount_in, call.min_output, now, m.resolved_at, cfg.winner_claim_priority)?;
+    let out = market_ops::lp_withdraw(m, call.side, call.amount_in, call.min_output, now, m.resolved_at, cfg.winner_claim_priority)?;
     let paid = pay_usdc(ctx, cfg, out)?;
     emit!(LiquidityChanged {
         market: market_address(m.id),

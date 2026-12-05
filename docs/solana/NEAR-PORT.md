@@ -30,7 +30,7 @@ dropped. Both must be rewritten once this plan is accepted (workstream W0, §5).
 | D-1 | The NEAR feature set lives in **one new Anchor program, `veiled_venue`**. The `veiled` note pool calls it by CPI from `transact`. It is not merged into `veiled` | `veiled` was reviewed on 2 Dec (F-01…F-06). A separate crate gives parallel agents disjoint files. A venue bug can only drain the venue vault, never mint USDC notes (invariant V3) | §2.1 |
 | D-2 | **No circuit change.** New note kinds 3–6 and action codes 5–15 ride on `spend_v2` and extDataHash v2 as they are | The program, not the caller, derives `kind/asset/sub` (`transact.rs:243-286`). `kind` is only an input to the Poseidon commitment (`spend_v2.circom:74,109,155,178`) | §2.2 |
 | D-3 | Venue outcome shares get their **own kind (6)**. Kind 2 stays pm-AMM | pm-AMM `market_id` is a creator-chosen u64, so a shared kind could collide on `asset` | §2.2 |
-| D-4 | **Market creation is private**, which is stronger than NEAR. The creator makes a screened deposit (exists), then a private `MKT_CREATE` turns USDC into an LP note. The creator fee accrues to the market's LP pot, not to a public wallet | A creator fee paid to a public wallet is the F-05 "milder form" channel out of the pool. LP notes are origin-bound, so B1 holds | §2.5 N-11 |
+| D-4 | **Market creation is private**, which is stronger than NEAR. The creator makes a screened deposit (exists), then a private `MKT_CREATE` turns USDC into an LP note. The creator fee accrues to the creator's own LP (the founder class: MKT_CREATE's LP note has sub 1, and LP_WITHDRAW of it pays the creator fees not yet paid), not to a public wallet. Markets created before `Market.founder_lp` keep the old rule (creator fee to the whole LP pot) | A creator fee paid to a public wallet is the F-05 "milder form" channel out of the pool. LP notes are origin-bound, so B1 holds | §2.5 N-11 |
 | D-5 | Turbo reads **Pyth `PriceUpdateV2` accounts on chain**. A keeper ported from `near-turbo-oracle.ts` opens and settles rounds | It closes NEAR S-1 (operator prices). The only devnet feed verified is SOL/USD | §2.6 |
 | D-6 | **No auto top-up.** The NEAR executor's `topUp` (`executor.ts:72`) becomes a link to the Deposit dialog | NEAR finding S-7 (deposit-then-bet timing) | §3 |
 | D-7 | The frontend port **copies `frontend/` into a new `app/`** in one verbatim commit. The NEAR seams (`lib/near/*`) are replaced by `lib/solana/*` with the same exports. pm-AMM pages come in from `web/` | ARCHITECTURE §1 forbids editing `frontend/`. Copying keeps the pages unchanged, so the demo never regresses, and the copy commit makes the pre-hackathon code easy to disclose | §4 |
@@ -262,7 +262,7 @@ The PDA seeds use these ids, so `init` fails on a collision.
 | 7 | MKT_REDEEM | 6 (winner) | 1 | Market PDA | outcome | 0 |
 | 8 | MKT_REFUND | 6 | 1 | Market PDA | outcome | 0 |
 | 9 | LP_ADD | 1 | 3 | Market PDA | 0 | min LP |
-| 10 | LP_WITHDRAW | 3 | 1 | Market PDA | 0 | min USDC |
+| 10 | LP_WITHDRAW | 3 | 1 | Market PDA | LP class (0 regular, 1 founder) | min USDC |
 | 11 | MKT_CREATE | 1 | 3 | new Market PDA (binds the metadata hash) | n outcomes | min LP |
 | 12 | TURBO_BET | 1 | 4 | Round PDA | 1 UP / 2 DOWN | 0 |
 | 13 | TURBO_CLAIM | 4 | 1 | Round PDA | side | 0 |
@@ -378,13 +378,13 @@ Column **Stage** refers to §5.
 | N-01 | S + W | `/v1/venue/markets` (indexer over venue events plus `getProgramAccounts`) merged with `/v1/markets` (pm-AMM) in `market-store`, with a venue badge. Pending-market banner: relayer status by `relayId` | — | 0 (pm-AMM), 2 (venue) |
 | N-02 | S + W | pm-AMM: `/v1/markets/:m` (history, swaps) as in web. Venue: `/v1/venue/markets/:id` with price snapshots from `MarketTraded` events | — | 0 / 2 |
 | N-03 | VV | Port math.rs (pure u128; only `near_sdk::require` to replace) to `veiled_venue/src/math.rs`. TS twin = port of `sdk/src/contract-math.ts` into `packages/sdk/src/venue/math.ts`. **Shared JSON test vectors** checked by both. USDC only: the NEAR token is dropped | — | 1 |
-| N-04 | V + VV | MKT_BUY. Fees as NEAR defaults (50/50/100 bps), except the creator share, which goes to the LP pot (D-4). Port `max_buy_bps` (F-05) | 1 → 6, action 5 | 1 |
+| N-04 | V + VV | MKT_BUY. Fees as NEAR defaults (50/50/100 bps), except the creator share, which goes to the creator's founder LP (D-4). Port `max_buy_bps` (F-05) | 1 → 6, action 5 | 1 |
 | N-05 | V + VV | MKT_SELL with `min_output`. The "sell burns slippage" fix (S-9) is kept | 6 → 1, action 6 | 1 |
 | N-06 | V + VV | MKT_REDEEM; `advance()` runs inside execute (settle on use, as NEAR :310-355); permissionless `settle_market` also | 6 → 1, action 7 | 1 |
 | N-07 | V + VV | MKT_REFUND by `outcome_collateral` (T-1 fix from day one) | 6 → 1, action 8 | 1 |
 | N-08 | V + VV | LP_ADD | 1 → 3, action 9 | 2 |
 | N-09 | V + VV | LP_WITHDRAW after resolution, or refund after cancel. The NEAR `withdraw-lp` operator script (direct owner transact, secrets file R-12) is **dropped**; operators use the app | 3 → 1, action 10 | 2 |
-| N-10 | VV | Protocol fee pot → `withdraw_fees` sends to **veiled Treasury USDC only** (F-01 property). Creator fee → LP pot (D-4). `CreatorFeesPanel` becomes "LP fees earned" (read-only) | — | 2 |
+| N-10 | VV | Protocol fee pot → `withdraw_fees` sends to **veiled Treasury USDC only** (F-01 property). Creator fee → the creator's founder LP (D-4). `CreatorFeesPanel` becomes "LP fees earned" (read-only) | — | 2 |
 | N-11 | V + VV + S | Two steps: (1) screened deposit (exists, F3); (2) private MKT_CREATE. The relayer pays Market rent (≈ 0.0017 SOL), recovered by the fee floor. Metadata body via `/v1/venue/metadata`. **Fallback** if time is short: public `create_market` signed by the creator wallet, with the creator LP position held by the wallet; drops LP privacy, as NEAR's creator tx was public anyway | 1 → 3, action 11 | 2 |
 | N-12 | W + S | `lib/create/templates.ts` kept; `source-catalog.ts` copied into services | — | 2 |
 | N-13 | S | Copy `market-ai.ts`, `market-ai-http.ts`, `anthropic-model.ts`, `rate-limit.ts` into `services/resolver/` (new dir) and expose `POST /draft`. Swap NEAR-specific validation: ticks → seconds, NEAR metadata size → hash | — | 3 |
@@ -493,7 +493,7 @@ Prior mapping: `research/03` §6.4.
 | T-4 | Relayer drain: fee 0 except on withdraw (`lib.rs:237`) | Fee ≥ quote ≥ `min_fee` on **every** action, to Treasury, ≤ `max_fee` (F-01). Off-chain proof check and simulation before send (`relayer.ts:467-487`, `sender.ts:114`) |
 | T-5 | Note key in plain localStorage (partial) | Keys derived from `signMessage`, held in memory, wiped on lock (`web/src/private/keys.ts:68`). The NEAR seed backup UI is dropped |
 | S-1 | Turbo: late bets and operator prices (partial) | Betting deadline enforced with `Clock`; prices read from Pyth accounts on chain, never from the operator |
-| S-2 | LP economics: no LP fee on buy, 1/n depth, LP priced by reserve sum, LP locked | Ported as on NEAR, plus the creator fee to the LP pot (D-4). Listed as a known limit; LP math reviewed in W8 |
+| S-2 | LP economics: no LP fee on buy, 1/n depth, LP priced by reserve sum, LP locked | Ported as on NEAR, plus the creator fee to the creator's founder LP (D-4). Listed as a known limit; LP math reviewed in W8 |
 | S-3 | 32-root window | 2,048-root ring (`ROOT_HISTORY` in the SDK constants); re-prove on `UnknownRoot` (`proveAndSubmit`, 3 attempts) |
 | S-4 | Client tree drift | Indexer `/v1/tree`, on-chain `knows_root`, `rebasePlan` |
 | S-5 | Zero reserves (fixed) | Port the guards: min liquidity, reserves > 0 after every trade. Fuzz in `math.rs` tests |
@@ -515,7 +515,7 @@ Prior mapping: `research/03` §6.4.
 | R-12 | LP note secrets file (operator script) | No secrets files: operators use the app or SDK |
 | R-13 | Thumbnails from metadata URLs (IP logging) | Keyword thumbnails only |
 | R-14 | BuySharesModal shows a 2 % fee | That modal is dead code; fees come from the quote |
-| F-05 (Solana review) | Creator-controlled market moves value; creator fee as a channel | Venue: creator fee to the LP pot (D-4); `max_buy_bps` per market. A creator who also votes is bounded by K-2 bonds and the committee. Documented residual: "B1 holds per note, not economically" |
+| F-05 (Solana review) | Creator-controlled market moves value; creator fee as a channel | Venue: creator fee to the creator's founder LP (D-4); `max_buy_bps` per market. A creator who also votes is bounded by K-2 bonds and the committee. Documented residual: "B1 holds per note, not economically" |
 
 ---
 

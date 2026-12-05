@@ -8,6 +8,9 @@
 //   node scripts/devnet/run.mjs venue-lp status                      # finished markets, the user's LP and winning share notes
 //   node scripts/devnet/run.mjs venue-lp withdraw <market id>        # LP_WITHDRAW every LP note of that market
 //
+// LP notes come in two classes (the note's sub): LP_ADD mints regular LP (sub 0), MKT_CREATE the creator's founder LP
+// (sub 1), which also takes the market's creator fee. LP_WITHDRAW names the class as its side; withdraw does both.
+//
 // add deposits the missing amount first when no single private note is large enough (a deposit is public by design).
 //
 // The key is $DEVNET_KEYS/devnet-demo-user.json, read by path and never printed.
@@ -17,7 +20,7 @@ import * as spl from '@solana/spl-token';
 import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, sendAndConfirmTransaction, type TransactionInstruction } from '@solana/web3.js';
 import { VeiledApi, toRelayRequest, toWalletLeaves } from '../../packages/sdk/src/api/index.js';
 import { hexToBytes } from '../../packages/sdk/src/bytes.js';
-import { ACTION, KIND, USDC_ASSET, VENUE_PROGRAM_ID } from '../../packages/sdk/src/constants.js';
+import { ACTION, KIND, LP_CLASS, USDC_ASSET, VENUE_PROGRAM_ID } from '../../packages/sdk/src/constants.js';
 import { deriveKeys, keyMessageBytes, origin } from '../../packages/sdk/src/notes.js';
 import { PM_AMM_USDC } from '../../packages/sdk/src/pmamm/index.js';
 import { PROGRAM_ID, eventsFromTransaction, ix, parseVenueEvents, screeningInstruction, type LeavesEvent } from '../../packages/sdk/src/program/index.js';
@@ -85,6 +88,8 @@ const unspent = (notes: OwnedNote[], kind: number, asset: bigint, sub?: number) 
 interface VenueMarket {
   market: string; market_id: string; status: string; winner: number | null; total_lp: string; collateral: string; close_ts?: number | string;
   reserves?: string[]; metadata?: { question?: string };
+  /** Detail view only (absent from the list and from an older server). */
+  founder_lp?: string; creator_paid?: string; fees?: { creator: string };
 }
 async function venueMarket(id: string): Promise<VenueMarket> {
   const r = await fetch(`${need('DEVNET_API')}/v1/venue/markets/${id}`);
@@ -99,9 +104,13 @@ async function status() {
   const { notes } = await sync();
   for (const m of finished) {
     const id = BigInt(m.market_id);
-    const lp = unspent(notes, KIND.LP, id, 0).reduce((a, n) => a + n.amount, 0n);
+    const sum = (sub: number) => unspent(notes, KIND.LP, id, sub).reduce((a, n) => a + n.amount, 0n);
+    const [lp, founder] = [sum(LP_CLASS.REGULAR), sum(LP_CLASS.FOUNDER)];
     const shares = unspent(notes, KIND.VENUE_SHARES, id).map((n) => `${n.sub === m.winner ? 'winning' : 'losing'} outcome ${n.sub}: ${n.amount}`);
-    console.log(`${m.market_id} ${m.status}${m.winner ? ` (outcome ${m.winner})` : ''} | pool LP ${m.total_lp} | user LP notes ${lp}${shares.length ? ` | shares ${shares.join(', ')}` : ''} | ${(m.metadata?.question ?? '').slice(0, 70)}`);
+    console.log(
+      `${m.market_id} ${m.status}${m.winner ? ` (outcome ${m.winner})` : ''} | pool LP ${m.total_lp} | user LP notes ${lp}` +
+        `${founder > 0n ? ` + creator LP ${founder}` : ''}${shares.length ? ` | shares ${shares.join(', ')}` : ''} | ${(m.metadata?.question ?? '').slice(0, 70)}`,
+    );
   }
 }
 
@@ -110,18 +119,23 @@ async function withdraw(id: string) {
   ok(m.status === 'resolved' || m.status === 'cancelled', `market ${id} is ${m.status}`);
   const market = new PublicKey(m.market);
   const marketId = BigInt(m.market_id);
+  if (m.founder_lp !== undefined) console.log(`..  founder LP ${m.founder_lp}, creator fees ${m.fees?.creator ?? '?'} (paid ${m.creator_paid})`);
   for (;;) {
     const { trees, notes } = await sync();
-    const note = unspent(notes, KIND.LP, marketId, 0).sort((a, b) => (b.amount > a.amount ? 1 : -1))[0];
+    // Regular LP first, then the founder LP (side = the note's class).
+    const byAmount = (a: OwnedNote, b: OwnedNote) => (b.amount > a.amount ? 1 : -1);
+    const note = [LP_CLASS.REGULAR, LP_CLASS.FOUNDER].map((sub) => unspent(notes, KIND.LP, marketId, sub).sort(byAmount)[0]).find((n) => n);
     if (!note) {
       console.log(`--  no LP note of market ${id} left in the demo user's wallet`);
       break;
     }
+    const side = note.sub;
+    const what = side === LP_CLASS.FOUNDER ? 'creator (founder) LP units' : 'LP units';
     const cfg = await again('config', () => api.config());
-    const q = await again('quote', () => api.quote({ action: 'lp_withdraw', amount: note.amount, market: market.toBase58(), side: 0, slippageBps: 300 }));
-    console.log(`..  LP_WITHDRAW ${note.amount} LP units: expected ${usdc(q.expected_output)}, relayer fee ${usdc(q.relayer_fee)}`);
+    const q = await again('quote', () => api.quote({ action: 'lp_withdraw', amount: note.amount, market: market.toBase58(), side, slippageBps: 300 }));
+    console.log(`..  LP_WITHDRAW ${note.amount} ${what}: expected ${usdc(q.expected_output)}, relayer fee ${usdc(q.relayer_fee)}`);
     const plan = planTransact({
-      keys, tree: trees.get(note.tree), notes: [note], action: ACTION.LP_WITHDRAW, side: 0, market, marketId,
+      keys, tree: trees.get(note.tree), notes: [note], action: ACTION.LP_WITHDRAW, side, market, marketId,
       outAmount: note.amount, fee: BigInt(q.relayer_fee), maxFee: BigInt(cfg.fees.max_fee!), minOutput: BigInt(q.min_output),
       recipient: null, programId: PROGRAM_ID, cluster: CLUSTER, feeRecipient: cfg.relayer.fee_account!,
       validUntil: BigInt(q.valid_until_suggested), now: BigInt(await chainNow()),

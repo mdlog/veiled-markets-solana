@@ -141,7 +141,8 @@ export class VeiledApi {
 
   /**
    * Relayer quote. `side`: 1 YES / 2 NO for pm-AMM actions; the outcome 1..4 for mkt_buy, mkt_sell, mkt_redeem,
-   * mkt_refund; 1 UP / 2 DOWN for turbo_bet and turbo_claim (`market` is then the TurboRound).
+   * mkt_refund; the LP class for lp_withdraw (0 regular, 1 founder: the creator's LP, which also takes the unpaid
+   * creator fee); 1 UP / 2 DOWN for turbo_bet and turbo_claim (`market` is then the TurboRound).
    */
   quote(q: {
     action: ActionName;
@@ -332,13 +333,17 @@ export class VeiledApi {
     return this.request('GET', `/v1/venue/markets/${encodeURIComponent(idOrAddress.toString())}`);
   }
 
-  /** The venue's answer on the live market (no relayer fee; see `quote` with a mkt_* / lp_* action for that). */
-  venueQuote(q: { market: string; action: VenueQuoteAction; amount: bigint | string; outcome?: number; slippageBps?: number }): Promise<VenueQuoteResponse> {
+  /**
+   * The venue's answer on the live market (no relayer fee; see `quote` with a mkt_* / lp_* action for that). `side`:
+   * lp_withdraw's LP class (0 regular, the default; 1 founder).
+   */
+  venueQuote(q: { market: string; action: VenueQuoteAction; amount: bigint | string; outcome?: number; side?: number; slippageBps?: number }): Promise<VenueQuoteResponse> {
     return this.request('GET', '/v1/venue/quote', {
       market: q.market,
       action: q.action,
       amount: q.amount.toString(),
       outcome: q.outcome,
+      side: q.side,
       slippage_bps: q.slippageBps,
     });
   }

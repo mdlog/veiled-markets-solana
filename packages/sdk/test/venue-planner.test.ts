@@ -2,8 +2,9 @@
 // reveal_origin = 0 and recipient = default, except MKT_CREATE (metadata hash) and PARLAY_BUY (the outcomes).
 import { describe, expect, it } from 'vitest';
 import { bigIntToBytes } from '../src/bytes.js';
-import { ACTION, KIND } from '../src/constants.js';
+import { ACTION, KIND, LP_CLASS } from '../src/constants.js';
 import { encodeExt } from '../src/ext.js';
+import { encryptMemo } from '../src/memo.js';
 import { commitment, nullifier, ownerBlindFor } from '../src/notes.js';
 import { IncrementalTree } from '../src/tree.js';
 import { type OwnedNote, planTransact, rebasePlan, scanNotes } from '../src/wallet.js';
@@ -81,7 +82,21 @@ describe('venue planner (actions 5-15)', () => {
     const { note, tree } = craftedNote(KIND.LP, MARKET_ID, 0, 5_000_000n);
     const p = plan(ACTION.LP_WITHDRAW, 0, [note], tree, { minOutput: 400_000n });
     expect(p.mint).toMatchObject({ kind: KIND.USDC });
-    expect(p.change).toMatchObject({ kind: KIND.LP });
+    expect(p.change).toMatchObject({ kind: KIND.LP, sub: 0 });
+  });
+
+  it('LP_WITHDRAW side is the LP class: a founder note (sub 1) is spent with side 1, never with the other side', () => {
+    const founder = craftedNote(KIND.LP, MARKET_ID, LP_CLASS.FOUNDER, 5_000_000n);
+    const p = plan(ACTION.LP_WITHDRAW, LP_CLASS.FOUNDER, [founder.note], founder.tree, { minOutput: 400_000n });
+    expect(p.args.side).toBe(1);
+    expect(p.change).toMatchObject({ kind: KIND.LP, asset: MARKET_ID, sub: 1 });
+    expect(p.mint).toMatchObject({ kind: KIND.USDC });
+    // The proven class is the side's: the program derives the same (3, market, side).
+    expect(p.built.inputs.sub).toBe(1n);
+    expect(() => plan(ACTION.LP_WITHDRAW, LP_CLASS.REGULAR, [founder.note], founder.tree)).toThrow(/is not a 3:424242:0 note/);
+    const regular = craftedNote(KIND.LP, MARKET_ID, LP_CLASS.REGULAR, 5_000_000n);
+    expect(() => plan(ACTION.LP_WITHDRAW, LP_CLASS.FOUNDER, [regular.note], regular.tree)).toThrow(/is not a 3:424242:1 note/);
+    expect(() => plan(ACTION.LP_WITHDRAW, 2, [founder.note], founder.tree)).toThrow(/LP class/);
   });
 
   it('MKT_CREATE binds the metadata hash (recipient), n (side) and the packed times (min_output)', () => {
@@ -101,7 +116,23 @@ describe('venue planner (actions 5-15)', () => {
         create: { metadataHash: extra.hash ?? hash, closeTs: extra.closeTs ?? closeTs, resolutionDeadline: deadline },
       });
     const p = create(3);
-    expect(p.mint).toMatchObject({ kind: KIND.LP, asset: id, sub: 0 });
+    // The creator's LP is the founder class (sub 1), whatever n is.
+    expect(p.mint).toMatchObject({ kind: KIND.LP, asset: id, sub: LP_CLASS.FOUNDER });
+    expect(create(2).mint).toMatchObject({ sub: LP_CLASS.FOUNDER });
+    // The program mints (3, id, 1, lp, mintOwnerBlind) with this plan's memo: scanNotes finds it as a founder note.
+    const lp = 987_654n;
+    const c = commitment({ kind: KIND.LP, asset: id, sub: 1, amount: lp, ownerBlind: p.mint!.ownerBlind });
+    const found = scanNotes(alice, [{ tree: 0, index: 1, commitment: c, memo: p.args.newMemo, mintedAmount: lp }]);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ kind: KIND.LP, asset: id, sub: 1, amount: lp, minted: true });
+    // A client from before the founder class wrote sub 0 in a MKT_CREATE memo; the program minted sub 1 all the same.
+    const blinding = 4242n;
+    const oldMemo = encryptMemo(alice.memoKey, { kind: KIND.LP, asset: id, sub: 0, amount: 0n, blinding });
+    const minted = commitment({ kind: KIND.LP, asset: id, sub: 1, amount: lp, ownerBlind: ownerBlindFor(alice.pk, blinding, alice.origin) });
+    expect(scanNotes(alice, [{ tree: 0, index: 1, commitment: minted, memo: oldMemo, mintedAmount: lp }])).toMatchObject([{ sub: 1, amount: lp, minted: true }]);
+    // An LP_ADD note (sub 0, as its memo says) is still found as sub 0.
+    const added = commitment({ kind: KIND.LP, asset: id, sub: 0, amount: lp, ownerBlind: ownerBlindFor(alice.pk, blinding, alice.origin) });
+    expect(scanNotes(alice, [{ tree: 0, index: 1, commitment: added, memo: oldMemo, mintedAmount: lp }])).toMatchObject([{ sub: 0, amount: lp }]);
     expect(p.args.side).toBe(3);
     expect(Array.from(p.args.recipient)).toEqual(Array.from(hash));
     expect(p.args.minOutput).toBe(packCreateTimes(closeTs, deadline));

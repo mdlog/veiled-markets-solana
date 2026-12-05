@@ -234,8 +234,9 @@ and actions 5–15 on the same `spend_v2` circuit — no circuit change.
   `LP_ADD`, `LP_WITHDRAW`, `MKT_CREATE`) with the §2.2 spent/minted kinds, amount rules and
   `ext.market` / `ext.side` / `ext.min_output` semantics; like BUY they set `reveal_origin = 0` and
   `recipient = default`. Actions 12–15 (turbo, parlay) reject with the typed `UnsupportedAction` error
-  for now. `ext.side` is the outcome 1..4 for trades/redeem/refund, 0 for LP actions, and the outcome
-  count 2..4 for `MKT_CREATE`.
+  for now. `ext.side` is the outcome 1..4 for trades/redeem/refund, 0 for `LP_ADD`, the spent LP class for
+  `LP_WITHDRAW` (`LP_CLASS`: 0 regular, 1 founder), and the outcome count 2..4 for `MKT_CREATE`, whose LP note
+  is the founder class (sub 1: the creator fee is its own).
 - **Ids and PDAs (`venue.ids`).** Pure functions the program must match byte-for-byte:
   - market id = low 63 bits of `sha256(metadata)`. Metadata bytes are hashed as-is (`Uint8Array`),
     as UTF-8 (string), or as canonical JSON — object keys sorted recursively, no whitespace — (any

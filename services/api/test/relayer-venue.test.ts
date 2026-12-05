@@ -3,6 +3,7 @@
 // per-action CU limit, the venue lookup table, the transaction size (≤ 1232 B), the create fee (Market rent), and every
 // refusal with its stable code. Market and VenueConfig accounts are encoded with the venue IDL coder.
 import { AddressLookupTableAccount, Keypair, PublicKey, type TransactionInstruction } from '@solana/web3.js';
+import BN from 'bn.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { transact } from '../../../packages/sdk/src/program/instructions.js';
 import { terminateProver } from '../../../packages/sdk/src/prover.js';
@@ -291,7 +292,7 @@ describe('/v1/quote for venue actions refuses what the relay would', () => {
 });
 
 describe('relay: venue refusals (stable codes, before any SOL is spent)', () => {
-  it('side out of range: buy/sell/redeem/refund need an outcome of the market, LP actions side 0, create n = 2..4', async () => {
+  it('side out of range: buy/sell/redeem/refund need an outcome of the market, LP add side 0, LP withdraw its class (0 or 1), create n = 2..4', async () => {
     const env = await ready('mkt_buy');
     await rejects(env.relay(bodyOf('mkt_buy', { side: 0 })), 'bad_side');
     // The market has 3 outcomes.
@@ -457,4 +458,50 @@ describe('relay: venue refusals (stable codes, before any SOL is spent)', () => 
     env.run.mockRejectedValueOnce(new SimulationFailed({ InstructionError: [2, { Custom: 6030 }] }, ['Program log: AnchorError occurred. Error Code: Slippage. Error Number: 6030.'], 200_000));
     await rejects(env.relay(bodyOf('mkt_buy')), 'slippage_exceeded');
   });
+});
+
+describe('relay: the founder LP tranche (LP_WITHDRAW side = the LP class)', () => {
+  const bn = (v: bigint) => new BN(v.toString());
+  // A cancelled market with 300 LP units: 200 founder units (the creator's), 100 regular; 3 USDC of creator fees unpaid.
+  const founderMarket = (over: Record<string, unknown> = {}) =>
+    cancelled({ raw: { founder_lp: bn(200_000_000n), creator_fees: bn(3_000_000n), creator_paid: bn(0n), ...over } });
+  const pool = (m: MarketFields) => venueMath.lpPoolCancelled(m.marketCredits, m.refundsOwed);
+
+  it('quotes each class by the program rule: the founder units take the unpaid creator fee, the regular ones none of it', async () => {
+    const env = await makeVenueEnv();
+    const f = founderMarket();
+    await env.setMarket(f);
+    const m = { totalLp: f.totalLp, founderLp: 200_000_000n, creatorFees: 3_000_000n, creatorPaid: 0n };
+    const q = (side: number, amount: bigint) => env.svc.quote({ action: 'lp_withdraw', market: MARKET.toBase58(), side, amount, slippageBps: 100 });
+    const founder = await q(1, 50_000_000n);
+    const regular = await q(0, 50_000_000n);
+    const s1 = venueMath.lpWithdrawSplit(m, 1, 50_000_000n, pool(f));
+    const s0 = venueMath.lpWithdrawSplit(m, 0, 50_000_000n, pool(f));
+    expect(s1.extra).toBe(750_000n);
+    expect(s0).toEqual({ regular: s1.regular, extra: 0n });
+    expect(BigInt(founder.expected_output) + BigInt(founder.relayer_fee)).toBe(s1.regular + s1.extra);
+    expect(BigInt(regular.expected_output) + BigInt(regular.relayer_fee)).toBe(s0.regular);
+    // Each class withdraws at most its own units; a market from before the tranche has no founder class.
+    await rejects(q(0, 100_000_001n), 'nothing_to_withdraw');
+    await rejects(q(1, 200_000_001n), 'nothing_to_withdraw');
+    await env.setMarket(cancelled());
+    await rejects(q(1, 1_000_000n), 'nothing_to_withdraw');
+  });
+
+  it('relays a founder note (sub 1) spent with side 1: the relayer proves the class from the side', async () => {
+    const env = await makeVenueEnv();
+    await env.setMarket(founderMarket());
+    const quote = await env.svc.quote({ action: 'lp_withdraw', market: MARKET.toBase58(), side: 1, amount: 50_000_000n, slippageBps: 100 });
+    const p = await proveVenue({
+      action: VENUE_ACTION.LP_WITHDRAW, side: 1, noteKind: KIND.LP, noteAsset: MARKET_ID, noteSub: 1, noteAmount: 200_000_000n,
+      outAmount: 50_000_000n, fee: BigInt(quote.relayer_fee), minOutput: BigInt(quote.min_output), market: MARKET, marketId: MARKET_ID,
+    });
+    env.state.roots.push(p.rootHex);
+    expect(p.plan.change).toMatchObject({ kind: KIND.LP, sub: 1 });
+    // The same proof claimed as a regular withdrawal (side 0) prices below its min_output; with that bound dropped it
+    // is another statement (class sub 0), which the verifier refuses.
+    await rejects(env.relay({ ...p.body, args: { ...p.body.args, side: 0 } } as RelayRequest), 'slippage_exceeded');
+    await rejects(env.relay({ ...p.body, args: { ...p.body.args, side: 0, min_output: '0' } } as RelayRequest), 'invalid_proof');
+    expect(await env.relay(p.body)).toMatchObject({ status: 'confirmed' });
+  }, 60_000);
 });

@@ -72,7 +72,7 @@ export interface PositionView {
    * ticket, 7 an evidence stake (`marketId` = the item id, `market` = the EvidenceItem PDA).
    */
   kind?: number;
-  /** Venue positions: the outcome (1..4); 0 for LP units. */
+  /** Venue positions: the outcome (1..4); for LP units the LP class (0 regular, 1 the creator's founder LP). */
   outcome?: number;
 }
 
@@ -152,7 +152,10 @@ export interface VenueInput {
   action: VenueAction;
   /** The venue market: its PDA (base58), its decimal id (the notes' asset) and its question. */
   market: { address: string; marketId: string; name: string };
-  /** 1..n for a trade, a redeem or a refund; the outcome count n (2..4) to create; 0 for LP. */
+  /**
+   * 1..n for a trade, a redeem or a refund; the outcome count n (2..4) to create; 0 for LP_ADD; for LP_WITHDRAW the LP
+   * class it spends (the notes' sub: 0 regular, 1 the creator's founder LP).
+   */
   outcome: number;
   /** USDC (buy, lp_add, create), shares (sell, redeem, refund) or LP units (lp_withdraw). */
   amount: bigint;
@@ -173,10 +176,13 @@ export const VENUE_ACTION: Record<VenueAction, { action: number; quote: 'mkt_buy
   create: { action: ACTION.MKT_CREATE, quote: 'mkt_create' },
 };
 
-/** The note class a venue action spends: USDC for buy, LP add and create; the outcome's shares; or the LP units. */
+/**
+ * The note class a venue action spends: USDC for buy, LP add and create; the outcome's shares; or the LP units of the
+ * class `outcome` names (one proof spends one class, so regular and creator LP never mix).
+ */
 export function venueSpend(a: Pick<VenueInput, 'action' | 'market' | 'outcome'>): { kind: number; asset: bigint; sub: number } {
   if (a.action === 'buy' || a.action === 'lp_add' || a.action === 'create') return { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
-  if (a.action === 'lp_withdraw') return { kind: KIND.LP, asset: BigInt(a.market.marketId), sub: 0 };
+  if (a.action === 'lp_withdraw') return { kind: KIND.LP, asset: BigInt(a.market.marketId), sub: a.outcome };
   return { kind: KIND.VENUE_SHARES, asset: BigInt(a.market.marketId), sub: a.outcome };
 }
 

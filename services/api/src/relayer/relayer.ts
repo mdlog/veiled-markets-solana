@@ -416,7 +416,14 @@ export class RelayService {
       const lp = action === VENUE_ACTION.LP_ADD || action === VENUE_ACTION.LP_WITHDRAW;
       checkVenueMarket(vcfg, m, action, now, this.opts.marketEndMarginSec);
       try {
-        vq = quoteVenue(m, vcfg, { action: QUOTE_ACTION[action]!, outcome: lp ? null : (q.side ?? null), amountIn: spends ? q.amount - fee : q.amount, now });
+        // lp_withdraw: `side` is the LP class (0 regular, 1 founder), priced with the founder tranche.
+        vq = quoteVenue(m, vcfg, {
+          action: QUOTE_ACTION[action]!,
+          outcome: lp ? null : (q.side ?? null),
+          amountIn: spends ? q.amount - fee : q.amount,
+          now,
+          ...(action === VENUE_ACTION.LP_WITHDRAW ? { lpClass: q.side ?? 0 } : {}),
+        });
       } catch (e) {
         throw quoteError(e);
       }

@@ -13,6 +13,10 @@ pub const MAX_BUY_BPS_CEILING: u16 = 10_000;
 pub const KIND_USDC: u64 = 1;
 pub const KIND_PMAMM_SHARES: u64 = 2;
 pub const KIND_VENUE_LP: u64 = 3;
+/// The kind-3 note's sub is its LP class: LP_ADD mints regular units, MKT_CREATE the creator's founder units, which
+/// alone earn the creator fee (`Market.founder_lp`). LP_WITHDRAW's side names the class it spends.
+pub const LP_REGULAR: u8 = 0;
+pub const LP_FOUNDER: u8 = 1;
 pub const KIND_TURBO: u64 = 4;
 pub const KIND_PARLAY: u64 = 5;
 pub const KIND_VENUE_SHARES: u64 = 6;

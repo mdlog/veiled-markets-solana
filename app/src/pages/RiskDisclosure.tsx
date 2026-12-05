@@ -125,7 +125,7 @@ export function RiskDisclosure() {
             <h2 className="text-lg font-semibold text-white mb-4">5. Fee Risk</h2>
             <p className="mb-3">The Protocol charges the following fees:</p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li><strong className="text-surface-300">Buying shares:</strong> 1.0% in total: a 0.5% protocol fee and 0.5% to the market&apos;s liquidity pool (shared by its liquidity providers; the creator is not paid separately).</li>
+              <li><strong className="text-surface-300">Buying shares:</strong> 1.0% in total: a 0.5% protocol fee and a 0.5% creator fee (kept in the market&apos;s pool and paid to the creator&apos;s own liquidity position, the Creator LP, when it is withdrawn).</li>
               <li><strong className="text-surface-300">Selling shares:</strong> 2.0% in total: the same 1.0%, plus 1.0% to liquidity providers (it stays in the market and is paid out when LPs withdraw).</li>
               <li><strong className="text-surface-300">Relayer:</strong> each private action pays the relayer 0.01 to 0.2 USDC on devnet, bound into its proof and capped at 1 USDC by the program.</li>
               <li><strong className="text-surface-300">Turbo bets:</strong> 0.5% of each bet, to the treasury.</li>

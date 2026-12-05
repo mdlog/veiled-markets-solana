@@ -554,7 +554,7 @@ export class MockEngine implements PrivateEngine {
       if (venueAmount <= 0n) throw new DataError('unknown', 'The amount must be larger than the relayer fee.')
       const minOutput =
         VENUE_BOUNDED.includes(a.action)
-          ? BigInt(mockVenueQuote({ market: a.market.address, action: quoteAction[a.action], amount: venueAmount, outcome: a.outcome, slippageBps: a.slippageBps ?? 100 }).min_output)
+          ? BigInt(mockVenueQuote({ market: a.market.address, action: quoteAction[a.action], amount: venueAmount, outcome: a.outcome, side: a.outcome, slippageBps: a.slippageBps ?? 100 }).min_output)
           : 0n
       const exec = (signature: string, dryRun: boolean) =>
         mockVenueExecute({

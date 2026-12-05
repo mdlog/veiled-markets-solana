@@ -39,8 +39,8 @@ accounts: [caller (signer), payer (signer, writable), config = venue PDA, vault,
 | 7 MKT_REDEEM | winning shares | winner | 0 | — | pays 1:1 |
 | 8 MKT_REFUND | shares, cancelled market | outcome | 0 | — | pays pro rata from `outcome_collateral` (T-1) |
 | 9 LP_ADD | USDC already in the vault | 0 | min LP | — | `minted` = LP units |
-| 10 LP_WITHDRAW | LP units | 0 | min USDC | — | pays from the LP pool, after the winner-claim priority window |
-| 11 MKT_CREATE | USDC already in the vault | 0 | 0 | `n u8 ‖ close_ts i64 ‖ resolution_deadline i64 ‖ metadata_hash [32]` | creates the Market PDA (the relayer pays rent); `minted` = LP units |
+| 10 LP_WITHDRAW | LP units | LP class: 0 regular, 1 founder | min USDC | — | pays from the LP pool, after the winner-claim priority window; a founder unit also takes its part of the unpaid creator fees |
+| 11 MKT_CREATE | USDC already in the vault | 0 | 0 | `n u8 ‖ close_ts i64 ‖ resolution_deadline i64 ‖ metadata_hash [32]` | creates the Market PDA (the relayer pays rent); `minted` = LP units, all founder units (`founder_lp`) |
 
 After every action the vault must equal `before − usdc_out`. The venue checks this itself, and `veiled` measures the
 same deltas on its own side.
@@ -447,7 +447,8 @@ A cancel refunds traders by collateral (T-1) and returns every bond in full. The
 - Fees were charged for trades that were executed.
 - Private notes cannot be attributed to traders, so a pro-rata fee refund has no fair key.
 - The protocol fees may already have been withdrawn (`withdraw_fees` works on an open market; F7 test).
-- The creator and LP fees belong to the LPs, who withdraw them with LP_WITHDRAW.
+- The LP fees belong to the LPs and the creator fees to the founder LP units (the creator's own); both are withdrawn
+  with LP_WITHDRAW.
 
 ## Choices where the brief left room (the safer one for user funds)
 - **Collateral for the bond floor** is `market_credits`, which does not change after trading ends. All bonds on a

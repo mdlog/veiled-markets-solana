@@ -236,8 +236,8 @@ differential vectors that the SDK's TypeScript twin also matches.
   text is posted to the API; only its hash goes on chain.
 - **Trading and liquidity.** MKT_BUY, MKT_SELL, LP_ADD, LP_WITHDRAW, MKT_REDEEM and MKT_REFUND are all private.
   Devnet fees: 0.5 % protocol and 0.5 % creator on every trade, plus 1 % to LPs on a sell
-  ([`venue-init.mts`](scripts/devnet/venue-init.mts)). The creator share goes to the market's LP pot, not to a public
-  wallet.
+  ([`venue-init.mts`](scripts/devnet/venue-init.mts)). The creator share goes to the creator's own LP note (the
+  founder class that MKT_CREATE mints), not to a public wallet; liquidity added later does not share it.
 - **Protocol fees** leave the vault only for `veiled`'s Treasury USDC, a constant in the program.
 
 ### Resolution

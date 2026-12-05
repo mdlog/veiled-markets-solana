@@ -16,14 +16,14 @@ import { allTreeLeaves, treeLeafAt } from '@/lib/solana/tree';
 import { encodeBase58 } from '@/lib/solana/base58';
 import { formatShares, formatUsdc } from '@/lib/solana/format';
 import { fromHex } from '@/lib/solana/hex';
-import { KIND } from '@/lib/solana/config';
+import { KIND, LP_CLASS } from '@/lib/solana/config';
 
 /** A note in words, by its kind (lib/solana/config KIND): its amount, and what it is a position in. */
 function noteLabel(kind: number, amount: bigint, sub: number): string {
   switch (kind) {
     case KIND.BALANCE: return formatUsdc(amount);
     case KIND.SHARE: return `${formatShares(amount)} ${sub === 2 ? 'NO' : 'YES'}`;
-    case KIND.LP: return `${formatShares(amount)} LP units`;
+    case KIND.LP: return `${formatShares(amount)} ${sub === LP_CLASS.FOUNDER ? 'Creator LP' : 'LP'} units`;
     case KIND.TURBO: return `${formatUsdc(amount)} turbo stake on ${sub === 2 ? 'DOWN' : 'UP'}`;
     case KIND.PARLAY: return 'Parlay ticket';
     case KIND.VENUE_SHARE: return `${formatShares(amount)} ${sub === 1 ? 'Yes' : sub === 2 ? 'No' : `outcome ${sub}`} shares`;

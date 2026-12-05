@@ -34,6 +34,10 @@ pub const MAX_MEMO: usize = 96;
 pub const KIND_BALANCE: u64 = 1;
 pub const KIND_SHARES: u64 = 2;
 pub const KIND_VENUE_LP: u64 = 3;
+/// The LP note's sub is its class: LP_ADD mints regular units (0), MKT_CREATE the creator's founder units (1), which
+/// alone earn the venue's creator fee. LP_WITHDRAW's side names the class it spends.
+pub const LP_REGULAR: u8 = 0;
+pub const LP_FOUNDER: u8 = 1;
 pub const KIND_TURBO: u64 = 4;
 pub const KIND_PARLAY: u64 = 5;
 pub const KIND_VENUE_SHARES: u64 = 6;

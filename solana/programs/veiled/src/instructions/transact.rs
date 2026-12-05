@@ -247,12 +247,13 @@ fn precheck(a: &Transact, nf1: &[u8; 32], nf2: &[u8; 32], x: &TransactArgs, now:
             }
             require!(x.mint_owner_blind != [0u8; 32], VeiledError::ZeroMintBlind);
             // The side is an outcome (1-4) for the market actions, and the outcome count for MKT_CREATE (the venue
-            // checks it is 2-4); the LP actions carry 0.
+            // checks it is 2-4); LP_WITHDRAW carries the LP class it spends (0 regular, 1 founder), LP_ADD 0.
             match act {
                 ACTION_MKT_BUY | ACTION_MKT_SELL | ACTION_MKT_REDEEM | ACTION_MKT_REFUND => {
                     require!((1..=4).contains(&x.side), VeiledError::BadSide)
                 }
                 ACTION_MKT_CREATE => require!((2..=4).contains(&x.side), VeiledError::BadOutcomeCount),
+                ACTION_LP_WITHDRAW => require!(x.side == LP_REGULAR || x.side == LP_FOUNDER, VeiledError::BadSide),
                 // PARLAY_BUY: the leg count (the outcomes are checked with the leg accounts in the handler).
                 ACTION_PARLAY_BUY => require!(
                     (PARLAY_MIN_LEGS..=PARLAY_MAX_LEGS).contains(&(x.side as usize)),
@@ -353,6 +354,8 @@ pub fn handle_transact<'info>(
         // venue share, LP or turbo stake note of this market or round. For turbo the venue account is the
         // TurboRound, whose `asset_id` sits where `Market.id` does, so `market_id_of` reads it unchanged; the
         // same holds for a parlay Ticket (its kind-5 note's asset, sub 0) and an EvidenceItem (kind 7, sub 0).
+        // LP_WITHDRAW spends the LP class its side names (checked 0 or 1 above): the venue pays a founder unit the
+        // creator fee on top, so the class is proven like any other.
         parlay_asset = market_id;
         match x.action {
             ACTION_MKT_BUY | ACTION_LP_ADD | ACTION_MKT_CREATE | ACTION_TURBO_BET | ACTION_PARLAY_BUY
@@ -361,7 +364,7 @@ pub fn handle_transact<'info>(
             ACTION_TURBO_CLAIM => (KIND_TURBO, market_id, x.side as u64),
             ACTION_PARLAY_CLAIM => (KIND_PARLAY, market_id, 0u64),
             ACTION_EVIDENCE_CLAIM => (KIND_EVIDENCE, market_id, 0u64),
-            _ => (KIND_VENUE_LP, market_id, 0u64),
+            _ => (KIND_VENUE_LP, market_id, x.side as u64),
         }
     } else {
         let record = a.record.as_ref().ok_or(error!(VeiledError::MissingMarketAccounts))?;
@@ -671,7 +674,9 @@ fn venue_action<'info>(
         ACTION_TURBO_BET => (KIND_TURBO, x.side as u64),
         ACTION_PARLAY_BUY => (KIND_PARLAY, 0),
         ACTION_EVIDENCE_COMMIT => (KIND_EVIDENCE, 0),
-        ACTION_LP_ADD | ACTION_MKT_CREATE => (KIND_VENUE_LP, 0),
+        // The creator's LP is the founder class (MKT_CREATE's side is the outcome count, not a class).
+        ACTION_LP_ADD => (KIND_VENUE_LP, LP_REGULAR as u64),
+        ACTION_MKT_CREATE => (KIND_VENUE_LP, LP_FOUNDER as u64),
         _ => (KIND_BALANCE, 0),
     };
     let minted = if out_kind == KIND_BALANCE {

@@ -10,8 +10,9 @@ import { formatTimeRemaining, getCurrentBlockHeight, MARKET_STATUS, getProgramId
 import { buildAddLiquidityInputs, buildClaimLpRefundInputs, buildWithdrawLpResolvedInputs } from '@/lib/solana/lp-inputs'
 import { useWinnerClaimPriority } from '@/hooks/useWinnerClaimPriority'
 import { calculateAddLiquidityQuote, type AMMReserves } from '@/lib/amm'
-import { fetchLPTokenRecords, type ParsedLPToken } from '@/lib/solana/lp-records'
+import { CREATOR_LP_NOTE, fetchLPTokenRecords, type ParsedLPToken } from '@/lib/solana/lp-records'
 import { getNearMarket, type NearMarket } from '@/lib/solana/chain'
+import { LP_CLASS } from '@/lib/solana/config'
 import { addLiquidityOutlook, lpWithdrawAmount } from '@/lib/solana/lp-math'
 import { getMarketFees, type MarketFeesData } from '@/lib/solana/market-extras'
 import { TransactionLink } from './TransactionLink'
@@ -53,7 +54,8 @@ export function LiquidityPanel({ market }: LiquidityPanelProps) {
   // The contract's own view of the market: positions, credits and fees the LP math needs.
   const [nearMarket, setNearMarket] = useState<NearMarket | null>(null)
 
-  // Venue markets: the fees accrued so far (the creator's and the LPs' stay in the pool and are paid to its LPs).
+  // Venue markets: the fees accrued so far (they stay in the pool: the LP fee is every LP's, the creator fee the
+  // Creator LP's, the creator's founder units).
   const [fees, setFees] = useState<MarketFeesData | null>(null)
 
   useEffect(() => {
@@ -221,8 +223,15 @@ export function LiquidityPanel({ market }: LiquidityPanelProps) {
   // Warn once the worst outcome would return less than 90% of the deposit.
   const lopsidedWarning = worstCase !== null && amountMicro > 0n && worstCase.amount * 10n < amountMicro * 9n
 
-  const selectedLPShares = lpTokens.length > 0 && selectedLPIndex >= 0 ? lpTokens[selectedLPIndex].lpShares : 0n
-  const withdrawEstimate = nearMarket && selectedLPShares > 0n ? lpWithdrawAmount(nearMarket, selectedLPShares) : null
+  const selected = lpTokens.length > 0 && selectedLPIndex >= 0 ? lpTokens[selectedLPIndex] : null
+  const selectedLPShares = selected?.lpShares ?? 0n
+  // Creator LP (class 1) also gets the creator fee not yet paid; a market created before the founder tranche has no
+  // class 1 (its notes are all class 0 and share the creator fee).
+  const selectedIsCreatorLp = selected?.lpClass === LP_CLASS.FOUNDER
+  const withdrawEstimate = nearMarket && selected && selectedLPShares > 0n ? lpWithdrawAmount(nearMarket, selectedLPShares, selected.lpClass) : null
+  // Whether this market's creator fee belongs to its Creator LP alone: false only on a market the API reports without
+  // founder units (created before the tranche, or after its Creator LP withdrew).
+  const creatorFeeToCreatorLp = nearMarket?.founder_lp === undefined || BigInt(nearMarket.founder_lp) > 0n
 
   const handleAddLiquidity = async () => {
     if (!amount || amountMicro <= 0n) return
@@ -468,7 +477,14 @@ export function LiquidityPanel({ market }: LiquidityPanelProps) {
                       </span>
                     </div>
                     <p className="text-xs text-surface-500 mt-2">
-                      Paid into your private balance. Winning shares not yet redeemed stay set aside{market.venue ? '; the pool\'s creator and LP fees are included' : ' and unclaimed creator fees stay set aside'}.
+                      Paid into your private balance. Winning shares not yet redeemed stay set aside
+                      {!market.venue
+                        ? ' and unclaimed creator fees stay set aside'
+                        : selectedIsCreatorLp
+                          ? '; your share of the LP fees and the market\'s unpaid creator fee are included'
+                          : creatorFeeToCreatorLp
+                            ? '; your share of the LP fees is included (the creator fee goes to the Creator LP)'
+                            : '; the pool\'s creator and LP fees are included'}.
                     </p>
                   </div>
                 )}
@@ -629,14 +645,16 @@ export function LiquidityPanel({ market }: LiquidityPanelProps) {
                   <p className="text-xs text-surface-400">
                     LPs earn the {lpFeePercent.toFixed(2)}% LP fee on every sell, in proportion to their share, and carry the
                     outcome risk of the pool. Liquidity stays locked until the market is resolved or cancelled.
-                    {market.venue && ` Trades also pay a ${creatorFeePercent.toFixed(2)}% creator fee and a ${protocolFeePercent.toFixed(2)}% protocol fee. The creator is private, so the creator fee stays in the pool with the LP fee and both are paid to the LPs when they withdraw.`}
+                    {market.venue && ` Trades also pay a ${creatorFeePercent.toFixed(2)}% creator fee and a ${protocolFeePercent.toFixed(2)}% protocol fee. ${creatorFeeToCreatorLp
+                      ? 'The creator fee stays in the pool with the LP fee but is paid only to the creator\'s own LP (Creator LP) when it withdraws; liquidity added here earns the LP fee.'
+                      : 'This market predates the Creator LP, so its creator fee stays in the pool with the LP fee and both are paid to the LPs when they withdraw.'}`}
                   </p>
                 </div>
 
                 {market.venue && fees && (
                   <div className="p-3 rounded-lg bg-white/[0.02] border border-white/[0.06] space-y-1.5" data-testid="venue-pool-fees">
                     <div className="flex justify-between text-xs">
-                      <span className="text-surface-400">Creator fees in the pool</span>
+                      <span className="text-surface-400">Creator fees in the pool{creatorFeeToCreatorLp ? ' (Creator LP)' : ''}</span>
                       <span className="text-white font-mono">{formatCredits(fees.creator_fees)} {tokenSymbol}</span>
                     </div>
                     <div className="flex justify-between text-xs">
@@ -820,11 +838,19 @@ function LPTokenSelector({
                   <span className="text-sm font-semibold text-white">
                     {formatCredits(lp.lpShares)} LP shares
                   </span>
+                  {lp.lpClass === LP_CLASS.FOUNDER && (
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-accent-300 bg-accent-500/10 rounded px-1.5 py-0.5" data-testid="creator-lp">
+                      Creator LP
+                    </span>
+                  )}
                 </div>
                 <span className="text-xs text-surface-500 font-mono">
                   {tokenSymbol}
                 </span>
               </div>
+              {lp.lpClass === LP_CLASS.FOUNDER && (
+                <p className="text-xs text-surface-400 mt-1">{CREATOR_LP_NOTE}</p>
+              )}
               {lp.marketId && (
                 <p className="text-[10px] text-surface-500 font-mono mt-1 truncate">
                   Market: {lp.marketId.slice(0, 20)}...

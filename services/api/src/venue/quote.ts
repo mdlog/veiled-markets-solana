@@ -97,7 +97,8 @@ export function lpPool(m: VenueMarket, cfg: VenueConfigInfo, now: number): bigin
 export function quoteVenue(
   m: VenueMarket,
   cfg: VenueConfigInfo,
-  q: { action: VenueQuoteAction; outcome: number | null; amountIn: bigint; now: number },
+  /** `lpClass`: lp_withdraw's LP class, the spent note's sub (0 regular, 1 founder: the creator's); default 0. */
+  q: { action: VenueQuoteAction; outcome: number | null; amountIn: bigint; now: number; lpClass?: number },
 ): VenueQuote {
   const { action, amountIn } = q;
   const n = m.n;
@@ -164,9 +165,21 @@ export function quoteVenue(
       return { ...base, outcome: null, out: r.lpShares, fees: zero, pricesAfter: bps(r.reserves, n), reservesAfter: r.reserves };
     }
     case 'lp_withdraw': {
-      if (m.totalLp === 0n || amountIn > m.totalLp) fail('nothing_to_withdraw', 'more LP units than the market has');
+      // market_ops.rs `lp_withdraw`: a class withdraws at most its own units (founder: `founder_lp`, 0 on a market
+      // from before the founder tranche; regular: the rest), and a founder unit also takes its part of the unpaid
+      // creator fee (`lp_withdraw_split`).
+      const cls = q.lpClass ?? 0;
+      if (cls !== 0 && cls !== 1) fail('bad_side', 'side is the LP class for lp_withdraw: 0 (regular) or 1 (founder, the creator\'s LP)');
+      if (m.totalLp === 0n) fail('nothing_to_withdraw', 'more LP units than the market has');
+      const units = cls === 1 ? m.founderLp : m.totalLp > m.founderLp ? m.totalLp - m.founderLp : 0n;
+      if (amountIn > units) {
+        fail('nothing_to_withdraw', cls === 1 ? 'more founder LP units than the market has' : 'more regular LP units than the market has', {
+          units: units.toString(),
+        });
+      }
       const pool = lpPool(m, cfg, q.now);
-      const out = math(() => venueMath.lpTokensOut(amountIn, m.totalLp, pool));
+      const split = math(() => venueMath.lpWithdrawSplit(m, cls, amountIn, pool));
+      const out = u64(u64(split.regular) + u64(split.extra));
       if (out <= 0n) fail('amount_too_small', 'these LP units are worth nothing');
       if (m.marketCredits < out) fail('insufficient_collateral', 'the market does not hold this payout');
       return { ...base, outcome: null, out, fees: zero, pricesAfter: before, reservesAfter: m.reserves };

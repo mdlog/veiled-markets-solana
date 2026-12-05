@@ -23,7 +23,7 @@ const PMAMM = FEATURES.pmamm
 /** veiled_venue on devnet (docs/solana/DEVNET.md, Addresses). */
 const VENUE_PROGRAM = '8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos'
 const VENUE_FEES =
-  ' On Veiled’s own markets, a buy pays 1.0% (0.5% protocol fee and 0.5% to the market’s liquidity pool) and a sell pays 2.0%: the same 1.0% plus 1.0% to the liquidity providers, which stays in the pool.'
+  ' On Veiled’s own markets, a buy pays 1.0% (0.5% protocol fee and a 0.5% creator fee, kept in the pool for the market creator’s own liquidity, the Creator LP) and a sell pays 2.0%: the same 1.0% plus 1.0% to the liquidity providers, which stays in the pool.'
 /** With pm-AMM off, the create page's AI part in full (services/resolver: drafting, the five-score review, the source check). */
 const AI_CREATE =
   ' “Describe it to AI” turns one sentence into a draft: the question, the rules, a source the resolver can read, and the deadlines. The AI review then scores the market on clarity, verifiability, timing, source and manipulation resistance and checks it against the open markets for a duplicate; Create opens when every score is 7 or more. Once the market exists, the app can suggest the first private buys that move its prices to the AI’s forecast.'

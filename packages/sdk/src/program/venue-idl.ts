@@ -6071,7 +6071,8 @@ export const VENUE_IDL = {
           {
             "name": "creator_fees",
             "docs": [
-              "Creator fees taken so far. They belong to the LP pot (D-4)."
+              "Creator fees taken so far. They stay in `market_credits` and belong to the founder LP units (`founder_lp`;",
+              "D-4), or to the whole LP pot on a market created before that field."
             ],
             "type": "u64"
           },
@@ -7922,7 +7923,8 @@ export const VENUE_IDL = {
           {
             "name": "side",
             "docs": [
-              "Outcome 1..4 (0 for the LP and create actions)."
+              "Outcome 1..4; LP_WITHDRAW: the LP class it spends (0 regular, 1 founder); LP_ADD 0; CREATE the outcome",
+              "count n (also in `extra`, which the venue reads)."
             ],
             "type": "u8"
           },
@@ -8021,7 +8023,8 @@ export const VENUE_IDL = {
           {
             "name": "creator_fee_bps",
             "docs": [
-              "The creator share. It accrues to the market's LP pot, never to a public wallet (D-4)."
+              "The creator share. It accrues to the market's founder LP (the creator's own LP note), never to a public",
+              "wallet (D-4); on a market created before `Market.founder_lp`, to the whole LP pot."
             ],
             "type": "u16"
           },

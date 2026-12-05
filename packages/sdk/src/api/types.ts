@@ -501,6 +501,13 @@ export interface VenueMarketDetailResponse extends VenueMarketSummary {
   trader_collateral: string;
   /** Fee pots accrued on the market, micro-USDC. */
   fees: { protocol: string; creator: string; lp: string };
+  /**
+   * The founder LP tranche: `founder_lp` = the creator's LP units still out (MKT_CREATE's kind-3 notes, sub 1), the only
+   * units the creator fee pays; `creator_paid` = the creator fee already paid to their withdrawals. `founder_lp` is "0"
+   * on a market created before the tranche (its creator fee goes to every LP unit). Sent by this server version.
+   */
+  founder_lp?: string;
+  creator_paid?: string;
   refunds_owed: string;
   voting_deadline: number | null;
   dispute_deadline: number | null;

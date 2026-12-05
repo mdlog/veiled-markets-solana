@@ -91,7 +91,7 @@ export function TermsOfService() {
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
               <li><strong className="text-surface-300">Protocol Fee:</strong> 0.5% of every buy and sell. Half of a market&apos;s protocol fees go to the first voter on the winning outcome; the rest goes to the protocol treasury.</li>
-              <li><strong className="text-surface-300">Creator Fee:</strong> 0.5% of every buy and sell, added to the market&apos;s liquidity pool and shared by its liquidity providers; it is not paid to the creator&apos;s wallet.</li>
+              <li><strong className="text-surface-300">Creator Fee:</strong> 0.5% of every buy and sell, kept in the market&apos;s pool and paid to the creator&apos;s own liquidity position (the Creator LP note minted when the market is created) when it is withdrawn; other liquidity providers do not share it, and it is not paid to a public creator wallet.</li>
               <li><strong className="text-surface-300">Liquidity Provider Fee:</strong> 1.0% of every sell, retained in the AMM pool.</li>
               <li><strong className="text-surface-300">Total:</strong> 1.0% per buy and 2.0% per sell.</li>
               <li><strong className="text-surface-300">Turbo Fee:</strong> 0.5% of every turbo bet, sent to the protocol treasury.</li>
