@@ -74,7 +74,7 @@ const BONDED_VOTING = [
   'Veiled’s own markets: once trading closes, any wallet can vote on the outcome with a USDC bond (on devnet 1 mUSDC or 1% of the market’s collateral, whichever is more); votes count once at least 3 wallets have voted',
   'The first vote opens a voting window and then a dispute window (30 minutes each on devnet); a dispute posts 3x the total bonded',
   'A tied vote goes to a committee, and so does a dispute (at once if escalated, otherwise after a day); on devnet the committee is three keys the operator holds, with a quorum of 2',
-  'Winning voters get their bond back plus a share of the losing bonds; the first of them also gets half of the market’s protocol fees',
+  'Winning voters get their bond back plus a share of the losing bonds, and share half of the market’s protocol fees (its creation fee included) by bond',
   'Before any bonded vote, Veiled’s admin can resolve or cancel one of these markets',
   'A market nobody decides in time is cancelled: traders get their collateral back, every bond is returned, and liquidity providers withdraw what is left',
 ]
@@ -108,14 +108,14 @@ const mechanisms: Mechanism[] = [
     items: [
       'The Yes and No prices are derived from the pool’s two reserves, and always add up to $1',
       'Every position is a private note, so the venue has no list of holders to read',
-      'Markets are created privately: the creator’s liquidity becomes a private Creator LP note, the only LP that earns the market’s 0.5% creator fee, and the chain stores only a hash of the market’s text',
+      'Markets are created privately: the creator’s liquidity becomes a private Creator LP note, the only liquidity that earns the market’s 0.5% creator fee, and the chain stores only a hash of the market’s text',
       ...(VENUE_ONLY && FEATURES.create && FEATURES.aiResolver
         ? ['“Describe it to AI” drafts a market from one sentence; an AI review scores it on clarity, verifiability, timing, source and manipulation resistance and checks it for a duplicate, and Create opens when every score is 7 or more']
         : []),
       ...(VENUE_ONLY
         ? ['Rules locked: the market id commits to a hash of the question, outcomes, rules and source, and your browser checks that hash on chain before you trade']
         : []),
-      'Fees on devnet: 0.5% to the protocol and 0.5% to the market’s liquidity pool on every trade, plus 1.0% to liquidity providers on sells',
+      'Fees on devnet: a 0.5% protocol fee and a 0.5% creator fee on every buy and sell, plus a 1.0% LP fee on sells; the creator fee goes only to the creator’s Creator LP note, the LP fee to every liquidity provider',
       'One private buy can use at most 20% of the market’s reserves on devnet',
     ],
   },
@@ -190,7 +190,7 @@ const mechanisms: Mechanism[] = [
     description: 'Anyone can add liquidity to one of Veiled’s own markets and earn trading fees:',
     items: [
       'Add USDC from your private balance and receive a private LP note',
-      'Earn the 1.0% LP fee on every sell (the market’s 0.5% creator fee goes to its creator’s own liquidity)',
+      'Earn a share of the 1.0% LP fee on every sell (the market’s 0.5% creator fee goes only to its creator’s Creator LP note)',
       'Liquidity providers carry the pool’s outcome risk: they can get back less than they added',
       'Withdraw your liquidity after the market resolves or is cancelled',
     ],

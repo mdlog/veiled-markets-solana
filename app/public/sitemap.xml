@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The app's public pages (app/src/App.tsx). /dashboard, /portfolio and the rest that need a wallet send a visitor
+     without one to /, so they are left out. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://veiledmarkets.xyz/</loc></url>
+  <url><loc>https://veiledmarkets.xyz/turbo</loc></url>
+  <url><loc>https://veiledmarkets.xyz/how-it-works</loc></url>
+  <url><loc>https://veiledmarkets.xyz/faq</loc></url>
+  <url><loc>https://veiledmarkets.xyz/docs</loc></url>
+  <url><loc>https://veiledmarkets.xyz/agents</loc></url>
+  <url><loc>https://veiledmarkets.xyz/trust</loc></url>
+  <url><loc>https://veiledmarkets.xyz/verify</loc></url>
+  <url><loc>https://veiledmarkets.xyz/standards</loc></url>
+  <url><loc>https://veiledmarkets.xyz/terms</loc></url>
+  <url><loc>https://veiledmarkets.xyz/privacy</loc></url>
+  <url><loc>https://veiledmarkets.xyz/risk-disclosure</loc></url>
+  <url><loc>https://veiledmarkets.xyz/cookies</loc></url>
+  <url><loc>https://veiledmarkets.xyz/bug-bounty</loc></url>
+  <url><loc>https://veiledmarkets.xyz/brand-kit</loc></url>
+</urlset>

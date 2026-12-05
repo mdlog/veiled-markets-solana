@@ -43,7 +43,9 @@ const TYPES = {
   '.webp': 'image/webp',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
-  '.txt': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8', // robots.txt
+  '.xml': 'application/xml; charset=utf-8', // sitemap.xml
+  '.md': 'text/markdown; charset=utf-8', // skill.md, which agents read as text
   '.webmanifest': 'application/manifest+json',
 };
 

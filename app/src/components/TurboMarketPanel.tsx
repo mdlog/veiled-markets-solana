@@ -43,6 +43,8 @@ import { isChainTxId } from '@/lib/solana/config'
 import { betTurbo, claimTurbo, readTurboPrice, readTurboRound, turboNetStake } from '@/lib/solana/turbo'
 import { explainError } from '@/lib/solana/errors'
 import { drawPriceAxis, easeToward, visibleCurve } from '@/lib/turbo-chart'
+import { FlipNumber, PriceFlip } from '@/components/FlipDigits'
+import { belowStakeWarning, belowStakeWarnings, winNowPayout } from '@/lib/turbo-payout'
 
 /** The live line's tip trails the newest tick by this much, so it always has the next stretch of curve to slide along. */
 const LIVE_LAG_MS = 1100
@@ -188,129 +190,6 @@ function loadTurboShareRecords(marketId: string): string[] {
  */
 
 // Canvas rounded-rect helper (used for the "Target" pill)
-// ── Flip digit animation — new digit slides in from bottom ──
-function FlipDigit({ value, className }: { value: string; className?: string }) {
-  const prevRef = useRef(value)
-  const [digits, setDigits] = useState<{ current: string; previous: string; key: number }>({
-    current: value,
-    previous: value,
-    key: 0,
-  })
-
-  useEffect(() => {
-    if (value !== prevRef.current) {
-      setDigits(d => ({ current: value, previous: prevRef.current, key: d.key + 1 }))
-      prevRef.current = value
-    }
-  }, [value])
-
-  return (
-    <span
-      className={cn('relative inline-block overflow-hidden text-center', className)}
-      style={{ width: '0.65em', height: '1.2em', lineHeight: '1.2em' }}
-    >
-      {/* Outgoing digit — slides up and fades out */}
-      <span
-        key={`out-${digits.key}`}
-        className="absolute inset-x-0"
-        style={{
-          animation: digits.key > 0 ? 'flipOut 250ms ease-in forwards' : undefined,
-        }}
-      >
-        {digits.previous}
-      </span>
-      {/* Incoming digit — slides up from below */}
-      <span
-        key={`in-${digits.key}`}
-        className="absolute inset-x-0"
-        style={{
-          animation: digits.key > 0 ? 'flipIn 250ms ease-out forwards' : undefined,
-        }}
-      >
-        {digits.current}
-      </span>
-      <style>{`
-        @keyframes flipOut {
-          0% { transform: translateY(0); opacity: 1; }
-          100% { transform: translateY(100%); opacity: 0; }
-        }
-        @keyframes flipIn {
-          0% { transform: translateY(-100%); opacity: 0; }
-          100% { transform: translateY(0); opacity: 1; }
-        }
-      `}</style>
-    </span>
-  )
-}
-
-// ── Price flip — direction-aware: up = slide up, down = slide down ──
-function PriceFlipDigit({ value, direction }: { value: string; direction: 'up' | 'down' | 'none' }) {
-  const prevRef = useRef(value)
-  const [digits, setDigits] = useState<{ current: string; previous: string; key: number; dir: 'up' | 'down' | 'none' }>({
-    current: value, previous: value, key: 0, dir: 'none',
-  })
-
-  useEffect(() => {
-    if (value !== prevRef.current) {
-      setDigits(d => ({ current: value, previous: prevRef.current, key: d.key + 1, dir: direction }))
-      prevRef.current = value
-    }
-  }, [value, direction])
-
-  const outAnim = digits.dir === 'up' ? 'priceFlipOutUp' : digits.dir === 'down' ? 'priceFlipOutDown' : undefined
-  const inAnim = digits.dir === 'up' ? 'priceFlipInUp' : digits.dir === 'down' ? 'priceFlipInDown' : undefined
-
-  return (
-    <span className="relative inline-block overflow-hidden text-center" style={{ width: '0.6em', height: '1.2em', lineHeight: '1.2em' }}>
-      <span key={`o-${digits.key}`} className="absolute inset-x-0"
-        style={{ animation: outAnim ? `${outAnim} 200ms ease-in forwards` : undefined }}>
-        {digits.previous}
-      </span>
-      <span key={`i-${digits.key}`} className="absolute inset-x-0"
-        style={{ animation: inAnim ? `${inAnim} 200ms ease-out forwards` : undefined }}>
-        {digits.current}
-      </span>
-      <style>{`
-        @keyframes priceFlipOutUp { 0% { transform: translateY(0); opacity:1; } 100% { transform: translateY(-100%); opacity:0; } }
-        @keyframes priceFlipInUp { 0% { transform: translateY(100%); opacity:0; } 100% { transform: translateY(0); opacity:1; } }
-        @keyframes priceFlipOutDown { 0% { transform: translateY(0); opacity:1; } 100% { transform: translateY(100%); opacity:0; } }
-        @keyframes priceFlipInDown { 0% { transform: translateY(-100%); opacity:0; } 100% { transform: translateY(0); opacity:1; } }
-      `}</style>
-    </span>
-  )
-}
-
-function PriceFlip({ value, prevValue, className }: { value: string; prevValue?: string; className?: string }) {
-  // Determine direction by comparing numeric values
-  const numCur = parseFloat(value.replace(/[^0-9.]/g, '')) || 0
-  const numPrev = parseFloat((prevValue ?? value).replace(/[^0-9.]/g, '')) || 0
-  const dir: 'up' | 'down' | 'none' = numCur > numPrev ? 'up' : numCur < numPrev ? 'down' : 'none'
-
-  // Pad both to same length for stable digit positions
-  const maxLen = Math.max(value.length, (prevValue ?? value).length)
-  const padded = value.padStart(maxLen)
-
-  return (
-    <span className={cn('inline-flex items-center', className)}>
-      {padded.split('').map((digit, i) => (
-        digit === ',' || digit === '.' || digit === '$' || digit === ' '
-          ? <span key={i} className="inline-block" style={{ height: '1.2em', lineHeight: '1.2em' }}>{digit}</span>
-          : <PriceFlipDigit key={i} value={digit} direction={dir} />
-      ))}
-    </span>
-  )
-}
-
-function FlipNumber({ value, className }: { value: string; className?: string }) {
-  return (
-    <span className={cn('inline-flex', className)}>
-      {value.split('').map((digit, i) => (
-        <FlipDigit key={i} value={digit} className={className} />
-      ))}
-    </span>
-  )
-}
-
 function roundRect(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -1215,19 +1094,10 @@ export function TurboMarketPanel({
         const dnTotal = Number(pool?.reserveDown ?? 0n) // total_down_amount in turbo pool
         const totalPool = upTotal + dnTotal
 
-        // Implied odds (what you'd get per share if you're sole winner)
-        // Potential payout if you bet on selected side
-        const calcPayout = (side: 'UP' | 'DOWN') => {
-          if (amountAleo <= 0) return 0
-          const myAmount = toPool
-          const sideTotal = side === 'UP' ? upTotal + myAmount : dnTotal + myAmount
-          const newPool = totalPool + toPool
-          if (sideTotal === 0) return 0
-          return (myAmount / sideTotal) * newPool / 1_000_000
-        }
-
-        const upPayout = calcPayout('UP')
-        const dnPayout = calcPayout('DOWN')
+        // What this bet pays back if its side wins now; below the bet while the other side is empty or thin.
+        const sidePools = { UP: upTotal, DOWN: dnTotal }
+        const upPayout = winNowPayout('UP', toPool, sidePools)
+        const dnPayout = winNowPayout('DOWN', toPool, sidePools)
         const upPct = totalPool > 0 ? (upTotal / totalPool) * 100 : 50
         const dnPct = totalPool > 0 ? (dnTotal / totalPool) * 100 : 50
 
@@ -1235,6 +1105,9 @@ export function TurboMarketPanel({
         if (hideChart) {
           const activeSide = selectedSide
           const selectedPayout = activeSide === 'UP' ? upPayout : activeSide === 'DOWN' ? dnPayout : 0
+          const selectedWarning = activeSide
+            ? belowStakeWarning(activeSide, amountAleo, selectedPayout, activeSide === 'UP' ? dnTotal : upTotal)
+            : null
           const showPendingOverlay = txPhase === 'submitting' || txPhase === 'pending'
           return (
             <div className="relative px-4 pb-5 pt-3 space-y-4">
@@ -1437,6 +1310,7 @@ export function TurboMarketPanel({
                         </span>
                       </div>
                     )}
+                    {selectedWarning && <p className="text-amber-400">{selectedWarning}</p>}
                   </div>
                 </div>
               )}
@@ -1676,6 +1550,9 @@ export function TurboMarketPanel({
             </div>
           </div>
 
+          {belowStakeWarnings(amountAleo, { UP: upPayout, DOWN: dnPayout }, sidePools).map((w) => (
+            <p key={w} className="text-[11px] text-amber-400 leading-snug">{w}</p>
+          ))}
           <FundingNotice funding={funding} what="this bet" />
           {errorMsg && (
             <div className="text-[11px] text-rose-400 bg-rose-500/10 rounded px-2 py-1">
