@@ -90,7 +90,7 @@ export function TermsOfService() {
               The Protocol charges fees on trading activities. The current fee structure is:
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li><strong className="text-surface-300">Protocol Fee:</strong> 0.5% of every buy and sell. Half of a market&apos;s protocol fees go to the first voter on the winning outcome; the rest goes to the protocol treasury.</li>
+              <li><strong className="text-surface-300">Protocol Fee:</strong> 0.5% of every buy and sell. Half of a market&apos;s protocol fees go to the bonds on the winning outcome, shared by bond; the rest goes to the protocol treasury. Each new market also pays a creation fee (5 mUSDC on devnet) into its own protocol fees.</li>
               <li><strong className="text-surface-300">Creator Fee:</strong> 0.5% of every buy and sell, added to the market&apos;s liquidity pool and shared by its liquidity providers; it is not paid to the creator&apos;s wallet.</li>
               <li><strong className="text-surface-300">Liquidity Provider Fee:</strong> 1.0% of every sell, retained in the AMM pool.</li>
               <li><strong className="text-surface-300">Total:</strong> 1.0% per buy and 2.0% per sell.</li>

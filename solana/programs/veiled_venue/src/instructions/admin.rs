@@ -5,7 +5,7 @@ use anchor_lang::solana_program::system_instruction;
 
 use crate::constants::*;
 use crate::errors::VenueError;
-use crate::events::ConfigChanged;
+use crate::events::{ConfigChanged, CreationFeeSet};
 use crate::state::{Market, TimelockedUpdate, VenueConfig};
 use crate::token::{read_token_account, transfer_from_vault};
 
@@ -49,6 +49,7 @@ pub fn require_valid_config(c: &VenueConfig) -> Result<()> {
     require!(c.resolver_reward_bps <= 10_000, VenueError::BadConfig);
     require!(c.winner_claim_priority >= 0, VenueError::BadConfig);
     require!(c.bond_floor_bps <= 10_000, VenueError::BadConfig);
+    require!(c.creation_fee <= MAX_CREATION_FEE, VenueError::BadConfig);
     Ok(())
 }
 
@@ -196,6 +197,7 @@ pub fn handle_initialize(ctx: Context<Initialize>, p: InitializeParams) -> Resul
     cfg.pending_eta = 0;
     cfg.pending = TimelockedUpdate::default();
     cfg.bond_floor_bps = DEFAULT_BOND_FLOOR_BPS;
+    cfg.creation_fee = DEFAULT_CREATION_FEE;
     cfg.reserved = [0; 115];
     require_valid_config(cfg)?;
     emit!(ConfigChanged { field: "initialized".to_string() });
@@ -310,6 +312,17 @@ pub fn handle_set_trading_closer(ctx: Context<AdminOnly>, closer: Pubkey) -> Res
     Ok(())
 }
 
+/// Admin: set the fee every MKT_CREATE pays on top of its liquidity into the new market's protocol fee pot (half of it
+/// pays the market's voters, the rest goes to Treasury). Immediate, not timelocked: it taxes only market creation,
+/// never an exit (the timelock is for settings that can block or tax exits); `MAX_CREATION_FEE` bounds it. 0 = no
+/// fee (the pre-fee behaviour).
+pub fn handle_set_creation_fee(ctx: Context<AdminOnly>, fee: u64) -> Result<()> {
+    require!(fee <= MAX_CREATION_FEE, VenueError::BadConfig);
+    ctx.accounts.config.creation_fee = fee;
+    emit!(CreationFeeSet { fee });
+    Ok(())
+}
+
 #[derive(Accounts)]
 pub struct WithdrawFees<'info> {
     pub admin: Signer<'info>,
@@ -331,9 +344,18 @@ pub struct WithdrawFees<'info> {
     pub token_program: UncheckedAccount<'info>,
 }
 
-/// Admin: moves a market's protocol fees out of the vault to `veiled`'s Treasury USDC, the only destination.
+/// Admin: moves a market's protocol fees out of the vault to `veiled`'s Treasury USDC, the only destination. Only
+/// from a final market: until resolution the fee pot (the creation fee included) is what pays the voters their
+/// `resolver_reward_bps` share, so taking it earlier would take their reward. Settles on use first.
 pub fn handle_withdraw_fees(ctx: Context<WithdrawFees>, _market: Pubkey, amount: u64) -> Result<()> {
     let cfg_mint = ctx.accounts.config.usdc_mint;
+    {
+        let now = Clock::get()?.unix_timestamp;
+        let (actor, key) = (ctx.accounts.admin.key(), ctx.accounts.market.key());
+        let a = &mut *ctx.accounts;
+        super::resolution::settle(&mut a.market, &a.config, now, actor, key)?;
+        require!(a.market.is_final(), VenueError::NotFinal);
+    }
     {
         let a = &ctx.accounts;
         require!(amount > 0 && amount <= a.market.protocol_fees, VenueError::NothingToWithdraw);

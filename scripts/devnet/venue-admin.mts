@@ -5,6 +5,7 @@
 //   node scripts/devnet/run.mjs venue-admin propose-bond-floor 100    # timelocked (600 s on devnet)
 //   node scripts/devnet/run.mjs venue-admin apply                     # once the timelock has passed
 //   node scripts/devnet/run.mjs venue-admin committee                 # 3 operator-held members, quorum 2 (R-9)
+//   node scripts/devnet/run.mjs venue-admin creation-fee 5            # mUSDC every new market pays into its fee pot (immediate; 0 = none)
 //   node scripts/devnet/run.mjs venue-admin parlay-status             # ParlayGlobals (read-only)
 //   node scripts/devnet/run.mjs venue-admin parlay-init               # NEAR defaults, max payout 250 mUSDC (devnet)
 //   node scripts/devnet/run.mjs venue-admin parlay-fund 300           # mUSDC from the admin's ATA into the pool
@@ -62,6 +63,7 @@ async function readConfig() {
   if (!info) throw new Error('VenueConfig is missing: run venue-init first');
   return coder.decode('VenueConfig', info.data) as Record<string, unknown> & {
     bond_floor_bps: number; pending_eta: { toString(): string }; pending: Record<string, unknown>; committee_quorum: number; vote_bond: { toString(): string };
+    creation_fee: { toString(): string };
   };
 }
 
@@ -69,7 +71,9 @@ async function status() {
   const c = await readConfig();
   const eta = Number(c.pending_eta.toString());
   const pending = Object.entries(c.pending).filter(([, v]) => v !== null).map(([k, v]) => `${k}=${String(v)}`);
-  console.log(`config ${config.toBase58()}: bond_floor_bps ${c.bond_floor_bps}, vote_bond ${c.vote_bond.toString()}, committee_quorum ${c.committee_quorum}`);
+  console.log(
+    `config ${config.toBase58()}: bond_floor_bps ${c.bond_floor_bps}, vote_bond ${c.vote_bond.toString()}, committee_quorum ${c.committee_quorum}, creation_fee ${c.creation_fee.toString()}`,
+  );
   console.log(eta ? `pending: ${pending.join(', ')}; applies after ${new Date(eta * 1000).toISOString()}` : 'pending: none');
   const ci = await conn.getAccountInfo(committee, 'confirmed');
   if (!ci) console.log('committee: not set');
@@ -101,6 +105,17 @@ async function apply() {
     programId: VENUE,
     keys: [{ pubkey: admin.publicKey, isSigner: true, isWritable: false }, { pubkey: config, isSigner: false, isWritable: true }],
     data: disc('apply_config'),
+  })]);
+  await status();
+}
+
+/** `set_creation_fee(fee)`: immediate (no timelock); the program caps it at 100 mUSDC (MAX_CREATION_FEE). */
+async function setCreationFee(fee: bigint) {
+  if (fee > 100_000_000n) throw new Error('the creation fee is at most 100 mUSDC');
+  await send(`set_creation_fee ${fee}`, [new TransactionInstruction({
+    programId: VENUE,
+    keys: [{ pubkey: admin.publicKey, isSigner: true, isWritable: false }, { pubkey: config, isSigner: false, isWritable: true }],
+    data: Buffer.concat([disc('set_creation_fee'), u64le(fee)]),
   })]);
   await status();
 }
@@ -220,8 +235,9 @@ const revoke = argv.includes('--revoke');
 const [cmd, arg, arg2] = argv.filter((a) => a !== '--revoke');
 const run = {
   status, apply, committee: setCommittee, 'propose-bond-floor': () => proposeBondFloor(Number(arg)),
+  'creation-fee': () => setCreationFee(musdc(arg ?? '')),
   'parlay-status': parlayStatus, 'parlay-init': parlayInit, 'parlay-fund': () => parlayFund(musdc(arg ?? '')),
   'parlay-leg': () => parlayLeg(arg ?? '', Number(arg2 ?? 0), !revoke),
 }[cmd ?? 'status'];
-if (!run) throw new Error('usage: venue-admin status | propose-bond-floor <bps> | apply | committee | parlay-status | parlay-init | parlay-fund <mUSDC> | parlay-leg <id|address> [cap_bps] [--revoke]');
+if (!run) throw new Error('usage: venue-admin status | propose-bond-floor <bps> | apply | committee | creation-fee <mUSDC> | parlay-status | parlay-init | parlay-fund <mUSDC> | parlay-leg <id|address> [cap_bps] [--revoke]');
 await run();

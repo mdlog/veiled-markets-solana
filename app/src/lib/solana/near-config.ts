@@ -26,6 +26,7 @@ export const getNearConfig = () =>
         dispute_bond_multiplier: v.disputeBondMultiplier,
         min_trade: String(v.minTrade),
         min_liquidity: String(v.minLiquidity),
+        creation_fee: String(v.creationFee),
         protocol_fee_bps: String(v.protocolFeeBps),
         creator_fee_bps: String(v.creatorFeeBps),
         lp_fee_bps: String(v.lpFeeBps),

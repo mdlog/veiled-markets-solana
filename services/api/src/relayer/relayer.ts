@@ -398,13 +398,16 @@ export class RelayService {
     if (create) {
       if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
       if (vcfg.paused & VENUE_PAUSE.CREATE) throw badRequest('venue_paused', 'market creation is paused on the venue');
-      // A new market's LP units equal its liquidity (out_amount − fee). The proof's min_output for mkt_create is
-      // packCreateTimes(close_ts, resolution_deadline), not a slippage bound.
-      expected = q.amount - fee;
+      // A new market's LP units equal its liquidity: out_amount − relayer fee − the venue's creation fee (booked into
+      // the market's fee pot). The proof's min_output for mkt_create is packCreateTimes(close_ts, resolution_deadline),
+      // not a slippage bound.
+      expected = q.amount - fee - vcfg.creationFee;
       if (expected < vcfg.minLiquidity) {
-        throw badRequest('below_min_liquidity', `a market needs at least ${vcfg.minLiquidity} micro-USDC of liquidity (amount − relayer fee)`, {
-          min_liquidity: vcfg.minLiquidity.toString(),
-        });
+        throw badRequest(
+          'below_min_liquidity',
+          `a market needs at least ${vcfg.minLiquidity} micro-USDC of liquidity (amount − relayer fee − creation fee ${vcfg.creationFee})`,
+          { min_liquidity: vcfg.minLiquidity.toString(), creation_fee: vcfg.creationFee.toString() },
+        );
       }
     } else {
       if (!q.market) throw badRequest('market_required', 'market (the venue Market account) is required');

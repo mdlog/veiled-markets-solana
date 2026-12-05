@@ -142,8 +142,9 @@ export function NearGovernance() {
             collateral when that is more. Voting stays open for{' '}
             <V>{config ? formatWindow(config.vote_window) : null}</V> and needs at least{' '}
             <V>{config ? `${config.min_voters} ${config.min_voters === 1 ? 'voter' : 'voters'}` : null}</V>. The outcome
-            with the most bonded USDC leads; a tie goes to the committee. Its first voter is the market's resolver, who
-            also gets <V>{rewardBps !== null ? percentOfBps(rewardBps) : null}</V> of the market's protocol fees.
+            with the most bonded USDC leads; a tie goes to the committee. Every bond on the winning outcome shares, by
+            bond, <V>{rewardBps !== null ? percentOfBps(rewardBps) : null}</V> of the market's protocol fees as the
+            resolver reward.
             {FEATURES.evidence && (
               <>
                 {' '}The AI resolver votes like anyone else, with a bond: after the close it reads the resolution source and

@@ -12,10 +12,13 @@ pub struct MarketCreated {
     pub metadata_hash: [u8; 32],
     pub close_ts: i64,
     pub resolution_deadline: i64,
-    /// Initial liquidity, in micro-USDC.
+    /// Initial liquidity, in micro-USDC: what the creator put in less the creation fee.
     pub liquidity: u64,
     /// LP units minted to the creator.
     pub lp: u64,
+    /// The creation fee booked into the market's protocol fee pot (economics stage; appended, so a decoder of the
+    /// older prefix still reads it). 0 while `VenueConfig.creation_fee` is 0.
+    pub creation_fee: u64,
 }
 
 /// One trade (buy or sell) moved the reserves.
@@ -85,6 +88,12 @@ pub struct ConfigChanged {
     pub field: String,
 }
 
+/// The admin set `VenueConfig.creation_fee` (micro-USDC, at most `MAX_CREATION_FEE`; immediate, no timelock).
+#[event]
+pub struct CreationFeeSet {
+    pub fee: u64,
+}
+
 /// Trading ended before the close time (`close_trading`, or `close_market` by the admin or trading closer).
 #[event]
 pub struct TradingClosed {
@@ -111,7 +120,8 @@ pub struct Voted {
     pub outcome: u8,
     /// Micro-USDC moved from the voter into the vault.
     pub bond: u64,
-    /// The first bond on this outcome (its voter is the resolver if the outcome wins).
+    /// The first bond on this outcome. Informational since the economics stage: every winning bond shares the
+    /// resolver reward pro rata (`advance::voter_reward`).
     pub first: bool,
     pub evidence: String,
     pub voting_deadline: i64,
@@ -179,8 +189,8 @@ pub struct CommitteeSet {
     pub quorum: u8,
 }
 
-/// A bond was claimed (N-23): returned in full on a cancel, with its pro-rata share of the losing bonds on a win,
-/// plus the resolver reward for the resolver; 0 for a losing vote (its Vote account is closed for the rent).
+/// A bond was claimed (N-23): returned in full on a cancel, with its pro-rata share of the losing bonds and of the
+/// resolver reward on a win (`advance::voter_reward`); 0 for a losing vote (its Vote account is closed for the rent).
 #[event]
 pub struct BondClaimed {
     pub market: Pubkey,
@@ -191,6 +201,7 @@ pub struct BondClaimed {
     pub bond: u64,
     /// Share of the losing bonds (K-2).
     pub slash_share: u64,
+    /// Pro-rata share (by stake) of the resolver reward set aside at resolution.
     pub reward: u64,
     /// USDC sent: bond + slash share + reward (0 when the bond was slashed).
     pub paid: u64,
@@ -298,6 +309,17 @@ pub struct EvidencePotClosed {
     pub gains_owed: u64,
     pub refunded: u64,
     pub funder: Pubkey,
-    /// What stays for the claims (and the forfeited parts, which nothing moves).
+    /// What stays for the claims (the forfeited parts and the dust stay too, until `sweep_evidence_pot`).
     pub balance: u64,
+}
+
+/// `sweep_evidence_pot` moved what a closed pot still held (forfeits, rounding dust and the unclaimed items' share)
+/// to `veiled`'s Treasury USDC. The pot's unclaimed items can no longer claim.
+#[event]
+pub struct EvidencePotSwept {
+    pub pot: Pubkey,
+    pub market_id: u64,
+    pub amount: u64,
+    /// Items that had not claimed when the pot was swept (0 when every item had).
+    pub unclaimed_items: u32,
 }

@@ -325,12 +325,15 @@ async function checkCreate(
   }
   if (resolutionDelay > CREATE_RESOLUTION_MAX_DELAY) throw bad('the resolution deadline must be at most 90 days after close_ts');
 
-  // The pool sends out_amount − fee to the vault; that is the market's liquidity, split evenly over n outcomes.
-  const liquidity = a.outAmount - a.fee;
+  // The pool sends out_amount − fee to the vault; the venue books the creation fee into the market's fee pot and the
+  // rest is its liquidity, split evenly over n outcomes.
+  const liquidity = a.outAmount - a.fee - cfg.creationFee;
   if (liquidity < cfg.minLiquidity) {
-    throw badRequest('below_min_liquidity', `a market needs at least ${cfg.minLiquidity} micro-USDC of liquidity (out_amount − fee)`, {
-      min_liquidity: cfg.minLiquidity.toString(),
-    });
+    throw badRequest(
+      'below_min_liquidity',
+      `a market needs at least ${cfg.minLiquidity} micro-USDC of liquidity (out_amount − fee − creation fee ${cfg.creationFee})`,
+      { min_liquidity: cfg.minLiquidity.toString(), creation_fee: cfg.creationFee.toString() },
+    );
   }
   if (liquidity / BigInt(a.side) === 0n) throw badRequest('below_min_liquidity', 'the liquidity does not cover one unit per outcome');
 
@@ -639,6 +642,10 @@ export function evaluateEvidenceClaim(
     throw badRequest('evidence_item_mismatch', 'this item belongs to another market (evidence_market_id)', { market_id: item.marketId.toString() });
   }
   if (item.claimed) throw badRequest('evidence_already_claimed', 'this evidence item was already claimed');
+  // An unclaimed item with every item counted claimed: the pot was swept to Treasury (execute.rs EvidencePotSwept).
+  if (pot.claimed >= pot.items) {
+    throw badRequest('evidence_pot_swept', 'this evidence pot was swept to Treasury: its unclaimed items can no longer claim');
+  }
   const rest = item.stake - item.prepaid;
   const a = advanceMarket(m, cfg, now);
   if (a.error) throw badRequest(...VENUE_ERRORS[a.error]!);
@@ -776,7 +783,7 @@ export const VENUE_ERRORS: Record<string, [string, string]> = {
   BadMarketId: ['bad_market_pda', 'the market account is not the PDA of the metadata hash'],
   MarketExists: ['market_exists', 'a market with this metadata already exists'],
   BelowMinTrade: ['below_min_trade', 'the amount is below the venue minimum trade'],
-  BelowMinLiquidity: ['below_min_liquidity', 'the amount is below the venue minimum liquidity'],
+  BelowMinLiquidity: ['below_min_liquidity', 'the amount is below the venue minimum liquidity (a new market: below creation fee + minimum liquidity)'],
   Slippage: ['slippage_exceeded', 'the price moved: the output is below min_output'],
   InsufficientCollateral: ['insufficient_collateral', 'the market does not hold enough collateral'],
   NothingToWithdraw: ['nothing_to_withdraw', 'no LP units to withdraw'],
@@ -810,6 +817,7 @@ export const VENUE_ERRORS: Record<string, [string, string]> = {
   EvidenceAdvanceTaken: ['evidence_advance_taken', 'the item already took its advance: claim the rest once the market is final'],
   EvidenceWrongAdvance: ['evidence_wrong_advance', 'an advance spends exactly the item\'s advance'],
   NotFinal: ['market_not_final', 'the market is not resolved or cancelled yet'],
+  EvidencePotSwept: ['evidence_pot_swept', 'the evidence pot was swept to Treasury: its unclaimed items can no longer claim'],
   // Parlays (parlay/execute.rs) and `veiled`'s ParlayTicketMismatch.
   ...Object.fromEntries(Object.entries(PARLAY_ERRORS).filter(([k]) => !['Paused', 'BadOutcome', 'Slippage', 'MarketMismatch', 'BelowMinTrade', 'Overflow'].includes(k))),
 };

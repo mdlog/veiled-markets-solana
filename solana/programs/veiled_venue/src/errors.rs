@@ -63,7 +63,7 @@ pub enum VenueError {
     MarketExists,
     #[msg("Amount is below min_trade")]
     BelowMinTrade,
-    #[msg("Amount is below min_liquidity")]
+    #[msg("Amount is below min_liquidity (a new market: below creation_fee + min_liquidity)")]
     BelowMinLiquidity,
     #[msg("Slippage: output below min_output")]
     Slippage,
@@ -278,4 +278,11 @@ pub enum VenueError {
     EvidenceAdvanceTaken,
     #[msg("Evidence: an advance spends exactly the advance's amount of the note (evidence::math::advance)")]
     EvidenceWrongAdvance,
+    // --- economics stage (appended, never reordered) ---
+    #[msg("Evidence: the pot was swept to Treasury; its unclaimed items can no longer claim")]
+    EvidencePotSwept,
+    #[msg("Evidence: only a closed pot is swept")]
+    EvidencePotOpen,
+    #[msg("Evidence: a sweep waits until every item has claimed or EVIDENCE_SWEEP_DELAY has passed since the market became final")]
+    EvidenceSweepTooEarly,
 }

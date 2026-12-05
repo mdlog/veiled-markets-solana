@@ -42,6 +42,7 @@ import {
   TIER_COMMITTEE,
   VENUE_STATUS,
   voterClaim,
+  voterReward,
   VenueRuleError,
   type VenueMarketState,
 } from '../venue-advance';
@@ -67,6 +68,7 @@ export const MOCK_VENUE_PARAMS: VenueParams = {
   lpFeeBps: 100,
   minTrade: 100_000n,
   minLiquidity: 10_000_000n,
+  creationFee: 5_000_000n,
   maxBuyBps: 2_000,
   paused: 0,
   winnerClaimPriority: 0,
@@ -154,8 +156,11 @@ const blank = (n: number, over: Partial<VenueMarketState> = {}): VenueMarketStat
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
-/** A market as MKT_CREATE leaves it (market_ops.rs `create`): liquidity / n in each reserve, LP units = liquidity. */
-function created(metadata: VenueMetadata, liquidity: bigint, closeTs: number, resolutionDeadline: number, at: number): MockVenueMarket {
+/**
+ * A market as MKT_CREATE leaves it (market_ops.rs `create`): liquidity / n in each reserve, LP units = liquidity, and
+ * the creation fee in its fee pot.
+ */
+function created(metadata: VenueMetadata, liquidity: bigint, closeTs: number, resolutionDeadline: number, at: number, creationFee = 0n): MockVenueMarket {
   const id = venueIds.marketIdFromMetadata(metadata);
   const n = metadata.outcomeLabels.length;
   const per = liquidity / BigInt(n);
@@ -164,7 +169,7 @@ function created(metadata: VenueMetadata, liquidity: bigint, closeTs: number, re
     id: id.toString(),
     hash: hex(venueIds.metadataHash(metadata)),
     metadata,
-    m: blank(n, { marketCredits: liquidity, closeTs, resolutionDeadline }),
+    m: blank(n, { marketCredits: liquidity, protocolFees: creationFee, closeTs, resolutionDeadline }),
     reserves: [0, 1, 2, 3].map((k) => (k < n ? per : 0n)),
     totalLp: liquidity,
     outcomeCollateral: [0n, 0n, 0n, 0n],
@@ -765,14 +770,20 @@ export function mockVenueExecute(p: {
         const c = p.create;
         if (!c) throw new Error('create needs its metadata');
         const pr = MOCK_VENUE_PARAMS;
-        if (p.amount < pr.minLiquidity) throw new VenueRuleError('BelowMinLiquidity', `The venue's minimum liquidity is ${Number(pr.minLiquidity) / 1e6} USDC.`);
+        if (p.amount < pr.creationFee + pr.minLiquidity) {
+          throw new VenueRuleError(
+            'BelowMinLiquidity',
+            `A new market needs the ${Number(pr.creationFee) / 1e6} USDC creation fee plus at least ${Number(pr.minLiquidity) / 1e6} USDC of liquidity.`,
+          );
+        }
         if (c.closeTs < at + HOUR || c.closeTs > at + 366 * DAY) throw new VenueRuleError('BadCloseTime', 'Trading must close between one hour and 366 days from now.');
         const span = c.resolutionDeadline - c.closeTs;
         if (span < 2 * pr.voteWindow + pr.disputeWindow || span > 90 * DAY) throw new VenueRuleError('BadResolutionDeadline', 'The resolution deadline must leave room for a vote and a dispute, and be at most 90 days after the close.');
-        const v = created(c.metadata, p.amount, c.closeTs, c.resolutionDeadline, at);
+        const liquidity = p.amount - pr.creationFee;
+        const v = created(c.metadata, liquidity, c.closeTs, c.resolutionDeadline, at, pr.creationFee);
         if (state.markets[v.id] && !SEEDS[v.id]) throw new VenueRuleError('AlreadyInUse', 'A market with this exact metadata already exists.');
         state.markets[v.id] = v;
-        return { minted: p.amount, usdcOut: 0n, market: v };
+        return { minted: liquidity, usdcOut: 0n, market: v };
       }
       const v = findMarket(state, p.market);
       v.m = live(v, at);
@@ -900,9 +911,8 @@ export function mockVenuePublic(market: string, wallet: string, ix: MockPublicIn
           const paid = voterClaim(v.m, vote);
           if (v.m.status === VENUE_STATUS.CANCELLED) v.m = { ...v.m, bondPool: v.m.bondPool - vote.bond };
           else if (vote.outcome === v.m.winner) {
-            const share = paid - vote.bond - (vote.first ? v.m.resolverReward : 0n);
-            v.m = bookWinningClaim(v.m, vote.bond, share);
-            if (vote.first) v.m = { ...v.m, resolverReward: 0n };
+            const reward = voterReward(v.m, vote.bond);
+            v.m = bookWinningClaim({ ...v.m, resolverReward: v.m.resolverReward - reward }, vote.bond, paid - vote.bond - reward);
           }
           delete state.votes[key];
           return { paid, taken: 0n };
@@ -913,9 +923,8 @@ export function mockVenuePublic(market: string, wallet: string, ix: MockPublicIn
           const paid = disputeClaim(v.m);
           if (v.m.status === VENUE_STATUS.CANCELLED) v.m = { ...v.m, bondPool: v.m.bondPool - v.m.disputeBond };
           else {
-            const reward = (v.m.bonds[v.m.winner - 1] ?? 0n) === 0n ? v.m.resolverReward : 0n;
-            v.m = bookWinningClaim(v.m, v.m.disputeBond, paid - v.m.disputeBond - reward);
-            if (reward > 0n) v.m = { ...v.m, resolverReward: 0n };
+            const reward = voterReward(v.m, v.m.disputeBond);
+            v.m = bookWinningClaim({ ...v.m, resolverReward: v.m.resolverReward - reward }, v.m.disputeBond, paid - v.m.disputeBond - reward);
           }
           v.m = { ...v.m, disputeClaimed: true };
           return { paid, taken: 0n };

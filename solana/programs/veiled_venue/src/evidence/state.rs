@@ -4,8 +4,8 @@
 use anchor_lang::prelude::*;
 
 /// One pot per venue market: its terms, the judge's running forecast, and what the judged items moved per outcome.
-/// `balance` is USDC the vault holds for this pot (the subsidy, plus every stake, less every payout and the funder's
-/// refund): the venue's solvency rule counts it with the markets' books.
+/// `balance` is USDC the vault holds for this pot (the subsidy, plus every stake, less every payout, the funder's
+/// refund and a sweep to Treasury): the venue's solvency rule counts it with the markets' books.
 #[account]
 #[derive(InitSpace)]
 pub struct EvidencePot {
@@ -34,7 +34,8 @@ pub struct EvidencePot {
     /// Per outcome o (slot o−1): Σ max(Δ_i(o), 0) and Σ max(−Δ_i(o), 0) over the judged items, scaled 1e8.
     pub pos: [u64; 4],
     pub neg: [u64; 4],
-    /// Items claimed.
+    /// Items claimed. `sweep_evidence_pot` sets it to `items` (the unclaimed ones forfeit): an unclaimed item with
+    /// `claimed == items` is how a claim knows the pot was swept.
     pub claimed: u32,
     /// The funder took back the unearned subsidy; claims keep working.
     pub closed: bool,

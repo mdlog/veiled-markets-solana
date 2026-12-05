@@ -1978,14 +1978,24 @@ pub fn venue_create_min_output(close_ts: i64, resolution_deadline: i64) -> u64 {
 }
 
 impl Env {
-    /// Initializes the venue (admin = `admin`, caller authority = `authority`), creating the vault.
+    /// Initializes the venue (admin = `admin`, caller authority = `authority`), creating the vault, then sets
+    /// `creation_fee` to 0 in the same transaction: what the live devnet account reads until its admin sets the fee,
+    /// so the suites written before the fee keep their numbers. The fee's own tests set it (`venue_set_creation_fee`)
+    /// or use `venue_initialize_ix` alone for `initialize`'s default.
     pub fn venue_initialize(&mut self, authority: Pubkey) -> Res {
-        let p = venue_params(authority, self.guardian.pubkey());
         let admin = self.admin.insecure_clone();
-        let ix = Instruction {
+        let init = self.venue_initialize_ix(authority);
+        let zero = self.venue_set_creation_fee_ix(&admin.pubkey(), 0);
+        self.send(&[init, zero], &[&admin])
+    }
+
+    /// `initialize` alone, by the admin (`DEFAULT_CREATION_FEE` and the other defaults it writes).
+    pub fn venue_initialize_ix(&self, authority: Pubkey) -> Instruction {
+        let p = venue_params(authority, self.guardian.pubkey());
+        Instruction {
             program_id: VENUE,
             accounts: venue::accounts::Initialize {
-                admin: admin.pubkey(),
+                admin: self.admin.pubkey(),
                 config: VENUE_CONFIG,
                 vault: VENUE_VAULT,
                 usdc_mint: self.usdc,
@@ -1996,8 +2006,22 @@ impl Env {
             }
             .to_account_metas(None),
             data: venue::instruction::Initialize { params: p }.data(),
-        };
-        self.send(&[ix], &[&admin])
+        }
+    }
+
+    /// `set_creation_fee(fee)` signed by `signer` (the admin, or a stranger to test the refusal).
+    pub fn venue_set_creation_fee_ix(&self, signer: &Pubkey, fee: u64) -> Instruction {
+        Instruction {
+            program_id: VENUE,
+            accounts: venue::accounts::AdminOnly { admin: *signer, config: VENUE_CONFIG }.to_account_metas(None),
+            data: venue::instruction::SetCreationFee { fee }.data(),
+        }
+    }
+
+    pub fn venue_set_creation_fee(&mut self, signer: &Keypair, fee: u64) -> Res {
+        let ix = self.venue_set_creation_fee_ix(&signer.pubkey(), fee);
+        let s = signer.insecure_clone();
+        self.send(&[ix], &[&s])
     }
 
     pub fn venue_config(&self) -> VenueConfig {

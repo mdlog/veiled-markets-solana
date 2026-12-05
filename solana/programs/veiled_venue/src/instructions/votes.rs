@@ -320,8 +320,9 @@ pub struct ClaimVoterBond<'info> {
 
 /// NEAR `claim_voter_bond`, once the market is final:
 /// - cancelled: the bond back;
-/// - resolved, a winning vote: the bond, its pro-rata share of the losing bonds (K-2) and, for the first bond on the
-///   winner (the resolver), the resolver reward set aside at resolution (pulled here; NEAR pushed it);
+/// - resolved, a winning vote: the bond, its pro-rata share of the losing bonds (K-2) and its pro-rata share, by
+///   bond, of the resolver reward set aside at resolution (`advance::voter_reward`; pulled here). NEAR paid the whole
+///   reward to the first voter of the winner, so the other correct voters a quorum needs earned nothing;
 /// - resolved, a losing vote: nothing (the bond was slashed to the winners).
 ///
 /// The Vote account is closed in every case, so its rent goes back to the voter and a second claim finds nothing.
@@ -329,9 +330,9 @@ pub fn handle_claim_voter_bond(ctx: Context<ClaimVoterBond>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let voter = ctx.accounts.voter.key();
     let key = ctx.accounts.market.key();
-    let (vote_outcome, vote_bond, vote_first) = {
+    let (vote_outcome, vote_bond) = {
         let v = &ctx.accounts.vote;
-        (v.outcome, v.bond, v.first)
+        (v.outcome, v.bond)
     };
     let p = {
         let cfg = &ctx.accounts.config;
@@ -342,9 +343,10 @@ pub fn handle_claim_voter_bond(ctx: Context<ClaimVoterBond>) -> Result<()> {
             m.bond_pool = sub_u(m.bond_pool, vote_bond)?;
             Payout { bond: vote_bond, share: 0, reward: 0 }
         } else if vote_outcome == m.winner {
+            // The reward reads the winning stake still unclaimed, so it is taken before the claim is booked.
+            let reward = advance::voter_reward(m, vote_bond)?;
             let share = advance::winning_share(m, vote_bond)?;
             advance::book_winning_claim(m, vote_bond, share)?;
-            let reward = if vote_first { advance::take_resolver_reward(m) } else { 0 };
             Payout { bond: vote_bond, share, reward }
         } else {
             Payout { bond: 0, share: 0, reward: 0 }
@@ -396,8 +398,9 @@ pub struct ClaimDisputeBond<'info> {
 }
 
 /// NEAR `claim_dispute_bond`: the bond back on a cancel; on a resolution for the proposed outcome, the bond, its
-/// pro-rata share of the losing bonds and, if nobody voted that outcome (the disputer is the resolver), the resolver
-/// reward. A dispute that lost was slashed.
+/// pro-rata share of the losing bonds and its pro-rata share of the resolver reward: the dispute bond is winning stake
+/// like a vote's, so a disputer nobody else sided with is all of it and takes the whole reward (NEAR's rule). A
+/// dispute that lost was slashed.
 pub fn handle_claim_dispute_bond(ctx: Context<ClaimDisputeBond>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let disputer = ctx.accounts.disputer.key();
@@ -416,10 +419,9 @@ pub fn handle_claim_dispute_bond(ctx: Context<ClaimDisputeBond>) -> Result<()> {
             Payout { bond, share: 0, reward: 0 }
         } else {
             require!(m.dispute_outcome == w, VenueError::LosingDispute);
+            let reward = advance::voter_reward(m, bond)?;
             let share = advance::winning_share(m, bond)?;
             advance::book_winning_claim(m, bond, share)?;
-            let nobody_voted_it = m.bonds[(w as usize).saturating_sub(1).min(3)] == 0;
-            let reward = if nobody_voted_it { advance::take_resolver_reward(m) } else { 0 };
             Payout { bond, share, reward }
         };
         m.dispute_claimed = true;

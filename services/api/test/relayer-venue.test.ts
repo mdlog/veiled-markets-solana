@@ -268,6 +268,27 @@ describe('MKT_CREATE fee: covers the Market rent', () => {
   });
 });
 
+describe('MKT_CREATE: the creation fee comes out of the liquidity', () => {
+  it('the quote and the relay take out_amount − relayer fee − creation fee as the liquidity', async () => {
+    const env = await envFor(caseOf('mkt_create'));
+    await env.setConfig(configFields({ creationFee: 5_000_000n }));
+    const quote = (amount: bigint) => env.svc.quote({ action: 'mkt_create', amount, slippageBps: 100 });
+    const q = await quote(50_000_000n);
+    const fee = BigInt(q.relayer_fee);
+    expect(q.expected_output).toBe((50_000_000n - fee - 5_000_000n).toString());
+    // The least a create spends is the minimum liquidity (10 USDC) + the creation fee + the relayer fee.
+    expect((await quote(15_000_000n + fee)).expected_output).toBe('10000000');
+    const e = await rejects(quote(15_000_000n + fee - 1n), 'below_min_liquidity');
+    expect(e.details).toMatchObject({ min_liquidity: '10000000', creation_fee: '5000000' });
+    // The relay checks the same on the proven create (50 USDC out): accepted under a 5 USDC fee, refused under 45.
+    env.state.roots.push(proven.get('mkt_create')!.rootHex);
+    await env.setConfig(configFields({ creationFee: 45_000_000n }));
+    await rejects(env.relay(bodyOf('mkt_create')), 'below_min_liquidity');
+    await env.setConfig(configFields({ creationFee: 5_000_000n }));
+    expect(await env.relay(bodyOf('mkt_create'))).toMatchObject({ status: 'confirmed' });
+  });
+});
+
 describe('/v1/quote for venue actions refuses what the relay would', () => {
   it('a trade at close time, a paused venue, a create below the minimum liquidity, an exit worth less than the fee', async () => {
     const env = await envFor(caseOf('mkt_buy'));

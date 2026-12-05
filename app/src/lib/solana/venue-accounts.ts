@@ -122,6 +122,8 @@ export interface VenueParams extends VenueRules {
   lpFeeBps: number;
   minTrade: bigint;
   minLiquidity: bigint;
+  /** What every new market pays into its fee pot out of the create amount (micro-USDC; 0 = none). */
+  creationFee: bigint;
   maxBuyBps: number;
   paused: number;
   winnerClaimPriority: number;
@@ -146,6 +148,7 @@ export function venueParams(d: Decoded): VenueParams {
     lpFeeBps: num(d.lp_fee_bps),
     minTrade: big(d.min_trade),
     minLiquidity: big(d.min_liquidity),
+    creationFee: d.creation_fee === undefined ? 0n : big(d.creation_fee),
     maxBuyBps: num(d.max_buy_bps),
     paused: num(d.paused),
     winnerClaimPriority: num(d.winner_claim_priority),

@@ -44,6 +44,8 @@ export const VENUE_PUBLIC_INSTRUCTIONS = [
   'refresh_forecast',
   'judge_evidence',
   'close_evidence_pot',
+  'sweep_evidence_pot',
+  'set_creation_fee',
 ] as const;
 export type VenuePublicInstruction = (typeof VENUE_PUBLIC_INSTRUCTIONS)[number];
 
@@ -448,4 +450,35 @@ export function closeEvidencePotIx(p: EvidenceBase & { admin: PublicKeyLike; fun
     NO_ARGS,
     programId,
   );
+}
+
+/**
+ * `sweep_evidence_pot()`: anyone, once the pot is closed and its market final, when every item has claimed or
+ * EVIDENCE_SWEEP_DELAY (30 days) has passed since the market became final: moves what the pot still holds (the
+ * forfeited parts of stakes, rounding dust, and any unclaimed item's share) to Treasury USDC (the IDL's fixed `to`).
+ * An item not claimed by then is refused (EvidencePotSwept).
+ */
+export function sweepEvidencePotIx(p: EvidenceBase & { caller: PublicKeyLike }): TransactionInstruction {
+  const programId = p.programId ?? VENUE_PROGRAM_ID;
+  return build(
+    'sweep_evidence_pot',
+    { caller: p.caller, market: marketPda(p.marketId, programId), pot: evidencePotAddress(p.marketId, programId) },
+    NO_ARGS,
+    programId,
+  );
+}
+
+// ---------------------------------------------------------------- admin
+
+/** The most `set_creation_fee` accepts (program `MAX_CREATION_FEE`, micro-USDC). */
+export const MAX_CREATION_FEE = 100_000_000n;
+
+/**
+ * `set_creation_fee(fee)`: the venue admin, immediate. Every new market pays `fee` (micro-USDC, ≤ MAX_CREATION_FEE)
+ * into its own fee pot out of the create amount; 0 = no fee.
+ */
+export function setCreationFeeIx(p: { admin: PublicKeyLike; fee: bigint; programId?: PublicKeyLike }): TransactionInstruction {
+  const programId = p.programId ?? VENUE_PROGRAM_ID;
+  if (p.fee < 0n || p.fee > MAX_CREATION_FEE) throw new RangeError(`fee must be 0..${MAX_CREATION_FEE} micro-USDC`);
+  return build('set_creation_fee', { admin: p.admin }, new Writer().u64(p.fee).done(), programId);
 }

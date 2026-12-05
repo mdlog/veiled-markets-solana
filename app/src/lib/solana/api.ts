@@ -219,7 +219,7 @@ const CODES: Record<string, [DataError['code'], string]> = {
   wrong_collateral: ['market-delisted', 'This market does not settle in the pool USDC.'],
   registration_budget_exhausted: ['rate-limited', 'The relayer has registered many markets just now.'],
   // Venue quotes and relays (services/api venue/quote.ts, relayer/venue.ts).
-  below_min_liquidity: ['relayer-refused', 'Add a little more: the minimum liquidity counts after the relayer fee.'],
+  below_min_liquidity: ['relayer-refused', 'Add a little more: the minimum liquidity counts after the relayer fee and the creation fee.'],
   amount_too_small: ['relayer-refused', 'This amount is too small for the market to take.'],
   insufficient_collateral: ['relayer-refused', 'The market does not hold enough to pay this.'],
   nothing_to_withdraw: ['relayer-refused', 'There is no liquidity to withdraw here.'],
@@ -234,6 +234,7 @@ const CODES: Record<string, [DataError['code'], string]> = {
   evidence_item_mismatch: ['relayer-refused', 'This evidence belongs to another market.'],
   evidence_lost: ['relayer-refused', 'This evidence lost its stake, so there is nothing to claim.'],
   evidence_already_claimed: ['relayer-refused', 'This evidence was already claimed.'],
+  evidence_pot_swept: ['relayer-refused', 'This evidence pot was swept to the treasury, so its unclaimed items can no longer claim.'],
   market_not_final: ['market-expired', 'You can claim once the market is resolved.'],
   proceeds_below_fee: ['relayer-refused', 'This would pay no more than the relayer fee, so there is nothing to claim.'],
 };

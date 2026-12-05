@@ -91,6 +91,11 @@ pub const MAX_EVIDENCE: usize = 300;
 pub const MAX_COMMITTEE: usize = 15;
 /// K-2 vote bond floor, basis points of the market's collateral, for new deployments (1 %).
 pub const DEFAULT_BOND_FLOOR_BPS: u16 = 100;
+/// `VenueConfig.creation_fee` for new deployments (5 USDC): it funds the market's resolution (half pays its voters).
+pub const DEFAULT_CREATION_FEE: u64 = 5_000_000;
+/// Largest `creation_fee` (100 USDC). It changes without the timelock (it taxes only market creation, never an exit),
+/// so the bound is what a creator can be surprised by.
+pub const MAX_CREATION_FEE: u64 = 100_000_000;
 
 /// Pause bits (`VenueConfig.paused`). Exits (REDEEM, REFUND, LP withdraw) have none: they are never pausable (D-8).
 pub const PAUSE_TRADING: u8 = 1;
@@ -191,6 +196,9 @@ pub const VERDICT_IRRELEVANT: u8 = 4;
 /// An item judged NEW may take an advance before its market is final (design §3.5): this share of its stake (10 %),
 /// never more than it is paid in its worst outcome, so the final claim (the payout less the advance) is never negative.
 pub const EVIDENCE_ADVANCE_BPS: u64 = 1_000;
+/// `sweep_evidence_pot`: a closed pot whose items have not all claimed may be swept this long after its market
+/// became final (30 days); the unclaimed items' claims are then refused.
+pub const EVIDENCE_SWEEP_DELAY: i64 = 30 * 86_400;
 
 /// MKT_CREATE bounds on `close_ts`, relative to the creation time (seconds).
 pub const CREATE_CLOSE_MIN_DELAY: i64 = 3_600;

@@ -25,7 +25,10 @@ export type VenueReserves = [bigint, bigint, bigint, bigint];
 
 // ---------------------------------------------------------------------------------------------- markets (Stage 1)
 
-/** MKT_CREATE (action 11): a market was created with `liquidity` micro-USDC; `lp` units went to the creator. */
+/**
+ * MKT_CREATE (action 11): a market was created with `liquidity` micro-USDC (the amount less `creationFee`); `lp` units
+ * went to the creator.
+ */
 export interface MarketCreatedEvent {
   name: 'MarketCreated';
   market: PublicKey;
@@ -37,6 +40,8 @@ export interface MarketCreatedEvent {
   resolutionDeadline: bigint;
   liquidity: bigint;
   lp: bigint;
+  /** The creation fee booked into the market's fee pot; null on an event from before the fee existed. */
+  creationFee: bigint | null;
 }
 /** MKT_BUY (direction 1) or MKT_SELL (direction 2). `usdc` is the amount in (buy) or released (sell, before fees). */
 export interface MarketTradedEvent {
@@ -94,6 +99,11 @@ export interface VenueConfigChangedEvent {
   name: 'ConfigChanged';
   field: string;
 }
+/** `set_creation_fee`: every market created from now on pays `fee` micro-USDC into its fee pot (0 = none). */
+export interface CreationFeeSetEvent {
+  name: 'CreationFeeSet';
+  fee: bigint;
+}
 
 // ------------------------------------------------------------------------------------------- resolution stage
 
@@ -121,7 +131,7 @@ export interface VotedEvent {
   outcome: number;
   /** Micro-USDC moved from the voter into the vault. */
   bond: bigint;
-  /** The first bond on this outcome (its voter is the resolver if the outcome wins). */
+  /** The first bond on this outcome (a record only: every winning bond shares the resolver reward by bond). */
   first: boolean;
   evidence: string;
   votingDeadline: bigint;
@@ -181,7 +191,10 @@ export interface CommitteeSetEvent {
   members: PublicKey[];
   quorum: number;
 }
-/** A bond was claimed (N-23). `kind`: 1 vote, 2 dispute. `paid` = bond + slash share + reward (0 when slashed). */
+/**
+ * A bond was claimed (N-23). `kind`: 1 vote, 2 dispute. `paid` = bond + slash share + reward (0 when slashed).
+ * `reward` is the bond's pro-rata share of the resolver reward (every winning bond shares it).
+ */
 export interface BondClaimedEvent {
   name: 'BondClaimed';
   market: PublicKey;
@@ -461,6 +474,14 @@ export interface EvidencePotClosedEvent {
   funder: PublicKey;
   balance: bigint;
 }
+/** `sweep_evidence_pot`: what a closed pot still held went to Treasury; `unclaimedItems` can no longer claim. */
+export interface EvidencePotSweptEvent {
+  name: 'EvidencePotSwept';
+  pot: PublicKey;
+  marketId: bigint;
+  amount: bigint;
+  unclaimedItems: number;
+}
 
 /**
  * A venue log event this decoder cannot read: a later stage's event (its discriminator is not in this IDL), or a known
@@ -479,7 +500,7 @@ export type KnownVenueEvent =
   | TurboFeedSetEvent | RoundOpenedEvent | RoundSettledEvent | RoundCancelledEvent | RoundClosedEvent | TurboBetEvent | TurboClaimedEvent
   | ParlayConfigSetEvent | ParlayLegSetEvent | ParlayPlacedEvent | ParlayPoolChangedEvent | ParlaySettledEvent | TicketClosedEvent
   | EvidencePotOpenedEvent | ForecastRefreshedEvent | EvidenceCommittedEvent | EvidenceJudgedEvent | EvidenceClaimedEvent
-  | EvidencePotClosedEvent | EvidenceAdvancedEvent;
+  | EvidencePotClosedEvent | EvidenceAdvancedEvent | CreationFeeSetEvent | EvidencePotSweptEvent;
 export type VenueEvent = KnownVenueEvent | UnknownVenueEvent;
 
 /** Names of the venue events this SDK decodes: every event of the venue IDL. */
@@ -490,7 +511,7 @@ export const VENUE_EVENT_NAMES = [
   'TurboFeedSet', 'RoundOpened', 'RoundSettled', 'RoundCancelled', 'RoundClosed', 'TurboBet', 'TurboClaimed',
   'ParlayConfigSet', 'ParlayLegSet', 'ParlayPlaced', 'ParlayPoolChanged', 'ParlaySettled', 'TicketClosed',
   'EvidencePotOpened', 'ForecastRefreshed', 'EvidenceCommitted', 'EvidenceJudged', 'EvidenceClaimed', 'EvidencePotClosed',
-  'EvidenceAdvanced',
+  'EvidenceAdvanced', 'CreationFeeSet', 'EvidencePotSwept',
 ] as const satisfies readonly KnownVenueEvent['name'][];
 
 interface Named {
@@ -531,11 +552,14 @@ function keys(r: Reader): PublicKey[] {
 
 function decodeKnown(name: string, r: Reader, end: number): KnownVenueEvent | null {
   switch (name) {
-    case 'MarketCreated':
-      return {
+    case 'MarketCreated': {
+      const e = {
         name, market: key(r), marketId: r.u64(), n: r.u8(), metadataHash: r.fixed(32), closeTs: r.i64(), resolutionDeadline: r.i64(),
         liquidity: r.u64(), lp: r.u64(),
-      };
+      } as const;
+      // Before the creation fee the event ended at `lp`.
+      return { ...e, creationFee: r.offset === end ? null : r.u64() };
+    }
     case 'MarketTraded':
       return {
         name, market: key(r), outcome: r.u8(), direction: r.u8(), usdc: r.u64(), shares: r.u64(), reserves: reserves(r),
@@ -654,6 +678,10 @@ function decodeKnown(name: string, r: Reader, end: number): KnownVenueEvent | nu
       return { name, pot: key(r), marketId: r.u64(), winner: r.u8(), gainsOwed: r.u64(), refunded: r.u64(), funder: key(r), balance: r.u64() };
     case 'EvidenceAdvanced':
       return { name, pot: key(r), item: key(r), itemId: r.u64(), marketId: r.u64(), amount: r.u64(), balance: r.u64() };
+    case 'CreationFeeSet':
+      return { name, fee: r.u64() };
+    case 'EvidencePotSwept':
+      return { name, pot: key(r), marketId: r.u64(), amount: r.u64(), unclaimedItems: r.u32() };
     default:
       return null;
   }

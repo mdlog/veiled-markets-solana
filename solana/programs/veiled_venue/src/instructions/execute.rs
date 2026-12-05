@@ -283,7 +283,15 @@ fn create_market(ctx: &Context<Execute>, cfg: &VenueConfig, call: &VenueCall, no
         .and_then(|v| v.checked_add(cfg.dispute_window))
         .ok_or(error!(VenueError::Overflow))?;
     require!((min_resolution_delay..=CREATE_RESOLUTION_MAX_DELAY).contains(&resolution_delay), VenueError::BadResolutionDeadline);
-    require!(call.amount_in >= cfg.min_liquidity, VenueError::BelowMinLiquidity);
+    // The creation fee comes out of what the creator put in, on top of the liquidity: it funds the market's
+    // resolution (its protocol fee pot, half of which pays the voters) and makes spam markets cost something. A
+    // config from before the fee reads 0: the whole amount is liquidity, as before.
+    let fee = cfg.creation_fee;
+    require!(
+        call.amount_in >= fee.checked_add(cfg.min_liquidity).ok_or(error!(VenueError::Overflow))?,
+        VenueError::BelowMinLiquidity
+    );
+    let liquidity = call.amount_in - fee;
     let id = derive_market_id(&metadata_hash);
     let key = market_address(id);
     require_keys_eq!(ctx.accounts.market.key(), key, VenueError::BadMarketId);
@@ -304,14 +312,16 @@ fn create_market(ctx: &Context<Execute>, cfg: &VenueConfig, call: &VenueCall, no
         space,
     )?;
     let mut m = Market::default_for_account();
-    // The market's own liquidity is what reaches the vault: the pool sent `amount_in + fee` and the fee is
-    // `veiled`'s.
+    // What reaches the vault is `amount_in` (the pool sent `amount_in` + the relayer fee, which is `veiled`'s): the
+    // creation fee is booked into the protocol fee pot, the rest is the market's liquidity, so the books still sum
+    // to the vault.
     let lp = market_ops::create(
         &mut m,
         id,
         bump,
         n,
-        call.amount_in,
+        liquidity,
+        fee,
         metadata_hash,
         close_ts,
         resolution_deadline,
@@ -333,8 +343,9 @@ fn create_market(ctx: &Context<Execute>, cfg: &VenueConfig, call: &VenueCall, no
         metadata_hash,
         close_ts,
         resolution_deadline,
-        liquidity: call.amount_in,
+        liquidity,
         lp,
+        creation_fee: fee,
     });
     Ok(VenueResult { minted: lp, usdc_out: 0 })
 }

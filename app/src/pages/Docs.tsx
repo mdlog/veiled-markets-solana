@@ -881,7 +881,9 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
               to 4 outcomes; the app creates and lists two). Its text (question, outcome labels,
               description, category, resolution source) is stored by the API, and the chain keeps only its hash; the
               market id is the low 63 bits of that hash. A market is created privately (<C>MKT_CREATE</C>): the
-              creator&apos;s USDC becomes the first liquidity and comes back as a private LP note. There is no creator
+              venue&apos;s creation fee (<C>creation_fee</C>, 5 mUSDC by default) goes into the new market&apos;s fee pot,
+              which pays its resolution; the rest of the creator&apos;s USDC becomes the first liquidity and comes back as
+              a private LP note. There is no creator
               account on chain, so the creator fee goes to the market&apos;s liquidity pool.
             </P>
             {!pm && (
@@ -1003,7 +1005,8 @@ sell outcome i, releasing t (gross) for the shares offered:
             <Bullets>
               <li>A vote&apos;s bond is the larger of vote_bond and bond_floor_bps of the market&apos;s collateral: on devnet, 1 mUSDC or 1% of the collateral, whichever is more.</li>
               <li>Each winning bond claims its bond plus its share of every losing bond (<C>claim_voter_bond</C>, <C>claim_dispute_bond</C>). Losing bonds pay nothing.</li>
-              <li>The first bond on the winner is the resolver and also claims resolver_reward_bps of the market&apos;s protocol fees. If nobody bonded the winner, the losing bonds go to the protocol fee pot.</li>
+              <li>Every bond on the winner is a resolver: resolver_reward_bps of the market&apos;s protocol fees (the creation fee included) is set aside at resolution, and each winning claim takes its share by bond, the last one what is left. If nobody bonded the winner, the losing bonds go to the protocol fee pot.</li>
+              <li>A cancelled market keeps its fee pot, the creation fee included, for Veiled&apos;s Treasury (<C>withdraw_fees</C>).</li>
               <li>A cancelled market refunds each outcome&apos;s shares pro rata from the USDC paid into that outcome, returns every bond in full, and lets LPs withdraw their share of the rest. Fees already paid are not refunded.</li>
               <li>The admin, or the trading closer, can end trading early with <C>close_trading</C> and evidence on chain, unless <C>set_early_close</C> withdrew the market from it.</li>
             </Bullets>
@@ -1016,7 +1019,8 @@ sell outcome i, releasing t (gross) for the shares offered:
                 ['min_voters', '3'],
                 ['dispute_bond_multiplier', '3'],
                 ['committee', '3 members (operator-held devnet keys), quorum 2; set_committee takes 1–15 members and a quorum above half of them'],
-                ['resolver_reward_bps', '5,000 (half of the protocol fees)'],
+                ['resolver_reward_bps', '5,000 (half of the protocol fees, shared by every winning bond)'],
+                ['creation_fee', '5 mUSDC per new market, into its fee pot (set_creation_fee, immediate, at most 100 mUSDC; 0 = none)'],
                 ['trading closer', 'the admin'],
                 ['config timelock', '600 s'],
               ]}
@@ -1045,7 +1049,7 @@ sell outcome i, releasing t (gross) for the shares offered:
                   ['Judge', <>In commit order, before the close: the judge writes a refresh on public information (credited to nobody) and its forecast after reading the item, both on chain with the hash of a receipt. A verdict is new information, duplicate (naming the earlier item), unverifiable or irrelevant; only new information may move the forecast. Text still missing 3 minutes after its commit is judged unverifiable.</>],
                   ['Reveal', 'From the cutoff the API serves every text with its salt and the full receipts (reasoning and sources read), so anyone can check each hash. Before it, only the verdicts and the numbers.'],
                   ['Advance (17)', <>Before the result, an item judged new information can take a tenth of its stake, once, never more than it is paid whatever wins (the stake less its worst loss, fixed at the verdict). It is <C>EVIDENCE_CLAIM</C> of exactly that amount; the proof&apos;s change note keeps the rest of the stake.</>],
-                  ['Claim (17)', <>Private and relayed: <C>EVIDENCE_CLAIM</C> spends what the item&apos;s note holds once the market is resolved or cancelled and returns the payout, less any advance, as a USDC note. Claims never expire.</>],
+                  ['Claim (17)', <>Private and relayed: <C>EVIDENCE_CLAIM</C> spends what the item&apos;s note holds once the market is resolved or cancelled and returns the payout, less any advance, as a USDC note. Claims stay open until the pot is swept (below).</>],
                 ]}
               />
               <CodeBlock title="payout (rescaled Brier score; forecasts in bps, computed by the program at claim)">{`Q(p, o) = (1 + 2·p_o − Σ_k p_k²) / 2
@@ -1055,8 +1059,9 @@ pay     = stake × (1 + Δ)        if Δ ≤ 0
 pay     = stake × (1 + r·Δ)      if Δ > 0`}</CodeBlock>
               <Bullets>
                 <li>Gains come only from the subsidy, so two items that push the forecast both ways net at most zero, whoever sends them. Hedging does not pay, and nobody needs to know who the sender is.</li>
-                <li>The lost part of a stake stays locked in the pot for good. No move, an item the judge never reached, or a cancelled market returns the stake.</li>
+                <li>No move, an item the judge never reached, or a cancelled market returns the stake. The lost part of a stake stays in the pot until the sweep.</li>
                 <li>Once the market is final, <C>close_evidence_pot</C> returns to the funder only the part of the subsidy no item earned.</li>
+                <li>Once the pot is closed, anyone can call <C>sweep_evidence_pot</C>: as soon as every item has claimed, or 30 days after the market became final, what the pot still holds (lost stakes, rounding, unclaimed payouts) goes to Veiled&apos;s Treasury. An item not claimed by then cannot claim.</li>
                 <li>The judge is one key the operator runs, trusted for its forecasts only; its model call is not verified on chain. It cannot take a stake, change a payout or see who sent an item.</li>
               </Bullets>
               <P muted>
@@ -1301,6 +1306,7 @@ remaining accounts: parlays (14–15) the parlay pool, then the leg markets; evi
                 { name: 'withdraw_fees(market, amount)', tag: 'admin', desc: 'Moves protocol fees to Veiled’s Treasury USDC only.' },
                 { name: 'set_paused(paused, bits)', tag: 'admin or guardian', desc: 'PAUSE_TRADING, PAUSE_CREATE, PAUSE_LP_ADD, PAUSE_TURBO, PAUSE_PARLAY. Redeem, refund, LP withdrawal and claims have no pause.' },
                 { name: 'set_guardian, set_trading_closer, propose_admin, accept_admin', tag: 'admin', desc: 'Roles; the admin handover takes two steps.' },
+                { name: 'set_creation_fee(fee)', tag: 'admin', desc: 'Immediate: what each new market pays into its own fee pot, at most 100 mUSDC (0 = none).' },
                 { name: 'propose_config, apply_config, cancel_config', tag: 'admin', desc: 'Timelocked change of fees (total at most 10%), limits and resolution parameters.' },
                 { name: 'initialize(params)', tag: 'upgrade authority', desc: 'Creates VenueConfig and the USDC vault, and fixes the caller authority for good.' },
               ]}
@@ -1343,7 +1349,8 @@ remaining accounts: parlays (14–15) the parlay pool, then the leg markets; evi
                     { name: 'open_evidence_pot(stake, subsidy, cutoff, judge, p0)', tag: 'admin', desc: 'Once per market still open for trading: the terms, and the subsidy from the admin into the vault. The cutoff is no later than the close.' },
                     { name: 'refresh_forecast(p, receipt_hash)', tag: 'the pot’s judge', desc: 'With no item waiting, before the close: moves the forecast on public information.' },
                     { name: 'judge_evidence(index, p_refresh, p_after, verdict, receipt_hash)', tag: 'the pot’s judge', desc: 'In commit order, before the close. Any verdict but new information keeps p_after equal to p_refresh.' },
-                    { name: 'close_evidence_pot', tag: 'admin', desc: 'Once the market is final: the subsidy no item earned back to the funder. Claims keep working.' },
+                    { name: 'close_evidence_pot', tag: 'admin', desc: 'Once the market is final: the subsidy no item earned back to the funder. Claims keep working until the sweep.' },
+                    { name: 'sweep_evidence_pot', tag: 'anyone', desc: 'A closed pot, once every item claimed or 30 days after the market became final: what it holds to Veiled’s Treasury USDC. Later claims are refused.' },
                   ]}
                 />
               </>

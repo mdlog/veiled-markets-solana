@@ -168,6 +168,7 @@ export function venueSettingsView(
     fees: { protocol_bps: cfg.protocolFeeBps, creator_bps: cfg.creatorFeeBps, lp_bps: cfg.lpFeeBps },
     min_trade: s(cfg.minTrade),
     min_liquidity: s(cfg.minLiquidity),
+    creation_fee: s(cfg.creationFee),
     max_buy_bps: cfg.maxBuyBps,
     close_time: {
       min_delay_sec: CREATE_CLOSE_MIN_DELAY,

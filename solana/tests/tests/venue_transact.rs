@@ -143,6 +143,35 @@ fn venue_create_binds_the_market_id() {
     w.env.check_invariants();
 }
 
+/// The creation fee through `veiled`: the pool sends the create's amount (less its relayer fee) to the vault; the
+/// venue books the creation fee into the new market's fee pot and mints the LP note on the rest, so the note, the
+/// reserves and the market's credits are the liquidity alone.
+#[test]
+fn the_creation_fee_comes_out_of_a_private_create() {
+    let mut w = world();
+    let admin = w.env.admin.insecure_clone();
+    ok(w.env.venue_set_creation_fee(&admin, 5 * USDC));
+    let hash = market_hash("fee-create");
+    let id = venue_id(&hash);
+    let m = venue_market_pda(id);
+    let note = w.largest_usdc(w.creator);
+    let p = w.env.prepare_venue_create(note, 2, 60 * USDC, hash, m, Some(m), Some(VENUE), Some(VENUE_CONFIG), Some(VENUE_VAULT));
+    let vault0 = w.env.vault();
+    let ixs = w.env.transact_ixs(&p);
+    let r = w.env.relayer.insecure_clone();
+    let sent = ok(w.env.send(&ixs, &[&r]));
+    let into_vault = w.env.vault() - vault0;
+    let mk = w.env.venue_market(id);
+    assert_eq!(mk.protocol_fees, 5 * USDC);
+    assert_eq!(mk.market_credits, into_vault - 5 * USDC);
+    assert_eq!((mk.total_lp, mk.reserves[0] + mk.reserves[1]), (mk.market_credits, mk.market_credits));
+    w.env.book(&p, &sent);
+    let lp = w.env.notes.last().unwrap();
+    assert_eq!((lp.kind, lp.asset, lp.amount), (KIND_VENUE_LP, id, mk.market_credits));
+    w.env.check_venue_solvent(&[id]);
+    w.env.check_invariants();
+}
+
 #[test]
 fn venue_buy_then_sell() {
     let mut w = world();

@@ -295,12 +295,21 @@ export function CreateMarketPage() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   // Venue: the market id MKT_CREATE made (known as soon as the relayer confirms), and the venue's limits.
   const [venueCreated, setVenueCreated] = useState<string | null>(null)
-  const [venueRules, setVenueRules] = useState<{ voteWindow: number; disputeWindow: number; minLiquidity: bigint } | null>(null)
+  const [venueRules, setVenueRules] = useState<{ voteWindow: number; disputeWindow: number; minLiquidity: bigint; creationFee: bigint } | null>(null)
   useEffect(() => {
     if (!VENUE) return
     let alive = true
     getNearConfig()
-      .then((c) => { if (alive) setVenueRules({ voteWindow: c.vote_window * SECONDS_PER_TICK, disputeWindow: c.dispute_window * SECONDS_PER_TICK, minLiquidity: BigInt(c.min_liquidity) }) })
+      .then((c) => {
+        if (alive) {
+          setVenueRules({
+            voteWindow: c.vote_window * SECONDS_PER_TICK,
+            disputeWindow: c.dispute_window * SECONDS_PER_TICK,
+            minLiquidity: BigInt(c.min_liquidity),
+            creationFee: BigInt(c.creation_fee ?? '0'),
+          })
+        }
+      })
       .catch(() => {})
     return () => { alive = false }
   }, [])
@@ -381,12 +390,14 @@ export function CreateMarketPage() {
   const showAiReview = !templateLocked && aiEnabled && !aiFellBack
   const showTick = !templateLocked && !showAiReview
   const reviewMsg = reviewBlocker({ templateLocked, aiEnabled, state: aiReview, fingerprint, confirmed })
-  // A venue create spends the liquidity (the relayer fee comes out of it) from the private balance, in ONE private
-  // action (two notes of one tree at most). Short of it, or spread over smaller notes, the review step says so and
-  // offers a deposit first, instead of the create failing after the proof.
+  // A venue create spends the liquidity (the relayer fee comes out of it) plus the venue's creation fee (into the new
+  // market's fee pot) from the private balance, in ONE private action (two notes of one tree at most). Short of it, or
+  // spread over smaller notes, the review step says so and offers a deposit first, instead of the create failing after
+  // the proof.
   const vault = useVault()
   const privateCfg = usePrivateConfig()
-  const createNeed = VENUE && step === 'review' ? BigInt(Math.floor((parseFloat(formData.initialLiquidity) || 0) * 1_000_000)) : 0n
+  const creationFee = venueRules?.creationFee ?? 0n
+  const createNeed = VENUE && step === 'review' ? BigInt(Math.floor((parseFloat(formData.initialLiquidity) || 0) * 1_000_000)) + creationFee : 0n
   const funding = useOneActionFunding(createNeed, vault.snapshot, wallet.address ?? null, BigInt(privateCfg?.minDeposit ?? 0))
   const fundingShort = funding !== null && funding.status !== 'ok'
   const checkedSource = sourceCheck.result && sourceCheck.result.url === formData.resolutionSource.trim() ? sourceCheck.result : null
@@ -520,7 +531,8 @@ export function CreateMarketPage() {
         const liquidity = BigInt(Math.floor((parseFloat(formData.initialLiquidity) || 0) * 1_000_000))
         const vErr = venueTimingError(closeTs, resolutionTs, liquidity)
         if (vErr) throw new Error(vErr)
-        stashMarketMetadata(String(questionHash), { metadata: venueMetadataOf(formData), closeTs, resolutionDeadline: resolutionTs, liquidity })
+        // The proof spends the liquidity plus the creation fee: the venue books the fee and pools the rest.
+        stashMarketMetadata(String(questionHash), { metadata: venueMetadataOf(formData), closeTs, resolutionDeadline: resolutionTs, liquidity: liquidity + creationFee })
         const result = await executeTransaction({ program: config.programId, function: 'create_market', inputs: [String(questionHash)], fee: 1.5 })
         if (!result?.transactionId) throw new Error('No transaction ID returned')
         setVenueCreated(createdMarketFor(String(questionHash)))
@@ -898,7 +910,7 @@ export function CreateMarketPage() {
                         <p className="text-2xs text-surface-500 mt-2">
                           Seeds the AMM pool. Split equally across outcomes.
                           {VENUE
-                            ? ` Comes from your private balance (at least ${formatCredits(venueRules?.minLiquidity ?? 10_000_000n)} USDC after the relayer fee); you get the LP position, privately.`
+                            ? ` Comes from your private balance (at least ${formatCredits(venueRules?.minLiquidity ?? 10_000_000n)} USDC after the relayer fee); you get the LP position, privately.${creationFee > 0n ? ` The market's ${formatCredits(creationFee)} USDC creation fee is spent on top: it funds the market's resolution.` : ''}`
                             : formData.tokenType === 'NEAR'
                             ? ' Uses public NEAR balance; private credits cannot be used here.'
                             : ` Uses public ${tokenLabel(formData.tokenType)} balance, plus 1.5 public NEAR for the network fee.`}
@@ -933,6 +945,12 @@ export function CreateMarketPage() {
                           { label: 'Outcomes', value: outcomesOf(formData).join(', ') },
                           { label: 'Token', value: tokenLabel(formData.tokenType) },
                           { label: 'Liquidity', value: `${formData.initialLiquidity} ${tokenLabel(formData.tokenType)}` },
+                          ...(VENUE && creationFee > 0n
+                            ? [
+                                { label: 'Creation fee', value: `${formatCredits(creationFee)} USDC, to the market's fee pot (pays its resolvers)` },
+                                { label: 'Total spent', value: `${formatCredits(createNeed)} USDC from your private balance` },
+                              ]
+                            : []),
                           { label: 'Betting Ends', value: deadline?.toLocaleString() || 'Not set' },
                           { label: 'Resolution', value: resolutionDeadline?.toLocaleString() || 'Not set' },
                           { label: 'Resolution source', value: formData.resolutionSource || 'Not specified' },

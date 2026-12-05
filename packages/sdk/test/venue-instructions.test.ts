@@ -14,7 +14,8 @@ import {
   MAX_EVIDENCE_BYTES, VENUE_PUBLIC_INSTRUCTIONS, cancelMarket, claimDisputeBond, claimVoterBond, closeCommitteeVote,
   closeMarket, committeeVoteResolve, confirmResolution, disputeResolution, finalizeCommitteeVote, finalizeVotes,
   initiateEscalation, marketAddress, settleMarket, venueAccountMetas, venueDiscriminator, voteOutcome,
-  openEvidencePotIx, refreshForecastIx, judgeEvidenceIx, closeEvidencePotIx, type VenuePublicInstruction,
+  openEvidencePotIx, refreshForecastIx, judgeEvidenceIx, closeEvidencePotIx, sweepEvidencePotIx, setCreationFeeIx,
+  MAX_CREATION_FEE, type VenuePublicInstruction,
 } from '../src/venue/instructions.js';
 
 const program = new PublicKey(VENUE_PROGRAM_ID);
@@ -67,6 +68,7 @@ describe('the program seeds', () => {
     expect(idlSeeds('close_committee_vote', 'cvote')).toEqual(['"cvote"', 'market', 'member']);
     expect(idlSeeds('open_evidence_pot', 'pot')).toEqual(['"evidence_pot"', 'market.id']);
     expect(idlSeeds('close_evidence_pot', 'pot')).toEqual(['"evidence_pot"', 'market.id']);
+    expect(idlSeeds('sweep_evidence_pot', 'pot')).toEqual(['"evidence_pot"', 'market.id']);
     expect(idlSeeds('judge_evidence', 'item')).toEqual(['"evidence_item"', 'item.item_id']);
   });
 
@@ -104,6 +106,8 @@ describe('every builder follows the IDL', () => {
     judge_evidence: () =>
       judgeEvidenceIx({ judge: member, marketId: id, itemId: 7n, index: 0, pRefresh: [5000, 5000], pAfter: [6000, 4000], verdict: 1, receiptHash: new Uint8Array(32) }),
     close_evidence_pot: () => closeEvidencePotIx({ admin: voter, marketId: id, usdcMint: MUSDC }),
+    sweep_evidence_pot: () => sweepEvidencePotIx({ caller: voter, marketId: id }),
+    set_creation_fee: () => setCreationFeeIx({ admin: voter, fee: 5_000_000n }),
   };
 
   for (const name of VENUE_PUBLIC_INSTRUCTIONS) {
@@ -153,6 +157,17 @@ describe('arguments', () => {
       finalizeVotes({ market, caller: voter }), confirmResolution({ market, caller: voter }), settleMarket({ market, caller: voter }),
       initiateEscalation({ market, caller: voter }), claimVoterBond({ market, voter, usdcMint: MUSDC }), closeCommitteeVote({ market, member }),
     ]) expect(ix.data.length).toBe(8);
+  });
+
+  it('set_creation_fee: one u64 LE, bounded by MAX_CREATION_FEE; sweep_evidence_pot: none, to the IDL\'s Treasury USDC', () => {
+    expect(Array.from(setCreationFeeIx({ admin: voter, fee: 5_000_000n }).data.subarray(8))).toEqual(Array.from(u64ToLeBytes(5_000_000n)));
+    expect(setCreationFeeIx({ admin: voter, fee: 0n }).data.length).toBe(16);
+    expect(() => setCreationFeeIx({ admin: voter, fee: MAX_CREATION_FEE })).not.toThrow();
+    expect(() => setCreationFeeIx({ admin: voter, fee: MAX_CREATION_FEE + 1n })).toThrow(/fee must be/);
+    const sweep = sweepEvidencePotIx({ caller: voter, marketId: id });
+    expect(sweep.data.length).toBe(8);
+    const to = idlIx('sweep_evidence_pot').accounts.find((a) => a.name === 'to')!;
+    expect(sweep.keys.find((k) => k.pubkey.toBase58() === to.address)?.isWritable).toBe(true);
   });
 
   it('refuses an outcome outside 1..4 and evidence over 300 bytes', () => {

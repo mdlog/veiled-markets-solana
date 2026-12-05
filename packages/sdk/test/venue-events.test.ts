@@ -91,9 +91,9 @@ function sampleEvent(name: string): { data: Record<string, unknown>; want: Recor
 const asRecord = (e: VenueEvent) => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, k === 'name' ? v : norm(v)]));
 
 describe('decodeVenueEvent: every IDL event, field for field against the Anchor coder', () => {
-  it('the SDK decodes exactly the IDL events (36)', () => {
+  it('the SDK decodes exactly the IDL events (38)', () => {
     expect([...VENUE_EVENT_NAMES].sort()).toEqual(IDL.events.map((e) => e.name).sort());
-    expect(VENUE_EVENT_NAMES).toHaveLength(36);
+    expect(VENUE_EVENT_NAMES).toHaveLength(38);
   });
 
   for (const name of VENUE_EVENT_NAMES) {
@@ -127,6 +127,13 @@ describe('Stage 1 prefixes and payloads that do not decode', () => {
     });
     const cancelled = Buffer.concat([discOf('Cancelled'), m.toBuffer()]);
     expect(decodeVenueEvent(cancelled)).toEqual({ name: 'Cancelled', market: m, actor: null, reason: null });
+  });
+
+  it('MarketCreated from before the creation fee (ending at lp): creationFee is null', () => {
+    const { data, want } = sampleEvent('MarketCreated');
+    const full = anchorPayload('MarketCreated', data);
+    expect(decodeVenueEvent(full.subarray(0, full.length - 8))).toMatchObject({ name: 'MarketCreated', lp: BigInt(want.lp!.toString().slice(2)), creationFee: null });
+    expect(asRecord(decodeVenueEvent(full)!).creationFee).toBe(want.creationFee);
   });
 
   it('a truncated payload of a known event is Unknown with its IDL name; a later stage event is Unknown without one', () => {

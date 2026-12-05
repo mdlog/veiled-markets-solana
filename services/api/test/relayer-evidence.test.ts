@@ -289,6 +289,11 @@ describe('/v1/quote for evidence actions', () => {
     await env.setMarket(claimMarket());
     env.setItem({ ...CLAIM_ITEM_FIELDS, claimed: true });
     await rejects(claim(STAKE), 'evidence_already_claimed');
+    // Swept (claimed = items with this item unclaimed): its share went to Treasury.
+    env.setItem(CLAIM_ITEM_FIELDS);
+    env.setPot({ ...CLAIM_POT, closed: true, claimed: 1, balance: 0n });
+    await rejects(claim(STAKE), 'evidence_pot_swept');
+    env.setPot(CLAIM_POT);
     // An account the relayer would pay more rent for than max_fee is not created.
     const dear = await envWith({ fees: { solUsd: 1_000, marginBps: 2000, priorityMicroLamports: 20_000, cuLimit: 1_000_000, minFee: 10_000n } });
     await rejects(dear.svc.quote({ action: 'evidence_commit', market: POT.toBase58(), amount: STAKE, slippageBps: 0 }), 'create_fee_above_max', 503);
@@ -462,6 +467,10 @@ describe('relay: evidence_claim refusals (stable codes, before any SOL is spent)
     await rejects(env.relay(bodyOf('evidence_claim')), 'evidence_item_not_found');
     env.setItem({ ...CLAIM_ITEM_FIELDS, claimed: true });
     await rejects(env.relay(bodyOf('evidence_claim')), 'evidence_already_claimed');
+    env.setItem(CLAIM_ITEM_FIELDS);
+    env.setPot({ ...CLAIM_POT, closed: true, claimed: 1, balance: 0n });
+    await rejects(env.relay(bodyOf('evidence_claim')), 'evidence_pot_swept');
+    env.setPot(CLAIM_POT);
     env.setItem({ ...CLAIM_ITEM_FIELDS, stake: STAKE + 1n });
     await rejects(env.relay(bodyOf('evidence_claim')), 'evidence_wrong_stake');
     env.setItem(CLAIM_ITEM_FIELDS);
