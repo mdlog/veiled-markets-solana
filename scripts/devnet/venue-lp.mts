@@ -1,24 +1,29 @@
-// The demo user's liquidity on finished venue markets (devnet): which resolved or cancelled markets still hold the
-// creator's LP, and a private LP_WITHDRAW of it, relayed like every other private action (the user's key and mUSDC
-// account never appear in the transaction).
+// The demo user's venue liquidity (devnet): a private LP_ADD that deepens an open market (a parlay leg's cap is a
+// share of its depth), which resolved or cancelled markets still hold the user's LP, and a private LP_WITHDRAW of
+// it. Each is relayed like every other private action: the user's key and mUSDC account never appear in it.
 //
 //   export DEVNET_API=https://veiledmarkets.xyz && source scripts/devnet/env.sh
-//   node scripts/devnet/run.mjs venue-lp status               # finished markets, the user's LP and winning share notes
-//   node scripts/devnet/run.mjs venue-lp withdraw <market id> # LP_WITHDRAW every LP note of that market
+//   node scripts/devnet/run.mjs venue-lp balance                     # the user's private and public mUSDC
+//   node scripts/devnet/run.mjs venue-lp add <market id> <mUSDC>     # LP_ADD to an open market (price unchanged)
+//   node scripts/devnet/run.mjs venue-lp status                      # finished markets, the user's LP and winning share notes
+//   node scripts/devnet/run.mjs venue-lp withdraw <market id>        # LP_WITHDRAW every LP note of that market
+//
+// add deposits the missing amount first when no single private note is large enough (a deposit is public by design).
 //
 // The key is $DEVNET_KEYS/devnet-demo-user.json, read by path and never printed.
 import { readFileSync } from 'node:fs';
 import { ed25519 } from '@noble/curves/ed25519';
 import * as spl from '@solana/spl-token';
-import { Keypair, PublicKey } from '@solana/web3.js';
+import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, sendAndConfirmTransaction, type TransactionInstruction } from '@solana/web3.js';
 import { VeiledApi, toRelayRequest, toWalletLeaves } from '../../packages/sdk/src/api/index.js';
-import { ACTION, KIND, VENUE_PROGRAM_ID } from '../../packages/sdk/src/constants.js';
+import { hexToBytes } from '../../packages/sdk/src/bytes.js';
+import { ACTION, KIND, USDC_ASSET, VENUE_PROGRAM_ID } from '../../packages/sdk/src/constants.js';
 import { deriveKeys, keyMessageBytes, origin } from '../../packages/sdk/src/notes.js';
 import { PM_AMM_USDC } from '../../packages/sdk/src/pmamm/index.js';
-import { PROGRAM_ID, eventsFromTransaction, parseVenueEvents, type LeavesEvent } from '../../packages/sdk/src/program/index.js';
+import { PROGRAM_ID, eventsFromTransaction, ix, parseVenueEvents, screeningInstruction, type LeavesEvent } from '../../packages/sdk/src/program/index.js';
 import { proveSpend, terminateProver } from '../../packages/sdk/src/prover.js';
 import { TreeSet } from '../../packages/sdk/src/tree.js';
-import { type OwnedNote, type SpendingKeys, planTransact, scanNotes, withProof } from '../../packages/sdk/src/wallet.js';
+import { type OwnedNote, type SpendingKeys, planTransact, prepareDeposit, scanNotes, selectInputs, withProof } from '../../packages/sdk/src/wallet.js';
 import { patientConnection } from './rpc.mjs';
 
 const need = (k: string) => {
@@ -77,7 +82,10 @@ async function sync() {
 const unspent = (notes: OwnedNote[], kind: number, asset: bigint, sub?: number) =>
   notes.filter((n) => n.status === 'unspent' && n.amount > 0n && n.kind === kind && n.asset === asset && (sub === undefined || n.sub === sub));
 
-interface VenueMarket { market: string; market_id: string; status: string; winner: number | null; total_lp: string; collateral: string; metadata?: { question?: string } }
+interface VenueMarket {
+  market: string; market_id: string; status: string; winner: number | null; total_lp: string; collateral: string; close_ts?: number | string;
+  reserves?: string[]; metadata?: { question?: string };
+}
 async function venueMarket(id: string): Promise<VenueMarket> {
   const r = await fetch(`${need('DEVNET_API')}/v1/venue/markets/${id}`);
   if (!r.ok) throw new Error(`market ${id}: HTTP ${r.status}`);
@@ -138,8 +146,83 @@ async function withdraw(id: string) {
   console.log(`market ${id}: pool LP ${after.total_lp}, collateral ${usdc(after.collateral)}`);
 }
 
-const [cmd, id] = process.argv.slice(2);
-(cmd === 'status' ? status() : cmd === 'withdraw' && id ? withdraw(id) : Promise.reject(new Error('usage: venue-lp status | withdraw <market id>')))
+const usdcNotes = (notes: OwnedNote[]) => unspent(notes, KIND.USDC, USDC_ASSET, 0).sort((a, b) => (b.amount > a.amount ? 1 : b.amount < a.amount ? -1 : 0));
+const publicUsdc = async () => (await spl.getAccount(conn, userUsdc, 'confirmed').catch(() => null))?.amount ?? 0n;
+
+async function balance() {
+  const notes = usdcNotes((await sync()).notes);
+  const sum = notes.reduce((a, n) => a + n.amount, 0n);
+  console.log(`private mUSDC ${usdc(sum)} in ${notes.length} note(s), largest ${usdc(notes[0]?.amount ?? 0n)}; public mUSDC ${usdc(await publicUsdc())}`);
+}
+
+/** A public deposit of `amount` into a private note (screened, signed by the user: the one step that is public). */
+async function deposit(amount: bigint) {
+  const bal = await publicUsdc();
+  if (bal < amount) throw new Error(`the demo user's public mUSDC is ${usdc(bal)}, less than the ${usdc(amount)} deposit`);
+  const cfg = await again('config', () => api.config());
+  const screen = await again('screen', () => api.screen(user.publicKey.toBase58()));
+  const dep = prepareDeposit(keys, amount);
+  const tx = new Transaction().add(
+    ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }),
+    screeningInstruction({ signer: screen.signer, signature: hexToBytes(screen.signature), subject: user.publicKey, expiresAt: BigInt(screen.expires_at), cluster: screen.cluster }),
+    ix.deposit({ depositor: user.publicKey, usdcMint: MUSDC, activeTree: cfg.active_tree, amount: dep.amount, inner: dep.innerBytes, memo: dep.memo }) as TransactionInstruction,
+  );
+  const sig = await sendAndConfirmTransaction(conn, tx, [user], { commitment: 'confirmed', maxRetries: 5 });
+  console.log(`ok  deposit ${usdc(amount)} (public by design): ${explorer(sig)}`);
+  const t = await waitFor('the deposit', () => conn.getTransaction(sig, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }));
+  const d = eventsFromTransaction(t).find((e) => e.name === 'Deposited');
+  if (!d || d.name !== 'Deposited') throw new Error('no Deposited event');
+  await waitFor('the indexer to serve the deposit', async () => (await api.treeRoot()).next_index > Number(d.index));
+}
+
+async function add(id: string, mUsdc: string) {
+  const amount = BigInt(Math.round(Number(mUsdc) * 1e6));
+  ok(amount > 0n, `adding ${usdc(amount)}`);
+  const m = await venueMarket(id);
+  ok(m.status === 'active' && Number(m.close_ts ?? 0) > (await chainNow()) + 60, `market ${id} is open (${m.status})`);
+  const market = new PublicKey(m.market);
+  const marketId = BigInt(m.market_id);
+  const USDC = { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
+  if (selectInputs((await sync()).notes, USDC, amount).status !== 'ready') await deposit(amount);
+  const { trees, notes } = await sync();
+  const pick = selectInputs(notes, USDC, amount);
+  if (pick.status !== 'ready') throw new Error(`no one or two private notes cover ${usdc(amount)} (${pick.status})`);
+  ok(true, `private mUSDC note(s) ${pick.notes.map((n) => usdc(n.amount)).join(' + ')} cover it`);
+  const cfg = await again('config', () => api.config());
+  const q = await again('quote', () => api.quote({ action: 'lp_add', amount, market: market.toBase58(), side: 0, slippageBps: 300 }));
+  console.log(`..  LP_ADD ${usdc(amount)}: expected ${q.expected_output} LP units, relayer fee ${usdc(q.relayer_fee)}`);
+  const plan = planTransact({
+    keys, tree: trees.get(pick.tree), notes: pick.notes, action: ACTION.LP_ADD, side: 0, market, marketId,
+    outAmount: amount, fee: BigInt(q.relayer_fee), maxFee: BigInt(cfg.fees.max_fee!), minOutput: BigInt(q.min_output),
+    recipient: null, programId: PROGRAM_ID, cluster: CLUSTER, feeRecipient: cfg.relayer.fee_account!,
+    validUntil: BigInt(q.valid_until_suggested), now: BigInt(await chainNow()),
+  });
+  const proof = await proveSpend(plan.built.inputs, ARTIFACTS);
+  const res = await again('relay', () => api.relay(toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, market)));
+  ok(res.status === 'confirmed', 'LP_ADD relayed');
+  const tx = await waitFor(`transaction ${res.signature}`, () => conn.getTransaction(res.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }));
+  ok(!tx.meta?.err, 'LP_ADD succeeded on chain');
+  const msg = tx.transaction.message;
+  const wire = Buffer.from(msg.serialize());
+  const loaded = [...(tx.meta?.loadedAddresses?.writable ?? []), ...(tx.meta?.loadedAddresses?.readonly ?? [])];
+  const has = (k: PublicKey) => [...msg.staticAccountKeys, ...loaded].some((a) => a.equals(k)) || wire.includes(Buffer.from(k.toBytes()));
+  ok(!has(user.publicKey) && !has(userUsdc), "relayer-signed; the user's key and mUSDC account appear nowhere in the transaction");
+  const leaves = eventsFromTransaction(tx).find((e): e is LeavesEvent => e.name === 'Leaves');
+  ok(leaves, 'Leaves event decoded');
+  await waitFor(`indexer at ${leaves.index + 2n} leaves`, async () => (await api.treeRoot()).next_index >= Number(leaves.index + 2n));
+  const after = await waitFor('the market to show the new depth', async () => {
+    const a = await venueMarket(id);
+    return a.total_lp !== m.total_lp ? a : null;
+  });
+  console.log(`ok  ${explorer(res.signature)}: reserves ${m.reserves?.join('/')} -> ${after.reserves?.join('/')}`);
+}
+
+const [cmd, id, arg] = process.argv.slice(2);
+(cmd === 'status' ? status()
+  : cmd === 'balance' ? balance()
+  : cmd === 'withdraw' && id ? withdraw(id)
+  : cmd === 'add' && id && arg ? add(id, arg)
+  : Promise.reject(new Error('usage: venue-lp balance | add <market id> <mUSDC> | status | withdraw <market id>')))
   .catch((e) => {
     console.error(e instanceof Error ? e.stack ?? e.message : e);
     process.exitCode = 1;
