@@ -26,6 +26,19 @@ describe('config', () => {
     expect(() => loadConfig({ ...base, CLUSTER: 'localnet' })).toThrow(/USDC_MINT/);
   });
 
+  it('RELAYER_SOL_USD: a fixed price (default 150, 0 = the floors) or `pyth` with a positive fallback', () => {
+    expect(loadConfig(base).relayer.solUsd).toBe(150);
+    expect(loadConfig({ ...base, RELAYER_SOL_USD: '0' }).relayer.solUsd).toBe(0);
+    expect(loadConfig({ ...base, RELAYER_SOL_USD: '72.5' }).relayer.solUsd).toBe(72.5);
+    const p = loadConfig({ ...base, RELAYER_SOL_USD: ' Pyth ' }).relayer;
+    expect(p.solUsd).toBe('pyth');
+    expect(p.solUsdPyth).toEqual({ fallbackUsd: 150, maxAgeSec: 300, cacheSec: 60, account: undefined });
+    expect(() => loadConfig({ ...base, RELAYER_SOL_USD: 'chainlink' })).toThrow(/RELAYER_SOL_USD/);
+    expect(() => loadConfig({ ...base, RELAYER_SOL_USD: '-1' })).toThrow(/RELAYER_SOL_USD/);
+    expect(() => loadConfig({ ...base, RELAYER_SOL_USD: 'pyth', RELAYER_SOL_USD_FALLBACK: '0' })).toThrow(/RELAYER_SOL_USD_FALLBACK/);
+    expect(() => loadConfig({ ...base, PYTH_SOL_USD_ACCOUNT: 'not-a-key' })).toThrow(/PYTH_SOL_USD_ACCOUNT/);
+  });
+
   it('describeConfig never contains secrets or RPC API keys', () => {
     const relayer = Keypair.generate();
     const screen = Keypair.generate();

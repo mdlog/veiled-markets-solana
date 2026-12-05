@@ -22,6 +22,7 @@ import { placeParlay, quoteParlay } from '@/lib/solana/parlay'
 import { FundingNotice } from './solana/FundingNotice'
 import { useFunding } from '@/lib/solana/funding'
 import { usePrivateConfig } from '@/lib/solana/mode'
+import { relayFeeFor, useRelayerFees } from '@/lib/solana/relayer-fees'
 import { useVault } from '@/lib/solana/vault'
 import { tokenOfType } from '@/lib/solana/programs'
 import { tokenLabel } from '@/lib/solana/config'
@@ -86,7 +87,9 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
   // checkout offers a separate, public deposit first; nothing is deposited inside the buy.
   const vault = useVault()
   const privateCfg = usePrivateConfig()
-  const relayerFee = BigInt(privateCfg?.minFee ?? 0)
+  // PARLAY_BUY's fee repays the Ticket's rent too (relayer-fees.ts); the relayer quotes it again at submit.
+  const relayerFees = useRelayerFees()
+  const relayerFee = BigInt(relayFeeFor(relayerFees, 'parlay_buy', privateCfg?.minFee ?? 0))
   const funding = useFunding(slipStake > 0n ? slipStake + relayerFee : 0n, vault.snapshot?.balance ?? null, wallet.address ?? null, BigInt(privateCfg?.minDeposit ?? 0))
   const short = funding != null && funding.status !== 'ok'
 
@@ -251,6 +254,9 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                     <p className="text-xs uppercase tracking-[0.18em] text-surface-500">Stake</p>
                     <p className="mt-2 text-xl font-semibold text-white">
                       {formatParlayAmount(slipStake)} {tokenLabel(slipTokenType)}
+                    </p>
+                    <p className="mt-1 text-xs text-surface-500">
+                      + {formatParlayAmount(relayerFee, 4)} relayer fee
                     </p>
                     {maxStake !== null && (
                       <p className="mt-1 text-xs text-surface-500">

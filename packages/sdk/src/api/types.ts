@@ -304,7 +304,7 @@ export interface QuoteResponse {
   network_cost_usdc: string;
   /** relayer_fee − network_cost_usdc: the relayer's margin and fee floors (micro-USDC). */
   relayer_margin_usdc: string;
-  /** SOL price the relayer used (0 = it charges only its fee floors, as on devnet). */
+  /** SOL/USD the relayer priced the lamports at: Pyth's (RELAYER_SOL_USD=pyth) or a fixed price; 0 = floors only. */
   sol_usd: number;
   /** True when relaying creates a token account (creator or recipient USDC account); its rent is included above. */
   creates_token_account: boolean;
@@ -328,6 +328,38 @@ export interface QuoteResponse {
   listed: boolean | null;
   /** BUY: the largest swap (out_amount − fee, micro-USDC) the program accepts now; null when uncapped or not a BUY. */
   buy_cap: string | null;
+}
+
+/** One action's row in GET /v1/relayer/fees (micro-USDC as decimal strings). */
+export interface RelayerActionFee {
+  /** The fee a quote would charge now, capped at max_fee: an amount must exceed it (out_amount > fee). */
+  fee: string;
+  /** Rent + transaction fees priced at `sol_usd`, before the margin. */
+  network_cost_usdc: string;
+  /** Rent the action locks for good: 2 nullifier PDAs, plus the Market, Ticket or evidence item it creates. */
+  rent_lamports: string;
+  tx_fee_lamports: string;
+  /** `create_fee_above_max` when the account the action creates costs more than max_fee: the relayer refuses it. */
+  refused: string | null;
+}
+
+/**
+ * GET /v1/relayer/fees: what each private action costs now, without a market or an amount, for forms that must stop
+ * an amount the fee would swallow. Assumes no token account is created (a quote adds that rent when one is).
+ */
+export interface RelayerFeesResponse {
+  sol_usd: number;
+  /** `pyth` (the on-chain account), `hermes`, `fixed` (a numeric RELAYER_SOL_USD), `last` or `fallback`. */
+  sol_usd_source: 'fixed' | 'hermes' | 'pyth' | 'last' | 'fallback';
+  /** Pyth's publish time of the price (unix seconds); null for a fixed price or the fallback. */
+  sol_usd_publish_time: number | null;
+  margin_bps: number;
+  /** The floor every fee respects (the larger of the operator's and the on-chain min_fee). */
+  min_fee: string;
+  /** The program's fee ceiling; null before deployment. */
+  max_fee: string | null;
+  /** By action name (buy, sell, redeem, withdraw, and the venue actions when the venue is on). */
+  actions: Record<string, RelayerActionFee>;
 }
 
 // ---- venue (NEAR-PORT §2.2, I-4): /v1/venue/* ----

@@ -69,9 +69,25 @@ All configuration comes from the environment, documented in `.env.example`. Thes
 | Storage | `DATABASE_URL` (`sqlite:./data/x.db` or `postgres://…`). Migrations run at startup, or with `npm run migrate`. |
 | Screening | `SCREENING_SECRET_KEY` or `SCREENING_KEYPAIR_PATH` (must equal `Config.screening_signer`), `RANGE_API_KEY` (else `SCREEN_DENYLIST`) |
 | Relayer | `RELAYER_ENABLED`, `RELAYER_KEYPAIR_PATH` or `RELAYER_SECRET_KEY`, fee policy (`RELAYER_SOL_USD`, `RELAYER_FEE_MARGIN_BPS`, `RELAYER_MIN_FEE`), safety limits, `RELAYER_REGISTRATIONS_PER_HOUR`, `RELAYER_SELL_GUARD_BPS` |
+| Relay fee price | `RELAYER_SOL_USD`: `pyth` = Pyth's SOL/USD now (below), a number = that fixed price, `0` = the fee floors only (default 150). With `pyth`: `RELAYER_SOL_USD_FALLBACK` (default 150, must be above 0), `RELAYER_SOL_USD_MAX_AGE_SEC` (default 300), `RELAYER_SOL_USD_CACHE_SEC` (default 60), `PYTH_SOL_USD_ACCOUNT` (default `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`, the same on devnet and mainnet). `scripts/devnet/run-service.sh` and `deploy/railway/start.sh` set `pyth` when the variable is absent |
 | Venue | `VENUE_PROGRAM_ID` (`none` = venue off), `VENUE_REFRESH_SEC` (the market list, default 10), `VENUE_ACCOUNT_CACHE_MS` (how old a venue account read for display may be, default 3000, 0–10000; quotes and relays always read now) |
 | Ops | `ADMIN_TOKEN` (pause endpoint), `ALERT_WEBHOOK_URL` (low balance), `RATE_*` |
 | Live turbo price | `PYTH_API_KEY` (Pyth Hermes key; empty = no `live` price), `PYTH_HERMES_URL` (default https://hermes.pyth.network) |
+
+**The relay fee.** Every private action costs the relayer SOL: 5,000 lamports per signature (two for a withdrawal,
+whose screening attestation is an Ed25519 instruction), the priority fee (`RELAYER_PRIORITY_MICROLAMPORTS` × the CU
+limit: 300,000 CU for a venue action, `RELAYER_CU_LIMIT` for the pm-AMM actions and a withdrawal), the rent of the two
+nullifier accounts (2 × 946,560 lamports, never recovered), and the rent of any account it creates (a recipient's
+token account 2,039,280; a venue Market 4,176,000, a parlay Ticket 2,408,160, an evidence item 2,115,840). The fee is
+that cost at `sol_usd`, plus `RELAYER_FEE_MARGIN_BPS` (20 %), rounded up, at least `RELAYER_MIN_FEE` and the on-chain
+`min_fee`, at most `max_fee`. An action that creates an account is refused (503 `create_fee_above_max`) when its cost
+alone is above `max_fee`; any other action is charged `max_fee` and the relayer absorbs the rest.
+
+With `RELAYER_SOL_USD=pyth` the price is Hermes's stream when it runs and carries SOL/USD (`PYTH_API_KEY`), else the
+on-chain `PriceUpdateV2` account (owner and feed id checked). A read is kept 60 s. A price older than 300 s, or a
+source that does not answer within 5 s, falls back to the last good price, then to `RELAYER_SOL_USD_FALLBACK`; never
+to 0. One `WARN` line logs the switch and one `INFO` line the recovery; `sol_usd_source` in `GET /v1/relayer/fees`
+says which price is in use (`hermes`, `pyth`, `last`, `fallback`, or `fixed`).
 
 The service validates its config at startup and exits with code 2, naming the variable but never its value, when it
 is wrong. In particular:
@@ -124,6 +140,7 @@ Encoding:
 | Method + path | Returns |
 |---|---|
 | `GET /v1/config` | Cluster, program and PDAs (`pdas.tree` = the active tree), `active_tree`, USDC mint, DAO USDC, screening signer, `fees: {min_fee, max_fee}`, caps (`tvl` = the Pool USDC balance, `min_deposit`, `max_buy_bps`), `max_valid_for`, the deposits-paused flag, `pending_change` (the timelocked change in Config.pending: `eta` and the new `min_fee`, `max_fee`, `screening_signer`, `attestation_max_ttl`, each null when unchanged; null when nothing is pending), the relayer's fee payer and the `fee_account` to bind in proofs (Treasury USDC), the ALT addresses. `venue` (null before VenueConfig exists or with the venue off), from VenueConfig as cached: `fees` (protocol, creator, LP bps), `min_trade`, `min_liquidity`, `max_buy_bps`, `close_time` (MKT_CREATE bounds: `min_delay_sec`, `max_delay_sec`, `min_resolution_delay_sec`, `max_resolution_delay_sec`), `resolution` (`vote_bond`, `bond_floor_bps`, `dispute_bond_multiplier`, `vote_window_sec`, `dispute_window_sec`, `committee_window_sec` = `disputed_timeout`, `min_voters`, `resolver_reward_bps`, `winner_claim_priority_sec`), `committee` (`size`, `quorum`, `members`; null before one is set), `paused` (`bits` and `trading`, `create`, `lp_add`, `turbo`, `parlay`), `parlay` (`enabled`, `min_stake`, `max_payout`, `fee_bps`, `default_leg_cap_bps`, `max_combined_odds_bps`, `min_legs`, `max_legs`; null before `init_parlay`), `turbo_feeds` (how many TurboFeed accounts exist) |
+| `GET /v1/relayer/fees` | Each action's relayer fee now, without a market or an amount, for forms that must refuse an amount the fee would swallow before anything is proved: `{sol_usd, sol_usd_source, sol_usd_publish_time, margin_bps, min_fee, max_fee, actions}`. `actions` has `buy`, `sell`, `redeem`, `withdraw` and, with the venue on, every venue action (`mkt_buy` … `evidence_claim`), each `{fee, network_cost_usdc, rent_lamports, tx_fee_lamports, refused}` priced as its quote would be (capped at `max_fee`; `refused` = `create_fee_above_max` for an account-creating action the cap cannot cover). A recipient token account the relayer may create is not included (only `/v1/quote` knows the recipient). 503 `relayer_disabled` without a relayer |
 | `GET /v1/screen?address=` | A signed attestation (`message` is the 89 signed bytes: `"veiled-screen-v1" ‖ program_id ‖ address ‖ expires_at i64 LE ‖ cluster u8`), or 403 `screening_refused`. When screening is down: 503 (fails closed) |
 | `GET /v1/quote?action=buy\|sell\|redeem\|withdraw&amount=&market=&side=&slippage_bps=&recipient=` | Expected output, `min_output`, `relayer_fee` (cost at relay time, never above `max_fee`), `max_fee`, `pmamm_fee`, price impact, `fee_recipient` (Treasury USDC), a suggested `valid_until` (≤ now + 3600). For a market: `listed`, and for a BUY `buy_cap` (the largest swap, `max_buy_bps` × the vault's USDC). The fee split for the UI: `network_rent_lamports` (2 nullifier PDAs, plus a token account if one is created), `network_fee_lamports`, `network_cost_usdc`, `relayer_margin_usdc`, `sol_usd`, `creates_token_account`. A SELL whose proceeds after slippage do not exceed the fee gets 400 `proceeds_below_fee`. The venue actions take the same query: `mkt_buy`, `mkt_sell`, `mkt_redeem`, `mkt_refund`, `lp_add`, `lp_withdraw`, `mkt_create` (`market` = the venue Market), and `turbo_bet` / `turbo_claim` (`market` = the TurboRound, `side` 1 UP or 2 DOWN; a bet is refused once betting closes, a claim before the round is settled or cancelled, or on the losing side). `parlay_buy` takes `legs=<market_id>:<outcome>,…` (no `market`); `amount` is the note spent, the stake is it less the fee (which includes the Ticket's rent, `creates_ticket_account`), `expected_output` is the payout. `parlay_claim` takes `market` = the Ticket and `amount` = its whole payout; `venue_fee` is the 2 % win fee. `evidence_commit` takes `market` = the EvidencePot and `amount` = its stake (or stake + fee); the answer's `amount` is the out_amount to prove (stake + `relayer_fee`, which includes the new item's rent), `expected_output` the kind-7 note (the stake); refused once the pot is closed, past its cutoff or its market stops trading (`evidence_cutoff_passed`), or for another amount (`evidence_wrong_stake`). `evidence_claim` takes `market` = the EvidenceItem and `amount` = its stake (the whole note); `expected_output` is the payout (score-scaled on a resolved market for a judged item, else the stake back) less the fee; refused before the market is final (`market_not_final`), once claimed, or when the item lost everything (`evidence_lost`). Both add `evidence: {market_id, pot, item, stake, cutoff, creates_item_account, payout, winner}` (`market_id` is the relay body's `evidence_market_id`) |
 | `POST /v1/relay` | Takes `{nf1, nf2, market?, legs?, evidence_market_id?, args}` (`legs`: PARLAY_BUY's leg Market PDAs, in slip order; `market` is then the Ticket PDA. `evidence_market_id`: EVIDENCE_COMMIT / EVIDENCE_CLAIM (16–17) only, the pot's venue market id as a decimal string; `market` is then the EvidenceItem, for a commit the PDA of `evidenceItemId(evidence_market_id, nf1)`, and the relayer passes `[EvidencePot (w), Market]` after transact's accounts) (`args.proof` is the 128-byte compressed proof, `args.tree_id` the tree of `root`) and returns `{signature, status: confirmed\|sent, idempotent, slot?}` |
@@ -169,7 +186,9 @@ A relay is checked in this order. Nothing is spent before every check passes.
    (`buy_too_large`). BUY/SELL: not settled, and more than 30 s before the end. SELL: the proceeds exceed the fee. The worst
    case taken is the larger of two values: the quote less `RELAYER_SELL_GUARD_BPS`, and the proof's `min_output`.
    REDEEM: resolved, and the winning side.
-4. Fee ≥ the quote at relay time (capped at `max_fee`), and ≥ the on-chain `min_fee`.
+4. Fee ≥ the quote at relay time (capped at `max_fee`), and ≥ the on-chain `min_fee`. With `RELAYER_SOL_USD=pyth`
+   the relay is priced at the lowest SOL price quoted in the last 600 s (the quote's `valid_until_suggested`), so a
+   price refresh between quote and relay does not turn a proof built on the quote into `fee_too_low`.
 5. The root is in the ring of tree `tree_id` (a closed tree's notes stay spendable). Otherwise 400 `unknown_root`
    with a plain message (sync the tree and prove again; nothing was spent): A's SDK re-proves on that code. The
    same code is returned when the simulation fails with the program's `UnknownRoot`. Both nullifiers are unspent
@@ -194,6 +213,12 @@ A relay is checked in this order. Nothing is spent before every check passes.
   3. A fee floor (`RELAYER_MIN_FEE`, the on-chain `min_fee`) and the fee ceiling (`max_fee`, timelocked) bound
      what a user pays; when the network cost is above `max_fee`, the relayer charges `max_fee` and absorbs the
      difference rather than refusing an exit.
+  4. Fees are priced at Pyth's SOL/USD (`RELAYER_SOL_USD=pyth`), so `max_fee` must cover the account-creating
+     actions: at 0.2 USDC the relayer refuses MKT_CREATE above SOL $32.89, PARLAY_BUY above $46.38 and
+     EVIDENCE_COMMIT above $49.75; at 1 USDC (the program's ceiling) above $164.47, $231.90 and $248.76. Raise it
+     before switching to `pyth`: `node scripts/devnet/run.mjs veiled-admin propose-fees 0.01 1`, wait
+     `CONFIG_TIMELOCK` (600 s devnet, 72 h mainnet), then `veiled-admin apply` (`veiled-admin status` shows the
+     pending change; `--dry-run` prints the instruction without the key).
 - **Tree rollover** (§12 F-02). Each tree holds 2^20 leaves; inserts go to the active tree, and a closed tree's
   notes stay spendable (proofs name their tree in `tree_id`).
   - `GET /v1/health` shows `tree.fill`; at 75 % `tree.alarm` turns true, health is `degraded`, and an `ALERT

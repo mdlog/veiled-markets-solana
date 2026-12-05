@@ -26,8 +26,10 @@ fi
   export INDEXER_ENABLED=true INDEXER_POLL_SEC="${DEVNET_INDEXER_POLL_SEC:-5}" INDEXER_FINALIZE_SEC=30
   export MARKETS_REFRESH_SEC="${DEVNET_MARKETS_REFRESH_SEC:-180}"
   export RELAYER_ENABLED=true RELAYER_KEYPAIR_PATH="$DEVNET_KEYS/devnet-relayer.json" RELAYER_ALERT_SOL=0.3
-  # Devnet SOL has no price: relay fees fall to the floors (min_fee), so MKT_CREATE's rent never hits max_fee (0.2 USDC).
-  export RELAYER_SOL_USD="${DEVNET_SOL_USD:-0}"
+  # Relay fees as mainnet charges them: the SOL the relayer spends (nullifier and account rent, transaction fees) at
+  # Pyth's SOL/USD now, plus the 20 % margin, capped at max_fee. DEVNET_SOL_USD=<price> fixes the price; 0 charges
+  # only the floors (min_fee), as before 5 Dec 2026.
+  export RELAYER_SOL_USD="${DEVNET_SOL_USD:-pyth}"
   export VENUE_PROGRAM_ID="${VENUE_PROGRAM_ID:-8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos}"
   # Test and smoke markets kept off the market list (one decimal id per line; # starts a comment). Still readable by id.
   [ -f "$DEVNET_DIR/venue-hidden-markets" ] && export VENUE_HIDDEN_MARKETS="$(sed 's/#.*//' "$DEVNET_DIR/venue-hidden-markets" | tr -s ' \n\t' ',')"

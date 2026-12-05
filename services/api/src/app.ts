@@ -29,6 +29,7 @@ import type {
   ParlayQuoteResponse,
   ParlayTicketResponse,
   PricePoint,
+  RelayerFeesResponse,
   ScreenResponse,
   TreeResponse,
   TreeRootResponse,
@@ -445,6 +446,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!deps.relayer) throw unavailable('relayer_disabled', 'the relayer is not enabled on this server');
     const market = pubkeyParam((req.params as { market: string }).market, 'market');
     return deps.relayer.registerMarket(market);
+  });
+
+  // Each action's fee now, for forms that must stop an amount the fee would swallow before anything is proved.
+  app.get('/v1/relayer/fees', async (): Promise<RelayerFeesResponse> => {
+    if (!deps.relayer) throw unavailable('relayer_disabled', 'the relayer is not enabled on this server');
+    return deps.relayer.feeTable();
   });
 
   app.get('/v1/quote', async (req) => {

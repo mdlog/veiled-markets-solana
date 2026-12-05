@@ -10,6 +10,7 @@
 #   KEEPER_KEYPAIR_JSON      keeper: the turbo keeper's key
 #   AI_JUDGE_KEYPAIR_JSON    keeper: the AI judge and voter's key
 # and, read directly by the services: RPC_URL (api), ADMIN_TOKEN (api), MARKET_AI_API_KEY (resolver).
+# Defaults set here when the variable is absent: api RELAYER_SOL_USD=pyth (relay fees at Pyth's SOL/USD).
 set -eu
 svc="${1:?usage: start.sh api|resolver|keeper|web}"
 S="$(mktemp -d /tmp/veiled-secrets.XXXXXX)"
@@ -47,6 +48,9 @@ case "$svc" in
       fi
     fi
     export DATABASE_URL="${DATABASE_URL:-sqlite:$data/api.db}"
+    # Relay fees priced at Pyth's SOL/USD now, as scripts/devnet/run-service.sh does. A RELAYER_SOL_USD variable on the
+    # service wins (a number fixes the price, 0 charges only the floors).
+    export RELAYER_SOL_USD="${RELAYER_SOL_USD:-pyth}"
     export VK_PATH="${VK_PATH:-/app/vk/verification_key.json}"
     cd /app && exec node --enable-source-maps --disable-warning=ExperimentalWarning dist/server.js
     ;;

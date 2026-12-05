@@ -531,10 +531,29 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
 - **Judging costs model calls**, so the resolver caps them per hour and per day; an item left unjudged is refunded.
 
 **Costs and infrastructure**
-- **The MKT_CREATE fee cap on mainnet.** MKT_CREATE's network cost includes the Market account's rent. With the
-  1 USDC fee ceiling, the relayer refuses to create markets once SOL is above about $164.47
-  (`create_fee_above_max`). PARLAY_BUY, whose fee includes the ticket rent, has the same rule. On devnet the relayer
-  charges only its floors.
+- **What a private action costs.** The relayer pays SOL for every private action and charges it back in USDC inside
+  its fee, plus a 20 % margin. A venue trade or turbo bet costs 5,000 lamports for the signature, 6,000 of priority
+  fee (300,000 CU at 20,000 µlamports) and the rent of its two nullifier accounts (2 × 946,560, never recovered):
+  1,904,120 lamports. At SOL $70 that is 0.1333 USDC of cost and a 0.1599 USDC fee; at $150, 0.2856 and 0.3427. A
+  withdrawal (two signatures, 1.2M CU) pays 0.1619 at $70 and 0.3469 at $150, or 0.3332 and 0.7140 when it creates
+  the recipient's token account. An action that creates an account adds its rent: MKT_CREATE (the Market, 4,176,000
+  lamports) 0.5107 and 1.0944 (charged 1, the cap), PARLAY_BUY (the Ticket) 0.3622 and 0.7762, EVIDENCE_COMMIT (the
+  item) 0.3377 and 0.7236.
+- **Devnet charges it from 5 Dec 2026.** The relayer prices the SOL at Pyth's SOL/USD (`RELAYER_SOL_USD=pyth`, read on
+  chain, cached 60 s), as mainnet will; before, devnet charged only the 0.01 USDC floor. At devnet's $57.56 on 5 Dec a
+  trade's fee is 0.1315 USDC. If Pyth goes stale the relayer keeps the last good price, then a configured fallback,
+  never 0.
+- **The minimum practical trade.** The fee is fixed per action and comes off the amount first, and the venue needs
+  0.1 USDC after it, so the smallest buy is 0.26 USDC at SOL $70 and 0.45 at $150 (the app shows the fee, hides quick
+  amounts below the minimum and refuses smaller ones). A 1 USDC buy pays 16 % of it to the relayer at $70 and 34 % at
+  $150; the fee falls under 1 % from about 16 USDC ($70) and 34 USDC ($150), and a round trip (buy, then sell or
+  redeem) pays it twice.
+- **The fee cap.** The program caps every fee at 1 USDC. An action that creates an account is refused when its cost
+  alone is above `max_fee` (`create_fee_above_max`): with the 1 USDC ceiling, MKT_CREATE above SOL $164.47,
+  PARLAY_BUY above $231.90 and EVIDENCE_COMMIT above $248.76. Devnet's `max_fee` of 0.2 refuses all three above
+  $32.89, $46.38 and $49.75, so it is raised to 1 (`veiled-admin propose-fees 0.01 1`, then `apply` after the 600 s
+  timelock; 72 h on mainnet). Other actions are charged the cap and the relayer absorbs the rest, a trade above SOL
+  $437.65.
 - **RPC on devnet.** The API (indexer, relayer, venue reads) reads Helius's devnet RPC on its free plan (1M credits a
   month). The keeper and the devnet scripts read the public endpoint, which rate-limits hard ("429 Connection rate
   limits exceeded"); both retry with backoff, and the keeper budgets its requests. Browsers read the public endpoint
@@ -656,7 +675,7 @@ run it again" section is the runbook (`scripts/devnet/run.mjs`).
 | Relayer fee payer | `WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd` |
 | Treasury USDC (every relay fee) | `CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85` |
 | VenueConfig / venue vault | `fS5RpBUikiyLWo1ZCQ252aFmN3ix1bU4zJyVYNiejgB` / `C5NwwBJ5CBtwayrKvRvYcwjmZp97VW2wEjWCURHuyNmz` |
-| Pool config | Relayer fee 0.01–0.2 mUSDC; deposit 1–1,000 mUSDC; 5,000 mUSDC per wallet per 24 h; pool cap 100,000 mUSDC; pm-AMM BUY ≤ 10 % of the vault |
+| Pool config | Relayer fee: the SOL the relayer spends at Pyth's SOL/USD plus 20 %, between 0.01 and 0.2 mUSDC (`max_fee`, going to 1, the ceiling); deposit 1–1,000 mUSDC; 5,000 mUSDC per wallet per 24 h; pool cap 100,000 mUSDC; pm-AMM BUY ≤ 10 % of the vault |
 | Builds | SBPFv3, upgraded through [`upgrade-program.mts`](scripts/devnet/upgrade-program.mts): `veiled` at `d08a320` (3 Dec), `veiled_venue` at `648e707` (4 Dec) |
 
 ## Deployment

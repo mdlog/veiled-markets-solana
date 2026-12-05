@@ -7,6 +7,7 @@
 import { readConfig } from './api';
 import type { MarketGovernanceConfig } from '../aleo-client-types';
 import { FEATURES, VEILED_PROGRAM } from './config';
+import { readRelayerFees, relayFeeFor } from './relayer-fees';
 
 export type { MarketGovernanceConfig };
 
@@ -14,8 +15,9 @@ export type { MarketGovernanceConfig };
 export const getProgramIdForToken = (_tokenType?: string): string => VEILED_PROGRAM;
 
 /**
- * The least liquidity a form may ask for: the venue's minimum plus the relayer's fee floor. The relayer takes its fee
- * from the amount first and the venue checks what reaches the pool (below_min_liquidity otherwise).
+ * The least liquidity a form may ask for: the venue's minimum plus the relayer's LP_ADD fee (its fee floor when the
+ * relayer has no fee table). The relayer takes its fee from the amount first and the venue checks what reaches the
+ * pool (below_min_liquidity otherwise).
  */
 export const formMinLiquidity = (venueMin: bigint, relayerMinFee: number): bigint => venueMin + BigInt(Math.max(0, relayerMinFee));
 
@@ -36,14 +38,14 @@ export async function getMarketGovernanceConfig(_programId?: string): Promise<Ma
   try {
     if (FEATURES.venueMarkets) {
       const { readVenueRules } = await import('./venue');
-      const [v, cfg] = await Promise.all([readVenueRules().catch(() => null), readConfig().catch(() => null)]);
+      const [v, cfg, fees] = await Promise.all([readVenueRules().catch(() => null), readConfig().catch(() => null), readRelayerFees()]);
       if (v) {
         return {
           protocolFeeBps: BigInt(v.protocolFeeBps),
           creatorFeeBps: BigInt(v.creatorFeeBps),
           lpFeeBps: BigInt(v.lpFeeBps),
           minTradeAmount: v.minTrade,
-          minLiquidity: formMinLiquidity(v.minLiquidity, cfg?.minFee ?? 0),
+          minLiquidity: formMinLiquidity(v.minLiquidity, relayFeeFor(fees, 'lp_add', cfg?.minFee ?? 0)),
           pauseState: (v.paused & 1) !== 0,
         };
       }

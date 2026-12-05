@@ -31,7 +31,9 @@ node scripts/devnet/run.mjs upgrade-program venue <so>  # buffer → write → U
 node scripts/devnet/run.mjs turbo-feeds --check  # Pyth accounts and feed PDAs (read-only); without --check: set_turbo_feed
 bash scripts/devnet/run-keeper.sh                # the turbo keeper, detached (KEEPER_DRY_RUN=1 to simulate only)
 node scripts/devnet/run.mjs resolve short   # evidence → resolve_curated_market → settle → private REDEEM (--check: read-only)
+node scripts/devnet/run.mjs veiled-admin status   # the pool's fee bounds and pending change; propose-fees <min> <max> | apply | cancel
 bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash scripts/devnet/stop.sh stops it
+                                        # relay fees at Pyth's SOL/USD (RELAYER_SOL_USD=pyth); DEVNET_SOL_USD=<price> fixes it
                                         # $DEVNET_DIR/venue-hidden-markets: ids kept off /v1/venue/markets (VENUE_HIDDEN_MARKETS)
 ```
 
@@ -283,7 +285,7 @@ active since slot 461,808,000. Read both feature accounts with `getAccountInfo`:
 | Field | Value |
 |---|---|
 | cluster | 1 (devnet). Since 2 Dec 11:0x UTC the vk is the ceremony key (`SETUP_LEVEL = "ceremony"`, [result](../../circuits/ceremony/RESULT.md)); upgrade signature `5WBdttDwKcbNYYLM3xjHEt7D1qwJ2EbaJ1J7x8GDzzveHpSQ8k2X2XU3x1Sp81WSpy2ExSLn3XieTgQ5DYVGESrv`. |
-| min_fee / max_fee | 0.01 / 0.2 mUSDC |
+| min_fee / max_fee | 0.01 / 0.2 mUSDC. From 5 Dec 2026 relay fees are priced at Pyth's SOL/USD (about 0.13 mUSDC for a trade at $57.56), so `max_fee` goes to 1, the program's ceiling: at 0.2 the relayer refuses MKT_CREATE above SOL $32.89, PARLAY_BUY above $46.38 and EVIDENCE_COMMIT above $49.75. `veiled-admin propose-fees 0.01 1`, then `veiled-admin apply` after 600 s; `bootstrap.mts` expects 1. |
 | min_deposit / max_deposit | 1 / 1,000 mUSDC |
 | wallet_cap_24h | 5,000 mUSDC |
 | tvl_cap | 100,000 mUSDC |
