@@ -3,11 +3,17 @@
 // /v1/quote first and proves with that fee; /v1/relay then requires fee >= the quote at relay time.
 
 export const LAMPORTS_PER_SOL = 1_000_000_000;
-/** Rent-exempt minimum for an account of `size` bytes (Solana rent: 3480 lamports/byte-year, 2 years). */
+/**
+ * Rent-exempt minimum for an account of `size` bytes at the original rate (3480 lamports/byte-year, 2 years). Only a
+ * fallback, and an upper bound: the relayer prices rent at what the cluster charges (getMinimumBalanceForRentExemption),
+ * which is lower on devnet and mainnet since their rent cuts.
+ */
 export const rentExempt = (size: number) => (128 + size) * 3480 * 2;
 /** Nullifier PDA: 8-byte Anchor discriminator, no data (§5.1). */
-export const NULLIFIER_RENT = rentExempt(8);
-export const TOKEN_ACCOUNT_RENT = rentExempt(165);
+export const NULLIFIER_BYTES = 8;
+export const TOKEN_ACCOUNT_BYTES = 165;
+export const NULLIFIER_RENT = rentExempt(NULLIFIER_BYTES);
+export const TOKEN_ACCOUNT_RENT = rentExempt(TOKEN_ACCOUNT_BYTES);
 
 export interface FeePolicy {
   solUsd: number;
@@ -16,6 +22,9 @@ export interface FeePolicy {
   cuLimit: number;
   /** Operator floor (micro-USDC). */
   minFee: bigint;
+  /** The cluster's rent for one nullifier PDA and one token account (lamports); the original rate when absent. */
+  nullifierRentLamports?: number;
+  tokenAccountRentLamports?: number;
 }
 
 export interface FeeQuote {
@@ -44,8 +53,8 @@ export function quoteRelayFee(
   // Base fee: 5000 lamports per transaction signature and per precompile (Ed25519) signature verified.
   const signature = 5_000 * (1 + (opts.ed25519Signatures ?? 0));
   const priority = Math.ceil(((opts.cuLimit ?? p.cuLimit) * p.priorityMicroLamports) / 1_000_000);
-  const nullifierRent = 2 * NULLIFIER_RENT;
-  const ataRent = (opts.createAtas ?? 0) * TOKEN_ACCOUNT_RENT;
+  const nullifierRent = 2 * (p.nullifierRentLamports ?? NULLIFIER_RENT);
+  const ataRent = (opts.createAtas ?? 0) * (p.tokenAccountRentLamports ?? TOKEN_ACCOUNT_RENT);
   const marketRent = opts.marketRentLamports ?? 0;
   const lamports = signature + priority + nullifierRent + ataRent + marketRent;
   const usd = (lamports / LAMPORTS_PER_SOL) * p.solUsd;

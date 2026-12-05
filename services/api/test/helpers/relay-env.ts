@@ -71,7 +71,7 @@ export interface Env {
   };
   market: PmAmmMarket | null;
   /** `tokenAmount`: what every token account holds (the BUY cap reads the market vault). */
-  rpc: { balanceLamports: number; missing: Set<string>; tokenAmount: bigint; accounts: Map<string, Buffer> };
+  rpc: { balanceLamports: number; missing: Set<string>; tokenAmount: bigint; accounts: Map<string, Buffer>; rent: null | ((bytes: number) => number) };
   run: ReturnType<typeof vi.fn>;
   screeningProvider: ScreeningProvider;
   relay: (b: unknown) => ReturnType<RelayService['relay']>;
@@ -98,7 +98,11 @@ export async function makeEnv(opts: Partial<RelayerOptions> = {}, provider?: Scr
       spent: false,
     },
     market: fixtureMarket() as PmAmmMarket | null,
-    rpc: { balanceLamports: 5e9, missing: new Set<string>(), tokenAmount: 1_000_000_000n, accounts: new Map<string, Buffer>() },
+    rpc: {
+      balanceLamports: 5e9, missing: new Set<string>(), tokenAmount: 1_000_000_000n, accounts: new Map<string, Buffer>(),
+      /** The cluster's rent by account size; null: the read fails and the relayer keeps the original rate. */
+      rent: null as null | ((bytes: number) => number),
+    },
   } as Env;
 
   const state = {
@@ -117,6 +121,10 @@ export async function makeEnv(opts: Partial<RelayerOptions> = {}, provider?: Scr
   } as unknown as VeiledState;
   const rpc = {
     getBalance: async () => env.rpc.balanceLamports,
+    getMinimumBalanceForRentExemption: async (bytes: number) => {
+      if (!env.rpc.rent) throw new Error('rent unavailable');
+      return env.rpc.rent(bytes);
+    },
     getAccountInfo: async (k: PublicKey) => {
       if (env.rpc.missing.has(k.toBase58())) return null;
       const set = env.rpc.accounts.get(k.toBase58());

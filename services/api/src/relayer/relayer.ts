@@ -42,7 +42,7 @@ import { buyCap } from '../markets/market-index.js';
 import { ACTION, ACTION_NAMES, dedupe, MAX_FEE_CEILING, MAX_VALID_FOR, type MarketRecordInfo, type VeiledConfig, type VeiledProgram } from '../veiled/program.js';
 import type { VeiledState } from '../veiled/state.js';
 import type { AltManager } from './alt.js';
-import { quoteRelayFee, type FeePolicy, type FeeQuote } from './fees.js';
+import { NULLIFIER_BYTES, TOKEN_ACCOUNT_BYTES, quoteRelayFee, type FeePolicy, type FeeQuote } from './fees.js';
 import { FixedSolUsd, type SolUsdPrice, type SolUsdReading } from './sol-price.js';
 import type { RelayInput } from './request.js';
 import { cuLimitFor, isTransientRpcError, SendFailed, SimulationFailed, TxTooLarge, type TxSender } from './sender.js';
@@ -57,7 +57,7 @@ import {
 } from '../venue/program.js';
 import { quoteVenue, withSlippage, type VenueQuote } from '../venue/quote.js';
 
-type Rpc = Pick<Connection, 'getBalance' | 'getAccountInfo' | 'getTokenAccountsByOwner'>;
+type Rpc = Pick<Connection, 'getBalance' | 'getAccountInfo' | 'getTokenAccountsByOwner'> & Partial<Pick<Connection, 'getMinimumBalanceForRentExemption'>>;
 
 export interface RelayerOptions {
   program: VeiledProgram;
@@ -197,7 +197,27 @@ export class RelayService {
 
   /** The fee policy at the price a quote uses now. */
   private async quotePolicy(): Promise<FeePolicy> {
-    return { ...this.opts.fees, solUsd: (await this.price.current()).usd };
+    return { ...this.opts.fees, ...(await this.clusterRent()), solUsd: (await this.price.current()).usd };
+  }
+
+  private rentRead: { at: number; v: Pick<FeePolicy, 'nullifierRentLamports' | 'tokenAccountRentLamports'> } | null = null;
+
+  /**
+   * What the cluster charges in rent for a nullifier PDA and a token account (read hourly). Until a read succeeds, the
+   * original rate, which is higher: a quote may overcharge, never undercharge.
+   */
+  private async clusterRent(): Promise<Pick<FeePolicy, 'nullifierRentLamports' | 'tokenAccountRentLamports'>> {
+    if (this.rentRead && Date.now() - this.rentRead.at < 3_600_000) return this.rentRead.v;
+    const read = this.opts.rpc.getMinimumBalanceForRentExemption?.bind(this.opts.rpc);
+    if (!read) return {};
+    try {
+      const [nullifier, token] = await Promise.all([read(NULLIFIER_BYTES, 'confirmed'), read(TOKEN_ACCOUNT_BYTES, 'confirmed')]);
+      if (!(nullifier > 0 && token > 0)) return this.rentRead?.v ?? {};
+      this.rentRead = { at: Date.now(), v: { nullifierRentLamports: nullifier, tokenAccountRentLamports: token } };
+      return this.rentRead.v;
+    } catch {
+      return this.rentRead?.v ?? {};
+    }
   }
 
   /** The program's fee ceiling (§12 F-01); MAX_FEE_CEILING on a program without `max_fee`. */
@@ -591,7 +611,7 @@ export class RelayService {
     const [marketRent, ticketRent, itemRent] = venue
       ? await Promise.all([venue.state.marketRentLamports(), venue.state.ticketRentLamports(), venue.state.itemRentLamports()])
       : [0, 0, 0];
-    const policy = { ...this.opts.fees, solUsd: price.usd };
+    const policy = { ...this.opts.fees, ...(await this.clusterRent()), solUsd: price.usd };
     const maxFee = this.maxFee(cfg);
     const row = (action: number, created = 0): RelayerActionFee => {
       const fq = quoteRelayFee(policy, {
@@ -948,7 +968,7 @@ export class RelayService {
     const createAtas = (creator?.missing ? 1 : 0) + (recipientMissing ? 1 : 0);
     const cuLimit = cuLimitFor(action, this.opts.fees.cuLimit);
     // Priced at the lowest SOL/USD quoted within the grace window (sol-price.ts): the proof binds the quote's fee.
-    const fq = quoteRelayFee({ ...this.opts.fees, solUsd: await this.price.relayFloor() }, {
+    const fq = quoteRelayFee({ ...this.opts.fees, ...(await this.clusterRent()), solUsd: await this.price.relayFloor() }, {
       onchainMinFee: cfg.minFee,
       createAtas,
       ed25519Signatures: isWithdraw ? 1 : 0,

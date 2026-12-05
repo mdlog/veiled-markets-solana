@@ -387,6 +387,27 @@ describe('quote', () => {
   });
 });
 
+describe('rent at what the cluster charges', () => {
+  it('prices the nullifier PDAs and a created token account at getMinimumBalanceForRentExemption, the original rate only as a fallback', async () => {
+    // Devnet on 5 Dec 2026 charges 350,200 lamports for 8 bytes (2,575 per byte with the 128-byte overhead); the original
+    // rate is 946,560.
+    const devnet = (bytes: number) => (bytes + 128) * 2_575;
+    const policy = { solUsd: 150, marginBps: 2000, priorityMicroLamports: 20_000, cuLimit: 1_000_000, minFee: 10_000n };
+    const env = await makeEnv({ fees: policy });
+    env.rpc.rent = devnet;
+    const b = await env.svc.quote({ action: 'buy', market: FIX_MARKET, side: 1, amount: 10_000_000n, slippageBps: 100 });
+    expect(b.network_rent_lamports).toBe(String(2 * devnet(8)));
+    expect((await env.svc.feeTable()).actions.buy!.rent_lamports).toBe(String(2 * devnet(8)));
+    const recipientAta = (await import('@solana/spl-token')).getAssociatedTokenAddressSync(new PublicKey(env.state.config!.usdcMint), new PublicKey(T.WITHDRAW.args.recipient), true);
+    env.rpc.missing.add(recipientAta.toBase58());
+    const w = await env.svc.quote({ action: 'withdraw', amount: 5_000_000n, slippageBps: 0, recipient: T.WITHDRAW.args.recipient });
+    expect(w.network_rent_lamports).toBe(String(2 * devnet(8) + devnet(165)));
+    // A cluster that cannot be read: the original rate, which overcharges rather than undercharges.
+    const off = await makeEnv({ fees: policy });
+    expect((await off.svc.quote({ action: 'buy', market: FIX_MARKET, side: 1, amount: 10_000_000n, slippageBps: 100 })).network_rent_lamports).toBe(String(2 * NULLIFIER_RENT));
+  });
+});
+
 describe('fees at Pyth SOL/USD (RELAYER_SOL_USD=pyth)', () => {
   // The fixture BUY binds fee 0.1 USDC. Its cost: 5,000 + 20,000 (1M CU) + 2 × 946,560 = 1,918,120 lamports, so with
   // the 20 % margin 0.1 USDC covers SOL up to $43.45: at $40 the quote is 92,070, at $50 it is 115,088.
