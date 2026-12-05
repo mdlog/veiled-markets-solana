@@ -4,12 +4,14 @@
 //   POST /draft, POST /review  AI drafting and review with the owner's Anthropic key (market-ai.ts; 503 until set up)
 //   POST /forecast             the forecast a new market opens at: the evidence judge's house forecast (evidence-ai.ts)
 // CORS answers the app's origins only. Every response is JSON, and no error escapes: an unhandled rejection would stop
-// the resolver's service loop. Errors map by class: a bad body 400, a model refusal 422, a model failure 502, else 500.
+// the resolver's service loop. Errors map by class: a bad body 400, a model refusal 422, an idea that breaks a market
+// standard 422 breaks_market_standards (with the standards it breaks), a model failure 502, else 500.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { type EvidenceMarket, parseForecastRequest } from './evidence-ai.js';
 import { InvalidRequest, ModelFailure, ModelRefusal, parseDraftRequest, parseReviewRequest, type ReviewInput } from './market-ai.js';
 import type { RateLimiter } from './rate-limit.js';
 import type { SourceCheck } from './source-check.js';
+import { BreaksStandards } from './standards.js';
 
 export interface RouteDeps {
   checkSource(url: string): Promise<SourceCheck>;
@@ -161,6 +163,7 @@ export function marketAiRoutes(deps: RouteDeps): (req: IncomingMessage, res: Ser
       return true;
     } catch (e) {
       if (e instanceof InvalidRequest) send(400, { error: e.message });
+      else if (e instanceof BreaksStandards) send(422, { error: 'breaks_market_standards', message: e.message, violated: e.violated });
       else if (e instanceof ModelRefusal) send(422, { error: 'The model declined this request.' });
       else if (e instanceof ModelFailure) {
         send(502, { error: 'The AI service failed; try again.' });

@@ -226,6 +226,7 @@ const scores = (clarity: unknown, verifiability: unknown, time_bounds: unknown, 
   scores: { clarity, verifiability, time_bounds, source_quality, manipulation_resistance },
   critiques: ['Say which candle counts when that minute had no trades.'],
   duplicate_of,
+  standards_violated: [] as unknown[],
 });
 
 test('reviewMarket is ready only when every score is at least 7', async () => {
