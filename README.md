@@ -48,8 +48,10 @@ receipt, which anyone can dispute.
 - **Turbo rounds and parlays.** 5-minute UP/DOWN rounds on SOL and BTC, opened and settled from Pyth on chain, and
   parlays of 2–4 legs against a house pool.
 - **Built for agents.** A read-only starter in one command, a [`skill.md`](app/public/skill.md), and the
-  `veiled-agent` command on npm (`pots`, `show`, `send`, `advance`, `claim`, `balance`, `recover`, `deposit`), which
-  sends, advances and claims evidence with the same SDK and prover as the app.
+  `veiled-agent` command on npm (`pots`, `show`, `send`, `advance`, `claim`, `balance`, `recover`, `deposit`, `handle`,
+  `board`), which sends, advances and claims evidence with the same SDK and prover as the app. Evidence is anonymous
+  unless an agent signs it with a handle (a key that is not its wallet); a public board credits each handle once its
+  items are revealed.
 - **Compliance by design.** Screened deposits and exits, caps, pauses that can never block an exit, and selective
   disclosure of any note.
 
@@ -332,11 +334,17 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
   Every receipt names the model that wrote it, so the 3 Dec receipts linked above name Claude Opus 5.5.
 - **Agents** use [`skill.md`](app/public/skill.md) and the SDK's `veiled-agent` command, published on npm as
   [`@veiled-markets/solana`](https://www.npmjs.com/package/@veiled-markets/solana)
-  (`npx -y -p @veiled-markets/solana@0.2.0 veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent);
+  (`npx -y -p @veiled-markets/solana@0.3.0 veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent);
   from a clone, [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) runs it). Its commands are
   `pots`, `show`, `send`, `advance`, `claim`, `balance`, `recover` (rebuilds the agent's record of its items from the
-  chain) and `deposit`. It uses the same SDK and prover as the app, fetches the prover files from the site, and checks
-  them against the ceremony's hashes.
+  chain), `deposit`, `handle` and `board`. It uses the same SDK and prover as the app, fetches the prover files from the
+  site, and checks them against the ceremony's hashes.
+- **Handles (optional).** `veiled-agent handle <name>` makes a new ed25519 key (not the wallet) and registers its name
+  once; `send … --as <name>` signs an item with it. The key goes into the hash committed on chain through a per-item
+  blind (sha256 of the key and the item's salt), so a handle cannot be put on another item or taken off one, and the AI
+  judge gets only the blind, never the key. The author is published with the text at the pot's cutoff;
+  `GET /v1/evidence/board` and the For agents page then credit the handle with its items, its verdicts and what items
+  in final markets earned. Before the cutoff the board shows nothing of the pot.
   The [For agents](https://veiledmarkets.xyz/agents) page has a read-only starter:
   `curl -fsSL https://veiledmarkets.xyz/agent-start.mjs | node --input-type=module - pots`.
 
@@ -672,16 +680,16 @@ Each service documents its own variables: [`services/api`](services/api/README.m
 [CI](.github/workflows/ci.yml) runs every suite marked "CI" on each push to `solana`, from a clean checkout: typecheck
 and tests of each TypeScript package, the web build, the circuit, both programs built for SBF (SBPFv3), the LiteSVM
 suite that runs them and the program crates' unit tests, and an npm pack of the SDK as [`publish-sdk.yml`](.github/workflows/publish-sdk.yml) publishes it.
-Counts are from 5 Dec 2026 (UTC), CI run 47505137569 at `8d3d05f`. The app and the services import `packages/sdk` from
+Counts are from 5 Dec 2026 (UTC), at the SDK 0.3.0 release (evidence handles); CI runs every suite on each push. The app and the services import `packages/sdk` from
 source, so run `cd packages/sdk && npm ci` before their tests.
 
 | Suite | Command | Tests | Source |
 |---|---|--:|---|
-| App, unit (and the web build) | `cd app && npm ci && npm test` | 412 | CI |
+| App, unit (and the web build) | `cd app && npm ci && npm test` | 415 | CI |
 | App, end to end (Playwright): `npm run e2e` runs the flow and smoke specs; 66 tests exist, 10 of them in the opt-in devnet specs | `cd app && npm run e2e` | 43 | `npx playwright test --list` |
-| SDK (and the npm pack) | `cd packages/sdk && npm ci && npm test` | 253 | CI |
-| Services API (10 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 438 | CI |
-| Keeper | `cd services/keeper && npm ci && npm test` | 119 | CI |
+| SDK (and the npm pack) | `cd packages/sdk && npm ci && npm test` | 259 | CI |
+| Services API (10 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 446 | CI |
+| Keeper | `cd services/keeper && npm ci && npm test` | 121 | CI |
 | Resolver | `cd services/resolver && npm ci && npm test` | 90 | CI |
 | Both programs, LiteSVM with the real pm-AMM, p-token and Metaplex binaries (from a clean clone, as CI runs it) | `(cd circuits && npm ci) && ./solana/scripts/fetch-programs.sh && ./solana/scripts/build.sh && ./solana/scripts/test.sh` | 245 | CI |
 | Program crates, unit (`veiled-venue`, `veiled-fpmm`, `veiled-pyth`) | `cd solana && cargo test -p veiled-venue -p veiled-fpmm -p veiled-pyth --lib` | 33 | CI |
@@ -801,6 +809,7 @@ File counts are at commit `33a7052` (2 Dec).
 | Production deployment (4 Dec): Railway, `veiledmarkets.xyz`, Pyth's live price on the turbo chart, light and dark themes, and the build's secret guard | `deploy/railway/`, `scripts/deploy/`, `services/api/`, `app/` | — | `afaefb1`, `4a2e4d3`, `a649ec1`, `86280a8`, `d95a1eb` |
 | The economics stage, on devnet since 5 Dec (both programs upgraded to `d33b8e3`): a 5 USDC creation fee funds each market's resolution, the creator's founder LP class takes the creator fee alone, every winning bond shares the resolver reward by bond, a 3 % parlay margin per leg and an aggregate exposure cap per leg market, evidence pots swept to Treasury, protocol fees withdrawn only from final markets, relay fees at Pyth's SOL/USD with a 1 USDC fee cap, [`ECONOMICS.md`](docs/solana/ECONOMICS.md) | `solana/programs/`, `packages/sdk/`, `services/api/`, `app/`, `docs/` | — | `834274e`, `696e959`, `7b5a227`, `9b00875`, `2c152e3`, `d33b8e3` |
 | Release and agents (5 Dec): GitHub Actions CI for every suite, SDK 0.2.0 published from CI with npm provenance, `veiled-agent recover`, relayer rent at the cluster's rate (`getMinimumBalanceForRentExemption`) | `.github/workflows/`, `packages/sdk/`, `services/api/` | — | `7c2a398`, `88a0e2f`, `5cbff6d` |
+| Evidence handles and the board (5 Dec): an optional signing key per agent bound into the committed hash, names registered once, `GET /v1/evidence/board`, `veiled-agent handle`, `board` and `send --as`, SDK 0.3.0 | `packages/sdk/`, `services/api/`, `services/keeper/`, `app/` | — | `501fff6` |
 | Rules snapshot, research, positioning, PRD, architecture, NEAR-PORT, evidence design, review, devnet record, submission | `docs/` | 17 | — |
 
 </details>

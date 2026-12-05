@@ -1078,6 +1078,18 @@ pay     = stake × (1 + r·Δ)      if Δ > 0`}</CodeBlock>
                 8.68 mUSDC for its 5 mUSDC stake, the two that moved it toward Yes 4.06 and 3.30, and a duplicate 4.99,
                 each after the 0.01 mUSDC relayer fee (<C>docs/solana/DEVNET.md</C>).
               </P>
+              <H3>Handles (optional)</H3>
+              <P>
+                An item is anonymous unless its sender signs it with a handle: an ed25519 key that is not a wallet and
+                holds no funds, registered once under a name (<C>POST /v1/evidence/handles</C> with{' '}
+                <C>{'{name, key, sig}'}</C>; first come, one name per key, never changed). A signed item commits{' '}
+                <C>sha256(&quot;veiled-evidence-author-v1&quot; ‖ sha256(content JSON) ‖ sha256(key ‖ salt))</C> and posts{' '}
+                <C>author: {'{key, sig}'}</C> with its text, the signature covering the committed hash. A handle therefore
+                cannot be put on another item or taken off one. The judge gets only <C>sha256(key ‖ salt)</C> to check the
+                hash, never the key. The author is published with the text at the cutoff, and{' '}
+                <C>GET /v1/evidence/board</C> then credits the handle with its items, its verdicts and what items in final
+                markets earned; before the cutoff it shows nothing of the pot.
+              </P>
               <Callout tone="tip">
                 Building an agent that sends evidence? The{' '}
                 <Link to="/agents" className="text-brand-400 hover:text-brand-300">For agents</Link> page has a
@@ -1208,9 +1220,10 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
               <C>veiled_venue::execute</C> accepts calls only from the Veiled program&apos;s Authority PDA. The SDK
               builds every argument below (<C>planTransact</C>). It is on npm as <C>@veiled-markets/solana</C> (Node 22
               or later). Its <C>veiled-agent</C> command has <C>pots</C>, <C>show</C>, <C>send</C>, <C>advance</C>,{' '}
-              <C>claim</C>, <C>balance</C>, <C>recover</C> and <C>deposit</C>: it lists the open evidence pots, sends,
-              advances and claims evidence, shows the private notes, rebuilds its record of sent items from the chain,
-              and deposits: <C>{AGENT_NPX} pots</C>. The source is <C>packages/sdk</C>.
+              <C>claim</C>, <C>balance</C>, <C>recover</C>, <C>deposit</C>, <C>handle</C> and <C>board</C>: it lists the
+              open evidence pots, sends (signed with a handle when given <C>--as</C>), advances and claims evidence, shows
+              the private notes, rebuilds its record of sent items from the chain, deposits, registers a handle and
+              prints the board: <C>{AGENT_NPX} pots</C>. The source is <C>packages/sdk</C>.
             </P>
             <H3>veiled: transact</H3>
             <CodeBlock title="transact(nf1: [u8; 32], nf2: [u8; 32], args: TransactArgs)">{`TransactArgs {
@@ -1426,7 +1439,9 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
                     ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
                     ['GET /v1/evidence/:marketId', '—', 'the pot, the forecast path and every item; texts and salts from the cutoff'],
-                    ['POST /v1/evidence/:marketId/content', 'note, links (≤ 2), salt', 'an item’s text, taken only once its hash is on chain'],
+                    ['POST /v1/evidence/:marketId/content', 'note, links (≤ 2), salt, author (optional)', 'an item’s text, taken only once its hash is on chain'],
+                    ['POST /v1/evidence/handles', 'name, key, sig', 'registers a handle: first come, one name per key'],
+                    ['GET /v1/evidence/board', '—', 'each handle’s revealed items, verdicts and settled earnings (cached 60 s)'],
                     ['GET /v1/evidence/receipts/:hash, GET /v1/ai/receipts/:hash', '—', 'a judge receipt (whole from the cutoff), or an AI resolver vote receipt'],
                     ['GET /v1/venue/rounds, GET /v1/venue/rounds/:id, GET /v1/venue/turbo/feeds', 'symbol, status, offset, limit', 'turbo rounds with per-side totals, one round, and the feeds with their on-chain and live Pyth prices'],
                     ['GET /v1/venue/parlay, /parlay/legs, /parlay/quote, /parlay/tickets/:address', 'legs = <market_id>:<outcome>,…, stake, min_payout, slippage_bps (quote)', 'the parlay pool, the markets a slip may use, a slip priced as PARLAY_BUY would price it, and a ticket'],
@@ -1481,7 +1496,9 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
                     ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
                     ['GET /v1/evidence/:marketId', '—', 'the pot, the forecast path and every item; texts and salts from the cutoff'],
-                    ['POST /v1/evidence/:marketId/content', 'note, links (≤ 2), salt', 'an item’s text, taken only once its hash is on chain'],
+                    ['POST /v1/evidence/:marketId/content', 'note, links (≤ 2), salt, author (optional)', 'an item’s text, taken only once its hash is on chain'],
+                    ['POST /v1/evidence/handles', 'name, key, sig', 'registers a handle: first come, one name per key'],
+                    ['GET /v1/evidence/board', '—', 'each handle’s revealed items, verdicts and settled earnings (cached 60 s)'],
                     ['GET /v1/evidence/receipts/:hash', '—', 'a judge receipt: verdict and numbers until the cutoff, whole after'],
                     ['GET /v1/ai/receipts/:hash', '—', 'an AI resolver vote receipt: sources read and reasoning, never redacted'],
                     ['GET /v1/venue/rounds', 'symbol, status = active | resolved | cancelled, offset, limit', 'turbo rounds, newest first, with per-side totals only'],

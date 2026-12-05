@@ -1,8 +1,8 @@
 {
   "name": "@veiled/sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Veiled Markets on Solana: notes, memos, extDataHash, tree, prover, wallet scan, program and pm-AMM clients (ARCHITECTURE.md \u00a79)",
+  "description": "Veiled Markets on Solana: notes, memos, extDataHash, tree, prover, wallet scan, program and pm-AMM clients (ARCHITECTURE.md §9)",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
