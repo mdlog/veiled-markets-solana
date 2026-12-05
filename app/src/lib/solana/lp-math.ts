@@ -8,7 +8,7 @@ const big = (v: string | number | undefined | null) => BigInt(v ?? 0);
 const sub = (a: bigint, b: bigint) => (a > b ? a - b : 0n);
 
 /** Collateral the LPs share once outcome `winner` (1-based) is final: winners' unredeemed shares and the
- *  unclaimed creator fees are set aside first. */
+ *  unclaimed creator fees (NEAR's separate creator claim; a venue market has none) are set aside first. */
 export function lpPoolIfResolved(m: NearMarket, winner: number): bigint {
   const owedToWinners = big(m.outcome_shares[winner - 1]);
   const creatorFees = m.creator_fees_claimed ? 0n : big(m.creator_fees);
@@ -20,10 +20,27 @@ export function lpPoolIfCancelled(m: NearMarket): bigint {
   return sub(big(m.market_credits), big(m.trader_collateral));
 }
 
-/** What `withdraw_lp` pays for `lpShares` on a resolved or cancelled market, or null while it cannot pay. */
-export function lpWithdrawAmount(m: NearMarket, lpShares: bigint): bigint | null {
+/**
+ * The creator fee not paid out yet, which only the creator's founder LP shares (market_ops.rs `lp_withdraw_split`):
+ * 0 on a market without founder units (created before the founder tranche, or every founder unit withdrawn), and
+ * never more than `pool`.
+ */
+export function unpaidCreatorFee(m: NearMarket, pool: bigint): bigint {
+  if (big(m.founder_lp) === 0n) return 0n;
+  const unpaid = sub(big(m.creator_fees), big(m.creator_paid));
+  return unpaid < pool ? unpaid : pool;
+}
+
+/**
+ * What LP_WITHDRAW pays for `lpShares` of LP class `lpClass` (0 regular, 1 the creator's founder LP) on a resolved or
+ * cancelled market, or null while it cannot pay: every unit gets its share of the pool less the unpaid creator fee,
+ * and a founder unit also its pro-rata part of that fee.
+ */
+export function lpWithdrawAmount(m: NearMarket, lpShares: bigint, lpClass = 0): bigint | null {
   const total = big(m.total_lp_shares);
+  const founder = big(m.founder_lp);
   if (lpShares <= 0n || total === 0n) return null;
+  if (lpShares > (lpClass === 1 ? founder : total - founder)) return null;
   let pool: bigint;
   if (m.status === 3) {
     if (!m.tally?.finalized) return null;
@@ -33,7 +50,9 @@ export function lpWithdrawAmount(m: NearMarket, lpShares: bigint): bigint | null
   } else {
     return null;
   }
-  return (lpShares * pool) / total;
+  const unpaid = unpaidCreatorFee(m, pool);
+  const extra = lpClass === 1 ? (unpaid * lpShares) / founder : 0n;
+  return (lpShares * (pool - unpaid)) / total + extra;
 }
 
 export interface AddLiquidityOutlook {
@@ -60,6 +79,10 @@ export function addLiquidityOutlook(m: NearMarket, amount: bigint): AddLiquidity
     total_lp_shares: String(totalLp + lpShares),
   };
   const totalAfter = totalLp + lpShares;
-  const payoutIfWins = Array.from({ length: n }, (_, i) => (lpShares * lpPoolIfResolved(after, i + 1)) / totalAfter);
+  // Added units are regular: the creator fee is the creator's founder LP's, not theirs.
+  const payoutIfWins = Array.from({ length: n }, (_, i) => {
+    const pool = lpPoolIfResolved(after, i + 1);
+    return (lpShares * (pool - unpaidCreatorFee(after, pool))) / totalAfter;
+  });
   return { lpShares, poolShare: Number(lpShares) / Number(totalAfter), payoutIfWins };
 }

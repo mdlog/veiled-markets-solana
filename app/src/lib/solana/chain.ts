@@ -39,6 +39,13 @@ export interface NearMarket {
   total_volume: string;
   protocol_fees: string;
   creator_fees: string;
+  /**
+   * Venue markets: the creator's founder LP units outstanding and the creator fees already paid to them. Absent when
+   * the API does not send them; founder_lp "0" on a market created before the founder tranche (every LP unit then
+   * shares the creator fee) or once its Creator LP has withdrawn.
+   */
+  founder_lp?: string;
+  creator_paid?: string;
   tally: NearTally | null;
   dispute: NearDispute | null;
   market_credits: string;
@@ -55,6 +62,15 @@ export interface NearMarket {
   committee_finalized: boolean;
   proposer?: string | null;
   resolver_reward?: string;
+}
+
+/**
+ * The founder-tranche fields of a venue market read (`Market.founder_lp`, `Market.creator_paid`, micro units), when the
+ * API sends them: without them the app prices every LP unit as before the tranche.
+ */
+export interface VenueLpTranche {
+  founder_lp?: string;
+  creator_paid?: string;
 }
 
 export interface NearTally {
@@ -239,7 +255,7 @@ export function nearMarketOf(m: ApiMarket): NearMarket {
  * one (the stored status moved with the clock on the server); otherwise the browser applies the rules twin.
  */
 export function venueNearMarket(
-  d: VenueMarketSummary & Partial<VenueMarketDetailResponse>,
+  d: VenueMarketSummary & Partial<VenueMarketDetailResponse> & VenueLpTranche,
   account?: VenueMarketState | null,
   rules?: VenueParams | null,
   nowSec = Math.floor(Date.now() / 1000),
@@ -273,6 +289,8 @@ export function venueNearMarket(
     total_volume: d.volume,
     protocol_fees: d.fees?.protocol ?? String(live?.protocolFees ?? 0n),
     creator_fees: d.fees?.creator ?? '0',
+    // Left out when the API does not send them, so "0" means a market from before the tranche.
+    ...(d.founder_lp !== undefined ? { founder_lp: d.founder_lp, creator_paid: d.creator_paid ?? '0' } : {}),
     tally:
       live && live.totalVoters > 0
         ? {
@@ -305,7 +323,7 @@ export function venueNearMarket(
     outcome_shares: d.outcome_shares ?? [],
     outcome_collateral: d.outcome_collateral ?? null,
     parlay_leg: false,
-    // The creator's fees accrue to the LPs (LP_WITHDRAW pays them); there is no separate creator claim.
+    // The creator's fees accrue to the creator's own LP (founder units, paid by its LP_WITHDRAW): no separate claim.
     creator_fees_claimed: true,
     trades: d.trades,
     escalation_tier: d.phase === 'committee' ? Math.max(2, live?.escalationTier ?? 0) : (live?.escalationTier ?? 0),

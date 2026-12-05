@@ -30,7 +30,8 @@ pub struct VenueConfig {
     pub trading_closer: Pubkey,
     // --- fees (basis points; the three together are at most 1,000) ---
     pub protocol_fee_bps: u16,
-    /// The creator share. It accrues to the market's LP pot, never to a public wallet (D-4).
+    /// The creator share. It accrues to the market's founder LP (the creator's own LP note), never to a public
+    /// wallet (D-4); on a market created before `Market.founder_lp`, to the whole LP pot.
     pub creator_fee_bps: u16,
     pub lp_fee_bps: u16,
     // --- limits ---
@@ -144,7 +145,8 @@ pub struct Market {
     pub market_credits: u64,
     /// Protocol fees taken so far.
     pub protocol_fees: u64,
-    /// Creator fees taken so far. They belong to the LP pot (D-4).
+    /// Creator fees taken so far. They stay in `market_credits` and belong to the founder LP units (`founder_lp`;
+    /// D-4), or to the whole LP pot on a market created before that field.
     pub creator_fees: u64,
     /// LP fees taken so far (they stay in the pool and are part of market_credits).
     pub lp_fees: u64,
@@ -431,8 +433,9 @@ impl Market {
     }
 
     /// The collateral backing the LPs on a resolved market: the market's credits less the winners' unredeemed
-    /// shares (NEAR `markets.rs:1333`). The creator fee is the LP pot's (D-4), so it is not set aside; the
-    /// protocol fee was never part of `market_credits` (it is held for the treasury and tracked separately).
+    /// shares (NEAR `markets.rs:1333`). The creator fee stays in it (D-4): `market_ops::lp_withdraw_split` gives
+    /// the unpaid part to the founder LP; the protocol fee was never part of `market_credits` (it is held for the
+    /// treasury and tracked separately).
     pub fn lp_pool_resolved(&self) -> Result<u128> {
         let w = (self.winner as usize)
             .checked_sub(1)

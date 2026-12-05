@@ -978,6 +978,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const amount = decodeU64('amount', p.amount);
     if (amount === 0n) throw badRequest('bad_amount', 'amount must be > 0');
     const outcome = p.outcome === undefined || p.outcome === '' ? null : intParam(p.outcome, 'outcome', 0, 0, 255);
+    // lp_withdraw: the LP class of the notes (0 regular, 1 founder: the creator's LP, which alone earns the creator fee).
+    const lpClass = p.side === undefined || p.side === '' ? 0 : intParam(p.side, 'side', 0, 0, 255);
     const slippageBps = intParam(p.slippage_bps, 'slippage_bps', 100, 0, 5_000);
     // Quotes read VenueConfig and the Market now (never the cache, never the indexer), in one batch.
     const [vcfg, read] = await Promise.all([v.state.getConfig(true), v.state.readMarket(address)]);
@@ -989,7 +991,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const now = Math.floor(Date.now() / 1000);
       // What the relayer would refuse anyway (pauses, a trade at or past close_ts) is refused here with the same code.
       checkVenueMarket(vcfg, read.market, VENUE_RELAY_ACTION[action], now, marginSec);
-      const r = quoteVenue(read.market, vcfg, { action, outcome: lp ? null : outcome, amountIn: amount, now });
+      const r = quoteVenue(read.market, vcfg, { action, outcome: lp ? null : outcome, amountIn: amount, now, lpClass });
       return venueQuoteView(read.market.address, r, slippageBps);
     } catch (e) {
       if (e instanceof VenueQuoteError) throw badRequest(e.code, e.message, e.details);

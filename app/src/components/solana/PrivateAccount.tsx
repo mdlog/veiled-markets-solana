@@ -16,7 +16,8 @@ import type { HistoryEntry, OwnedNote, PositionView } from '@/lib/solana/engine'
 import { useRadarWallet } from '@/lib/solana/market-hooks'
 import type { Market } from '@/lib/solana/types'
 import { useVault } from '@/lib/solana/vault'
-import { FEATURES, KIND } from '@/lib/solana/config'
+import { FEATURES, KIND, LP_CLASS } from '@/lib/solana/config'
+import { CREATOR_LP_NOTE } from '@/lib/solana/lp-records'
 import { listVenueMarkets, venueDisplay } from '@/lib/solana/venue'
 import { claimTurbo, readTurboRound, sideName, turboDue, type TurboDue } from '@/lib/solana/turbo'
 import {
@@ -281,16 +282,20 @@ function VenueRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | un
   )
 }
 
-/** Venue LP units (kind 3): withdrawn from the market's Liquidity tab. */
+/**
+ * Venue LP units (kind 3), one row per LP class: withdrawn from the market's Liquidity tab. Class 1 is the creator's
+ * founder LP (MKT_CREATE's units), the only units the creator fee pays.
+ */
 function LpRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | undefined; hidden: (s: RowState) => boolean; report: Report }) {
   useReport(report, positionKey(p), { state: 'open', value: null, claim: null })
+  const founder = p.kind === KIND.LP && p.outcome === LP_CLASS.FOUNDER
   return (
     <PositionRow
       hidden={hidden('open')}
-      attrs={{ 'data-testid': 'lp-position', 'data-market': p.marketId }}
+      attrs={{ 'data-testid': 'lp-position', 'data-market': p.marketId, ...(founder ? { 'data-lp-class': 'creator' } : {}) }}
       name={<Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{v?.name ?? `Venue market #${p.marketId}`}</Link>}
-      detail="Liquidity: withdraw it from the market's Liquidity tab."
-      side="LP units"
+      detail={founder ? `${CREATOR_LP_NOTE} Withdraw it from the market's Liquidity tab.` : "Liquidity: withdraw it from the market's Liquidity tab."}
+      side={founder ? 'Creator LP' : 'LP units'}
       size={formatShares(p.shares)}
       price="—"
       value="—"

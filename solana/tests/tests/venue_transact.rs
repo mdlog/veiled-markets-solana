@@ -131,8 +131,10 @@ fn venue_create_binds_the_market_id() {
     assert!(got <= mk.market_credits && got + 3 >= mk.market_credits, "reserves {got} vs credits {}", mk.market_credits);
     assert!(mk.reserves[0] == mk.reserves[1] && mk.reserves[1] == mk.reserves[2] && mk.reserves[3] == 0);
     assert!(mk.market_credits <= 60 * USDC - MIN_FEE && mk.market_credits + 200_000 >= 60 * USDC - MIN_FEE);
+    // The creator's LP is a founder note (sub 1): the market counts its units as `founder_lp`.
     let lp = w.env.notes.last().unwrap();
-    assert_eq!((lp.kind, lp.asset, lp.sub), (KIND_VENUE_LP, id, 0));
+    assert_eq!((lp.kind, lp.asset, lp.sub), (KIND_VENUE_LP, id, LP_FOUNDER as u64));
+    assert_eq!((mk.founder_lp, mk.total_lp), (lp.amount, lp.amount));
     // The LP units are `liquidity * total_lp / Σ reserves` of the new market, and its total_lp starts at the
     // liquidity asked for while its reserves hold the liquidity received: the units floor below the USDC by that
     // ratio (here 100,000 / 60,000,000 of 60,000,000 ≈ 100,000, twice over).
@@ -187,6 +189,135 @@ fn venue_lp_add_and_withdraw() {
     ok(w.env.submit(&w.prep(lp_note, ACTION_LP_WITHDRAW, 0, amt, 0, id)));
     assert_eq!(w.env.notes.last().unwrap().kind, KIND_BALANCE);
     w.env.check_invariants();
+}
+
+/// What the venue pays for `lp` units of class `side` on `m` (the founder-tranche rule): every unit gets
+/// `lp × (pool − unpaid) / total_lp`; a founder unit also `unpaid × lp / founder_lp`, `unpaid = creator_fees −
+/// creator_paid` (0 when `founder_lp` is 0). Returns (regular, extra).
+fn lp_payout(m: &VenueMarket, side: u8, lp: u64) -> (u64, u64) {
+    let pool = if m.is_resolved() { m.lp_pool_resolved().unwrap() } else { m.lp_pool_cancelled() };
+    let unpaid = if m.founder_lp > 0 { (m.creator_fees - m.creator_paid) as u128 } else { 0 };
+    let regular = (lp as u128 * (pool - unpaid) / m.total_lp as u128) as u64;
+    let extra = if side == LP_FOUNDER { (unpaid * lp as u128 / m.founder_lp as u128) as u64 } else { 0 };
+    (regular, extra)
+}
+
+impl World {
+    /// LP_WITHDRAW of `lp` units from LP note `n` with `side` = its class; checks the minted USDC note against
+    /// `lp_payout` (less the relayer fee) and returns the founder extra.
+    fn lp_withdraw_checked(&mut self, n: usize, side: u8, lp: u64, id: u64) -> u64 {
+        let m = self.env.venue_market(id);
+        let (regular, extra) = lp_payout(&m, side, lp);
+        let p = self.prep(n, ACTION_LP_WITHDRAW, side, lp, 0, id);
+        ok(self.env.submit(&p));
+        let got = self.env.notes.last().unwrap();
+        assert_eq!((got.kind, got.amount + p.args.fee), (KIND_BALANCE, regular + extra), "side {side}, {lp} units");
+        let after = self.env.venue_market(id);
+        let founder_out = if side == LP_FOUNDER { lp } else { 0 };
+        assert_eq!((after.total_lp, after.founder_lp), (m.total_lp - lp, m.founder_lp - founder_out));
+        assert_eq!(after.creator_paid, m.creator_paid + extra);
+        self.env.check_invariants();
+        extra
+    }
+}
+
+/// The founder tranche through `veiled`: MKT_CREATE mints the creator's LP as a founder note (sub 1) and LP_ADD a
+/// regular one (sub 0); LP_WITHDRAW spends the class its side names. After resolution the founder note takes its
+/// regular share plus the whole creator fee, in parts that split it pro rata; the late LP gets none of it.
+#[test]
+fn founder_lp_note_takes_the_creator_fee_through_veiled() {
+    let mut w = world();
+    let id = w.create_market("founder", 2, 100 * USDC);
+    let f = *w.env.unspent(w.creator, (KIND_VENUE_LP, id, LP_FOUNDER as u64)).last().unwrap();
+    let founder = w.env.notes[f].amount;
+    assert_eq!(w.env.venue_market(id).founder_lp, founder);
+    // Alice adds liquidity (a regular note) and trades: buys on both sides and a sell accrue the creator fee.
+    let n = w.usdc_note();
+    ok(w.env.submit(&w.prep(n, ACTION_LP_ADD, 0, 50 * USDC, 0, id)));
+    let a = w.env.notes.len() - 1;
+    assert_eq!((w.env.notes[a].kind, w.env.notes[a].asset, w.env.notes[a].sub), (KIND_VENUE_LP, id, LP_REGULAR as u64));
+    assert_eq!(w.env.venue_market(id).founder_lp, founder, "LP_ADD mints regular units only");
+    let n = w.usdc_note();
+    ok(w.env.submit(&w.prep(n, ACTION_MKT_BUY, 1, 20 * USDC, 0, id)));
+    let n = w.usdc_note();
+    ok(w.env.submit(&w.prep(n, ACTION_MKT_BUY, 2, 12 * USDC, 0, id)));
+    let sh = *w.env.unspent(w.alice, (KIND_VENUE_SHARES, id, 1)).last().unwrap();
+    let k = w.env.notes[sh].amount / 2;
+    ok(w.env.submit(&w.prep(sh, ACTION_MKT_SELL, 1, k, 0, id)));
+    // The losing side is sold whole, so once every LP unit is out the market still backs every share note held.
+    let sh = *w.env.unspent(w.alice, (KIND_VENUE_SHARES, id, 2)).last().unwrap();
+    let k = w.env.notes[sh].amount;
+    ok(w.env.submit(&w.prep(sh, ACTION_MKT_SELL, 2, k, 0, id)));
+    w.close_and_resolve(id, 1);
+    let fee = w.env.venue_market(id).creator_fees;
+    assert!(fee > 0);
+    // Alice's whole LP note (side 0): her share of the pool less the unpaid fee.
+    let alice_lp = w.env.notes[a].amount;
+    let before = w.env.venue_market(id);
+    assert_eq!(w.lp_withdraw_checked(a, LP_REGULAR, alice_lp, id), 0);
+    let paid = w.env.notes.last().unwrap().amount + MIN_FEE;
+    let pool = before.lp_pool_resolved().unwrap();
+    assert!((paid as u128) < alice_lp as u128 * pool / before.total_lp as u128, "the late LP gets no creator fee");
+    // The founder note in two parts (the first leaves a founder change note): the fee splits pro rata and sums.
+    let e1 = w.lp_withdraw_checked(f, LP_FOUNDER, founder / 3, id);
+    let change = *w.env.unspent(w.creator, (KIND_VENUE_LP, id, LP_FOUNDER as u64)).last().unwrap();
+    assert_eq!(w.env.notes[change].amount, founder - founder / 3);
+    let e2 = w.lp_withdraw_checked(change, LP_FOUNDER, founder - founder / 3, id);
+    assert_eq!(e1 + e2, fee, "the founder took the whole creator fee");
+    let m = w.env.venue_market(id);
+    assert_eq!((m.total_lp, m.founder_lp, m.creator_paid), (0, 0, fee));
+}
+
+/// LP_WITHDRAW's side is the spent note's LP class, bound by the proof: side 2 is refused before the proof, and a
+/// founder note cannot be spent as a regular one, nor the other way round.
+#[test]
+fn lp_withdraw_side_is_the_proven_lp_class() {
+    let mut w = world();
+    let id = w.create_market("lp-class", 2, 100 * USDC);
+    let f = *w.env.unspent(w.creator, (KIND_VENUE_LP, id, LP_FOUNDER as u64)).last().unwrap();
+    let n = w.usdc_note();
+    ok(w.env.submit(&w.prep(n, ACTION_LP_ADD, 0, 30 * USDC, 0, id)));
+    let a = w.env.notes.len() - 1;
+    w.close_and_resolve(id, 2);
+    let class_f = (KIND_VENUE_LP, id, LP_FOUNDER as u64);
+    let class_a = (KIND_VENUE_LP, id, LP_REGULAR as u64);
+    let p = w.env.prepare_venue_with_class(f, ACTION_LP_WITHDRAW, 2, 1_000, id, class_f);
+    assert_veiled_err(w.env.try_submit(&p), VeiledError::BadSide);
+    // Each note proven with its real class but the other side: the program's class differs, the proof fails.
+    let p = w.env.prepare_venue_with_class(f, ACTION_LP_WITHDRAW, LP_REGULAR, 1_000, id, class_f);
+    assert_veiled_err(w.env.try_submit(&p), VeiledError::InvalidProof);
+    let p = w.env.prepare_venue_with_class(a, ACTION_LP_WITHDRAW, LP_FOUNDER, 1_000, id, class_a);
+    assert_veiled_err(w.env.try_submit(&p), VeiledError::InvalidProof);
+    // Both classes withdraw with their own side.
+    let (fa, aa) = (w.env.notes[f].amount, w.env.notes[a].amount);
+    w.lp_withdraw_checked(a, LP_REGULAR, aa, id);
+    w.lp_withdraw_checked(f, LP_FOUNDER, fa, id);
+    assert_eq!(w.env.venue_market(id).total_lp, 0);
+}
+
+/// A market created before the founder tranche (`founder_lp` reads 0): no unit is a founder unit, so the venue
+/// refuses side 1, and a regular note withdraws its share of the whole pool, creator fee included, as before.
+#[test]
+fn an_old_market_has_no_founder_class_through_veiled() {
+    let mut w = world();
+    let id = w.create_market("old-market", 2, 100 * USDC);
+    let f = *w.env.unspent(w.creator, (KIND_VENUE_LP, id, LP_FOUNDER as u64)).last().unwrap();
+    let n = w.usdc_note();
+    ok(w.env.submit(&w.prep(n, ACTION_LP_ADD, 0, 40 * USDC, 0, id)));
+    let a = w.env.notes.len() - 1;
+    let n = w.usdc_note();
+    ok(w.env.submit(&w.prep(n, ACTION_MKT_BUY, 2, 15 * USDC, 0, id)));
+    w.env.venue_market_edit(id, |m| m.founder_lp = 0);
+    w.close_and_resolve(id, 1);
+    let m = w.env.venue_market(id);
+    assert!(m.creator_fees > 0);
+    let p = w.prep(f, ACTION_LP_WITHDRAW, LP_FOUNDER, 1_000, 0, id);
+    assert_code(w.env.try_submit(&p), venue_code_of(VenueError::NothingToWithdraw));
+    let aa = w.env.notes[a].amount;
+    let pool = m.lp_pool_resolved().unwrap();
+    assert_eq!(lp_payout(&m, LP_REGULAR, aa).0 as u128, aa as u128 * pool / m.total_lp as u128);
+    assert_eq!(w.lp_withdraw_checked(a, LP_REGULAR, aa, id), 0);
+    assert_eq!(w.env.venue_market(id).creator_paid, 0);
 }
 
 #[test]
@@ -366,11 +497,11 @@ fn f4_fee_is_never_taken_from_shares_or_lp_units() {
     let before = w.env.venue_market(id).outcome_shares[0];
     ok(w.env.submit(&w.prep(sh, ACTION_MKT_REDEEM, 1, k, 0, id)));
     assert_eq!(w.env.venue_market(id).outcome_shares[0], before - k, "REDEEM");
-    // LP_WITHDRAW k units (the creator holds the market's LP note): total_lp falls by exactly k.
-    let lp_note = *w.env.unspent(w.creator, (KIND_VENUE_LP, id, 0)).last().unwrap();
+    // LP_WITHDRAW k units (the creator holds the market's founder LP note): total_lp falls by exactly k.
+    let lp_note = *w.env.unspent(w.creator, (KIND_VENUE_LP, id, LP_FOUNDER as u64)).last().unwrap();
     let k = w.env.notes[lp_note].amount / 2;
     let before = w.env.venue_market(id).total_lp;
-    ok(w.env.submit(&w.prep(lp_note, ACTION_LP_WITHDRAW, 0, k, 0, id)));
+    ok(w.env.submit(&w.prep(lp_note, ACTION_LP_WITHDRAW, LP_FOUNDER, k, 0, id)));
     assert_eq!(w.env.venue_market(id).total_lp, before - k, "LP_WITHDRAW");
     // REFUND k shares on a cancelled market: exactly k.
     let id2 = w.create_market("f4-refund", 2, 100 * USDC);

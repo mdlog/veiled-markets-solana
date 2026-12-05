@@ -26,7 +26,7 @@ import {
 import { VeiledApi, toRelayRequest, toWalletLeaves } from '../../packages/sdk/src/api/index.js';
 import type { ActionName } from '../../packages/sdk/src/api/types.js';
 import { hexToBytes } from '../../packages/sdk/src/bytes.js';
-import { ACTION, KIND, USDC_ASSET, VENUE_PROGRAM_ID } from '../../packages/sdk/src/constants.js';
+import { ACTION, KIND, LP_CLASS, USDC_ASSET, VENUE_PROGRAM_ID } from '../../packages/sdk/src/constants.js';
 import { deriveKeys, keyMessageBytes, origin } from '../../packages/sdk/src/notes.js';
 import { PM_AMM_USDC } from '../../packages/sdk/src/pmamm/index.js';
 import { PROGRAM_ID, eventsFromTransaction, ix, parseVenueEvents, screeningInstruction, type LeavesEvent } from '../../packages/sdk/src/program/index.js';
@@ -413,10 +413,13 @@ async function main() {
   });
   await once('lp-withdraw', async () => {
     const { notes } = await sync();
-    const lp = unspentOf(notes, { kind: KIND.LP, asset: marketId, sub: 0 })[0];
-    ok(lp, `the creator's LP note (${lp?.amount} units)`);
+    // The creator's LP is a founder note (sub 1: it also takes the creator fee); a market created before the founder
+    // tranche minted it as sub 0. The side is the note's class.
+    const of = (sub: number) => unspentOf(notes, { kind: KIND.LP, asset: marketId, sub })[0];
+    const lp = of(LP_CLASS.FOUNDER) ?? of(LP_CLASS.REGULAR);
+    ok(lp, `the creator's LP note (${lp?.amount} units, class ${lp?.sub})`);
     return privately(`LP_WITHDRAW ${lp.amount} LP units`, {
-      action: ACTION.LP_WITHDRAW, side: 0, market, marketId, cls: { kind: KIND.LP, asset: marketId, sub: 0 }, outAmount: lp.amount,
+      action: ACTION.LP_WITHDRAW, side: lp.sub, market, marketId, cls: { kind: KIND.LP, asset: marketId, sub: lp.sub }, outAmount: lp.amount,
     });
   });
 

@@ -111,10 +111,11 @@ fn lp_add(w: &mut W, id: u64, amount: u64) -> Res {
     w.env.execute(&a, ta, venue_market_pda(id), call(ACTION_LP_ADD, amount, 0, 0))
 }
 
-fn lp_withdraw(w: &mut W, id: u64, lp: u64, min_out: u64) -> Res {
+/// LP_WITHDRAW of `lp` units of LP class `side` (0 regular, 1 founder).
+fn lp_withdraw(w: &mut W, id: u64, side: u8, lp: u64, min_out: u64) -> Res {
     let a = w.auth.insecure_clone();
     let ta = w.auth_usdc;
-    w.env.execute(&a, ta, venue_market_pda(id), call(ACTION_LP_WITHDRAW, lp, 0, min_out))
+    w.env.execute(&a, ta, venue_market_pda(id), call(ACTION_LP_WITHDRAW, lp, side, min_out))
 }
 
 fn redeem(w: &mut W, id: u64, side: u8, shares: u64) -> Res {
@@ -410,17 +411,163 @@ fn lp_add_and_withdraw_after_resolution() {
     ok(resolve(&mut w, id, 1));
     let m = w.env.venue_market(id);
     assert!(m.is_resolved() && m.winner == 1 && m.resolved_at > 0);
-    // LP_WITHDRAW everything: the LP pool is the credits less the winners' unredeemed shares.
-    let lp = m.total_lp;
+    // LP_WITHDRAW everything: the LP pool is the credits less the winners' unredeemed shares. The added units are
+    // regular (side 0) and share it less the creator fee; the creator's founder units (side 1) take the rest.
+    assert_eq!((m.founder_lp, m.total_lp - m.founder_lp), (lp0, 50 * USDC));
     let pool = m.lp_pool_resolved().unwrap();
-    let expect = (lp as u128 * pool / m.total_lp as u128) as u64;
+    let fee = m.creator_fees as u128;
+    let regular = (50 * USDC) as u128 * (pool - fee) / m.total_lp as u128;
     let before = w.env.balance(&w.auth_usdc);
-    ok(lp_withdraw(&mut w, id, lp, 0));
-    assert_eq!(w.env.balance(&w.auth_usdc) - before, expect);
+    ok(lp_withdraw(&mut w, id, 0, 50 * USDC, 0));
+    assert_eq!((w.env.balance(&w.auth_usdc) - before) as u128, regular);
+    let before = w.env.balance(&w.auth_usdc);
+    ok(lp_withdraw(&mut w, id, 1, lp0, 0));
+    assert_eq!((w.env.balance(&w.auth_usdc) - before) as u128, pool - regular, "the founder takes the rest, fee included");
     assert_eq!(w.env.venue_market(id).total_lp, 0);
     w.env.check_venue_solvent(&[id]);
     // min_out above the payout is refused (and nothing moved).
-    assert_code(lp_withdraw(&mut w, id, 1, u64::MAX), venue_code_of(VenueError::NothingToWithdraw));
+    assert_code(lp_withdraw(&mut w, id, 0, 1, u64::MAX), venue_code_of(VenueError::NothingToWithdraw));
+}
+
+/// Withdraws `lp` units of class `side` and checks the payout against the founder-tranche rule, computed here from
+/// the market before the call: every unit gets `lp × (pool − unpaid) / total_lp`; a founder unit also gets
+/// `unpaid × lp / founder_lp`, where `unpaid = creator_fees − creator_paid` (0 when `founder_lp` is 0).
+/// Returns (paid, the founder extra).
+fn withdraw_checked(w: &mut W, id: u64, side: u8, lp: u64) -> (u64, u64) {
+    let m = w.env.venue_market(id);
+    let pool = if m.is_resolved() { m.lp_pool_resolved().unwrap() } else { m.lp_pool_cancelled() };
+    let unpaid = if m.founder_lp > 0 { (m.creator_fees - m.creator_paid) as u128 } else { 0 };
+    let regular = lp as u128 * (pool - unpaid) / m.total_lp as u128;
+    let extra = if side == 1 { (unpaid * lp as u128 / m.founder_lp as u128) as u64 } else { 0 };
+    let before = w.env.balance(&w.auth_usdc);
+    ok(lp_withdraw(w, id, side, lp, 0));
+    let paid = w.env.balance(&w.auth_usdc) - before;
+    assert_eq!(paid, regular as u64 + extra, "side {side}, {lp} units");
+    let after = w.env.venue_market(id);
+    assert_eq!(after.total_lp, m.total_lp - lp);
+    assert_eq!(after.market_credits, m.market_credits - paid);
+    let founder_out = if side == 1 { lp } else { 0 };
+    assert_eq!((after.founder_lp, after.creator_paid), (m.founder_lp - founder_out, m.creator_paid + extra));
+    w.env.check_venue_solvent(&[id]);
+    (paid, extra)
+}
+
+/// The creator's LP (MKT_CREATE's founder units) alone earns the creator fee: a later LP shares the pool less the
+/// unpaid fee, and the founder's withdrawals, in parts and around the late LP's, split the fee pro rata and sum to
+/// it exactly. With every unit out, the pool is paid out to the last micro-USDC.
+#[test]
+fn founder_lp_takes_the_creator_fee_and_a_late_lp_does_not() {
+    let mut w = world();
+    let id = create(&mut w, 2, 100 * USDC);
+    let m = w.env.venue_market(id);
+    assert_eq!((m.founder_lp, m.total_lp, m.creator_paid), (100 * USDC, 100 * USDC, 0));
+    // A late LP adds 60 USDC (regular units: LP_ADD leaves the founder units alone).
+    ok(lp_add(&mut w, id, 60 * USDC));
+    let m = w.env.venue_market(id);
+    let late = m.total_lp - 100 * USDC;
+    assert_eq!(m.founder_lp, 100 * USDC);
+    // Trades on both sides accrue the creator fee (0.5 % of every buy and sell).
+    ok(buy(&mut w, id, 1, 20 * USDC + 333));
+    ok(buy(&mut w, id, 2, 15 * USDC + 7));
+    let sh = w.env.venue_market(id).outcome_shares[0] / 3;
+    ok(sell(&mut w, id, 1, sh, 0));
+    ok(close(&mut w, id));
+    ok(resolve(&mut w, id, 1));
+    let m = w.env.venue_market(id);
+    let fee = m.creator_fees;
+    assert!(fee > 0);
+    let pool0 = m.lp_pool_resolved().unwrap();
+    // Founder part, late LP (all of it), founder part, founder rest (a third of the units does not split the fee
+    // evenly: the parts floor, and the last takes what they left).
+    let (p1, e1) = withdraw_checked(&mut w, id, 1, 100 * USDC / 3);
+    let m = w.env.venue_market(id);
+    let pool = m.lp_pool_resolved().unwrap();
+    let (p2, e2) = withdraw_checked(&mut w, id, 0, late);
+    assert_eq!(e2, 0);
+    // Before the founder tranche the late LP would have shared the whole pool, fee included.
+    assert!((p2 as u128) < late as u128 * pool / m.total_lp as u128, "the late LP gets no creator fee");
+    let (p3, e3) = withdraw_checked(&mut w, id, 1, 100 * USDC / 3 + 7);
+    let rest = w.env.venue_market(id).founder_lp;
+    let (p4, e4) = withdraw_checked(&mut w, id, 1, rest);
+    assert_eq!(e1 + e3 + e4, fee, "the founder's parts sum to the whole creator fee");
+    assert_eq!((p1 + p2 + p3 + p4) as u128, pool0, "every unit out: the whole pool was paid");
+    let m = w.env.venue_market(id);
+    assert_eq!((m.total_lp, m.founder_lp, m.creator_paid), (0, 0, fee));
+    // What is left is exactly what the winners' unredeemed shares are owed.
+    assert_eq!(m.market_credits, m.outcome_shares[0]);
+}
+
+/// The same split on a cancelled market: the LPs share what the refunds leave, and the founder takes the fee.
+#[test]
+fn founder_lp_takes_the_creator_fee_on_a_cancelled_market() {
+    let mut w = world();
+    let id = create(&mut w, 2, 100 * USDC);
+    ok(lp_add(&mut w, id, 50 * USDC));
+    let late = w.env.venue_market(id).total_lp - 100 * USDC;
+    ok(buy(&mut w, id, 1, 20 * USDC));
+    ok(buy(&mut w, id, 2, 10 * USDC));
+    let admin = w.env.admin.insecure_clone();
+    ok(cancel(&mut w, id, &admin));
+    // A refund before and one after the LPs: neither moves the LP pool.
+    let sh = w.env.venue_market(id).outcome_shares[0];
+    ok(refund(&mut w, id, 1, sh));
+    let m = w.env.venue_market(id);
+    let fee = m.creator_fees;
+    let pool0 = m.lp_pool_cancelled();
+    assert!(fee > 0 && pool0 > fee as u128);
+    let (p1, _) = withdraw_checked(&mut w, id, 0, late);
+    let (p2, e2) = withdraw_checked(&mut w, id, 1, 100 * USDC);
+    assert_eq!(e2, fee);
+    assert_eq!((p1 + p2) as u128, pool0);
+    let sh = w.env.venue_market(id).outcome_shares[1];
+    ok(refund(&mut w, id, 2, sh));
+    w.env.check_venue_solvent(&[id]);
+}
+
+/// LP_WITHDRAW's side is the LP class: 0 or 1, and each class withdraws at most its own units.
+#[test]
+fn lp_withdraw_refuses_a_bad_class_or_more_than_the_class_holds() {
+    let mut w = world();
+    let id = create(&mut w, 2, 100 * USDC);
+    ok(lp_add(&mut w, id, 40 * USDC));
+    let late = w.env.venue_market(id).total_lp - 100 * USDC;
+    ok(close(&mut w, id));
+    ok(resolve(&mut w, id, 1));
+    assert_code(lp_withdraw(&mut w, id, 2, 1, 0), venue_code_of(VenueError::BadOutcome));
+    assert_code(lp_withdraw(&mut w, id, 0, late + 1, 0), venue_code_of(VenueError::NothingToWithdraw));
+    assert_code(lp_withdraw(&mut w, id, 1, 100 * USDC + 1, 0), venue_code_of(VenueError::NothingToWithdraw));
+    withdraw_checked(&mut w, id, 0, late);
+    // The founder units are all that is left: the regular class has none.
+    assert_code(lp_withdraw(&mut w, id, 0, 1, 0), venue_code_of(VenueError::NothingToWithdraw));
+    withdraw_checked(&mut w, id, 1, 100 * USDC);
+    assert_eq!(w.env.venue_market(id).total_lp, 0);
+}
+
+/// A market created before the founder tranche (`founder_lp` reads 0, its creator's LP note is sub 0) behaves as
+/// before: every unit is regular and shares the whole pool, creator fee included; side 1 has nothing to withdraw.
+#[test]
+fn a_market_from_before_the_founder_tranche_withdraws_as_before() {
+    let mut w = world();
+    let id = create(&mut w, 2, 100 * USDC);
+    ok(buy(&mut w, id, 1, 15 * USDC));
+    w.env.venue_market_edit(id, |m| m.founder_lp = 0);
+    ok(lp_add(&mut w, id, 30 * USDC));
+    ok(buy(&mut w, id, 2, 10 * USDC));
+    ok(close(&mut w, id));
+    ok(resolve(&mut w, id, 2));
+    let m = w.env.venue_market(id);
+    assert!(m.creator_fees > 0 && m.founder_lp == 0);
+    assert_code(lp_withdraw(&mut w, id, 1, 1, 0), venue_code_of(VenueError::NothingToWithdraw));
+    // The creator's 100 USDC of units: their share of the whole pool, as before this stage.
+    let pool = m.lp_pool_resolved().unwrap();
+    let before = w.env.balance(&w.auth_usdc);
+    ok(lp_withdraw(&mut w, id, 0, 100 * USDC, 0));
+    assert_eq!((w.env.balance(&w.auth_usdc) - before) as u128, (100 * USDC) as u128 * pool / m.total_lp as u128);
+    let rest = w.env.venue_market(id).total_lp;
+    withdraw_checked(&mut w, id, 0, rest);
+    let m = w.env.venue_market(id);
+    assert_eq!((m.total_lp, m.creator_paid), (0, 0));
+    assert_eq!(m.market_credits, m.outcome_shares[1]);
 }
 
 #[test]
@@ -558,7 +705,7 @@ fn pause_never_blocks_exits() {
     // The LP pool on a resolved market is the credits minus the winners' unredeemed shares: the withdraw pays
     // the whole LP supply's share of it, which may be 0 while winners still hold notes, so take a small part.
     let part = w.env.venue_market(id).total_lp / 4;
-    ok(lp_withdraw(&mut w, id, part, 0));
+    ok(lp_withdraw(&mut w, id, 1, part, 0));
     // Unpause.
     let ix = Instruction {
         program_id: VENUE,

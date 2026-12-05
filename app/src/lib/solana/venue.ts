@@ -178,8 +178,11 @@ export async function readVenueCommitteeVote(pda: string, member: string): Promi
   return v?.committee.votes.find((x) => x.member === member)?.outcome ?? null;
 }
 
-/** The venue's own quote (no relayer fee): shares for a buy, USDC for a sell, LP units for an add. */
-export function venueQuote(q: { market: string; action: VenueQuoteAction; amount: bigint; outcome?: number; slippageBps?: number }): Promise<VenueQuoteResponse> {
+/**
+ * The venue's own quote (no relayer fee): shares for a buy, USDC for a sell, LP units for an add. `side`: an LP
+ * withdrawal's LP class (0 regular, the default; 1 the creator's founder LP).
+ */
+export function venueQuote(q: { market: string; action: VenueQuoteAction; amount: bigint; outcome?: number; side?: number; slippageBps?: number }): Promise<VenueQuoteResponse> {
   if (isMockData()) return Promise.resolve(mockVenueQuote(q));
   return call('/v1/venue/quote', () => api.venueQuote(q));
 }

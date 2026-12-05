@@ -4,7 +4,7 @@
 import {
   type PublicKeyLike, bigIntToBytes, bytesToHex, hexToBytes, pubkeyBytes, randomField,
 } from './bytes.js';
-import { ACTION, DEFAULT_VALID_FOR, KIND, MAX_FEE_CEILING, MAX_VALID_FOR, USDC_ASSET } from './constants.js';
+import { ACTION, DEFAULT_VALID_FOR, KIND, LP_CLASS, MAX_FEE_CEILING, MAX_VALID_FOR, USDC_ASSET } from './constants.js';
 import { type ExtFields, extDataHash } from './ext.js';
 import { type NewNoteBlindings, buildSpendCore } from './internal/spend-core.js';
 import { decryptMemo, encryptMemo } from './memo.js';
@@ -93,14 +93,17 @@ export function scanNotes(keys: ViewingKeys | SpendingKeys, leaves: Iterable<Tre
     const plain = decryptMemo(keys.memoKey, leaf.memo);
     if (!plain) continue;
     const ob = ownerBlindFor(keys.pk, plain.blinding, keys.origin);
-    const candidates: [bigint, boolean][] = [[plain.amount, false]];
+    const candidates: [bigint, boolean, number][] = [[plain.amount, false, plain.sub]];
     if (plain.amount === 0n && leaf.mintedAmount !== undefined && leaf.mintedAmount !== null) {
-      candidates.push([leaf.mintedAmount, true]);
+      candidates.push([leaf.mintedAmount, true, plain.sub]);
+      // A MKT_CREATE planned by a client from before the founder class wrote sub 0 in its memo; the program minted
+      // the founder class (sub 1). Without this its creator's LP would be found by nobody.
+      if (plain.kind === KIND.LP && plain.sub === LP_CLASS.REGULAR) candidates.push([leaf.mintedAmount, true, LP_CLASS.FOUNDER]);
     }
-    for (const [amount, minted] of candidates) {
+    for (const [amount, minted, sub] of candidates) {
       let c: bigint;
       try {
-        c = commitment({ kind: plain.kind, asset: plain.asset, sub: plain.sub, amount, ownerBlind: ob });
+        c = commitment({ kind: plain.kind, asset: plain.asset, sub, amount, ownerBlind: ob });
       } catch {
         break;
       }
@@ -112,7 +115,7 @@ export function scanNotes(keys: ViewingKeys | SpendingKeys, leaves: Iterable<Tre
         commitment: c,
         kind: plain.kind,
         asset: plain.asset,
-        sub: plain.sub,
+        sub,
         amount,
         blinding: plain.blinding,
         nullifier: nf,
@@ -486,8 +489,11 @@ export function planTransact(req: TransactRequest): TransactPlan {
     if (req.side !== 0) throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
   } else if (action === ACTION.MKT_CREATE) {
     if (!Number.isInteger(req.side) || req.side < 2 || req.side > 4) throw new Error('side must be the number of outcomes (2..4) for MKT_CREATE');
-  } else if (action === ACTION.LP_ADD || action === ACTION.LP_WITHDRAW) {
-    if (req.side !== 0) throw new Error('side must be 0 for LP_ADD / LP_WITHDRAW');
+  } else if (action === ACTION.LP_ADD) {
+    if (req.side !== 0) throw new Error('side must be 0 for LP_ADD');
+  } else if (action === ACTION.LP_WITHDRAW) {
+    // The side is the LP class the spent notes are (their sub): 0 regular, 1 founder (the creator's).
+    if (req.side !== LP_CLASS.REGULAR && req.side !== LP_CLASS.FOUNDER) throw new Error('side must be the LP class (0 regular, 1 founder) for LP_WITHDRAW');
   } else if (turbo) {
     if (req.side !== 1 && req.side !== 2) throw new Error('side must be 1 (UP) or 2 (DOWN) for TURBO_BET / TURBO_CLAIM');
   } else if (parlayBuy) {
@@ -597,7 +603,7 @@ export function planTransact(req: TransactRequest): TransactPlan {
       : action === ACTION.TURBO_CLAIM
         ? { kind: KIND.TURBO, asset: marketId, sub: req.side }
         : action === ACTION.LP_WITHDRAW
-          ? { kind: KIND.LP, asset: marketId, sub: 0 }
+          ? { kind: KIND.LP, asset: marketId, sub: req.side }
           : action === ACTION.MKT_SELL || action === ACTION.MKT_REDEEM || action === ACTION.MKT_REFUND
             ? { kind: KIND.VENUE_SHARES, asset: marketId, sub: req.side }
             : { kind: KIND.SHARES, asset: marketId, sub: req.side };
@@ -665,6 +671,7 @@ export function planTransact(req: TransactRequest): TransactPlan {
     evidence = { itemId, item, marketId: potMarket, pot, remaining: [pot, marketPda(potMarket)] };
   }
   const side = parlayBuy && legs !== null ? legs.length : req.side;
+  // The creator's LP is the founder class: the program mints MKT_CREATE's note as sub 1 (its side is n, not a class).
   const mintClass: NoteClass | null =
     parlayBuy
       ? { kind: KIND.PARLAY, asset: marketId, sub: 0 }
@@ -676,11 +683,13 @@ export function planTransact(req: TransactRequest): TransactPlan {
         ? { kind: KIND.VENUE_SHARES, asset: marketId, sub: req.side }
         : action === ACTION.TURBO_BET
           ? { kind: KIND.TURBO, asset: marketId, sub: req.side }
-          : action === ACTION.LP_ADD || action === ACTION.MKT_CREATE
-            ? { kind: KIND.LP, asset: marketId, sub: 0 }
-            : withdraw
-              ? null
-              : usdcClass;
+          : action === ACTION.LP_ADD
+            ? { kind: KIND.LP, asset: marketId, sub: LP_CLASS.REGULAR }
+            : action === ACTION.MKT_CREATE
+              ? { kind: KIND.LP, asset: marketId, sub: LP_CLASS.FOUNDER }
+              : withdraw
+                ? null
+                : usdcClass;
 
   const total = req.notes.reduce((s, n) => s + n.amount, 0n);
   if (req.outAmount > total) throw new InsufficientBalanceError(total, req.outAmount);

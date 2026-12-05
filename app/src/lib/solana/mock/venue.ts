@@ -46,6 +46,7 @@ import {
   type VenueMarketState,
 } from '../venue-advance';
 import type { VenueParams, VenueVote, VenueCommittee } from '../venue-accounts';
+import type { VenueLpTranche } from '../chain';
 import { venueIds, venueMath } from '../venue-sdk';
 import { FEATURES, USDC_MINT } from '../config';
 import { mockChain } from './chain';
@@ -101,6 +102,12 @@ export interface MockVenueMarket {
   traderCollateral: bigint;
   creatorFees: bigint;
   lpFees: bigint;
+  /**
+   * The creator's founder LP units still out (MKT_CREATE's sub-1 note) and the creator fees paid to them. Absent on a
+   * market this browser stored before the founder tranche: it behaves as before (every LP unit shares the fee).
+   */
+  founderLp?: bigint;
+  creatorPaid?: bigint;
   createdAt: number;
   trades: number;
   volume: bigint;
@@ -154,7 +161,10 @@ const blank = (n: number, over: Partial<VenueMarketState> = {}): VenueMarketStat
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
-/** A market as MKT_CREATE leaves it (market_ops.rs `create`): liquidity / n in each reserve, LP units = liquidity. */
+/**
+ * A market as MKT_CREATE leaves it (market_ops.rs `create`): liquidity / n in each reserve, LP units = liquidity, all
+ * of them the creator's founder units.
+ */
 function created(metadata: VenueMetadata, liquidity: bigint, closeTs: number, resolutionDeadline: number, at: number): MockVenueMarket {
   const id = venueIds.marketIdFromMetadata(metadata);
   const n = metadata.outcomeLabels.length;
@@ -172,6 +182,8 @@ function created(metadata: VenueMetadata, liquidity: bigint, closeTs: number, re
     traderCollateral: 0n,
     creatorFees: 0n,
     lpFees: 0n,
+    founderLp: liquidity,
+    creatorPaid: 0n,
     createdAt: at,
     trades: 0,
     volume: 0n,
@@ -448,12 +460,14 @@ export function mockVenueDetail(v: MockVenueMarket): VenueMarketDetailResponse {
   const p = MOCK_VENUE_PARAMS;
   const open = m.status === VENUE_STATUS.ACTIVE && now() < m.closeTs;
   const liquidity = v.reserves.reduce((s, x) => s + x, 0n);
+  const tranche: VenueLpTranche = { founder_lp: String(v.founderLp ?? 0n), creator_paid: String(v.creatorPaid ?? 0n) };
   return {
     ...mockVenueSummary(v),
     outcome_collateral: v.outcomeCollateral.slice(0, m.n).map(String),
     outcome_shares: v.outcomeShares.slice(0, m.n).map(String),
     trader_collateral: String(v.traderCollateral),
     fees: { protocol: String(m.protocolFees), creator: String(v.creatorFees), lp: String(v.lpFees) },
+    ...tranche,
     refunds_owed: String(v.traderCollateral),
     voting_deadline: m.totalVoters > 0 ? m.votingDeadline : null,
     dispute_deadline: m.totalVoters > 0 ? m.disputeDeadline : null,
@@ -635,7 +649,8 @@ export function mockVenueVoter(voter: string): VenueVoterResponse {
 }
 
 /** The demo's /v1/venue/quote: the same maths the program runs. */
-export function mockVenueQuote(q: { market: string; action: VenueQuoteResponse['action']; amount: bigint; outcome?: number; slippageBps?: number }): VenueQuoteResponse {
+/** `side`: lp_withdraw's LP class (0 regular, the default; 1 the creator's founder LP), as /v1/venue/quote takes it. */
+export function mockVenueQuote(q: { market: string; action: VenueQuoteResponse['action']; amount: bigint; outcome?: number; side?: number; slippageBps?: number }): VenueQuoteResponse {
   const v = findMarket(mockVenue(), q.market);
   const p = MOCK_VENUE_PARAMS;
   const r = reservesOf(v);
@@ -660,7 +675,7 @@ export function mockVenueQuote(q: { market: string; action: VenueQuoteResponse['
       return { ...base, out: String(a.lpShares), gross: null, min_output: String(withSlip(a.lpShares)), fees: { protocol: '0', creator: '0', lp: '0' }, prices_after: before, avg_price: null };
     }
     if (q.action === 'lp_withdraw') {
-      const out = lpPayout(v, q.amount);
+      const out = lpPayout(v, q.amount, q.side ?? 0).out;
       return { ...base, out: String(out), gross: null, min_output: String(withSlip(out)), fees: { protocol: '0', creator: '0', lp: '0' }, prices_after: before, avg_price: null };
     }
     const out = q.action === 'redeem' ? q.amount : refundOf(v, q.outcome ?? 1, q.amount);
@@ -725,10 +740,18 @@ function refundOf(v: MockVenueMarket, outcome: number, shares: bigint): bigint {
   return venueMath.refundProRata(shares, v.outcomeCollateral[o] ?? 0n, v.outcomeShares[o] ?? 0n);
 }
 
-/** LP_WITHDRAW's pool (market_ops.rs `lp_withdraw`): resolved, what winners are not owed; cancelled, what traders are not. */
-function lpPayout(v: MockVenueMarket, lp: bigint, at = now()): bigint {
+/**
+ * LP_WITHDRAW of `lp` units of LP class `lpClass` (market_ops.rs `lp_withdraw`). The pool: resolved, what winners are
+ * not owed; cancelled, what traders are not. Every unit gets its share of the pool less the creator fee not paid yet;
+ * a founder unit (class 1, the creator's) also its pro-rata part of that fee (`extra`). A class withdraws at most its
+ * own units; a market without founder units has no class 1.
+ */
+function lpPayout(v: MockVenueMarket, lp: bigint, lpClass: number, at = now()): { out: bigint; extra: bigint } {
   const m = live(v, at);
-  if (lp <= 0n || v.totalLp === 0n || lp > v.totalLp) throw new VenueRuleError('NothingToWithdraw', 'There are no LP units to withdraw.');
+  const founder = v.founderLp ?? 0n;
+  if (lpClass !== 0 && lpClass !== 1) throw new VenueRuleError('BadOutcome', 'An LP withdrawal names its LP class: 0 or 1.');
+  const units = lpClass === 1 ? founder : v.totalLp - founder;
+  if (lp <= 0n || v.totalLp === 0n || lp > units) throw new VenueRuleError('NothingToWithdraw', 'There are no LP units to withdraw.');
   let pool: bigint;
   if (m.status === VENUE_STATUS.RESOLVED) {
     if (at < m.resolvedAt + MOCK_VENUE_PARAMS.winnerClaimPriority) throw new VenueRuleError('TradingOpen', 'Winners claim first; LPs withdraw after the priority window.');
@@ -738,7 +761,11 @@ function lpPayout(v: MockVenueMarket, lp: bigint, at = now()): bigint {
   } else {
     throw new VenueRuleError('MarketNotActive', 'LPs withdraw once the market is resolved or cancelled.');
   }
-  return venueMath.removeLiquidity(lp, v.totalLp, pool);
+  const paid = v.creatorPaid ?? 0n;
+  const owed = founder > 0n && v.creatorFees > paid ? v.creatorFees - paid : 0n;
+  const unpaid = owed < pool ? owed : pool;
+  const extra = lpClass === 1 ? (unpaid * lp) / founder : 0n;
+  return { out: venueMath.removeLiquidity(lp, v.totalLp, pool - unpaid) + extra, extra };
 }
 
 export type MockVenueAction = 'create' | 'buy' | 'sell' | 'redeem' | 'refund' | 'lp_add' | 'lp_withdraw';
@@ -809,9 +836,14 @@ export function mockVenueExecute(p: {
         v.m = { ...v.m, marketCredits: v.m.marketCredits + p.amount };
         return { minted: a.lpShares, usdcOut: 0n, market: v };
       }
-      const out = lpPayout(v, p.amount, at);
-      if (out < p.minOutput) throw new VenueRuleError('Slippage', 'Slippage');
+      // LP_WITHDRAW: `outcome` is the LP class spent (0 regular, 1 the creator's founder LP).
+      const { out, extra } = lpPayout(v, p.amount, p.outcome, at);
+      if (out <= 0n || out < p.minOutput) throw new VenueRuleError('Slippage', 'Slippage');
       v.totalLp -= p.amount;
+      if (p.outcome === 1) {
+        v.founderLp = (v.founderLp ?? 0n) - p.amount;
+        v.creatorPaid = (v.creatorPaid ?? 0n) + extra;
+      }
       v.m = { ...v.m, marketCredits: v.m.marketCredits - out };
       return { minted: 0n, usdcOut: out, market: v };
     } catch (e) {

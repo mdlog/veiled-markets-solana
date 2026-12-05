@@ -32,6 +32,13 @@ export const USDC_ASSET = 1n;
 export const SIDE = { YES: 1, NO: 2 } as const;
 export type Side = (typeof SIDE)[keyof typeof SIDE];
 
+/**
+ * The LP note's sub is its class: LP_ADD mints REGULAR units, MKT_CREATE the creator's FOUNDER units, which alone earn
+ * the venue's creator fee (`Market.founder_lp`). LP_WITHDRAW's side names the class it spends.
+ */
+export const LP_CLASS = { REGULAR: 0, FOUNDER: 1 } as const;
+export type LpClass = (typeof LP_CLASS)[keyof typeof LP_CLASS];
+
 export const ACTION = {
   BUY: 1, SELL: 2, REDEEM: 3, WITHDRAW: 4,
   MKT_BUY: 5, MKT_SELL: 6, MKT_REDEEM: 7, MKT_REFUND: 8, LP_ADD: 9, LP_WITHDRAW: 10, MKT_CREATE: 11,

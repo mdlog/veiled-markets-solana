@@ -77,6 +77,9 @@ pub fn create(
     m.resolution_flags = 0;
     m.reserves = reserves;
     m.total_lp = liquidity;
+    // The creator's LP is the founder class (note sub 1): the creator fee is its own (D-4: never a public wallet).
+    m.founder_lp = liquidity;
+    m.creator_paid = 0;
     m.outcome_collateral = [0; 4];
     m.outcome_shares = [0; 4];
     m.trader_collateral = 0;
@@ -237,12 +240,34 @@ pub fn lp_add(m: &mut Market, cfg: &VenueConfig, amount: u64, min_lp: u64, slot:
     Ok(lp)
 }
 
-/// Withdraws `lp` units (NEAR `act_withdraw_lp`): on a resolved market after the winner-claim priority window,
-/// reserving what winners and the fee pots are still owed; on a cancelled one, what the refunds leave.
-/// `resolved_at` is when the winner was set (the priority window runs from then).
-pub fn lp_withdraw(m: &mut Market, lp: u64, min_out: u64, now: i64, resolved_at: i64, priority: i64) -> Result<u64> {
+/// What an LP withdrawal of `lp` units of class `side` pays out of `pool`: `(regular, extra)`.
+///
+/// Every unit, either class, gets its share of the pool less the creator fees not paid yet (`unpaid`); a founder
+/// unit (side 1) also gets its pro-rata part of `unpaid`, so the creator fee goes to the creator's own LP alone and
+/// a later LP never dilutes it. The last founder units (`lp == founder_lp`) take all of `unpaid`. On a market
+/// created before `founder_lp` existed (0), or once every founder unit is out, `unpaid` is 0: every unit is a
+/// regular one and shares the whole pool, as before.
+pub fn lp_withdraw_split(m: &Market, side: u8, lp: u64, pool: u128) -> Result<(u64, u64)> {
+    let founder = m.founder_lp as u128;
+    let unpaid = if founder > 0 { m.creator_fees.saturating_sub(m.creator_paid) as u128 } else { 0 };
+    // The fees are part of the pool, so this binds only on a cancelled market whose LPs lost more than the rest.
+    let unpaid = unpaid.min(pool);
+    let regular = width(veiled_fpmm::lp_tokens_out(lp as u128, m.total_lp as u128, pool - unpaid).map_err(fpmm_err)?)?;
+    let extra = if side == LP_FOUNDER && founder > 0 { width(unpaid * lp as u128 / founder)? } else { 0 };
+    Ok((regular, extra))
+}
+
+/// Withdraws `lp` units of LP class `side` (0 regular, 1 founder; NEAR `act_withdraw_lp`): on a resolved market
+/// after the winner-claim priority window, reserving what winners and the fee pots are still owed; on a cancelled
+/// one, what the refunds leave. `resolved_at` is when the winner was set (the priority window runs from then).
+/// A class withdraws at most its own units: `founder_lp` founder units (none on an older market), `total_lp −
+/// founder_lp` regular ones.
+#[allow(clippy::too_many_arguments)]
+pub fn lp_withdraw(m: &mut Market, side: u8, lp: u64, min_out: u64, now: i64, resolved_at: i64, priority: i64) -> Result<u64> {
+    require!(side == LP_REGULAR || side == LP_FOUNDER, VenueError::BadOutcome);
     require!(lp > 0 && m.total_lp > 0, VenueError::NothingToWithdraw);
-    require!(lp <= m.total_lp, VenueError::NothingToWithdraw);
+    let units = if side == LP_FOUNDER { m.founder_lp } else { m.total_lp.saturating_sub(m.founder_lp) };
+    require!(lp <= units, VenueError::NothingToWithdraw);
     let pool: u128 = if m.is_resolved() {
         require!(now >= resolved_at.saturating_add(priority), VenueError::TradingOpen);
         m.lp_pool_resolved()?
@@ -251,11 +276,16 @@ pub fn lp_withdraw(m: &mut Market, lp: u64, min_out: u64, now: i64, resolved_at:
     } else {
         return err!(VenueError::MarketNotActive);
     };
-    let out = width(veiled_fpmm::lp_tokens_out(lp as u128, m.total_lp as u128, pool).map_err(fpmm_err)?)?;
+    let (regular, extra) = lp_withdraw_split(m, side, lp, pool)?;
+    let out = add(regular, extra)?;
     require!(out > 0 && out >= min_out, VenueError::Slippage);
     require!(m.market_credits >= out, VenueError::InsufficientCollateral);
     m.market_credits -= out;
     m.total_lp -= lp;
+    if side == LP_FOUNDER {
+        m.founder_lp -= lp;
+        m.creator_paid = add(m.creator_paid, extra)?;
+    }
     Ok(out)
 }
 

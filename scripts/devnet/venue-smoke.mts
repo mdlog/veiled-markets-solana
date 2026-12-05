@@ -17,7 +17,7 @@ import {
 import { VeiledApi, toRelayRequest, toWalletLeaves } from '../../packages/sdk/src/api/index.js';
 import type { ActionName } from '../../packages/sdk/src/api/types.js';
 import { hexToBytes } from '../../packages/sdk/src/bytes.js';
-import { ACTION, KIND, USDC_ASSET } from '../../packages/sdk/src/constants.js';
+import { ACTION, KIND, LP_CLASS, USDC_ASSET } from '../../packages/sdk/src/constants.js';
 import { deriveKeys, keyMessageBytes, origin } from '../../packages/sdk/src/notes.js';
 import { PM_AMM_USDC } from '../../packages/sdk/src/pmamm/index.js';
 import { PROGRAM_ID, eventsFromTransaction, ix, screeningInstruction, type LeavesEvent } from '../../packages/sdk/src/program/index.js';
@@ -190,8 +190,10 @@ async function main() {
   // 3. LP_ADD.
   await privately('LP_ADD 11 mUSDC', { action: ACTION.LP_ADD, side: 0, market, marketId, cls: USDC_CLASS, outAmount: LP });
   const after = await sync();
-  const lp = unspentOf(after.notes, { kind: KIND.LP, asset: marketId, sub: 0 });
-  ok(lp.length >= 2, `LP notes: creator ${lp.map((n) => n.amount).join(' + ')} units`);
+  // MKT_CREATE minted the creator's founder LP (sub 1, which takes the creator fee); LP_ADD a regular one (sub 0).
+  const founder = unspentOf(after.notes, { kind: KIND.LP, asset: marketId, sub: LP_CLASS.FOUNDER });
+  const lp = unspentOf(after.notes, { kind: KIND.LP, asset: marketId, sub: LP_CLASS.REGULAR });
+  ok(founder.length >= 1 && lp.length >= 1, `LP notes: creator (founder) ${founder.map((n) => n.amount).join(' + ')} units, added ${lp.map((n) => n.amount).join(' + ')} units`);
 
   console.log('\nstep | signer | user key / mUSDC acct in tx | CU | bytes | explorer');
   for (const r of rows) console.log(`${r.step} | ${r.signer.slice(0, 6)}… | ${r.userKeyInTx} / ${r.userUsdcInTx} | ${r.cu} | ${r.bytes} | ${r.explorer}`);

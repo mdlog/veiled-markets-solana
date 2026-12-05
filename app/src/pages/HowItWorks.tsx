@@ -108,7 +108,7 @@ const mechanisms: Mechanism[] = [
     items: [
       'The Yes and No prices are derived from the pool’s two reserves, and always add up to $1',
       'Every position is a private note, so the venue has no list of holders to read',
-      'Markets are created privately: the creator’s liquidity becomes a private LP note, and the chain stores only a hash of the market’s text',
+      'Markets are created privately: the creator’s liquidity becomes a private Creator LP note, the only LP that earns the market’s 0.5% creator fee, and the chain stores only a hash of the market’s text',
       ...(VENUE_ONLY && FEATURES.create && FEATURES.aiResolver
         ? ['“Describe it to AI” drafts a market from one sentence; an AI review scores it on clarity, verifiability, timing, source and manipulation resistance and checks it for a duplicate, and Create opens when every score is 7 or more']
         : []),
@@ -190,7 +190,7 @@ const mechanisms: Mechanism[] = [
     description: 'Anyone can add liquidity to one of Veiled’s own markets and earn trading fees:',
     items: [
       'Add USDC from your private balance and receive a private LP note',
-      'Earn the 1.0% LP fee on every sell, and the market’s 0.5% creator fee on every trade',
+      'Earn the 1.0% LP fee on every sell (the market’s 0.5% creator fee goes to its creator’s own liquidity)',
       'Liquidity providers carry the pool’s outcome risk: they can get back less than they added',
       'Withdraw your liquidity after the market resolves or is cancelled',
     ],

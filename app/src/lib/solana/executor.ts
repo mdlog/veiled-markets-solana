@@ -221,7 +221,8 @@ async function dispatch(call: AleoCall): Promise<ExecResult> {
           .reduce((s, n) => s + n.amount, 0n);
         if (note.kind === KIND.LP) {
           if (!FEATURES.liquidity) throw new VenueUnavailableError('Withdrawing LP');
-          return venueCall('lp_withdraw', m, 0, held);
+          // The side is the LP class (the note's sub): `held` is that class's notes only (creator LP is sub 1).
+          return venueCall('lp_withdraw', m, note.sub, held);
         }
         if (/^sell_shares/.test(fn)) {
           const amount = leoBig(inputs[2] ?? '0') > 0n ? leoBig(inputs[2] ?? '0') : note.amount;
@@ -305,7 +306,8 @@ async function dispatch(call: AleoCall): Promise<ExecResult> {
     dispute_resolution: 'Disputing a resolution',
     claim_voter_bond: 'Claiming a voter bond',
     claim_dispute_bond: 'Claiming a dispute bond',
-    // On Solana the creator is the private pool: creator fees accrue to the LPs and LP_WITHDRAW pays them.
+    // On Solana the creator is private: creator fees accrue to the creator's own LP note (Creator LP), paid by its
+    // LP_WITHDRAW.
     withdraw_creator_fees: 'Withdrawing creator fees',
     initiate_escalation: 'Escalating to the committee',
     committee_vote_resolve: 'Committee votes',

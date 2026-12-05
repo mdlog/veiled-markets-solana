@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   FpmmError, addLiquidity, buy, buyFeeSplit, collateralAfterSell, fee, fpmmBuy, lpPoolCancelled,
-  lpPoolResolved, lpTokensOut, pricesBps, refundLegacy, refundProRata, removeLiquidity, sell,
+  lpPoolResolved, lpTokensOut, lpWithdrawSplit, pricesBps, refundLegacy, refundProRata, removeLiquidity, sell,
   sellFeeSplit, sellMaxTokens, trySell, voteWinner,
 } from '../src/venue/math.js';
 
@@ -74,6 +74,22 @@ describe('fees, ledger, refunds, vote (not in the vectors)', () => {
     expect(refundProRata(50n, 1_000n, 100n)).toBe(500n);
     expect(refundLegacy(50n, 1_000n, 100n)).toBe(500n);
     expect(() => refundProRata(101n, 1_000n, 100n)).toThrowError(expect.objectContaining({ code: 'Slippage' }));
+  });
+
+  it('lp_withdraw_split: the founder LP tranche (veiled_venue market_ops.rs)', () => {
+    // 300 units, 200 of them founder units; 7 of creator fee unpaid; a pool of 1,000.
+    const m = { totalLp: 300n, founderLp: 200n, creatorFees: 10n, creatorPaid: 3n };
+    // Every unit shares the pool less the unpaid fee; a founder unit also takes 7 × lp / 200, floored.
+    expect(lpWithdrawSplit(m, 0, 100n, 1_000n)).toEqual({ regular: 331n, extra: 0n });
+    expect(lpWithdrawSplit(m, 1, 100n, 1_000n)).toEqual({ regular: 331n, extra: 3n });
+    // The last founder units take all of what is unpaid.
+    expect(lpWithdrawSplit({ ...m, totalLp: 100n, founderLp: 100n, creatorPaid: 6n }, 1, 100n, 1_000n)).toEqual({ regular: 996n, extra: 4n });
+    // A market from before the tranche (founder_lp 0): the whole pool, no fee set aside, nothing extra.
+    expect(lpWithdrawSplit({ ...m, founderLp: 0n }, 0, 100n, 1_000n)).toEqual({ regular: 333n, extra: 0n });
+    expect(lpWithdrawSplit({ ...m, founderLp: 0n }, 1, 100n, 1_000n)).toEqual({ regular: 333n, extra: 0n });
+    // The unpaid fee never exceeds the pool (a cancelled market whose LPs lost the rest).
+    expect(lpWithdrawSplit(m, 1, 200n, 5n)).toEqual({ regular: 0n, extra: 5n });
+    expect(() => lpWithdrawSplit({ ...m, totalLp: 0n }, 0, 1n, 1n)).toThrowError(expect.objectContaining({ code: 'EmptyPool' }));
   });
 
   it('vote_winner: highest bond, ties to the lower outcome', () => {

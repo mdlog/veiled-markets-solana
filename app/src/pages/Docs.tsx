@@ -881,8 +881,9 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
               to 4 outcomes; the app creates and lists two). Its text (question, outcome labels,
               description, category, resolution source) is stored by the API, and the chain keeps only its hash; the
               market id is the low 63 bits of that hash. A market is created privately (<C>MKT_CREATE</C>): the
-              creator&apos;s USDC becomes the first liquidity and comes back as a private LP note. There is no creator
-              account on chain, so the creator fee goes to the market&apos;s liquidity pool.
+              creator&apos;s USDC becomes the first liquidity and comes back as a private creator LP note. There is no
+              creator account on chain, so the creator fee goes to that note alone: withdrawing it pays its share of the
+              pool plus the creator fee not yet paid. Liquidity added later shares the pool, not the creator fee.
             </P>
             {!pm && (
               <>
@@ -915,7 +916,7 @@ sell outcome i, releasing t (gross) for the shares offered:
   seller receives t − protocol fee − creator fee − LP fee`}</CodeBlock>
             <H3>{pm ? <>Fees on Veiled&apos;s own markets (devnet)</> : 'Fees (devnet)'}</H3>
             <Table
-              head={['', 'Protocol', 'Creator (to the LP pool)', 'LP', 'Total']}
+              head={['', 'Protocol', 'Creator (to the creator’s LP)', 'LP', 'Total']}
               rows={[
                 ['Buy (of the amount in)', '0.5%', '0.5%', '—', '1.0%'],
                 ['Sell (of the amount released)', '0.5%', '0.5%', '1.0%', '2.0%'],
@@ -1235,7 +1236,7 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
                 ['7', 'MKT_REDEEM', 'winning venue shares', 'balance', 'pays 1:1 on a resolved market'],
                 ['8', 'MKT_REFUND', 'venue shares', 'balance', 'pro rata from the outcome’s collateral on a cancelled market'],
                 ['9', 'LP_ADD', 'balance', 'venue LP', 'adds liquidity'],
-                ['10', 'LP_WITHDRAW', 'venue LP', 'balance', 'after resolution or cancellation'],
+                ['10', 'LP_WITHDRAW', 'venue LP', 'balance', 'after resolution or cancellation; side = the LP class (0, or 1 for the creator’s LP, which also takes the creator fee)'],
                 ['11', 'MKT_CREATE', 'balance', 'venue LP', 'creates the market (n outcomes, close and resolution deadline in min_output)'],
                 ['12', 'TURBO_BET', 'balance', 'turbo stake', 'bet UP or DOWN on a round'],
                 ['13', 'TURBO_CLAIM', 'turbo stake', 'balance', 'a winner’s payout or a cancelled round’s refund'],
@@ -1414,7 +1415,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/radar/wallet/:wallet', '—', 'a wallet’s pm-AMM positions and its pool deposits and withdrawals'],
                     ['GET /v1/venue/markets', 'status, category (1–8), listed, limit (≤ 200), offset', 'venue markets with metadata, prices, reserves and volume'],
                     ['GET /v1/venue/markets/:id', '—', 'one venue market'],
-                    ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, slippage_bps', 'output, min_output, fees, prices before and after'],
+                    ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, side (lp_withdraw: 0, or 1 for the creator’s LP), slippage_bps', 'output, min_output, fees, prices before and after'],
                     ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
                     ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
                   ]}
@@ -1454,7 +1455,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/venue/markets/:id/history', 'limit (≤ 2,000), from_slot', 'outcome prices after each trade or liquidity change'],
                     ['GET /v1/venue/markets/:id/votes', '—', 'the resolution stage, the bonds required now, the votes, the dispute, the committee and the bond claims'],
                     ['GET /v1/venue/votes', 'voter, limit', 'a wallet’s votes, disputes and committee votes, with each bond’s claim state'],
-                    ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, slippage_bps', 'output, min_output, fees, prices before and after'],
+                    ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, side (lp_withdraw: 0, or 1 for the creator’s LP), slippage_bps', 'output, min_output, fees, prices before and after'],
                     ['GET /v1/quote', 'action, amount, side, market (address), recipient, legs (parlay_buy only), slippage_bps (default 100, at most 5,000)', 'the relayer’s figures: expected output, min_output, relayer and venue fees, rent, buy cap'],
                     ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
                     ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],

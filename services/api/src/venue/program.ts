@@ -180,6 +180,13 @@ export interface VenueMarket {
   parlayLeg: boolean;
   /** This market's cap of one ticket's payout, in bps of its depth; 0 = ParlayGlobals.default_leg_cap_bps. */
   parlayLegCapBps: number;
+  /**
+   * Founder LP units outstanding: the creator's MKT_CREATE LP (kind-3 notes, sub 1), the only units the creator fee
+   * pays. 0 on a market created before the founder tranche (its creator fees go to every LP unit, as before).
+   */
+  founderLp: bigint;
+  /** Creator fees already paid out to founder LP withdrawals. */
+  creatorPaid: bigint;
 }
 
 /** Parlay constants (veiled_venue src/parlay/constants.rs, state.rs). */
@@ -501,6 +508,8 @@ export class VenueProgram {
       snapSlot: num(pick(m, 'snap_slot')),
       parlayLeg: !!pick(m, 'parlay_leg'),
       parlayLegCapBps: num(pick(m, 'parlay_leg_cap_bps')),
+      founderLp: big(pick(m, 'founder_lp')),
+      creatorPaid: big(pick(m, 'creator_paid')),
     };
   }
 

@@ -1638,7 +1638,8 @@ impl Env {
             create_hash: Some(metadata_hash),
         };
         let mut p = self.prepare_venue_spend(&s, venue_market, venue_program, venue_config, venue_vault);
-        p.out_class = Some((KIND_VENUE_LP, id, 0));
+        // The creator's LP is the founder class (sub 1).
+        p.out_class = Some((KIND_VENUE_LP, id, LP_FOUNDER as u64));
         p
     }
 
@@ -1656,7 +1657,8 @@ impl Env {
             ACTION_TURBO_CLAIM => (KIND_TURBO, id, side as u64),
             ACTION_PARLAY_CLAIM => (KIND_PARLAY, id, 0),
             ACTION_EVIDENCE_CLAIM => (KIND_EVIDENCE, id, 0),
-            _ => (KIND_VENUE_LP, id, 0),
+            // LP_WITHDRAW: the LP class its side names (0 regular, 1 founder).
+            _ => (KIND_VENUE_LP, id, side as u64),
         }
     }
 
@@ -1674,7 +1676,8 @@ impl Env {
             ACTION_TURBO_BET => (KIND_TURBO, id, side as u64),
             ACTION_PARLAY_BUY => (KIND_PARLAY, id, 0),
             ACTION_EVIDENCE_COMMIT => (KIND_EVIDENCE, id, 0),
-            _ => (KIND_VENUE_LP, id, 0),
+            ACTION_MKT_CREATE => (KIND_VENUE_LP, id, LP_FOUNDER as u64),
+            _ => (KIND_VENUE_LP, id, LP_REGULAR as u64),
         }
     }
 
@@ -1709,7 +1712,7 @@ impl Env {
             ACTION_TURBO_CLAIM => (KIND_TURBO, id, s.side as u64),
             ACTION_PARLAY_CLAIM => (KIND_PARLAY, id, 0),
             ACTION_EVIDENCE_CLAIM => (KIND_EVIDENCE, id, 0),
-            _ => (KIND_VENUE_LP, id, 0),
+            _ => (KIND_VENUE_LP, id, s.side as u64),
         };
         // The ext binds the venue account: the one account `transact` passes to the venue as `market`.
         let ext_market = venue_market.expect("a venue action's market account");
@@ -2018,6 +2021,20 @@ impl Env {
         let key = venue_market_pda(id);
         let a = self.svm.get_account(&key).unwrap_or_else(|| panic!("venue market {id} at {key} was not created"));
         VenueMarket::try_deserialize(&mut a.data.as_slice()).unwrap()
+    }
+
+    /// Test-only: rewrites market `id`'s account through `f` (e.g. to model a market created before a field was
+    /// carved: the field reads 0 there).
+    pub fn venue_market_edit(&mut self, id: u64, f: impl FnOnce(&mut VenueMarket)) {
+        let key = venue_market_pda(id);
+        let mut a = self.svm.get_account(&key).expect("venue market");
+        let mut m = VenueMarket::try_deserialize(&mut a.data.as_slice()).unwrap();
+        f(&mut m);
+        let mut data = Vec::with_capacity(a.data.len());
+        anchor_lang::AccountSerialize::try_serialize(&m, &mut data).unwrap();
+        assert_eq!(data.len(), a.data.len(), "a Market serializes to its account size");
+        a.data = data;
+        self.svm.set_account(key, a).unwrap();
     }
 
     /// True if the venue market account exists.

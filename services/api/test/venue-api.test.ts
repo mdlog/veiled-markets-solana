@@ -3,6 +3,7 @@
 // (packages/sdk/src/venue/math.ts) called directly; metadata hashes against the SDK's metadataHash.
 import type { AddressInfo } from 'node:net';
 import { Keypair } from '@solana/web3.js';
+import BN from 'bn.js';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { marketIdFromMetadata, metadataBytes, metadataHash, marketPda as sdkMarketPda } from '../../../packages/sdk/src/venue/ids.js';
@@ -36,6 +37,14 @@ const DOC_HASH = hex(metadataHash(DOC));
 const SECOND = 77n;
 const SECOND_PDA = venueProgram.marketPda(SECOND);
 
+/** SECOND: resolved, 100 LP units; `raw` adds IDL fields (e.g. the founder LP tranche). */
+const secondFields = (raw?: Record<string, unknown>) =>
+  marketFields({
+    id: SECOND, n: 2, status: 3, winner: 1, createdAt: NOW - 5_000, resolvedAt: NOW - 10_000, closeTs: NOW - 20_000,
+    reserves: [50_000_000n, 150_000_000n], totalLp: 100_000_000n, outcomeShares: [40_000_000n, 0n], marketCredits: 140_000_000n,
+    ...(raw ? { raw } : {}),
+  });
+
 let app: FastifyInstance;
 let env: VenueEnv;
 let baseDeps: AppDeps;
@@ -45,12 +54,7 @@ beforeAll(async () => {
   env = await makeVenueEnv({ now: () => Math.floor(Date.now() / 1000) });
   // Two live markets: MARKET (3 outcomes, active, described below) and SECOND (2 outcomes, resolved, never described).
   await env.setMarket(marketFields({ closeTs: NOW + 86_400, createdAt: NOW - 100, metadataHash: metadataHash(DOC), reserves: [120_000_000n, 90_000_000n, 90_000_000n] }));
-  await env.setMarket(
-    marketFields({
-      id: SECOND, n: 2, status: 3, winner: 1, createdAt: NOW - 5_000, resolvedAt: NOW - 10_000, closeTs: NOW - 20_000,
-      reserves: [50_000_000n, 150_000_000n], totalLp: 100_000_000n, outcomeShares: [40_000_000n, 0n], marketCredits: 140_000_000n,
-    }),
-  );
+  await env.setMarket(secondFields());
   const cfg = loadConfig({ RPC_URL: 'http://rpc.invalid', CLUSTER: 'localnet', USDC_MINT: USDC, LOG_LEVEL: 'silent', ADMIN_TOKEN: ADMIN, RATE_METADATA_PER_MIN: '4' });
   const screening = new ScreeningService(new DenylistProvider(new Set()), new ScreeningSigner(Keypair.generate().secretKey), { ttlSec: 600, cluster: 3, programId: program.programId });
   const deps: AppDeps = {
@@ -257,6 +261,31 @@ describe('GET /v1/venue/quote: parity with the SDK math on the live Market accou
     expect(wd).toMatchObject({ action: 'lp_withdraw', out: math.lpTokensOut(25_000_000n, 100_000_000n, pool).toString() });
     const redeem = (await quote(`market=${SECOND}&action=redeem&outcome=1&amount=1000000`)).json();
     expect(redeem).toMatchObject({ out: '1000000', min_output: '0' });
+  });
+
+  it('lp_withdraw side = the LP class: the founder units (side 1) also take the unpaid creator fee', async () => {
+    const bn = (v: bigint) => new BN(v.toString());
+    // 60 of SECOND's 100 units are the creator's (founder); 2 USDC of creator fees, 0.5 already paid out.
+    await env.setMarket(secondFields({ founder_lp: bn(60_000_000n), creator_fees: bn(2_000_000n), creator_paid: bn(500_000n) }));
+    try {
+      const m = { totalLp: 100_000_000n, founderLp: 60_000_000n, creatorFees: 2_000_000n, creatorPaid: 500_000n };
+      const pool = math.lpPoolResolved(140_000_000n, 40_000_000n, 0n, true);
+      const founder = math.lpWithdrawSplit(m, 1, 30_000_000n, pool);
+      expect(founder.extra).toBe(750_000n);
+      expect((await quote(`market=${SECOND}&action=lp_withdraw&side=1&amount=30000000`)).json()).toMatchObject({
+        out: (founder.regular + founder.extra).toString(),
+      });
+      // side 0 (the default) shares the pool less the unpaid fee, and only the 40 regular units.
+      const regular = math.lpTokensOut(30_000_000n, 100_000_000n, pool - 1_500_000n);
+      expect((await quote(`market=${SECOND}&action=lp_withdraw&amount=30000000`)).json()).toMatchObject({ out: regular.toString() });
+      const code = async (qs: string) => (await quote(qs)).json().error.code;
+      expect(await code(`market=${SECOND}&action=lp_withdraw&side=0&amount=40000001`)).toBe('nothing_to_withdraw');
+      expect(await code(`market=${SECOND}&action=lp_withdraw&side=2&amount=1000000`)).toBe('bad_side');
+      // The detail view carries the tranche.
+      expect((await get(`/v1/venue/markets/${SECOND}`)).json()).toMatchObject({ founder_lp: '60000000', creator_paid: '500000' });
+    } finally {
+      await env.setMarket(secondFields());
+    }
   });
 
   it('refusals carry the program rule as a code', async () => {

@@ -25,7 +25,8 @@ export interface DisputeDataResult {
 
 /**
  * The market's fee pots. pm-AMM pays its fee to the DAO and the creator directly, so nothing accrues; a venue market
- * accrues protocol, creator and LP fees (the creator's and the LPs' go to the LPs through LP_WITHDRAW).
+ * accrues protocol, creator and LP fees (LP_WITHDRAW pays them: the LP fee to every LP, the creator fee to the
+ * creator's founder LP, the Creator LP).
  */
 export async function getMarketFees(marketId: string, _programId?: string): Promise<MarketFeesData | null> {
   if (FEATURES.venueMarkets && /^\d+$/.test(marketId)) {

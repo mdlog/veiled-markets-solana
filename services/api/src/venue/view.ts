@@ -359,6 +359,8 @@ export function venueDetail(
     outcome_shares: first(m.outcomeShares, m.n),
     trader_collateral: s(m.traderCollateral),
     fees: { protocol: s(m.protocolFees), creator: s(m.creatorFees), lp: s(m.lpFees) },
+    founder_lp: s(m.founderLp),
+    creator_paid: s(m.creatorPaid),
     refunds_owed: s(m.refundsOwed),
     voting_deadline: m.votingDeadline > 0 ? m.votingDeadline : null,
     dispute_deadline: m.disputeDeadline > 0 ? m.disputeDeadline : null,
