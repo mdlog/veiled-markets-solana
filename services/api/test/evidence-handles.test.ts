@@ -51,7 +51,7 @@ async function makeApp() {
   const state = new EvidenceState(VENUE, chain.rpc as never, { historyMinMs: 0 });
   return buildApp({
     config: cfg, repo, clusters: {}, screening, rpcStatus: async () => ({ ok: true, latencyMs: 1, slot: 1 }), version: 'test',
-    evidence: new EvidenceService({ state, repo, now: () => now, outcomes: async () => outcomes, boardTtlMs: 0 }),
+    evidence: new EvidenceService({ state, repo, now: () => now, outcomes: async () => outcomes, boardTtlMs: 0, viewTtlMs: 0 }),
   });
 }
 

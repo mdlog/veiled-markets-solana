@@ -35,7 +35,7 @@ let repo: Repository;
 let chain: EvidenceChain;
 let now = CUTOFF - 3_600;
 
-async function makeApp(over: Record<string, string> = {}) {
+async function makeApp(over: Record<string, string> = {}, viewTtlMs = 0) {
   const dir = mkdtempSync(join(tmpdir(), 'evidence-'));
   const tokenFile = join(dir, 'token');
   writeFileSync(tokenFile, `${TOKEN}\n`, { mode: 0o600 });
@@ -47,7 +47,7 @@ async function makeApp(over: Record<string, string> = {}) {
   const state = new EvidenceState(VENUE, chain.rpc as never, { historyMinMs: 0 });
   return buildApp({
     config: cfg, repo, clusters: {}, screening, rpcStatus: async () => ({ ok: true, latencyMs: 1, slot: 1 }), version: 'test',
-    evidence: new EvidenceService({ state, repo, now: () => now }),
+    evidence: new EvidenceService({ state, repo, now: () => now, viewTtlMs }),
   });
 }
 
@@ -136,6 +136,22 @@ describe('POST /v1/evidence/:marketId/content', () => {
 });
 
 describe('GET /v1/evidence/:marketId', () => {
+  it("keeps a market's view a few seconds, so every open page shares one chain read, and drops it when content arrives", async () => {
+    await app.close();
+    app = await makeApp({}, 5_000);
+    seed();
+    const first = await get(`/v1/evidence/${MARKET_ID}`);
+    expect(first.statusCode).toBe(200);
+    const reads = chain.calls.signatures;
+    expect(reads).toBeGreaterThan(0);
+    const again = await Promise.all([get(`/v1/evidence/${MARKET_ID}`), get(`/v1/evidence/${MARKET_ID}`)]);
+    for (const r of again) expect(r.json()).toEqual(first.json());
+    expect(chain.calls.signatures).toBe(reads);
+    expect((await post(`/v1/evidence/${MARKET_ID}/content`, CONTENT)).statusCode).toBe(201);
+    await get(`/v1/evidence/${MARKET_ID}`);
+    expect(chain.calls.signatures).toBeGreaterThan(reads);
+  });
+
   it('answers pot null with empty lists for a market without a pot', async () => {
     const r = await get('/v1/evidence/5');
     expect(r.statusCode).toBe(200);

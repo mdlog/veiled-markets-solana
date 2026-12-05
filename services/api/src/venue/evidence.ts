@@ -497,6 +497,12 @@ export interface EvidenceServiceDeps {
   outcomes?: () => Promise<Map<string, number>>;
   /** How long the board is kept before it is read again (ms). */
   boardTtlMs?: number;
+  /**
+   * How long one market's view is kept before it is read again (ms; 5 s by default, 0 reads every time). Each read is
+   * a pot account, a getProgramAccounts of its items and a history sync; every open market page polls it, so viewers of
+   * one market share one read and the RPC load follows the markets, not the visitors.
+   */
+  viewTtlMs?: number;
   /** Unix seconds (reveal decisions). */
   now?: () => number;
   /** How long a read waits for the history before it serves what is stored (ms). */
@@ -550,6 +556,7 @@ const BOARD_ITEMS = 50;
 export class EvidenceService {
   private boardCache: { at: number; view: BoardView } | null = null;
   private boardInflight: Promise<BoardView> | null = null;
+  private views = new Map<string, { at: number; p: Promise<EvidenceView> }>();
 
   constructor(private readonly d: EvidenceServiceDeps) {}
 
@@ -557,8 +564,31 @@ export class EvidenceService {
     return this.d.now ? this.d.now() : Math.floor(Date.now() / 1000);
   }
 
-  /** GET /v1/evidence/:marketId. */
-  async view(marketId: bigint): Promise<EvidenceView> {
+  /** GET /v1/evidence/:marketId, kept `viewTtlMs` per market (one read in flight at a time). */
+  view(marketId: bigint): Promise<EvidenceView> {
+    const ttl = this.d.viewTtlMs ?? 5_000;
+    const key = marketId.toString();
+    const t = Date.now();
+    const hit = this.views.get(key);
+    if (hit && t - hit.at < ttl) return hit.p;
+    if (this.views.size >= 1_000) {
+      for (const [k, v] of this.views) if (t - v.at >= ttl) this.views.delete(k);
+      if (this.views.size >= 1_000) this.views.clear();
+    }
+    const entry = { at: t, p: this.readView(marketId) };
+    this.views.set(key, entry);
+    entry.p.catch(() => {
+      if (this.views.get(key) === entry) this.views.delete(key);
+    });
+    return entry.p;
+  }
+
+  /** Drops a market's kept view, so the next read shows what just changed. */
+  private forget(marketId: bigint) {
+    this.views.delete(marketId.toString());
+  }
+
+  private async readView(marketId: bigint): Promise<EvidenceView> {
     const read = await this.d.state.pot(marketId);
     if (!read) return { pot: null, forecast: [], items: [] };
     const items = await this.d.state.items(marketId);
@@ -594,6 +624,7 @@ export class EvidenceService {
       hash, marketId: marketId.toString(), item: hit.address.toBase58(), itemId: hit.item.itemId.toString(), index: hit.item.index,
       note: c.note, links: c.links, salt: c.salt, ...(c.author ? { authorKey: c.author.key, authorSig: c.author.sig } : {}),
     });
+    if (created) this.forget(marketId);
     return { created, hash, index: hit.item.index };
   }
 
