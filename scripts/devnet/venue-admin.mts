@@ -11,6 +11,8 @@
 //   node scripts/devnet/run.mjs venue-admin parlay-fund 300           # mUSDC from the admin's ATA into the pool
 //   node scripts/devnet/run.mjs venue-admin parlay-leg <market id|address> [cap_bps] [--revoke]
 //   node scripts/devnet/run.mjs venue-admin parlay-risk 300 2000      # house margin per leg, aggregate cap per leg market
+//   node scripts/devnet/run.mjs venue-admin pause create,parlay       # set pause bits (trading, create, lp_add, turbo, parlay)
+//   node scripts/devnet/run.mjs venue-admin unpause create,parlay     # clear them; exits (sell aside) are never paused
 //
 // Parlay limits on devnet: NEAR's defaults (min stake 0.1, win fee 2 %, combined odds ≤ 1,000×, leg cap 1 % of a
 // leg's depth) except `max_payout`, 250 mUSDC instead of 100,000, since the devnet pool holds hundreds. The demo legs
@@ -68,6 +70,7 @@ async function readConfig() {
   return coder.decode('VenueConfig', info.data) as Record<string, unknown> & {
     bond_floor_bps: number; pending_eta: { toString(): string }; pending: Record<string, unknown>; committee_quorum: number; vote_bond: { toString(): string };
     creation_fee: { toString(): string };
+    paused: number;
   };
 }
 
@@ -76,7 +79,7 @@ async function status() {
   const eta = Number(c.pending_eta.toString());
   const pending = Object.entries(c.pending).filter(([, v]) => v !== null).map(([k, v]) => `${k}=${String(v)}`);
   console.log(
-    `config ${config.toBase58()}: bond_floor_bps ${c.bond_floor_bps}, vote_bond ${c.vote_bond.toString()}, committee_quorum ${c.committee_quorum}, creation_fee ${c.creation_fee.toString()}`,
+    `config ${config.toBase58()}: bond_floor_bps ${c.bond_floor_bps}, vote_bond ${c.vote_bond.toString()}, committee_quorum ${c.committee_quorum}, creation_fee ${c.creation_fee.toString()}, paused ${pausedNames(c.paused)}`,
   );
   console.log(eta ? `pending: ${pending.join(', ')}; applies after ${new Date(eta * 1000).toISOString()}` : 'pending: none');
   const ci = await conn.getAccountInfo(committee, 'confirmed');
@@ -120,6 +123,30 @@ async function setCreationFee(fee: bigint) {
     programId: VENUE,
     keys: [{ pubkey: admin.publicKey, isSigner: true, isWritable: false }, { pubkey: config, isSigner: false, isWritable: true }],
     data: Buffer.concat([disc('set_creation_fee'), u64le(fee)]),
+  })]);
+  await status();
+}
+
+// The venue's pause bits (constants.rs PAUSE_*). The admin may set them as the guardian can.
+const PAUSE: Record<string, number> = { trading: 1, create: 2, lp_add: 4, turbo: 8, parlay: 16 };
+
+function pausedNames(bits: number) {
+  const on = Object.entries(PAUSE).filter(([, b]) => bits & b).map(([n]) => n);
+  return on.length ? on.join(',') : 'none';
+}
+
+async function setPaused(paused: boolean, names: string) {
+  let bits = 0;
+  for (const n of names.split(',').filter(Boolean)) {
+    const b = PAUSE[n];
+    if (!b) throw new Error(`unknown pause bit ${n}: one of ${Object.keys(PAUSE).join(', ')}`);
+    bits |= b;
+  }
+  if (!bits) throw new Error('name the actions: trading, create, lp_add, turbo, parlay (comma-separated)');
+  await send(`set_paused ${paused} ${pausedNames(bits)}`, [new TransactionInstruction({
+    programId: VENUE,
+    keys: [{ pubkey: admin.publicKey, isSigner: true, isWritable: false }, { pubkey: config, isSigner: false, isWritable: true }],
+    data: Buffer.concat([disc('set_paused'), Buffer.from([paused ? 1 : 0, bits])]),
   })]);
   await status();
 }
@@ -260,9 +287,10 @@ const run = {
   'parlay-status': parlayStatus, 'parlay-init': parlayInit, 'parlay-fund': () => parlayFund(musdc(arg ?? '')),
   'parlay-leg': () => parlayLeg(arg ?? '', Number(arg2 ?? 0), !revoke),
   'parlay-risk': () => parlayRisk(Number(arg ?? NaN), Number(arg2 ?? NaN)),
+  pause: () => setPaused(true, arg ?? ''), unpause: () => setPaused(false, arg ?? ''),
 }[cmd ?? 'status'];
 if (!run) {
   throw new Error('usage: venue-admin status | propose-bond-floor <bps> | apply | committee | creation-fee <mUSDC> | parlay-status | parlay-init '
-    + '| parlay-fund <mUSDC> | parlay-leg <id|address> [cap_bps] [--revoke] | parlay-risk <margin_bps> <exposure_cap_bps>');
+    + '| parlay-fund <mUSDC> | parlay-leg <id|address> [cap_bps] [--revoke] | parlay-risk <margin_bps> <exposure_cap_bps> | pause|unpause <bits>');
 }
 await run();

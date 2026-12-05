@@ -2524,6 +2524,55 @@ export type VeiledVenue = {
       ]
     },
     {
+      "name": "setCreationFee",
+      "docs": [
+        "Admin: the fee every MKT_CREATE pays into the new market's protocol fee pot (≤ 100 USDC; immediate)."
+      ],
+      "discriminator": [
+        30,
+        100,
+        118,
+        0,
+        113,
+        56,
+        97,
+        70
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "fee",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "setEarlyClose",
       "docs": [
         "Admin: open a market to, or withdraw it from, early close by the trading closer."
@@ -3242,6 +3291,125 @@ export type VeiledVenue = {
       "args": []
     },
     {
+      "name": "sweepEvidencePot",
+      "docs": [
+        "Anyone, on a closed pot once every item has claimed or 30 days after the market became final: what the pot",
+        "still holds (forfeits, dust, unclaimed items) to `veiled`'s Treasury USDC; unclaimed items stop claiming."
+      ],
+      "discriminator": [
+        242,
+        123,
+        32,
+        104,
+        165,
+        219,
+        83,
+        227
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "docs": [
+            "Anyone: the sweep only moves what no claim can take any more, and only to Treasury."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The venue PDA: signs the vault transfer."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "docs": [
+            "Final already: `close_evidence_pot` settled it and wrote the result."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  118,
+                  105,
+                  100,
+                  101,
+                  110,
+                  99,
+                  101,
+                  95,
+                  112,
+                  111,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.id",
+                "account": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "to",
+          "docs": [
+            "handler."
+          ],
+          "writable": true,
+          "address": "CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85"
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "voteOutcome",
       "docs": [
         "Any wallet, once trading is over: a bonded vote (USDC into the vault; Vote PDA `[\"vote\", market, voter]`)."
@@ -3855,6 +4023,19 @@ export type VeiledVenue = {
       ]
     },
     {
+      "name": "creationFeeSet",
+      "discriminator": [
+        83,
+        157,
+        199,
+        228,
+        234,
+        75,
+        35,
+        32
+      ]
+    },
+    {
       "name": "disputed",
       "discriminator": [
         186,
@@ -3969,6 +4150,19 @@ export type VeiledVenue = {
         233,
         33,
         161
+      ]
+    },
+    {
+      "name": "evidencePotSwept",
+      "discriminator": [
+        145,
+        50,
+        78,
+        117,
+        45,
+        51,
+        55,
+        141
       ]
     },
     {
@@ -4407,7 +4601,7 @@ export type VeiledVenue = {
     {
       "code": 6029,
       "name": "belowMinLiquidity",
-      "msg": "Amount is below min_liquidity"
+      "msg": "Amount is below min_liquidity (a new market: below creation_fee + min_liquidity)"
     },
     {
       "code": 6030,
@@ -4933,14 +5127,29 @@ export type VeiledVenue = {
       "code": 6134,
       "name": "parlayLegExposure",
       "msg": "Parlay: the open tickets on a leg market would pay more than its aggregate cap of depth"
+    },
+    {
+      "code": 6135,
+      "name": "evidencePotSwept",
+      "msg": "Evidence: the pot was swept to Treasury; its unclaimed items can no longer claim"
+    },
+    {
+      "code": 6136,
+      "name": "evidencePotOpen",
+      "msg": "Evidence: only a closed pot is swept"
+    },
+    {
+      "code": 6137,
+      "name": "evidenceSweepTooEarly",
+      "msg": "Evidence: a sweep waits until every item has claimed or EVIDENCE_SWEEP_DELAY has passed since the market became final"
     }
   ],
   "types": [
     {
       "name": "bondClaimed",
       "docs": [
-        "A bond was claimed (N-23): returned in full on a cancel, with its pro-rata share of the losing bonds on a win,",
-        "plus the resolver reward for the resolver; 0 for a losing vote (its Vote account is closed for the rent)."
+        "A bond was claimed (N-23): returned in full on a cancel, with its pro-rata share of the losing bonds and of the",
+        "resolver reward on a win (`advance::voter_reward`); 0 for a losing vote (its Vote account is closed for the rent)."
       ],
       "type": {
         "kind": "struct",
@@ -4977,6 +5186,9 @@ export type VeiledVenue = {
           },
           {
             "name": "reward",
+            "docs": [
+              "Pro-rata share (by stake) of the resolver reward set aside at resolution."
+            ],
             "type": "u64"
           },
           {
@@ -5182,6 +5394,21 @@ export type VeiledVenue = {
           {
             "name": "field",
             "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "creationFeeSet",
+      "docs": [
+        "The admin set `VenueConfig.creation_fee` (micro-USDC, at most `MAX_CREATION_FEE`; immediate, no timelock)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "fee",
+            "type": "u64"
           }
         ]
       }
@@ -5656,8 +5883,8 @@ export type VeiledVenue = {
       "name": "evidencePot",
       "docs": [
         "One pot per venue market: its terms, the judge's running forecast, and what the judged items moved per outcome.",
-        "`balance` is USDC the vault holds for this pot (the subsidy, plus every stake, less every payout and the funder's",
-        "refund): the venue's solvency rule counts it with the markets' books."
+        "`balance` is USDC the vault holds for this pot (the subsidy, plus every stake, less every payout, the funder's",
+        "refund and a sweep to Treasury): the venue's solvency rule counts it with the markets' books."
       ],
       "type": {
         "kind": "struct",
@@ -5769,7 +5996,8 @@ export type VeiledVenue = {
           {
             "name": "claimed",
             "docs": [
-              "Items claimed."
+              "Items claimed. `sweep_evidence_pot` sets it to `items` (the unclaimed ones forfeit): an unclaimed item with",
+              "`claimed == items` is how a claim knows the pot was swept."
             ],
             "type": "u32"
           },
@@ -5821,7 +6049,7 @@ export type VeiledVenue = {
           {
             "name": "balance",
             "docs": [
-              "What stays for the claims (and the forfeited parts, which nothing moves)."
+              "What stays for the claims (the forfeited parts and the dust stay too, until `sweep_evidence_pot`)."
             ],
             "type": "u64"
           }
@@ -5879,6 +6107,37 @@ export type VeiledVenue = {
                 4
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "evidencePotSwept",
+      "docs": [
+        "`sweep_evidence_pot` moved what a closed pot still held (forfeits, rounding dust and the unclaimed items' share)",
+        "to `veiled`'s Treasury USDC. The pot's unclaimed items can no longer claim."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pot",
+            "type": "pubkey"
+          },
+          {
+            "name": "marketId",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "unclaimedItems",
+            "docs": [
+              "Items that had not claimed when the pot was swept (0 when every item had)."
+            ],
+            "type": "u32"
           }
         ]
       }
@@ -6368,8 +6627,9 @@ export type VeiledVenue = {
           {
             "name": "resolverReward",
             "docs": [
-              "The resolver's reward, set aside from `protocol_fees` at resolution and paid with the resolver's claim",
-              "(N-23: pulled, not pushed). It is part of the vault's books, never of `withdraw_fees`."
+              "The resolver reward still owed: set aside from `protocol_fees` at resolution and paid out pro rata by stake",
+              "with the winning bonds' claims (`advance::voter_reward`; N-23: pulled, not pushed). It is part of the vault's",
+              "books, never of `withdraw_fees`."
             ],
             "type": "u64"
           },
@@ -6477,7 +6737,7 @@ export type VeiledVenue = {
           {
             "name": "liquidity",
             "docs": [
-              "Initial liquidity, in micro-USDC."
+              "Initial liquidity, in micro-USDC: what the creator put in less the creation fee."
             ],
             "type": "u64"
           },
@@ -6485,6 +6745,14 @@ export type VeiledVenue = {
             "name": "lp",
             "docs": [
               "LP units minted to the creator."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "creationFee",
+            "docs": [
+              "The creation fee booked into the market's protocol fee pot (economics stage; appended, so a decoder of the",
+              "older prefix still reads it). 0 while `VenueConfig.creation_fee` is 0."
             ],
             "type": "u64"
           }
@@ -8314,7 +8582,8 @@ export type VeiledVenue = {
           {
             "name": "first",
             "docs": [
-              "The first bond on this outcome: its voter is the market's resolver if the outcome wins (NEAR's first voter)."
+              "The first bond on this outcome (NEAR's first voter). Kept for the layout and the record: since the economics",
+              "stage every winning bond shares the resolver reward pro rata, so it no longer decides who is paid."
             ],
             "type": "bool"
           },
@@ -8328,7 +8597,7 @@ export type VeiledVenue = {
           {
             "name": "reward",
             "docs": [
-              "The resolver reward credited to this vote (at claim time; N-23)."
+              "The resolver reward credited to this vote (its pro-rata share, at claim time; N-23)."
             ],
             "type": "u64"
           },
@@ -8376,7 +8645,8 @@ export type VeiledVenue = {
           {
             "name": "first",
             "docs": [
-              "The first bond on this outcome (its voter is the resolver if the outcome wins)."
+              "The first bond on this outcome. Informational since the economics stage: every winning bond shares the",
+              "resolver reward pro rata (`advance::voter_reward`)."
             ],
             "type": "bool"
           },

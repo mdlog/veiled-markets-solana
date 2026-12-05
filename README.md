@@ -529,9 +529,8 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
 - **Unclaimed turbo stakes go to the Treasury after 30 days**, when `close_round` sweeps the round. Stakes whose
   payout does not exceed the relayer fee cannot be claimed through the relayer.
 - **An unclaimed winning parlay ticket keeps its payout reserved** in the pool's exposure forever. There is no expiry.
-- **The parlay aggregate cap is off until set.** `leg_exposure_cap_bps` is 0 until the admin sets it; until then
-  only the per-ticket cap binds, and a run of winning tickets on one leg can drain the pool down to what the 110 %
-  rule allows. Tickets bought before the upgrade are not counted in any leg's total.
+- **Parlay tickets bought before the 5 Dec upgrade are not counted** in any leg's aggregate total (devnet runs a
+  300 bps margin per leg and an aggregate cap of 100 % of each leg's depth since then).
 - **The twin disagrees in one case.** For a payout above `u64`, the SDK twin reports `MaxPayout` and the program
   reports `Overflow`. The API follows the program (`services/api/VENUE-REPORT.md` W3.7).
 - **A venue market takes at most 255 votes** (`total_voters` is a `u8`).
@@ -540,8 +539,10 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
 - **Fee pots are not refunded on cancel.** Cancelled markets refund traders by collateral and return every bond; the
   creation fee stays in the fee pot for the Treasury.
 - **`PAUSE_TRADING` also stops MKT_SELL.** Holders of a paused market exit by REDEEM or REFUND.
-- **LP economics follow NEAR.** There is no LP fee on a buy, and LP is locked until the market resolves or is
-  cancelled.
+- **LP economics follow NEAR, except the creator fee.** There is no LP fee on a buy, and LP is locked until the market
+  resolves or is cancelled. The creator fee goes to the creator's founder LP alone; markets created before 5 Dec 2026
+  share it with every LP unit. The LP carries the price move: [`ECONOMICS.md`](docs/solana/ECONOMICS.md) works through
+  when a creator breaks even.
 - **Judging costs model calls**, so the resolver caps them per hour and per day; an item left unjudged is refunded.
 
 **Costs and infrastructure**
@@ -779,6 +780,7 @@ File counts are at commit `33a7052` (2 Dec).
 | Resolution you can check, and a venue-only app (3 Dec): the settlement report, the rules-locked card, the AI review's manipulation score and duplicate check, opening at the AI forecast, refunds in Portfolio, the For agents page and starter, 14 real-event markets with pots; pm-AMM taken off the list | `app/`, `services/resolver/`, `scripts/devnet/` | — | `1c375f8`, `250c7c4`, `568b073`, `7f56d6b`, `de7c809`, `55f7498`, `9f0ed74` |
 | The evidence advance and the agent on npm (4 Dec): part of a payout before the result, `veiled-agent` in the SDK, `@veiled-markets/solana` 0.1.0 | `solana/programs/veiled_venue/`, `packages/sdk/`, `app/` | — | `648e707`, `9900588` |
 | Production deployment (4 Dec): Railway, `veiledmarkets.xyz`, Pyth's live price on the turbo chart, light and dark themes, and the build's secret guard | `deploy/railway/`, `scripts/deploy/`, `services/api/`, `app/` | — | `afaefb1`, `4a2e4d3`, `a649ec1`, `86280a8`, `d95a1eb` |
+| The economics stage (5 Dec): every correct voter shares the resolver reward, a creation fee funds each market's resolution, the creator's founder LP takes the creator fee alone, a parlay margin and aggregate cap per leg, evidence pots swept to Treasury, relay fees at Pyth's SOL/USD, [`ECONOMICS.md`](docs/solana/ECONOMICS.md) | `solana/programs/`, `packages/sdk/`, `services/api/`, `app/`, `docs/` | — | `834274e`, `696e959`, `7b5a227`, `9b00875`, `2c152e3` |
 | Rules snapshot, research, positioning, PRD, architecture, NEAR-PORT, evidence design, review, devnet record, submission | `docs/` | 17 | — |
 
 </details>
@@ -829,6 +831,7 @@ from Pyth whether or not anyone bets.
 | [`docs/solana/DEVNET.md`](docs/solana/DEVNET.md) | What is live on devnet, with addresses and signatures; hosting |
 | [`docs/solana/ARCHITECTURE.md`](docs/solana/ARCHITECTURE.md) | Note scheme, circuit, accounts, instructions, events, compliance, HTTP API; change log |
 | [`docs/solana/EVIDENCE-DESIGN.md`](docs/solana/EVIDENCE-DESIGN.md) | Evidence pots and the AI resolver: the design and the scoring |
+| [`docs/solana/ECONOMICS.md`](docs/solana/ECONOMICS.md) | Who pays and who earns: fees, the creation fee, voter rewards, the creator's founder LP, parlay margin, relayer fees, the AI's cost, a market worked through |
 | [`docs/solana/NEAR-PORT.md`](docs/solana/NEAR-PORT.md) | The 54 NEAR features and how each maps to Solana; risks |
 | [`solana/programs/veiled_venue/REPORT.md`](solana/programs/veiled_venue/REPORT.md) | The venue: instructions, invariants, turbo, resolution, parlays, residual risks |
 | [`docs/solana/reviews/program-review-2026-12-02.md`](docs/solana/reviews/program-review-2026-12-02.md) | Security review of `veiled`, with PoCs |

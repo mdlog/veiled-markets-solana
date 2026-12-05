@@ -19,7 +19,7 @@ vi.mock('../config', async (importOriginal) => {
 });
 
 import { mockChain } from './chain';
-import { mockVenue, mockVenueExecute, mockVenueMarket, mockVenuePublic, mockVenueQuote } from './venue';
+import { MOCK_VENUE_PARAMS, mockVenue, mockVenueExecute, mockVenueMarket, mockVenuePublic, mockVenueQuote } from './venue';
 
 const start = Date.now();
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -33,11 +33,12 @@ const exec = (p: Omit<Parameters<typeof mockVenueExecute>[0], 'signature' | 'min
 const quote = (market: string, lp: bigint, side: number) => BigInt(mockVenueQuote({ market, action: 'lp_withdraw', amount: lp, side }).out);
 const state = (id: string) => mockVenue().markets[id]!;
 
-/** A market created with 100 USDC, 50 USDC of LP added, three buys (fees accrue), then cancelled by the admin. */
+/** A market created with 100 USDC of liquidity (plus the creation fee), 50 USDC of LP added, three buys (fees accrue),
+ * then cancelled by the admin. */
 function cancelledMarket(): string {
   const close = nowSec() + 2 * 3_600;
   const v = exec({
-    action: 'create', market: '', outcome: 2, amount: CREATED,
+    action: 'create', market: '', outcome: 2, amount: CREATED + MOCK_VENUE_PARAMS.creationFee,
     create: { metadata: { question: `Founder LP test ${start} ${n}?`, outcomeLabels: ['Yes', 'No'], description: 'test', category: 1, resolutionSource: 'https://example.com' }, closeTs: close, resolutionDeadline: close + 10 * 86_400 },
   }).market;
   exec({ action: 'lp_add', market: v.id, outcome: 0, amount: ADDED });

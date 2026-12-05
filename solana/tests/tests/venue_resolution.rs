@@ -1378,11 +1378,11 @@ fn a_cancelled_market_keeps_the_creation_fee_for_treasury() {
     let id = create(&mut w, 2, 105 * USDC);
     ok(cancel(&mut w, id, &a));
     assert!(w.env.venue_market(id).is_cancelled());
-    // The creator's LP units take back the liquidity, not the fee.
+    // The creator's LP units (all founder units, class 1) take back the liquidity, not the fee.
     let lp = w.env.venue_market(id).total_lp;
-    assert_eq!(lp, 100 * USDC);
+    assert_eq!((lp, w.env.venue_market(id).founder_lp), (100 * USDC, 100 * USDC));
     let before = w.env.balance(&w.auth_usdc);
-    ok(exec(&mut w, id, call(ACTION_LP_WITHDRAW, lp, 0)));
+    ok(exec(&mut w, id, call(ACTION_LP_WITHDRAW, lp, 1)));
     assert_eq!(w.env.balance(&w.auth_usdc) - before, 100 * USDC);
     let m = w.env.venue_market(id);
     assert_eq!((m.market_credits, m.total_lp, m.protocol_fees), (0, 0, 5 * USDC));
