@@ -46,6 +46,7 @@ coverage/
 /supabase/
 /WAVE_5_SUBMISSION.md
 /markets-proposals.md
+/docs/submissions/
 
 # node_modules symlinked to the external build cache (the node_modules/ rule above does not match a symlink)
 node_modules
