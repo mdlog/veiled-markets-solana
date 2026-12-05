@@ -31,4 +31,21 @@ describe('getMarketThumbnail', () => {
     const boxOffice = getMarketThumbnail('Will Avengers: Doomsday open above $300 million at the US box office?', 4);
     expect(boxOffice).toBe(getMarketThumbnail('Who will win the Oscar for Best Picture?', 4));
   });
+
+  it('shows a cinema for the Golden Globes, not the gold bars of a gold market', () => {
+    const globes = getMarketThumbnail('Will Disclosure Day be nominated for Best Motion Picture – Drama at the 84th Golden Globes?', 4);
+    expect(globes).toBe(getMarketThumbnail('Who will win the Oscar for Best Picture?', 4));
+    expect(globes).not.toBe(getMarketThumbnail('Will gold close above $3,000?', 6));
+  });
+
+  it('shows music for a Billboard chart market', () => {
+    const hot100 = getMarketThumbnail('Will Mariah Carey\'s "All I Want for Christmas Is You" be No. 1 on the Billboard Hot 100 dated 12 December 2026?', 4);
+    expect(hot100).toBe(getMarketThumbnail('Who will win the Grammy for Album of the Year?', 4));
+  });
+
+  it('shows a chip for Broadcom and AMD, like Nvidia', () => {
+    const nvidia = getMarketThumbnail('Will Nvidia (NVDA) close at or above $140.00 on Monday 7 December 2026?', 5);
+    expect(getMarketThumbnail('Will Broadcom (AVGO) close at or above $320.00 on Wednesday 9 December 2026?', 5)).toBe(nvidia);
+    expect(getMarketThumbnail('Will Advanced Micro Devices (AMD) close at or above $460.00 on Tuesday 8 December 2026?', 5)).toBe(nvidia);
+  });
 });

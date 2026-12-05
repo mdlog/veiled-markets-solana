@@ -49,6 +49,7 @@ const KEYWORD_IMAGES: Array<[string[], string]> = [
   [['meta', 'facebook', 'instagram'],'https://images.unsplash.com/photo-1636114673156-052a83459fc1?w=80&h=80&fit=crop&q=60'], // VR headset
   [['tesla'],                        'https://images.unsplash.com/photo-1560958089-b8a1929cea89?w=80&h=80&fit=crop&q=60'], // tesla car
   [['nvidia'],                       'https://images.unsplash.com/photo-1591488320449-011701bb6704?w=80&h=80&fit=crop&q=60'], // GPU
+  [['broadcom', 'advanced micro devices'], 'https://images.unsplash.com/photo-1591488320449-011701bb6704?w=80&h=80&fit=crop&q=60'], // chips, like Nvidia
   [['spacex', 'starship'],           'https://images.unsplash.com/photo-1516849841032-87cbac4d88f7?w=80&h=80&fit=crop&q=60'], // rocket
   [['x.ai', 'xai', 'grok'],         'https://images.unsplash.com/photo-1677442136019-21780ecad995?w=80&h=80&fit=crop&q=60'],
 
@@ -65,6 +66,8 @@ const KEYWORD_IMAGES: Array<[string[], string]> = [
 
   // ── Macro & Finance ──
   [['fed ', 'federal reserve', 'fomc', 'interest rate'], 'https://images.unsplash.com/photo-1526304640581-d334cdbbf45e?w=80&h=80&fit=crop&q=60'], // dollar bills
+  // Before 'gold': a Golden Globes market is about film, not bullion.
+  [['golden globe'],                'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=80&h=80&fit=crop&q=60'], // cinema
   [['gold', 'xau'],                'https://images.unsplash.com/photo-1610375461246-83df859d849d?w=80&h=80&fit=crop&q=60'], // gold bars
   [['oil', 'crude', 'opec'],       'https://images.unsplash.com/photo-1611273426858-450d8e3c9fce?w=80&h=80&fit=crop&q=60'], // oil barrels
   [['inflation', 'cpi'],           'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?w=80&h=80&fit=crop&q=60'], // charts
@@ -87,6 +90,7 @@ const KEYWORD_IMAGES: Array<[string[], string]> = [
   [['k-pop', 'kpop', 'bts', 'blackpink'], 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=80&h=80&fit=crop&q=60'],
   [['oscar', 'academy award', 'box office'], 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=80&h=80&fit=crop&q=60'], // cinema
   [['grammy'],                  'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=80&h=80&fit=crop&q=60'],
+  [['billboard', 'hot 100'],    'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=80&h=80&fit=crop&q=60'],
   [['streaming'],               'https://images.unsplash.com/photo-1522869635100-9f4c5e86aa37?w=80&h=80&fit=crop&q=60'],
 ]
 
