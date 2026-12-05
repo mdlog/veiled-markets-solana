@@ -29,6 +29,7 @@ import { ParlayConfirmModal } from './ParlayConfirmModal'
 import { FundingNotice } from './solana/FundingNotice'
 import { fundingText, useFunding } from '@/lib/solana/funding'
 import { usePrivateConfig } from '@/lib/solana/mode'
+import { relayFeeFor, useRelayerFees } from '@/lib/solana/relayer-fees'
 import { useVault } from '@/lib/solana/vault'
 
 const TOKEN_OPTIONS: ParlayTokenType[] = [...ENABLED_TOKEN_KEYS]
@@ -164,8 +165,14 @@ export function ParlaySlip() {
   // of each the user holds. Nothing is deposited inside the buy.
   const vault = useVault()
   const privateCfg = usePrivateConfig()
+  // PARLAY_BUY pays the rent of the Ticket it creates, so its fee is above a trade's (relayer-fees.ts).
+  const relayerFees = useRelayerFees()
+  const parlayRelayFee = BigInt(relayFeeFor(relayerFees, 'parlay_buy', privateCfg?.minFee ?? 0))
+  const parlayRefused = relayerFees?.refused.parlay_buy
+    ? 'The relayer cannot place a parlay right now: the Ticket it pays for costs more than the pool\'s fee cap at this SOL price.'
+    : null
   const funding = useFunding(
-    slipStake > 0n ? slipStake + BigInt(privateCfg?.minFee ?? 0) : 0n,
+    slipStake > 0n ? slipStake + parlayRelayFee : 0n,
     vault.snapshot?.balance ?? null,
     wallet.address ?? null,
     BigInt(privateCfg?.minDeposit ?? 0),
@@ -183,7 +190,7 @@ export function ParlaySlip() {
       ? 'Remove the leg marked above: its market cannot be in a parlay now.'
       : `Remove the ${blockedLegCount} legs marked above: their markets cannot be in a parlay now.`
   const limitMessage = limitsError ?? (limits ? parlayStakeLimitError(slipStake, limits, slipTokenType) : null)
-  const error = legMessage ?? limitMessage ?? balanceError ?? validationMessage
+  const error = legMessage ?? parlayRefused ?? limitMessage ?? balanceError ?? validationMessage
   const canContinue = wallet.connected && !error && !(funding && funding.status !== 'ok')
 
   // The drawer covers the right of the page, where a market's trade panel is: going to another page closes it to its
@@ -484,6 +491,10 @@ export function ParlaySlip() {
                         <div className="mt-3 flex items-center justify-between text-sm">
                           <span className="text-surface-400">Gross payout</span>
                           <span className="text-white">{formatParlayAmount(payout.gross)} {getTokenSymbol(slipTokenType)}</span>
+                        </div>
+                        <div className="mt-2 flex items-center justify-between text-sm">
+                          <span className="text-surface-400">Relayer fee (paid with the stake)</span>
+                          <span className="text-surface-300">{formatParlayAmount(parlayRelayFee, 4)} {getTokenSymbol(slipTokenType)}</span>
                         </div>
                         <div className="mt-2 flex items-center justify-between text-sm">
                           <span className="text-surface-400">Protocol fee</span>

@@ -14,6 +14,8 @@ import { coder, program } from './helpers/program.js';
 import { coderV3, programV3 } from './helpers/idl-v3.js';
 import { body, fixtureMarket, makeEnv, NOW } from './helpers/relay-env.js';
 import { ix as sdkIx } from '../../../packages/sdk/src/program/index.js';
+import { PythSolUsd } from '../src/relayer/sol-price.js';
+import { priceUpdate, pythChain } from './helpers/pyth.js';
 
 const T = fx.transacts;
 const N = fx.negative;
@@ -382,6 +384,55 @@ describe('quote', () => {
     expect(BigInt(w.network_cost_usdc)).toBe(BigInt(Math.ceil(((rent + txFees) / 1e9) * 150 * 1e6)));
     expect(BigInt(w.network_cost_usdc) + BigInt(w.relayer_margin_usdc)).toBe(BigInt(w.relayer_fee));
     expect(BigInt(w.relayer_margin_usdc)).toBeGreaterThan(0n);
+  });
+});
+
+describe('fees at Pyth SOL/USD (RELAYER_SOL_USD=pyth)', () => {
+  // The fixture BUY binds fee 0.1 USDC. Its cost: 5,000 + 20,000 (1M CU) + 2 × 946,560 = 1,918,120 lamports, so with
+  // the 20 % margin 0.1 USDC covers SOL up to $43.45: at $40 the quote is 92,070, at $50 it is 115,088.
+  const policy = { solUsd: 0, marginBps: 2000, priorityMicroLamports: 20_000, cuLimit: 1_000_000, minFee: 10_000n };
+  function pyth(usd: number) {
+    const clock = { ms: NOW * 1000 };
+    const c = pythChain(priceUpdate({ price: BigInt(usd * 1e8), publishTime: NOW - 5 }));
+    const solUsd = new PythSolUsd({ rpc: c.rpc as never, fallbackUsd: 150, now: () => clock.ms });
+    const move = (to: number) => {
+      clock.ms += 61_000;
+      c.env.data = priceUpdate({ price: BigInt(to * 1e8), publishTime: Math.floor(clock.ms / 1000) - 5 });
+    };
+    return { solUsd, move };
+  }
+
+  it('quotes price the lamports at the live price and report it as sol_usd', async () => {
+    const env = await makeEnv({ fees: policy, solUsd: pyth(40).solUsd });
+    const q = await env.svc.quote({ action: 'buy', market: FIX_MARKET, side: 1, amount: 10_000_000n, slippageBps: 100 });
+    expect(q).toMatchObject({ sol_usd: 40, relayer_fee: '92070', network_cost_usdc: '76725' });
+  });
+
+  it('a proof bound to a quote taken just before a price refresh still relays; a fee below every recent quote does not', async () => {
+    const p = pyth(40);
+    const env = await makeEnv({ fees: policy, solUsd: p.solUsd });
+    expect((await env.svc.quote({ action: 'buy', market: FIX_MARKET, side: 1, amount: 10_000_000n, slippageBps: 100 })).relayer_fee).toBe('92070');
+    p.move(50);
+    await expect(env.relay(body(T.BUY))).resolves.toMatchObject({ status: 'confirmed' });
+
+    const dear = await makeEnv({ fees: policy, solUsd: pyth(50).solUsd });
+    const e = await rejects(dear.relay(body(T.BUY)), 'fee_too_low');
+    expect(e.details).toMatchObject({ required: '115088' });
+  });
+
+  it('GET /v1/relayer/fees: each action priced as its quote, with the price and its source', async () => {
+    const env = await makeEnv({ fees: policy, solUsd: pyth(40).solUsd });
+    const t = await env.svc.feeTable();
+    expect(t).toMatchObject({ sol_usd: 40, sol_usd_source: 'pyth', sol_usd_publish_time: NOW - 5, margin_bps: 2000, min_fee: '10000', max_fee: '1000000' });
+    expect(Object.keys(t.actions)).toEqual(['buy', 'sell', 'redeem', 'withdraw']);
+    expect(t.actions.buy).toEqual({ fee: '92070', network_cost_usdc: '76725', rent_lamports: String(2 * NULLIFIER_RENT), tx_fee_lamports: '25000', refused: null });
+    const w = await env.svc.quote({ action: 'withdraw', amount: 1_000_000n, slippageBps: 0 });
+    expect(t.actions.withdraw!.fee).toBe(w.relayer_fee);
+    // Capped at max_fee, as every quote is.
+    env.state.config = { ...env.state.config!, maxFee: 50_000n };
+    expect((await env.svc.feeTable()).actions.sell).toMatchObject({ fee: '50000', refused: null });
+    // A fixed price says so.
+    expect(await (await makeEnv()).svc.feeTable()).toMatchObject({ sol_usd: 0, sol_usd_source: 'fixed', sol_usd_publish_time: null });
   });
 });
 

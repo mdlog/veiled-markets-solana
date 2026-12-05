@@ -103,6 +103,8 @@ import { EvidencePanel } from '@/components/EvidencePanel'
 import { checkFunding, FundingShortError, useFunding, type Funding } from '@/lib/solana/funding'
 import { useVault } from '@/lib/solana/vault'
 import { usePrivateConfig } from '@/lib/solana/mode'
+import { formatUsdc } from '@/lib/solana/format'
+import { minSpend, pricedAt, quickAmountsFrom, relayFeeFor, useRelayerFees } from '@/lib/solana/relayer-fees'
 
 const categoryNames: Record<number, string> = {
   1: 'Politics',
@@ -547,10 +549,15 @@ export function MarketDetail() {
     const num = parseFloat(buyAmount) || 0
     return BigInt(Math.floor(num * 1_000_000))
   }, [buyAmount])
-  const buyMeetsMinTrade = buyAmountMicro >= governanceConfig.minTradeAmount
   // A private buy spends private notes only. Short of them, the ticket offers a separate public deposit first.
   const vault = useVault()
   const privateCfg = usePrivateConfig()
+  // MKT_BUY: the relayer fee comes off the amount first and the venue's min_trade applies to the rest, so the smallest
+  // buy is fee + min_trade (the relayer refuses less before anything is proved: out_amount > fee, BelowMinTrade).
+  const relayerFees = useRelayerFees()
+  const buyRelayFee = relayFeeFor(relayerFees, 'mkt_buy', privateCfg?.minFee ?? 0)
+  const buyMinMicro = BigInt(minSpend(buyRelayFee, Number(governanceConfig.minTradeAmount)))
+  const buyMeetsMinTrade = buyAmountMicro >= buyMinMicro
   const minDeposit = BigInt(privateCfg?.minDeposit ?? 0)
   const liveFunding = useFunding(buyAmountMicro, vault.snapshot?.balance ?? null, wallet.address ?? null, minDeposit)
   const [shortFunding, setShortFunding] = useState<Funding | null>(null)
@@ -566,10 +573,12 @@ export function MarketDetail() {
       return null
     }
 
-    const sharesOut = calculateBuySharesOut(reserves, selectedOutcome, buyAmountMicro, governanceConfig)
+    // The market prices what reaches it: the amount less the relayer fee.
+    const netIn = buyAmountMicro - BigInt(buyRelayFee)
+    const sharesOut = calculateBuySharesOut(reserves, selectedOutcome, netIn, governanceConfig)
     const minShares = calculateMinSharesOut(sharesOut, slippage)
-    const priceImpact = calculateBuyPriceImpact(reserves, selectedOutcome, buyAmountMicro, governanceConfig)
-    const feeBreakdown = calculateFees(buyAmountMicro, governanceConfig)
+    const priceImpact = calculateBuyPriceImpact(reserves, selectedOutcome, netIn, governanceConfig)
+    const feeBreakdown = calculateFees(netIn, governanceConfig)
 
     // Potential payout: winning shares redeem 1:1 (use minShares — matches on-chain record quantity)
     const potentialPayout = Number(minShares) / 1_000_000
@@ -581,7 +590,7 @@ export function MarketDetail() {
       fees: feeBreakdown,
       potentialPayout,
     }
-  }, [reserves, selectedOutcome, buyAmountMicro, slippage, governanceConfig, buyMeetsMinTrade])
+  }, [reserves, selectedOutcome, buyAmountMicro, slippage, governanceConfig, buyMeetsMinTrade, buyRelayFee])
 
   // ---- Sell computed values ----
   const parsedShareRecord = useMemo(() => {
@@ -644,6 +653,9 @@ export function MarketDetail() {
       exceedsBalance: maxSharesUsed > parsedShareRecord.quantity,
     }
   }, [reserves, parsedShareRecord, sellTokensMicro, sellSlippage, governanceConfig, sellMeetsMinTrade])
+  // MKT_SELL pays the relayer fee from the USDC it releases: a sale that does not release more is refused.
+  const sellRelayFee = relayFeeFor(relayerFees, 'mkt_sell', privateCfg?.minFee ?? 0)
+  const sellCoversFee = !sellPreview || sellPreview.netTokens > BigInt(sellRelayFee)
 
   // Sell handler
   const handleSellShares = async () => {
@@ -671,6 +683,10 @@ export function MarketDetail() {
         throw new Error(
           `Minimum trade amount is ${(Number(governanceConfig.minTradeAmount) / 1_000_000).toFixed(6)} ${tokenSymbol}.`
         )
+      }
+
+      if (!sellCoversFee) {
+        throw new Error(`This sale would not cover the ${formatUsdc(sellRelayFee)} relayer fee. Sell more.`)
       }
 
       const tokenType = (market.tokenType || 'NEAR') as 'NEAR' | 'USDCX' | 'USAD'
@@ -708,7 +724,7 @@ export function MarketDetail() {
           type: 'sell',
           marketQuestion: market.question,
           sharesSold: sellPreview.maxSharesUsed,
-          tokensReceived: sellPreview.netTokens,
+          tokensReceived: sellPreview.netTokens - BigInt(sellRelayFee),
           tokenType: market.tokenType || 'NEAR',
         })
 
@@ -927,11 +943,9 @@ export function MarketDetail() {
         throw new Error(`Market is ${statusNames[market.status] || 'not active'} (status: ${market.status}).`)
       }
 
-      // Pre-flight: Minimum trade amount
+      // Pre-flight: the relayer fee plus the venue's minimum trade
       if (!buyMeetsMinTrade) {
-        throw new Error(
-          `Minimum trade amount is ${(Number(governanceConfig.minTradeAmount) / 1_000_000).toFixed(6)} ${tokenSymbol}.`
-        )
+        throw new Error(`The smallest buy is ${formatUsdc(buyMinMicro)}: the relayer fee plus the market's minimum trade.`)
       }
 
       // Pre-flight: no public gas check. Private trades are relayed, and the relayer pays the gas.
@@ -1095,8 +1109,8 @@ export function MarketDetail() {
     setTxId(null)
   }
 
-  // Testnet-sized: faucet balances are a few NEAR, and the contract's minimum trade is 0.001.
-  const quickAmounts = [0.01, 0.05, 0.1, 0.5, 1, 5]
+  // Only amounts that cover the relayer fee and the venue's minimum trade (0.24 to 0.45 USDC at SOL $57 to $150).
+  const quickAmounts = quickAmountsFrom([0.5, 1, 2, 5, 10, 25], Number(buyMinMicro), 5)
 
   // Determine which panels to show based on market status
   // A cancelled market keeps the tab: its voters and disputer take their bonds back there.
@@ -1820,13 +1834,13 @@ export function MarketDetail() {
                               Connect a wallet to see your available balance and submit an encrypted trade.
                             </p>
                           )}
-                          <Tooltip content="A relayer submits your proof and pays the Solana fee, so your wallet never signs the trade" side="bottom">
-                            <p className="text-xs text-surface-600 cursor-help w-fit">
-                              Network fee: none (the relayer pays gas)
+                          <Tooltip content="A relayer submits your proof and pays the Solana fee and the rent of the two nullifier accounts in SOL, so your wallet never signs the trade. Its fee repays that SOL in USDC, plus a margin, and comes off the amount first." side="bottom">
+                            <p className="text-xs text-surface-500 cursor-help w-fit">
+                              Relayer fee: {formatUsdc(buyRelayFee)}{pricedAt(relayerFees) ? ` (${pricedAt(relayerFees)})` : ''}
                             </p>
                           </Tooltip>
                           <p className="text-xs text-surface-500">
-                            Minimum trade: {(Number(governanceConfig.minTradeAmount) / 1_000_000).toFixed(6)} {tokenSymbol}
+                            Minimum buy: {formatUsdc(buyMinMicro)} (the relayer fee and a {formatUsdc(governanceConfig.minTradeAmount)} minimum trade)
                           </p>
                         </div>
 
@@ -1843,7 +1857,7 @@ export function MarketDetail() {
                           <div className="mt-3 flex items-start gap-2 p-2.5 rounded-lg bg-yellow-500/10 border border-yellow-500/20">
                             <AlertCircle className="w-3.5 h-3.5 text-yellow-400 flex-shrink-0 mt-0.5" />
                             <p className="text-xs text-yellow-300 leading-relaxed">
-                              Enter at least {(Number(governanceConfig.minTradeAmount) / 1_000_000).toFixed(6)} {tokenSymbol} to trade under the active governance config.
+                              Enter at least {formatUsdc(buyMinMicro)}: the {formatUsdc(buyRelayFee)} relayer fee comes off first, and the market takes trades of {formatUsdc(governanceConfig.minTradeAmount)} or more.
                             </p>
                           </div>
                         )}
@@ -1884,6 +1898,12 @@ export function MarketDetail() {
                             {formatCredits(tradePreview.fees.protocolFee + tradePreview.fees.creatorFee)} {tokenSymbol}
                           </span>
                         </div>
+                        <div className="flex justify-between mb-2">
+                          <span className="text-surface-400 text-sm">Relayer Fee</span>
+                          <span className="text-surface-300 font-medium text-sm">
+                            {formatUsdc(buyRelayFee)}
+                          </span>
+                        </div>
                         <div className="flex justify-between pt-2 border-t border-white/[0.06]">
                           <span className="text-surface-400 text-sm">Potential Payout (if wins)</span>
                           <span className="text-yes-400 font-bold text-sm">
@@ -1920,7 +1940,7 @@ export function MarketDetail() {
                       ) : governanceConfig.pauseState ? (
                         'Trading Paused'
                       ) : selectedOutcome && buyAmountMicro > 0n && !buyMeetsMinTrade ? (
-                        `Minimum ${(Number(governanceConfig.minTradeAmount) / 1_000_000).toFixed(6)} ${tokenSymbol}`
+                        `Minimum ${formatUsdc(buyMinMicro)}`
                       ) : selectedOutcome && buyAmountMicro > 0n ? (
                         `Buy ${outcomeLabels[selectedOutcome - 1]} Shares`
                       ) : (
@@ -2116,7 +2136,7 @@ export function MarketDetail() {
                             </div>
 
                             <p className="text-xs text-surface-500 mt-3">
-                              Minimum trade: {(Number(governanceConfig.minTradeAmount) / 1_000_000).toFixed(6)} {tokenSymbol}
+                              Minimum trade: {formatUsdc(governanceConfig.minTradeAmount)}; the {formatUsdc(sellRelayFee)} relayer fee comes out of the proceeds
                             </p>
 
                             {governanceConfig.pauseState && (
@@ -2173,12 +2193,25 @@ export function MarketDetail() {
                                 {sellPreview.priceImpact.toFixed(2)}%
                               </span>
                             </div>
+                            <div className="flex justify-between text-sm">
+                              <span className="text-surface-400">Relayer Fee</span>
+                              <span className="text-surface-300">
+                                {formatUsdc(sellRelayFee)}
+                              </span>
+                            </div>
                             <div className="flex justify-between pt-2 border-t border-white/[0.06]">
                               <span className="text-surface-400 text-sm">You Receive</span>
                               <span className="text-yes-400 font-bold">
-                                {formatCredits(sellPreview.netTokens)} {tokenSymbol}
+                                {formatCredits(sellCoversFee ? sellPreview.netTokens - BigInt(sellRelayFee) : 0n)} {tokenSymbol}
                               </span>
                             </div>
+                            {!sellCoversFee && (
+                              <div className="mt-2 p-2 rounded-lg bg-no-500/10 border border-no-500/20">
+                                <p className="text-xs text-no-400">
+                                  This sale would not cover the {formatUsdc(sellRelayFee)} relayer fee. Sell more.
+                                </p>
+                              </div>
+                            )}
                             {sellPreview.exceedsBalance && (
                               <div className="mt-2 p-2 rounded-lg bg-no-500/10 border border-no-500/20">
                                 <p className="text-xs text-no-400">
@@ -2199,10 +2232,10 @@ export function MarketDetail() {
                         {/* Sell Button */}
                         <button
                           onClick={handleSellShares}
-                          disabled={!isWalletConnected || !parsedShareRecord || sellTokensMicro <= 0n || sellPreview?.exceedsBalance || governanceConfig.pauseState || !sellMeetsMinTrade}
+                          disabled={!isWalletConnected || !parsedShareRecord || sellTokensMicro <= 0n || sellPreview?.exceedsBalance || governanceConfig.pauseState || !sellMeetsMinTrade || !sellCoversFee}
                           className={cn(
                             "w-full py-4 rounded-xl font-bold text-lg transition-all flex items-center justify-center gap-2",
-                            isWalletConnected && parsedShareRecord && sellTokensMicro > 0n && !sellPreview?.exceedsBalance && !governanceConfig.pauseState && sellMeetsMinTrade
+                            isWalletConnected && parsedShareRecord && sellTokensMicro > 0n && !sellPreview?.exceedsBalance && !governanceConfig.pauseState && sellMeetsMinTrade && sellCoversFee
                               ? "bg-no-500 hover:bg-no-400 text-on-accent"
                               : "bg-white/[0.04] text-surface-500 cursor-not-allowed"
                           )}

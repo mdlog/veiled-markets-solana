@@ -1415,6 +1415,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/markets', 'status = live | expired | resolved, collateral, registered, q, offset, limit, cluster', 'pm-AMM markets with prices, liquidity, listing and the private buy cap'],
                     ['GET /v1/markets/:market', 'cluster', 'one market, its price history and recent swaps'],
                     ['GET /v1/quote', 'action, amount, side, market, recipient, slippage_bps (default 100, at most 5,000)', 'expected output, min_output, relayer and market fees, rent, buy cap'],
+                    ['GET /v1/relayer/fees', '—', 'each action’s relayer fee now, the SOL/USD price it is priced at, and the actions refused at that price'],
                     ['GET /v1/screen', 'address', 'a screening attestation (address, expires_at, signature) or 403'],
                     ['POST /v1/relay', <>nf1, nf2, market, args (TransactArgs, from the SDK)</>, 'signature, status, idempotent'],
                     ['POST /v1/markets/:market/register', '—', 'registers a pm-AMM market, paid by the relayer'],
@@ -1442,6 +1443,12 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
  "price_before":0.45368550430926746,"price_after":0.458217163055975,"avg_price":0.465256092244153,
  "fee_recipient":"CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85","valid_until_suggested":1796228379,
  "max_fee":"200000","listed":true,"buy_cap":"75063829"}`}</CodeBlock>
+                <P muted>
+                  That quote is from 3 December, when devnet charged only the fee floor (<C>sol_usd</C> 0). Since 5
+                  December the relayer prices the SOL it spends at Pyth&apos;s SOL/USD, as mainnet will, and{' '}
+                  <C>sol_usd</C> is that price: the same buy (1,922,120 lamports) costs 0.132765 mUSDC at SOL $57.56
+                  and 0.345982 at $150, the 20% margin included.
+                </P>
                 <CodeBlock title="GET /v1/venue/quote?market=4009151831334233383&action=buy&outcome=1&amount=1000000">{`{"market":"33nMFd8KFgsA8vHpzf2twmhyDC1s4Bk4NGx7MfogoXhd","action":"buy","outcome":1,"amount_in":"1000000",
  "out":"2037343","gross":null,"min_output":"2016969","slippage_bps":100,
  "fees":{"protocol":"5000","creator":"5000","lp":"0"},
@@ -1467,6 +1474,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/venue/votes', 'voter, limit', 'a wallet’s votes, disputes and committee votes, with each bond’s claim state'],
                     ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, side (lp_withdraw: 0, or 1 for the creator’s LP), slippage_bps', 'output, min_output, fees, prices before and after'],
                     ['GET /v1/quote', 'action, amount, side, market (address), recipient, legs (parlay_buy only), slippage_bps (default 100, at most 5,000)', 'the relayer’s figures: expected output, min_output, relayer and venue fees, rent, buy cap'],
+                    ['GET /v1/relayer/fees', '—', 'each action’s relayer fee now, the SOL/USD price it is priced at, and the actions refused at that price'],
                     ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
                     ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
                     ['GET /v1/evidence/:marketId', '—', 'the pot, the forecast path and every item; texts and salts from the cutoff'],
@@ -1742,7 +1750,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
               head={['Config (Veiled program)', 'Devnet value']}
               rows={[
                 ['cluster', '1 (devnet)'],
-                ['relayer fee (min_fee, max_fee)', '0.01 to 0.2 mUSDC; the program never allows more than 1 USDC'],
+                ['relayer fee (min_fee, max_fee)', '0.01 to 0.2 mUSDC, max_fee raised to 1 (the program’s ceiling) since fees are priced at Pyth’s SOL/USD'],
                 ['deposit (min, max)', '1 to 1,000 mUSDC'],
                 ['wallet_cap_24h', '5,000 mUSDC'],
                 ['tvl_cap', '100,000 mUSDC'],

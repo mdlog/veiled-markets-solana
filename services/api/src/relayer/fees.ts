@@ -1,5 +1,5 @@
-// The relayer's fee: what one private action costs it in SOL, priced in micro-USDC, plus a margin; never below the
-// program's min_fee or the operator floor. The fee is bound in the proof (extDataHash), so the client asks
+// The relayer's fee: what one private action costs it in SOL, priced in micro-USDC at `solUsd` (fixed, or Pyth's
+// SOL/USD: sol-price.ts), plus a margin; never below the program's min_fee or the operator floor. The fee is bound in the proof (extDataHash), so the client asks
 // /v1/quote first and proves with that fee; /v1/relay then requires fee >= the quote at relay time.
 
 export const LAMPORTS_PER_SOL = 1_000_000_000;
@@ -28,6 +28,8 @@ export interface FeeQuote {
   txFeeLamports: number;
   /** All of the above priced at solUsd, before the margin (micro-USDC); part of `fee`. */
   networkUsdc: bigint;
+  /** The SOL/USD price the lamports were priced at (the quote's `sol_usd`). */
+  solUsd: number;
 }
 
 /**
@@ -58,5 +60,6 @@ export function quoteRelayFee(
     rentLamports: nullifierRent + ataRent + marketRent,
     txFeeLamports: signature + priority,
     networkUsdc: networkUsdc > fee ? fee : networkUsdc,
+    solUsd: p.solUsd,
   };
 }

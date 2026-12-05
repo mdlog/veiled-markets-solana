@@ -290,6 +290,26 @@ describe('MKT_CREATE: the creation fee comes out of the liquidity', () => {
   });
 });
 
+describe('GET /v1/relayer/fees with the venue on', () => {
+  it('every venue action, with the Market, Ticket and evidence item rent of the actions that create one', async () => {
+    const at = (solUsd: number) => makeVenueEnv({ fees: { solUsd, marginBps: 2000, priorityMicroLamports: 20_000, cuLimit: 1_000_000, minFee: 10_000n } });
+    const t = await (await at(70)).svc.feeTable();
+    expect(Object.keys(t.actions)).toEqual([
+      'buy', 'sell', 'redeem', 'withdraw', 'mkt_buy', 'mkt_sell', 'mkt_redeem', 'mkt_refund', 'lp_add', 'lp_withdraw', 'mkt_create',
+      'turbo_bet', 'turbo_claim', 'parlay_buy', 'parlay_claim', 'evidence_commit', 'evidence_claim',
+    ]);
+    // A venue trade at $70: 5,000 + 6,000 (300k CU) + 2 × 946,560 lamports = 0.133289 USDC, 0.159947 with the margin.
+    expect(t.actions.mkt_buy).toEqual({ fee: '159947', network_cost_usdc: '133289', rent_lamports: '1893120', tx_fee_lamports: '11000', refused: null });
+    expect(t.actions.mkt_create).toMatchObject({ fee: '510731', rent_lamports: String(2 * NULLIFIER_RENT + rentFor(MARKET_ACCOUNT_BYTES)), refused: null });
+    expect(t.actions.parlay_buy!.rent_lamports).toBe(String(2 * NULLIFIER_RENT + rentFor(218)));
+    expect(t.actions.evidence_commit!.rent_lamports).toBe(String(2 * NULLIFIER_RENT + rentFor(176)));
+    // Above max_fee the relayer creates nothing (the quote's create_fee_above_max); other actions are only capped.
+    const dear = await (await at(1_000)).svc.feeTable();
+    expect(dear.actions.mkt_create).toMatchObject({ fee: '1000000', refused: 'create_fee_above_max' });
+    expect(dear.actions.mkt_buy).toMatchObject({ refused: null });
+  });
+});
+
 describe('/v1/quote for venue actions refuses what the relay would', () => {
   it('a trade at close time, a paused venue, a create below the minimum liquidity, an exit worth less than the fee', async () => {
     const env = await envFor(caseOf('mkt_buy'));

@@ -10,6 +10,7 @@ import { useNavigate } from 'react-router-dom'
 import { useWalletStore } from '@/lib/store'
 import { useVault } from '@/lib/solana/vault'
 import { usePrivateConfig } from '@/lib/solana/mode'
+import { minSpend, pricedAt, relayFeeFor, useRelayerFees } from '@/lib/solana/relayer-fees'
 import { useOneActionFunding } from '@/lib/solana/funding'
 import { FundingNotice } from '@/components/solana/FundingNotice'
 import { config } from '@/lib/config'
@@ -313,6 +314,14 @@ export function CreateMarketPage() {
       .catch(() => {})
     return () => { alive = false }
   }, [])
+  // MKT_CREATE: the relayer fee, which repays the new Market account's rent too, comes off the liquidity before the
+  // venue's min_liquidity applies; above the pool's max_fee the relayer creates nothing (create_fee_above_max).
+  const relayerFees = useRelayerFees()
+  const createRelayFee = relayFeeFor(relayerFees, 'mkt_create')
+  const createRefused = relayerFees?.refused.mkt_create
+    ? 'The relayer cannot create a market right now: the new market account costs more than the pool\'s fee cap at this SOL price. Try again later.'
+    : null
+  const createMinLiquidity = BigInt(minSpend(createRelayFee, Number(venueRules?.minLiquidity ?? 10_000_000n)))
   /** Why the venue would refuse these times or this liquidity (VenueConfig and the program's bounds), or null. */
   const venueTimingError = (closeTs: number, resolutionTs: number, liquidity: bigint): string | null => {
     const now = Math.floor(Date.now() / 1000)
@@ -324,8 +333,10 @@ export function CreateMarketPage() {
       return `The resolution deadline must be at least ${hours > 1 ? `${hours} hours` : `${Math.ceil(minGap / 60)} minutes`} after trading ends (two vote windows and a dispute window).`
     }
     if (resolutionTs - closeTs > 90 * DAY) return 'The resolution deadline can be at most 90 days after trading ends.'
+    if (createRefused) return createRefused
     const minLiq = venueRules?.minLiquidity ?? 1_000_000n
-    if (liquidity < minLiq) return `Initial liquidity must be at least ${formatCredits(minLiq)} USDC.`
+    const need = BigInt(minSpend(createRelayFee, Number(minLiq)))
+    if (liquidity < need) return `Initial liquidity must be at least ${formatCredits(need)} USDC: ${formatCredits(minLiq)} for the pool plus the ${formatCredits(BigInt(createRelayFee))} USDC relayer fee.`
     return null
   }
   // The create transaction's id (a Solana signature once it lands): look up the market it made and show it.
@@ -910,7 +921,7 @@ export function CreateMarketPage() {
                         <p className="text-2xs text-surface-500 mt-2">
                           Seeds the AMM pool. Split equally across outcomes.
                           {VENUE
-                            ? ` Comes from your private balance (at least ${formatCredits(venueRules?.minLiquidity ?? 10_000_000n)} USDC after the relayer fee); you get the LP position, privately.${creationFee > 0n ? ` The market's ${formatCredits(creationFee)} USDC creation fee is spent on top: it funds the market's resolution.` : ''}`
+                            ? ` Comes from your private balance: at least ${formatCredits(createMinLiquidity)} USDC, ${formatCredits(venueRules?.minLiquidity ?? 10_000_000n)} for the pool after the ${formatCredits(BigInt(createRelayFee))} USDC relayer fee${pricedAt(relayerFees) ? ` (${pricedAt(relayerFees)})` : ''}, which repays the new market account's rent. You get the LP position, privately.${creationFee > 0n ? ` The market's ${formatCredits(creationFee)} USDC creation fee is spent on top: it funds the market's resolution.` : ''}`
                             : formData.tokenType === 'NEAR'
                             ? ' Uses public NEAR balance; private credits cannot be used here.'
                             : ` Uses public ${tokenLabel(formData.tokenType)} balance, plus 1.5 public NEAR for the network fee.`}
@@ -945,6 +956,7 @@ export function CreateMarketPage() {
                           { label: 'Outcomes', value: outcomesOf(formData).join(', ') },
                           { label: 'Token', value: tokenLabel(formData.tokenType) },
                           { label: 'Liquidity', value: `${formData.initialLiquidity} ${tokenLabel(formData.tokenType)}` },
+                          ...(VENUE ? [{ label: 'Relayer fee (from the liquidity)', value: `${formatCredits(BigInt(createRelayFee), 4)} USDC` }] : []),
                           ...(VENUE && creationFee > 0n
                             ? [
                                 { label: 'Creation fee', value: `${formatCredits(creationFee)} USDC, to the market's fee pot (pays its resolvers)` },

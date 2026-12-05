@@ -74,6 +74,12 @@ describe('SDK api client ↔ services/api', () => {
     expect((await api.relay(body(fx.transacts.SELL) as never)).idempotent).toBe(true);
   });
 
+  it('relayerFees: each action at the fixed price (0: the floors), the price source, the cap', async () => {
+    const f = await api.relayerFees();
+    expect(f).toMatchObject({ sol_usd: 0, sol_usd_source: 'fixed', sol_usd_publish_time: null, margin_bps: 2000, min_fee: '10000', max_fee: '1000000' });
+    expect(f.actions.withdraw).toEqual({ fee: '10000', network_cost_usdc: '0', rent_lamports: '1893120', tx_fee_lamports: '30000', refused: null });
+  });
+
   it('registerMarket: relayer-paid, idempotent', async () => {
     const market = deriveMarketPda(9_001n);
     env.market = fixtureMarket({ address: market, marketId: 9_001n });

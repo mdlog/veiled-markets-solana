@@ -96,7 +96,7 @@ export function TermsOfService() {
               <li><strong className="text-surface-300">Total:</strong> 1.0% per buy and 2.0% per sell.</li>
               <li><strong className="text-surface-300">Turbo Fee:</strong> 0.5% of every turbo bet, sent to the protocol treasury.</li>
               <li><strong className="text-surface-300">Parlay Fee:</strong> 2% of the payout of a winning parlay, sent to the protocol treasury; each ticket keeps the fee it was bought with.</li>
-              <li><strong className="text-surface-300">Relayer Fee:</strong> each private action pays the relayer 0.01 to 0.2 mUSDC on devnet, bound into its proof and capped at 1 USDC by the program.</li>
+              <li><strong className="text-surface-300">Relayer Fee:</strong> each private action repays the relayer the SOL it spends on it (the transaction fee and the rent of the accounts it creates) at Pyth&apos;s SOL/USD price, plus a 20% margin: about 0.13 mUSDC for a trade at a SOL price of $57, more for an action that creates a market, a parlay ticket or an evidence item. It is bound into the proof, shown before you confirm, and capped at 1 USDC by the program.</li>
             </ul>
             <p className="mt-3 text-surface-400">
               The market fee rates change only after a public timelock (10 minutes on devnet).

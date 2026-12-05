@@ -84,8 +84,17 @@ const Env = z.object({
   RELAYER_PAUSED: bool,
   RELAYER_SECRET_KEY: optStr,
   RELAYER_KEYPAIR_PATH: optStr,
-  // SOL price used to convert the relayer's SOL costs to micro-USDC; 0 = charge only the fee floors (devnet).
-  RELAYER_SOL_USD: num(150, 0),
+  // SOL price used to convert the relayer's SOL costs to micro-USDC (relayer/sol-price.ts): `pyth` = Pyth's SOL/USD now
+  // (Hermes's stream when PYTH_API_KEY is set, else the on-chain account), a number = that price, 0 = only the floors.
+  RELAYER_SOL_USD: z
+    .preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.union([z.literal('pyth'), z.coerce.number().min(0)]))
+    .default(150),
+  // `pyth`: the price used when Pyth has never answered (never 0), how old a Pyth price may be, how long a read is kept,
+  // and the PriceUpdateV2 account read on chain (Pyth's SOL/USD push feed, the same address on devnet and mainnet).
+  RELAYER_SOL_USD_FALLBACK: z.coerce.number().positive().default(150),
+  RELAYER_SOL_USD_MAX_AGE_SEC: int(300, 10, 86_400),
+  RELAYER_SOL_USD_CACHE_SEC: int(60, 1, 3_600),
+  PYTH_SOL_USD_ACCOUNT: optStr.pipe(pubkey.optional()),
   // Removed (§12 F-01): fees go to Treasury USDC, which the program enforces. Set = refuse to start, so an operator
   // who expects fees in their own account finds out now.
   RELAYER_FEE_ACCOUNT: optStr.refine((v) => v === undefined, {
@@ -165,7 +174,10 @@ export interface Config {
     enabled: boolean;
     paused: boolean;
     keypair?: Keypair;
-    solUsd: number;
+    /** A fixed SOL/USD price, or `pyth` (relayer/sol-price.ts). */
+    solUsd: number | 'pyth';
+    /** `pyth` only: the fallback price, the staleness limit, the cache time and the account read. */
+    solUsdPyth: { fallbackUsd: number; maxAgeSec: number; cacheSec: number; account?: string };
     feeMarginBps: number;
     minFee: bigint;
     priorityMicroLamports: number;
@@ -291,6 +303,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       paused: e.RELAYER_PAUSED,
       keypair,
       solUsd: e.RELAYER_SOL_USD,
+      solUsdPyth: {
+        fallbackUsd: e.RELAYER_SOL_USD_FALLBACK,
+        maxAgeSec: e.RELAYER_SOL_USD_MAX_AGE_SEC,
+        cacheSec: e.RELAYER_SOL_USD_CACHE_SEC,
+        account: e.PYTH_SOL_USD_ACCOUNT,
+      },
       feeMarginBps: e.RELAYER_FEE_MARGIN_BPS,
       minFee: BigInt(e.RELAYER_MIN_FEE),
       priorityMicroLamports: e.RELAYER_PRIORITY_MICROLAMPORTS,
@@ -353,7 +371,7 @@ export function describeConfig(c: Config): Record<string, unknown> {
     veiledProgramId: c.veiledProgramId ?? null,
     venueProgramId: c.venueProgramId ?? null,
     indexer: c.indexer.enabled,
-    relayer: c.relayer.enabled ? { paused: c.relayer.paused, feePayer: c.relayer.keypair?.publicKey.toBase58() } : false,
+    relayer: c.relayer.enabled ? { paused: c.relayer.paused, feePayer: c.relayer.keypair?.publicKey.toBase58(), solUsd: c.relayer.solUsd } : false,
     pythHermes: c.pyth.apiKey ? host(c.pyth.hermesUrl) : false,
     screening: { signer: !!c.screening.secretKey, provider: c.screening.range ? 'range' : 'denylist', denylist: c.screening.denylist.size },
   };

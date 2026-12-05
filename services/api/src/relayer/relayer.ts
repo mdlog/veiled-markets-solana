@@ -30,6 +30,8 @@ import {
   type PmAmmMarket,
   type QuoteResponse,
   type RegisterMarketResponse,
+  type RelayerActionFee,
+  type RelayerFeesResponse,
   type RelayResponse,
 } from '../sdk.js';
 import { ApiError, badRequest, conflict, tooMany, unavailable } from '../util/errors.js';
@@ -41,6 +43,7 @@ import { ACTION, ACTION_NAMES, dedupe, MAX_FEE_CEILING, MAX_VALID_FOR, type Mark
 import type { VeiledState } from '../veiled/state.js';
 import type { AltManager } from './alt.js';
 import { quoteRelayFee, type FeePolicy, type FeeQuote } from './fees.js';
+import { FixedSolUsd, type SolUsdPrice, type SolUsdReading } from './sol-price.js';
 import type { RelayInput } from './request.js';
 import { cuLimitFor, isTransientRpcError, SendFailed, SimulationFailed, TxTooLarge, type TxSender } from './sender.js';
 import {
@@ -72,6 +75,8 @@ export interface RelayerOptions {
   log: FastifyBaseLogger;
   clusterCode: number;
   fees: FeePolicy;
+  /** The SOL/USD price fees are priced at (RELAYER_SOL_USD=pyth); absent = `fees.solUsd`, fixed. */
+  solUsd?: SolUsdPrice;
   minValiditySec: number;
   marketEndMarginSec: number;
   maxInflight: number;
@@ -160,9 +165,11 @@ export class RelayService {
   private readonly registering = new Map<string, Promise<RegisterMarketResponse>>();
   private advancing: Promise<string | null> | null = null;
   lastRelay: { at: number; signature: string | null; status: string } | null = null;
+  private readonly price: SolUsdPrice;
 
   constructor(readonly opts: RelayerOptions) {
     this.paused = opts.paused;
+    this.price = opts.solUsd ?? new FixedSolUsd(opts.fees.solUsd);
     this.nfLimiter = new SlidingWindowLimiter(opts.nullifierPer10Min, 600_000);
     this.registerBudget = new SlidingWindowLimiter(opts.registrationsPerHour ?? 30, 3_600_000);
   }
@@ -181,6 +188,16 @@ export class RelayService {
    */
   feeAccount(cfg?: VeiledConfig | null): PublicKey {
     return new PublicKey(cfg?.treasuryUsdc ?? this.opts.program.treasuryUsdcPda);
+  }
+
+  /** The SOL/USD price quotes use now, and where it came from. */
+  solUsd(): Promise<SolUsdReading> {
+    return this.price.current();
+  }
+
+  /** The fee policy at the price a quote uses now. */
+  private async quotePolicy(): Promise<FeePolicy> {
+    return { ...this.opts.fees, solUsd: (await this.price.current()).usd };
   }
 
   /** The program's fee ceiling (§12 F-01); MAX_FEE_CEILING on a program without `max_fee`. */
@@ -302,7 +319,7 @@ export class RelayService {
       const ata = getAssociatedTokenAddressSync(usdcMint, new PublicKey(q.recipient), true);
       if (!(await this.opts.rpc.getAccountInfo(ata, 'confirmed'))) createAtas = 1;
     }
-    const fq = quoteRelayFee(this.opts.fees, { onchainMinFee, createAtas, ed25519Signatures: q.action === 'withdraw' ? 1 : 0 });
+    const fq = quoteRelayFee(await this.quotePolicy(), { onchainMinFee, createAtas, ed25519Signatures: q.action === 'withdraw' ? 1 : 0 });
     // Never more than the program's max_fee (§12 F-01): fees go to Treasury, which reimburses the operator, so a
     // network cost above the ceiling is absorbed rather than refused (an exit must never be priced out).
     const maxFee = this.maxFee(cfg);
@@ -356,7 +373,7 @@ export class RelayService {
       network_fee_lamports: fq.txFeeLamports.toString(),
       network_cost_usdc: fq.networkUsdc.toString(),
       relayer_margin_usdc: (fee - fq.networkUsdc).toString(),
-      sol_usd: this.opts.fees.solUsd,
+      sol_usd: fq.solUsd,
       creates_token_account: createAtas > 0,
       price_before: priceBefore,
       price_after: priceAfter,
@@ -383,7 +400,7 @@ export class RelayService {
     const [cfg, vcfg] = await Promise.all([this.opts.state.getConfig().catch(() => null), venue.state.getConfig(true).catch(() => null)]);
     const create = action === VENUE_ACTION.MKT_CREATE;
     const rent = create ? await venue.state.marketRentLamports() : 0;
-    const fq = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg?.minFee, cuLimit: cuLimitFor(action, this.opts.fees.cuLimit), marketRentLamports: rent });
+    const fq = quoteRelayFee(await this.quotePolicy(), { onchainMinFee: cfg?.minFee, cuLimit: cuLimitFor(action, this.opts.fees.cuLimit), marketRentLamports: rent });
     const maxFee = this.maxFee(cfg);
     // The fee is capped at the program's max_fee (exits are never priced out, §12 F-01); for a new market the cap may
     // cut the margin, never the network cost: when the rent alone exceeds max_fee the relayer does not create it.
@@ -457,7 +474,7 @@ export class RelayService {
       network_fee_lamports: fq.txFeeLamports.toString(),
       network_cost_usdc: fq.networkUsdc.toString(),
       relayer_margin_usdc: (fee - fq.networkUsdc).toString(),
-      sol_usd: this.opts.fees.solUsd,
+      sol_usd: fq.solUsd,
       creates_token_account: false,
       creates_market_account: create,
       price_before: vq && side ? vq.pricesBefore[side - 1]! / 10_000 : null,
@@ -490,7 +507,7 @@ export class RelayService {
     const [cfg, vcfg] = await Promise.all([this.opts.state.getConfig().catch(() => null), venue.state.getConfig(true).catch(() => null)]);
     if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
     const cuLimit = cuLimitFor(action, this.opts.fees.cuLimit);
-    const fq = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg?.minFee, cuLimit });
+    const fq = quoteRelayFee(await this.quotePolicy(), { onchainMinFee: cfg?.minFee, cuLimit });
     const maxFee = this.maxFee(cfg);
     const fee = fq.fee > maxFee ? maxFee : fq.fee;
     if (bet && q.amount <= fee) throw badRequest('amount_too_small', `amount must exceed the relayer fee (${fee})`);
@@ -518,7 +535,7 @@ export class RelayService {
       network_fee_lamports: fq.txFeeLamports.toString(),
       network_cost_usdc: fq.networkUsdc.toString(),
       relayer_margin_usdc: (fee - fq.networkUsdc).toString(),
-      sol_usd: this.opts.fees.solUsd,
+      sol_usd: fq.solUsd,
       creates_token_account: false,
       creates_market_account: false,
       price_before: null,
@@ -557,10 +574,56 @@ export class RelayService {
     // older than the advance). Like any fee it is capped at max_fee; only a created account is refused above it.
     const rent = created + (rentLamports ?? 0);
     const cuLimit = cuLimitFor(action, this.opts.fees.cuLimit);
-    const fq = quoteRelayFee(this.opts.fees, { onchainMinFee: cfg?.minFee, cuLimit, marketRentLamports: rent });
+    const fq = quoteRelayFee(await this.quotePolicy(), { onchainMinFee: cfg?.minFee, cuLimit, marketRentLamports: rent });
     const maxFee = this.maxFee(cfg);
     if (created > 0 && fq.networkUsdc > maxFee) throw createAboveMax(fq.networkUsdc, maxFee, createsWhat(action));
     return { fee: fq.fee > maxFee ? maxFee : fq.fee, fq, maxFee, feeRecipient: cfg ? this.feeAccount(cfg).toBase58() : null, cuLimit };
+  }
+
+  /**
+   * GET /v1/relayer/fees: every action's fee now, priced as its quote would be (the action's CU limit, the account it
+   * creates, the floors, the max_fee cap), with no market and no amount. A token account the relayer would create (a
+   * withdrawal to a wallet without one, a pm-AMM creator without one) is not in it: the quote adds that rent.
+   */
+  async feeTable(): Promise<RelayerFeesResponse> {
+    const [cfg, price] = await Promise.all([this.opts.state.getConfig().catch(() => null), this.price.current()]);
+    const venue = this.opts.venue;
+    const [marketRent, ticketRent, itemRent] = venue
+      ? await Promise.all([venue.state.marketRentLamports(), venue.state.ticketRentLamports(), venue.state.itemRentLamports()])
+      : [0, 0, 0];
+    const policy = { ...this.opts.fees, solUsd: price.usd };
+    const maxFee = this.maxFee(cfg);
+    const row = (action: number, created = 0): RelayerActionFee => {
+      const fq = quoteRelayFee(policy, {
+        onchainMinFee: cfg?.minFee,
+        ed25519Signatures: action === ACTION.WITHDRAW ? 1 : 0,
+        cuLimit: cuLimitFor(action, this.opts.fees.cuLimit),
+        marketRentLamports: created,
+      });
+      return {
+        fee: (fq.fee > maxFee ? maxFee : fq.fee).toString(),
+        network_cost_usdc: fq.networkUsdc.toString(),
+        rent_lamports: fq.rentLamports.toString(),
+        tx_fee_lamports: fq.txFeeLamports.toString(),
+        refused: created > 0 && fq.networkUsdc > maxFee ? 'create_fee_above_max' : null,
+      };
+    };
+    const actions: Record<string, RelayerActionFee> = {};
+    for (const code of [ACTION.BUY, ACTION.SELL, ACTION.REDEEM, ACTION.WITHDRAW]) actions[ACTION_NAMES[code]!] = row(code);
+    if (venue) {
+      const created: Record<number, number> = { [VENUE_ACTION.MKT_CREATE]: marketRent, [VENUE_ACTION.PARLAY_BUY]: ticketRent, [VENUE_ACTION.EVIDENCE_COMMIT]: itemRent };
+      for (const [name, code] of Object.entries(VENUE_ACTION_CODES)) actions[name] = row(code, created[code] ?? 0);
+    }
+    const floor = cfg?.minFee !== undefined && cfg.minFee > this.opts.fees.minFee ? cfg.minFee : this.opts.fees.minFee;
+    return {
+      sol_usd: price.usd,
+      sol_usd_source: price.source,
+      sol_usd_publish_time: price.publishTime,
+      margin_bps: this.opts.fees.marginBps,
+      min_fee: floor.toString(),
+      max_fee: cfg ? maxFee.toString() : null,
+      actions,
+    };
   }
 
   /**
@@ -627,7 +690,7 @@ export class RelayService {
       network_fee_lamports: r.fq.txFeeLamports.toString(),
       network_cost_usdc: r.fq.networkUsdc.toString(),
       relayer_margin_usdc: (fee - r.fq.networkUsdc).toString(),
-      sol_usd: this.opts.fees.solUsd,
+      sol_usd: r.fq.solUsd,
       creates_token_account: false,
       creates_market_account: false,
       creates_ticket_account: buy,
@@ -724,7 +787,7 @@ export class RelayService {
       network_fee_lamports: r.fq.txFeeLamports.toString(),
       network_cost_usdc: r.fq.networkUsdc.toString(),
       relayer_margin_usdc: (fee - r.fq.networkUsdc).toString(),
-      sol_usd: this.opts.fees.solUsd,
+      sol_usd: r.fq.solUsd,
       creates_token_account: false,
       creates_market_account: false,
       creates_ticket_account: false,
@@ -884,7 +947,8 @@ export class RelayService {
     const recipientMissing = recipientAta ? !(await this.opts.rpc.getAccountInfo(recipientAta, 'confirmed')) : false;
     const createAtas = (creator?.missing ? 1 : 0) + (recipientMissing ? 1 : 0);
     const cuLimit = cuLimitFor(action, this.opts.fees.cuLimit);
-    const fq = quoteRelayFee(this.opts.fees, {
+    // Priced at the lowest SOL/USD quoted within the grace window (sol-price.ts): the proof binds the quote's fee.
+    const fq = quoteRelayFee({ ...this.opts.fees, solUsd: await this.price.relayFloor() }, {
       onchainMinFee: cfg.minFee,
       createAtas,
       ed25519Signatures: isWithdraw ? 1 : 0,

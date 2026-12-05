@@ -64,7 +64,10 @@ const EXPECTED: Record<string, string> = {
 const PARAMS = {
   cluster: 1,
   minFee: 10_000n,
-  maxFee: 200_000n,
+  // The program's ceiling: relay fees are priced at Pyth's SOL/USD (run-service.sh), and the rent of a new Market,
+  // Ticket or evidence item crosses 0.2 mUSDC above SOL $33–50. Config held 0.2 until `veiled-admin propose-fees 0.01 1`
+  // and `apply` (600 s timelock); this check refuses a Config still at 0.2.
+  maxFee: 1_000_000n,
   minDeposit: 1_000_000n,
   maxDeposit: 1_000_000_000n,
   walletCap24h: 5_000_000_000n,

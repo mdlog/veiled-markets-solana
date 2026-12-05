@@ -17,6 +17,7 @@ import type {
   QuoteResponse,
   RadarMarketResponse,
   RegisterMarketResponse,
+  RelayerFeesResponse,
   RadarWalletResponse,
   RelayRequest,
   RelayResponse,
@@ -163,6 +164,11 @@ export class VeiledApi {
       recipient: q.recipient,
       legs: q.legs ? legsParam(q.legs) : undefined,
     });
+  }
+
+  /** Each action's relayer fee now (no market, no amount): the minimum an amount must exceed. */
+  relayerFees(): Promise<RelayerFeesResponse> {
+    return this.request('GET', '/v1/relayer/fees');
   }
 
   /** Submits a proven action. Idempotent on (nf1, nf2): resubmitting returns the first signature. */

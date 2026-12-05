@@ -49,7 +49,13 @@ const LIVE_LAG_MS = 1100
 import { FundingNotice } from '@/components/solana/FundingNotice'
 import { useFunding } from '@/lib/solana/funding'
 import { usePrivateConfig } from '@/lib/solana/mode'
+import { formatUsdc } from '@/lib/solana/format'
+import { minSpend, pricedAt, quickAmountsFrom, relayFeeFor, spendError, useRelayerFees } from '@/lib/solana/relayer-fees'
+import { venueTurbo } from '@/lib/solana/venue-sdk'
 import { useVault } from '@/lib/solana/vault'
+
+/** The least a turbo bet must stake once the relayer fee is off (TURBO_MIN_TRADE, micro-USDC). */
+const TURBO_MIN_BET = Number(venueTurbo.TURBO_MIN_TRADE)
 
 // Note: price data comes from the Pyth price account (the API reads it on
 // chain, cached a few seconds), the same account the round is settled from, so
@@ -342,6 +348,10 @@ export function TurboMarketPanel({
 }: TurboMarketPanelProps) {
   const vault = useVault()
   const privateCfg = usePrivateConfig()
+  // TURBO_BET: the relayer fee comes off first and at least 0.001 USDC must remain (TURBO_MIN_TRADE).
+  const relayerFees = useRelayerFees()
+  const betRelayFee = relayFeeFor(relayerFees, 'turbo_bet', privateCfg?.minFee ?? 0)
+  const betMinMicro = minSpend(betRelayFee, TURBO_MIN_BET)
   const { wallet } = useWalletStore()
   const [pool, setPool] = useState<TurboPoolView | null>(null)
   const [marketCredits, setMarketCredits] = useState<bigint | null>(null)
@@ -971,6 +981,11 @@ export function TurboMarketPanel({
     const amountAleo = parseFloat(betAmount)
     if (!Number.isFinite(amountAleo) || amountAleo <= 0) return
     const amountMicro = BigInt(Math.round(amountAleo * 1_000_000))
+    const short = spendError(Number(amountMicro), betRelayFee, TURBO_MIN_BET)
+    if (short) {
+      setErrorMsg(short)
+      return
+    }
     setBusy(side)
     setTxSide(side)
     setTxPhase('building')
@@ -998,7 +1013,7 @@ export function TurboMarketPanel({
         marketQuestion: `${SYMBOL_NAMES[symbol] || symbol} Up or Down`,
         tokenType: 'USDCX',
         // The stake note holds the net stake (after the relayer fee and the 0.5 % venue fee): its claim units.
-        sharesReceived: turboNetStake(amountMicro, BigInt(privateCfg?.minFee ?? 0)),
+        sharesReceived: turboNetStake(amountMicro, BigInt(betRelayFee)),
       })
       // betTurbo returns once the relayed transaction is confirmed: the bet is open, not pending.
       useBetsStore.getState().confirmPendingBet(result.txHash, result.txHash)
@@ -1190,9 +1205,10 @@ export function TurboMarketPanel({
         const amountAleo = parseFloat(betAmount) || 0
         const amountMicro = Math.round(amountAleo * 1_000_000)
         // The relayer fee comes off first, then the venue's 0.5 % (turbo_bet mints amount − fee as the stake).
-        const relayerFee = Math.min(privateCfg?.minFee ?? 0, amountMicro)
+        const relayerFee = Math.min(betRelayFee, amountMicro)
         const fee = Math.floor((amountMicro - relayerFee) * 50 / 10000)
         const toPool = amountMicro - relayerFee - fee
+        const belowMin = amountMicro > 0 && amountMicro < betMinMicro
 
         // Pool state for odds calculation
         const upTotal = Number(pool?.reserveUp ?? 0n) // total_up_amount in turbo pool
@@ -1375,7 +1391,7 @@ export function TurboMarketPanel({
 
                   {/* Quick amount buttons */}
                   <div className="flex flex-wrap gap-2 mt-3">
-                    {[1, 2, 5, 10, 25, 50].map(v => (
+                    {quickAmountsFrom([1, 2, 5, 10, 25, 50], betMinMicro).map(v => (
                       <button
                         key={v}
                         onClick={() => setBetAmount(String(v))}
@@ -1394,17 +1410,20 @@ export function TurboMarketPanel({
                   {/* Info stack */}
                   <div className="mt-3 space-y-1 text-[11px] text-surface-500">
                     <div className="flex items-center justify-between">
-                      <span>Relayer fee</span>
-                      <span className="tabular-nums text-surface-400">{(relayerFee / 1_000_000).toFixed(4)} USDC</span>
+                      <span title={pricedAt(relayerFees) ?? undefined}>Relayer fee</span>
+                      <span className="tabular-nums text-surface-400">{(betRelayFee / 1_000_000).toFixed(4)} USDC</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span>Protocol Fee (0.5%)</span>
                       <span className="tabular-nums text-surface-400">{(fee / 1_000_000).toFixed(4)} USDC</span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span>Minimum trade</span>
-                      <span className="tabular-nums text-surface-400">{((relayerFee + 1000) / 1_000_000).toFixed(4)} USDC</span>
+                      <span>Minimum bet</span>
+                      <span className={cn('tabular-nums', belowMin ? 'text-rose-400' : 'text-surface-400')}>{(betMinMicro / 1_000_000).toFixed(2)} USDC</span>
                     </div>
+                    {belowMin && (
+                      <p className="text-rose-400">Enter at least {formatUsdc(betMinMicro)}: the relayer fee comes off first.</p>
+                    )}
                     {amountAleo > 0 && selectedPayout > 0 && (
                       <div className="flex items-center justify-between pt-1 border-t border-surface-700/30">
                         <span>Potential payout (if wins)</span>
@@ -1428,10 +1447,10 @@ export function TurboMarketPanel({
               {/* Main submit button */}
               <button
                 onClick={() => selectedSide && handleBet(selectedSide)}
-                disabled={!selectedSide || busy != null || amountAleo <= 0 || (funding != null && funding.status !== 'ok')}
+                disabled={!selectedSide || busy != null || amountAleo <= 0 || belowMin || (funding != null && funding.status !== 'ok')}
                 className={cn(
                   'w-full py-3.5 rounded-xl font-bold text-base transition-all flex items-center justify-center gap-2',
-                  selectedSide && amountAleo > 0 && busy == null
+                  selectedSide && amountAleo > 0 && !belowMin && busy == null
                     ? selectedSide === 'UP'
                       ? 'bg-emerald-500 hover:bg-emerald-400 text-on-accent active:scale-[0.98]'
                       : 'bg-rose-500 hover:bg-rose-400 text-on-accent active:scale-[0.98]'
@@ -1447,6 +1466,8 @@ export function TurboMarketPanel({
                   'Select Outcome & Amount'
                 ) : amountAleo <= 0 ? (
                   'Enter Amount'
+                ) : belowMin ? (
+                  `Minimum ${formatUsdc(betMinMicro)}`
                 ) : (
                   <>
                     <ShoppingCart className="w-4 h-4" />
@@ -1533,7 +1554,7 @@ export function TurboMarketPanel({
           <div className="flex items-stretch gap-2 mt-8">
             {/* Buy UP */}
             <button
-              disabled={busy != null || amountAleo <= 0}
+              disabled={busy != null || amountAleo <= 0 || belowMin}
               onClick={() => handleBet('UP')}
               className={cn(
                 'group relative flex-1 flex flex-col items-center justify-center gap-0 py-1 rounded-lg font-bold transition-all overflow-hidden',
@@ -1569,7 +1590,7 @@ export function TurboMarketPanel({
 
             {/* Buy DOWN */}
             <button
-              disabled={busy != null || amountAleo <= 0}
+              disabled={busy != null || amountAleo <= 0 || belowMin}
               onClick={() => handleBet('DOWN')}
               className={cn(
                 'group relative flex-1 flex flex-col items-center justify-center gap-0 py-1 rounded-lg font-bold transition-all overflow-hidden',

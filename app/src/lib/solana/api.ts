@@ -13,6 +13,7 @@ import type {
   MarketSummary,
   QuoteResponse,
   RadarMarketResponse,
+  RelayerFeesResponse,
   RadarWalletResponse,
   ScreenResponse,
   TreeResponse,
@@ -488,6 +489,8 @@ const toBase64 = (b: Uint8Array): string => btoa(String.fromCharCode(...b));
 // ------------------------------------------------------------------ public reads
 
 export const readConfig = (): Promise<ApiConfig> => call('/v1/config', async () => adaptConfig(await api.config()));
+/** Each private action's relayer fee now (relayer-fees.ts reads it through its cache). */
+export const readRelayerFeeTable = (): Promise<RelayerFeesResponse> => call('/v1/relayer/fees', () => api.relayerFees());
 
 /** How many ended markets the list carries (the API sorts them newest first). */
 const ENDED_LIMIT = { expired: 40, resolved: 60 };

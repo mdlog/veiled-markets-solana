@@ -190,11 +190,11 @@ test('live devnet venue: private buy and sell on a venue market, then an optiona
   expect(await txCount(page)).toBe(txBefore)
   expect(await accountsOf(buySig)).not.toContain(me)
 
-  // MKT_SELL part of it.
+  // MKT_SELL part of it: 0.5 USDC, above the relayer fee (priced at Pyth's SOL/USD, 0.34 at SOL $150) it pays.
   await page.getByRole('button', { name: 'Buy More Shares' }).click()
   await page.getByRole('button', { name: 'Sell', exact: true }).click()
   await page.getByRole('button', { name: new RegExp(`${exact(OUTCOME).source}.*shares`) }).first().click()
-  await page.getByPlaceholder('0.00').first().fill('0.3')
+  await page.getByPlaceholder('0.00').first().fill('0.5')
   await page.getByRole('button', { name: /^Sell for/ }).click()
   await expect(page.getByText('Shares Sold!')).toBeVisible({ timeout: 300_000 })
   await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(1)

@@ -15,6 +15,7 @@ import { MarketIndex } from './markets/market-index.js';
 import { Radar } from './markets/radar.js';
 import { AltManager } from './relayer/alt.js';
 import { RelayService } from './relayer/relayer.js';
+import { PythSolUsd } from './relayer/sol-price.js';
 import { TxSender } from './relayer/sender.js';
 import { ScreeningSigner } from './screening/attestation.js';
 import { DenylistProvider, RangeProvider, ScreeningService } from './screening/screening.js';
@@ -96,6 +97,18 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
     };
   }
 
+  // The live turbo price (Pyth Hermes), for display, when the venue is on and a Pyth API key is set. The relayer prices
+  // its fees at its SOL price first when RELAYER_SOL_USD=pyth and the SOL feed is enabled.
+  const livePrices =
+    venueState && cfg.pyth.apiKey
+      ? new HermesStream({
+          url: cfg.pyth.hermesUrl,
+          apiKey: cfg.pyth.apiKey,
+          feedIds: async () => (await venueState.getFeeds()).filter((f) => f.enabled).map((f) => f.feedId),
+          log: proxyLog,
+        })
+      : undefined;
+
   let relayer: RelayService | undefined;
   let indexer: Indexer | undefined;
   if (program && state && cfg.relayer.enabled && cfg.relayer.keypair) {
@@ -125,12 +138,25 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       log: proxyLog,
       clusterCode: cfg.clusterCode,
       fees: {
-        solUsd: cfg.relayer.solUsd,
+        solUsd: cfg.relayer.solUsd === 'pyth' ? cfg.relayer.solUsdPyth.fallbackUsd : cfg.relayer.solUsd,
         marginBps: cfg.relayer.feeMarginBps,
         priorityMicroLamports: cfg.relayer.priorityMicroLamports,
         cuLimit: cfg.relayer.cuLimit,
         minFee: cfg.relayer.minFee,
       },
+      // RELAYER_SOL_USD=pyth: Pyth's SOL/USD now (Hermes first, the on-chain account else), never 0.
+      solUsd:
+        cfg.relayer.solUsd === 'pyth'
+          ? new PythSolUsd({
+              rpc: conn,
+              account: cfg.relayer.solUsdPyth.account,
+              live: livePrices,
+              fallbackUsd: cfg.relayer.solUsdPyth.fallbackUsd,
+              maxAgeSec: cfg.relayer.solUsdPyth.maxAgeSec,
+              cacheSec: cfg.relayer.solUsdPyth.cacheSec,
+              log: proxyLog,
+            })
+          : undefined,
       minValiditySec: cfg.relayer.minValiditySec,
       marketEndMarginSec: cfg.relayer.marketEndMarginSec,
       maxInflight: cfg.relayer.maxInflight,
@@ -145,16 +171,6 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       onSent: (sig) => indexer?.notify(sig),
     });
   }
-  // The live turbo price (Pyth Hermes), for display, when the venue is on and a Pyth API key is set.
-  const livePrices =
-    venueState && cfg.pyth.apiKey
-      ? new HermesStream({
-          url: cfg.pyth.hermesUrl,
-          apiKey: cfg.pyth.apiKey,
-          feedIds: async () => (await venueState.getFeeds()).filter((f) => f.enabled).map((f) => f.feedId),
-          log: proxyLog,
-        })
-      : undefined;
   // Venue events change markets and VenueConfig: drop the cached views.
   const onVenueEvents = (names: string[]) => {
     if (!names.length) return;
@@ -251,6 +267,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
           proofCheck: relayer?.opts.verifier ? (relayer.opts.verifier.setup ?? 'on') : 'off',
           venue: venueProgram?.programId.toBase58() ?? null,
           livePrice: livePrices ? 'pyth hermes' : 'off',
+          relayerSolUsd: relayer ? cfg.relayer.solUsd : null,
           clusters: Object.keys(clusters),
         },
         'service started',
