@@ -6,6 +6,7 @@ import { Landing, Dashboard, MyBets, History, Governance, CreateMarketPage, Term
 import { MarketRoute } from './pages/MarketRoute'
 import { Radar } from './pages/Radar'
 import { Trust } from './pages/Trust'
+import { Standards } from './pages/Standards'
 import { Verify } from './pages/Verify'
 import { VaultProvider } from './lib/solana/vault'
 import { MyParlays } from './pages/MyParlays'
@@ -149,6 +150,8 @@ function App() {
         {/* Radar, Trust and Verify, ported from web/ */}
         {FEATURES.pmamm && <Route path="/radar" element={<Radar />} />}
         <Route path="/trust" element={<Trust />} />
+        {/* The market standards: the markets Veiled refuses before they exist */}
+        <Route path="/standards" element={<Standards />} />
         <Route path="/verify" element={<Verify />} />
 
         {/* The Settings page is gone; its private balance panel lives on Portfolio. */}

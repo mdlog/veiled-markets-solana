@@ -110,7 +110,7 @@ const mechanisms: Mechanism[] = [
       'Every position is a private note, so the venue has no list of holders to read',
       'Markets are created privately: the creator’s liquidity becomes a private Creator LP note, the only liquidity that earns the market’s 0.5% creator fee, and the chain stores only a hash of the market’s text',
       ...(VENUE_ONLY && FEATURES.create && FEATURES.aiResolver
-        ? ['“Describe it to AI” drafts a market from one sentence; an AI review scores it on clarity, verifiability, timing, source and manipulation resistance and checks it for a duplicate, and Create opens when every score is 7 or more']
+        ? ['“Describe it to AI” drafts a market from one sentence; an AI review scores it on clarity, verifiability, timing, source and manipulation resistance and checks it for a duplicate and against the market standards, and Create opens when every score is 7 or more and it breaks no standard']
         : []),
       ...(VENUE_ONLY
         ? ['Rules locked: the market id commits to a hash of the question, outcomes, rules and source, and your browser checks that hash on chain before you trade']

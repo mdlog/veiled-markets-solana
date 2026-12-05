@@ -6,7 +6,7 @@ import {
   Upload, Link, Image, Sparkles,
 } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { useWalletStore } from '@/lib/store'
 import { useVault } from '@/lib/solana/vault'
 import { usePrivateConfig } from '@/lib/solana/mode'
@@ -48,6 +48,9 @@ import { AiDraftForm } from '@/components/create/AiDraftForm'
 import { AiReviewPanel } from '@/components/create/AiReviewPanel'
 import { SourceCheckPanel } from '@/components/create/SourceCheckPanel'
 import { SizeMeter } from '@/components/create/SizeMeter'
+import { StandardsViolation } from '@/components/create/StandardsViolation'
+import { MarketStandardsError, STANDARDS_UNAVAILABLE, type ViolatedStandard } from '@/lib/market-standards'
+import { DataError } from '@/lib/solana/errors'
 
 type CreateStep = 'start' | 'details' | 'timing' | 'review' | 'creating' | 'success' | 'error'
 
@@ -289,6 +292,8 @@ export function CreateMarketPage() {
   const [startMode, setStartMode] = useState<'choose' | 'template' | 'ai'>('choose')
   const [formData, setFormData] = useState<MarketFormData>(initialFormData)
   const [error, setError] = useState<string | null>(null)
+  // The standards the API named when it refused to store this market's metadata (nothing was created or spent).
+  const [refusedFor, setRefusedFor] = useState<ViolatedStandard[] | null>(null)
   const [marketId, setMarketId] = useState<string | null>(null)
   // The market a create transaction made: undefined while it is looked up, null when it did not show.
   const [created, setCreated] = useState<{ hash: string; id: string | null | undefined } | null>(null)
@@ -530,7 +535,7 @@ export function CreateMarketPage() {
     const blocker = publishBlocker({ metaBytes, check: NEEDS_SOURCE_CHECK ? checkedSource : VOTED_SOURCE, review: reviewMsg })
     if (blocker) { setError(blocker); return }
     if (!validateTiming()) { setStep('timing'); return }
-    setIsSubmitting(true); setStep('creating'); setError(null)
+    setIsSubmitting(true); setStep('creating'); setError(null); setRefusedFor(null)
     try {
       const questionHash = await hashToField(formData.question)
       if (!questionHash) throw new Error('Failed to generate question hash')
@@ -695,6 +700,16 @@ export function CreateMarketPage() {
       }
       resolveAndRegister().catch(console.error)
     } catch (err: unknown) {
+      // The API checks the metadata against the market standards before MKT_CREATE: a refusal or an unavailable check
+      // stops here, before any proof or relay, so nothing was spent.
+      if (err instanceof MarketStandardsError) {
+        setRefusedFor(err.violated); setError(err.message); setStep('error'); setIsSubmitting(false)
+        return
+      }
+      if (err instanceof DataError && err.code === 'standards-unavailable') {
+        setError(STANDARDS_UNAVAILABLE); setStep('error'); setIsSubmitting(false)
+        return
+      }
       const errObj = err as any; const msg = errObj?.message || String(err)
       let errorMsg = msg
       if (msg.includes('abort')) errorMsg = 'Network request timed out.'
@@ -1101,12 +1116,25 @@ export function CreateMarketPage() {
                     <div className="w-16 h-16 rounded-full bg-no-400/[0.1] flex items-center justify-center mx-auto mb-4">
                       <AlertCircle className="w-8 h-8 text-no-400" />
                     </div>
-                    <h3 className="text-xl font-display font-bold text-white mb-2">Creation Failed</h3>
-                    <p className="text-surface-400 mb-6 text-sm">{error}</p>
-                    <div className="flex gap-3">
-                      <button onClick={() => { setStep('review'); setIsSubmitting(false) }} className="flex-1 btn-secondary">Go Back</button>
-                      <button onClick={handleCreate} className="flex-1 btn-primary">Try Again</button>
-                    </div>
+                    <h3 className="text-xl font-display font-bold text-white mb-2">{refusedFor ? 'Veiled will not list this market' : 'Creation Failed'}</h3>
+                    {refusedFor ? (
+                      <>
+                        <div className="mb-6">
+                          <StandardsViolation title="It breaks the market standards. Nothing was created and nothing was spent." violated={refusedFor}>
+                            {refusedFor.length === 0 && error}
+                          </StandardsViolation>
+                        </div>
+                        <button onClick={() => { setRefusedFor(null); setError(null); setStep('details'); setIsSubmitting(false) }} className="btn-primary w-full">Edit the market</button>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-surface-400 mb-6 text-sm">{error}</p>
+                        <div className="flex gap-3">
+                          <button onClick={() => { setStep('review'); setIsSubmitting(false) }} className="flex-1 btn-secondary">Go Back</button>
+                          <button onClick={handleCreate} className="flex-1 btn-primary">Try Again</button>
+                        </div>
+                      </>
+                    )}
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -1176,6 +1204,20 @@ export function CreateMarketPage() {
                       </li>
                     ))}
                   </ul>
+                </div>
+                <div className="glass-card p-6">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Shield className="w-4 h-4 text-brand-400" />
+                    <h3 className="text-sm font-semibold text-white">Market standards</h3>
+                  </div>
+                  <p className="text-xs text-surface-400 leading-relaxed">
+                    Veiled does not list markets on a named person&apos;s death or health, violence, crimes against a named
+                    target, private people or minors, outcomes a trader controls, sexual or hateful content, or questions
+                    with no public answer.{' '}
+                    <RouterLink to="/standards" target="_blank" rel="noopener noreferrer" className="text-brand-400 hover:text-brand-300 underline underline-offset-2">
+                      Read the market standards
+                    </RouterLink>
+                  </p>
                 </div>
                 <div className="glass-card p-6">
                   <div className="flex items-center gap-2 mb-3">

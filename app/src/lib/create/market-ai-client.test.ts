@@ -19,6 +19,7 @@ import {
   type ReviewRequest,
   type SourceCheck,
 } from './market-ai-client';
+import { MarketStandardsError } from '../market-standards';
 
 const SOURCE = 'https://api.frankfurter.dev/v1/2026-11-20?from=USD&to=IDR';
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -204,6 +205,30 @@ describe('AI drafting and review', () => {
     await expect(requestReview(reviewInput)).rejects.toMatchObject({ reason: 'declined' });
     vi.stubGlobal('fetch', vi.fn(async () => json({ scores: { clarity: 9 }, critiques: [], ready: true })));
     await expect(requestReview(reviewInput)).rejects.toMatchObject({ reason: 'failed' });
+  });
+
+  it('requestReview reads the market standards a market breaks; such a market is never ready', async () => {
+    const violated = [{ id: 'S5', title: 'An outcome a trader controls', why: 'The creator decides it by posting on their own account.' }];
+    const scores = { clarity: 9, verifiability: 9, time_bounds: 9, source_quality: 9, manipulation_resistance: 9 };
+    vi.stubGlobal('fetch', vi.fn(async () => json({ scores, critiques: [], duplicate_of: null, standards_violated: violated, ready: false })));
+    await expect(requestReview(reviewInput)).resolves.toEqual({ scores, critiques: [], duplicate_of: null, standards_violated: violated, ready: false });
+    // A server that says ready with a violation is not believed.
+    vi.stubGlobal('fetch', vi.fn(async () => json({ scores, critiques: [], duplicate_of: null, standards_violated: violated, ready: true })));
+    await expect(requestReview(reviewInput)).resolves.toMatchObject({ ready: false });
+    vi.stubGlobal('fetch', vi.fn(async () => json({ scores, critiques: [], duplicate_of: null, standards_violated: [], ready: true })));
+    await expect(requestReview(reviewInput)).resolves.toEqual({ scores, critiques: [], duplicate_of: null, standards_violated: [], ready: true });
+    vi.stubGlobal('fetch', vi.fn(async () => json({ scores, critiques: [], duplicate_of: null, standards_violated: 'S5', ready: false })));
+    await expect(requestReview(reviewInput)).rejects.toMatchObject({ reason: 'failed' });
+  });
+
+  it("a draft refused for breaking the market standards is MarketStandardsError with the standards, not 'declined'", async () => {
+    const violated = [{ id: 'S1', title: 'Death, injury or health of a named person', why: 'The idea asks whether a named person dies.' }];
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'breaks_market_standards', message: 'This idea breaks the market standards.', violated }, 422)));
+    const e = await requestDraft('Will a named singer die before 2027?').then(() => null, (err: unknown) => err);
+    expect(e).toBeInstanceOf(MarketStandardsError);
+    expect(e).not.toBeInstanceOf(AiUnavailable);
+    expect((e as MarketStandardsError).violated).toEqual(violated);
+    expect((e as Error).message).toBe('This market breaks the market standards: S1 Death, injury or health of a named person.');
   });
 
   it('a fetch that resolves with no Response counts as the network error it is', async () => {

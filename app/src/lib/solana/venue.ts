@@ -69,17 +69,23 @@ export const VENUE_STATUS_NUMBER: Record<string, number> = {
 export const isVenueId = (key: string): boolean => /^\d+$/.test(key);
 
 /**
- * Every venue market the API lists (all statuses, or one phase), newest first. The API leaves out the markets its
- * operator hid (test and smoke markets); `includeHidden` asks for them too, for the places that name a market a wallet
- * already holds (Portfolio, parlay tickets) rather than offer it.
+ * Every venue market the API lists (all statuses, or one phase), newest first. Only listed markets, those whose text
+ * was posted to POST /v1/venue/metadata (and so checked against the market standards): a market created on chain
+ * without it is not offered anywhere (`listed=true`), though its page still opens by id. The API also leaves out the
+ * markets its operator hid (test and smoke markets). `includeHidden` asks for both kinds, for the places that name a
+ * market a wallet already holds (Portfolio, parlay tickets) rather than offer it; `includeUnlisted` for the unlisted
+ * ones only.
  */
-export function listVenueMarkets(f: { phase?: VenuePhase; includeHidden?: boolean } = {}): Promise<VenueMarketSummary[]> {
-  if (isMockData()) return Promise.resolve(mockVenueMarkets().filter((m) => !f.phase || m.phase === f.phase));
-  return cachedView(`venue:list:${f.phase ?? ''}:${f.includeHidden ? 'all' : 'shown'}`, 5000, async () => {
+export function listVenueMarkets(f: { phase?: VenuePhase; includeHidden?: boolean; includeUnlisted?: boolean } = {}): Promise<VenueMarketSummary[]> {
+  const listedOnly = !f.includeHidden && !f.includeUnlisted;
+  if (isMockData()) return Promise.resolve(mockVenueMarkets().filter((m) => (!f.phase || m.phase === f.phase) && (!listedOnly || m.listed)));
+  return cachedView(`venue:list:${f.phase ?? ''}:${f.includeHidden ? 'all' : 'shown'}:${listedOnly ? 'listed' : 'any'}`, 5000, async () => {
     const out: VenueMarketSummary[] = [];
     const limit = 200;
     for (let offset = 0; offset < 2000; offset += limit) {
-      const page = await call('/v1/venue/markets', () => api.venueMarkets({ offset, limit, ...(f.phase ? { phase: f.phase } : {}), ...(f.includeHidden ? { include_hidden: true } : {}) }));
+      const page = await call('/v1/venue/markets', () =>
+        api.venueMarkets({ offset, limit, ...(f.phase ? { phase: f.phase } : {}), ...(f.includeHidden ? { include_hidden: true } : {}), ...(listedOnly ? { listed: true } : {}) }),
+      );
       out.push(...page.markets);
       if (out.length >= page.count || page.markets.length < limit) break;
     }

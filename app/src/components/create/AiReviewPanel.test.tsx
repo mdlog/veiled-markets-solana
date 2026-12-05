@@ -1,5 +1,6 @@
 // The AI review panel shows the fifth scale (manipulation and insider risk) and, when the review names an open market
-// that already asks the same thing, a link to it and "Not ready".
+// that already asks the same thing, a link to it and "Not ready". A market that breaks a market standard is named
+// with each standard, why, and a link to /standards.
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
@@ -43,5 +44,27 @@ describe('AiReviewPanel', () => {
     expect(html).toContain('Market #1468606862298852765 already asks this.')
     expect(html).toContain('href="/market/1468606862298852765"')
     expect(html).toContain('Not ready: an open market already asks this.')
+  })
+
+  it('names each market standard the market breaks, with why and a link to /standards, and is not ready', () => {
+    const html = render({
+      scores: { ...scores, manipulation_resistance: 9 },
+      critiques: [],
+      duplicate_of: null,
+      standards_violated: [{ id: 'S1', title: 'Death, injury or health of a named person', why: 'It asks whether a named singer dies before 2027.' }],
+      ready: false,
+    })
+    expect(html).toContain('data-testid="standards-violation"')
+    expect(html).toContain('This market breaks the market standards, so Veiled will not list it.')
+    expect(html).toContain('S1</span> <span class="text-white">Death, injury or health of a named person')
+    expect(html).toContain('It asks whether a named singer dies before 2027.')
+    expect(html).toContain('href="/standards"')
+    expect(html).toContain('Not ready: it breaks the market standards.')
+  })
+
+  it('shows no standards box when the review found none', () => {
+    const html = render({ scores: { ...scores, manipulation_resistance: 9 }, critiques: [], duplicate_of: null, standards_violated: [], ready: true })
+    expect(html).not.toContain('standards-violation')
+    expect(html).toContain('Ready to publish')
   })
 })

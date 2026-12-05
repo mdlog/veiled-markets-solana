@@ -6,6 +6,7 @@ import { AiBadRequest, AiUnavailable, requestReview, type ExistingMarket, type R
 import { FEATURES } from '@/lib/solana/config'
 import { listVenueMarkets, venueDisplay } from '@/lib/solana/venue'
 import { cn } from '@/lib/utils'
+import { StandardsViolation } from './StandardsViolation'
 
 const SCALES: { key: keyof ReviewScores; label: string; hint: string }[] = [
   { key: 'clarity', label: 'Clarity', hint: 'One reading, nothing left to argue about' },
@@ -35,7 +36,8 @@ const tone = (score: number) => (score >= 7 ? 'yes' : score >= 4 ? 'mid' : 'no')
  * page keeps the result with the fingerprint of what was
  * reviewed, so any later edit makes it out of date. When the AI cannot review this version, the panel reports a fall
  * back and the page shows the creator's tick instead; a failed re-run of a market the AI already judged keeps that
- * verdict, and a request the service refuses (400) is shown as something to fix.
+ * verdict, and a request the service refuses (400) is shown as something to fix. A review that finds a market
+ * standard broken names each one first; that market cannot be published (reviewBlocker).
  */
 export function AiReviewPanel({ form, state, onState }: { form: MarketFormData; state: ReviewState; onState(s: ReviewState): void }) {
   const [busy, setBusy] = useState(false)
@@ -46,6 +48,7 @@ export function AiReviewPanel({ form, state, onState }: { form: MarketFormData; 
   const fingerprint = reviewFingerprint(form)
   const result = state !== null && 'review' in state ? state : null
   const current = result !== null && result.fingerprint === fingerprint ? result.review : null
+  const violated = current?.standards_violated ?? []
 
   const run = async () => {
     const input = reviewRequestOf(form)
@@ -82,14 +85,22 @@ export function AiReviewPanel({ form, state, onState }: { form: MarketFormData; 
           <p className="text-xs text-surface-400 mt-1 leading-relaxed">
             Claude reads the market and the text the AI resolver gets from the source (for a known data API, the same
             API for a recent past date). It scores clarity, verifiability, timing, the source and how hard the result is
-            to steer or learn early, from 1 to 10, and checks that no open market already asks the same thing. Create
-            opens when every score is 7 or more and the market is not a duplicate.
+            to steer or learn early, from 1 to 10, checks that no open market already asks the same thing, and checks it
+            against the{' '}
+            <Link to="/standards" target="_blank" rel="noopener noreferrer" className="text-brand-400 hover:text-brand-300 underline underline-offset-2">market standards</Link>.
+            Create opens when every score is 7 or more, the market is not a duplicate and it breaks no standard.
           </p>
         </div>
       </div>
 
       {current && (
         <>
+          {violated.length > 0 && (
+            <StandardsViolation title="This market breaks the market standards, so Veiled will not list it." violated={violated}>
+              Change what the market asks, then run the AI review again. A market that breaks a standard cannot be
+              published, and the API would refuse to store it.
+            </StandardsViolation>
+          )}
           <div className="grid gap-2 sm:grid-cols-2">
             {SCALES.map(({ key, label, hint }) => {
               const score = current.scores[key]
@@ -142,7 +153,9 @@ export function AiReviewPanel({ form, state, onState }: { form: MarketFormData; 
             <p className={cn('text-xs leading-relaxed', current.ready ? 'text-yes-200' : 'text-no-200')}>
               {current.ready
                 ? 'Ready to publish: every score is 7 or more.'
-                : current.duplicate_of
+                : violated.length > 0
+                  ? 'Not ready: it breaks the market standards.'
+                  : current.duplicate_of
                   ? 'Not ready: an open market already asks this.'
                   : 'Not ready: every score must be 7 or more. Go back, fix what the review says, then run it again.'}
             </p>

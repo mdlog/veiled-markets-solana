@@ -22,6 +22,7 @@ const PUBLIC_PAGES: [string, string | RegExp][] = [
   ['/', /Predict freely\.\s*Bet privately\./],
   ['/radar', 'Radar'],
   ['/trust', 'Trust & Safety'],
+  ['/standards', 'Market standards'],
   ['/verify', 'Verify a disclosure'],
   ['/docs', 'Veiled Markets Documentation'],
   ['/how-it-works', 'How It Works'],

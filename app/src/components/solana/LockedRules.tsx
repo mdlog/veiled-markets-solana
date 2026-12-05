@@ -1,12 +1,15 @@
 // The "rules locked" card of a venue market (lib/solana/rules-lock.ts): before a trade, the trader's browser hashes the
 // rules the page shows and compares them with the hash on the Market account (read from the Solana RPC) and with the
 // market id; the card then states who settles the market and when. `compact` is the trade panel's version (one line,
-// the rest behind a disclosure); the Rules tab shows it open.
+// the rest behind a disclosure); the Rules tab shows it open. A market whose metadata passed the market standards check
+// says so in one quiet line, and one without metadata (unlisted, opened by direct link) says it was not checked.
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { ExternalLink, Shield, ShieldAlert, ShieldCheck } from 'lucide-react'
 import type { VenueMarketDetailResponse } from '@veiled/sdk/api/types'
 import { cn } from '@/lib/utils'
 import { aiResolverModel } from '@/lib/create/market-ai-client'
+import { checkedDate, isUnlisted, standardsOf } from '@/lib/market-standards'
 import { readEvidence } from '@/lib/solana/evidence'
 import { explorerAddress } from '@/lib/solana/explorer'
 import { isMockData } from '@/lib/solana/mode'
@@ -52,6 +55,10 @@ export function LockedRules({ marketId, compact = false }: { marketId: string; c
   if (!data) return null
   const { market, lock, rules, model, hasPot } = data
   const look = LOOK[lock.state]
+  // Markets whose metadata passed the market standards check before it was stored; nothing for older ones.
+  const standards = standardsOf(market)
+  // A market opened by direct link that no list offers: created on chain without its text posted to the API.
+  const unlisted = isUnlisted(market)
   const ai = hasPot
     ? `The AI resolver${model ? ` (${model})` : ''} casts a bonded vote after the close, with a public receipt naming the sources it read; anyone can vote against it or dispute it.`
     : 'This market has no evidence pot, so the AI resolver does not vote on it: bonded votes by people decide.'
@@ -68,6 +75,12 @@ export function LockedRules({ marketId, compact = false }: { marketId: string; c
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-white">{look.title}</p>
           <p className="mt-1 text-xs text-surface-400">{lock.detail}</p>
+          {unlisted && (
+            <p className="mt-1 text-xs text-surface-500" data-testid="not-listed">
+              Not listed: no market text has been posted for it, so it is not checked against the{' '}
+              <Link to="/standards" className="hover:text-surface-300 hover:underline underline-offset-2">market standards</Link>.
+            </p>
+          )}
           <details className="group mt-2" open={!compact}>
             <summary className="cursor-pointer select-none text-xs text-brand-400 hover:text-brand-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400">
               <span className="group-open:hidden">How this market settles</span>
@@ -94,6 +107,12 @@ export function LockedRules({ marketId, compact = false }: { marketId: string; c
                   <a href={market.metadata.resolutionSource} target="_blank" rel="noopener noreferrer" className="break-all text-brand-400 hover:text-brand-300">
                     {market.metadata.resolutionSource}
                   </a>
+                </p>
+              )}
+              {standards.passed && (
+                <p className="text-surface-400" data-testid="standards-checked">
+                  <Link to="/standards" className="hover:text-surface-200 hover:underline underline-offset-2">Checked against the market standards</Link>
+                  {standards.checkedAt !== null && ` on ${checkedDate(standards.checkedAt)}`}.
                 </p>
               )}
               <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1 text-surface-400">

@@ -30,6 +30,8 @@ export type DataErrorCode =
   | 'wallet-no-sol'
   | 'deposit-refused'
   | 'venue-unavailable'
+  | 'breaks-standards'
+  | 'standards-unavailable'
   | 'unknown';
 
 export class DataError extends Error {
@@ -118,6 +120,14 @@ const NEXT: Record<DataErrorCode, { title: string; next: string }> = {
   'venue-unavailable': {
     title: 'This feature is not on Solana yet.',
     next: 'The NEAR app had it; this deployment does not serve it yet. Nothing was signed or sent.',
+  },
+  'breaks-standards': {
+    title: 'This market breaks the market standards.',
+    next: 'Nothing was created and nothing was spent. Read the market standards, then change the market.',
+  },
+  'standards-unavailable': {
+    title: 'The market standards check is unavailable right now.',
+    next: 'Nothing was spent. Try again in a minute.',
   },
   unknown: { title: 'Something went wrong.', next: 'Try again. If it keeps failing, reload the page.' },
 };

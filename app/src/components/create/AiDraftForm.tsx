@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Loader2, Sparkles } from 'lucide-react'
 import { CATEGORIES } from '@/lib/create/form'
 import { AiBadRequest, AiUnavailable, requestDraft, type DraftResult } from '@/lib/create/market-ai-client'
+import { MarketStandardsError, type ViolatedStandard } from '@/lib/market-standards'
+import { StandardsViolation } from './StandardsViolation'
 
 const IDEA_MIN = 10
 const IDEA_MAX = 500
@@ -10,13 +12,15 @@ const LABEL = 'text-xs font-medium text-surface-300 mb-1.5 block'
 
 /**
  * Step 1, "Describe it to AI": an idea and an optional category become a draft market (question, rules, source,
- * times) that opens the details step. When the AI cannot draft, the creator is pointed to the other two ways.
+ * times) that opens the details step. When the AI cannot draft, the creator is pointed to the other two ways. An idea
+ * that breaks a market standard gets no draft: the standards it breaks are shown instead.
  */
 export function AiDraftForm({ onDrafted, onOther }: { onDrafted(r: DraftResult): void; onOther(kind: 'template' | 'manual'): void }) {
   const [idea, setIdea] = useState('')
   const [category, setCategory] = useState(0)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  const [refused, setRefused] = useState<ViolatedStandard[] | null>(null)
   const running = useRef<AbortController | null>(null)
   useEffect(() => () => running.current?.abort(), [])
 
@@ -29,12 +33,14 @@ export function AiDraftForm({ onDrafted, onOther }: { onDrafted(r: DraftResult):
     running.current = controller
     setBusy(true)
     setFailure(null)
+    setRefused(null)
     try {
       const result = await requestDraft(text, category || undefined, controller.signal)
       if (!controller.signal.aborted) onDrafted(result)
     } catch (e) {
       if (controller.signal.aborted) return
-      setFailure(e instanceof AiUnavailable || e instanceof AiBadRequest ? e.message : 'The AI draft failed. Try again, or use a template.')
+      if (e instanceof MarketStandardsError) setRefused(e.violated)
+      else setFailure(e instanceof AiUnavailable || e instanceof AiBadRequest ? e.message : 'The AI draft failed. Try again, or use a template.')
     } finally {
       if (!controller.signal.aborted) setBusy(false)
     }
@@ -81,6 +87,12 @@ export function AiDraftForm({ onDrafted, onOther }: { onDrafted(r: DraftResult):
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
           Drafting the market and checking its source. This usually takes under a minute.
         </div>
+      )}
+
+      {refused && (
+        <StandardsViolation title="This idea breaks the market standards, so there is no draft. Veiled does not list such markets." violated={refused}>
+          Try another idea.
+        </StandardsViolation>
       )}
 
       {failure && (

@@ -13,6 +13,7 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
       { label: 'Live markets', href: '#markets' },
       ...(FEATURES.pmamm ? [{ label: 'Radar', to: '/radar' }] : []),
       { label: 'Trust & Safety', to: '/trust' },
+      { label: 'Market standards', to: '/standards' },
       // Venue features: listed only while their FEATURES flag is on (NEAR-PORT §4.3).
       ...(FEATURES.turbo ? [{ label: 'Turbo', to: '/turbo' }] : []),
       ...(FEATURES.governance ? [{ label: 'Governance', to: '/governance' }] : []),

@@ -13,6 +13,7 @@ import {
   reviewFingerprint,
   reviewFellBack,
   reviewRequestOf,
+  reviewViolations,
   storedMetadata,
   toLocalFields,
   type MarketFormData,
@@ -122,6 +123,27 @@ describe('reviewBlocker', () => {
     expect(reviewFellBack(null, fp)).toBe(false);
     // An edit after the fall back asks for the AI review again, even with the tick given for the earlier text.
     expect(gate({ state: fallback, fingerprint: later, confirmed: true })).toMatch(/Run the AI review/);
+  });
+
+  it('a review that finds a market standard broken blocks Create: no template, tick or fall back opens it', () => {
+    const violating: ReviewState = {
+      fingerprint: fp,
+      review: { ...review(true), standards_violated: [{ id: 'S3', title: 'A crime against a named target', why: 'It pays out if exchange X is hacked.' }], ready: false },
+    };
+    expect(reviewViolations(violating, fp).map((v) => v.id)).toEqual(['S3']);
+    for (const over of [{}, { confirmed: true }, { templateLocked: true }, { aiEnabled: false, confirmed: true }]) {
+      expect(gate({ state: violating, ...over }), JSON.stringify(over)).toMatch(/breaks the market standards \(S3\)/);
+    }
+    // A failed re-run of the same market keeps the verdict, so the tick never stands in for it.
+    const kept = afterReviewFailure(violating, fp, 'Too many AI requests.');
+    expect(kept).toBe(violating);
+    expect(gate({ state: kept, confirmed: true })).toMatch(/market standards/);
+    // An empty list is no violation.
+    expect(gate({ state: { fingerprint: fp, review: { ...review(true), standards_violated: [] } } })).toBeNull();
+    // Edited text needs a new review; the old verdict does not carry over.
+    const later = reviewFingerprint({ ...form, question: 'Will exchange X publish its proof of reserves by 31 December 2026?' });
+    expect(reviewViolations(violating, later)).toEqual([]);
+    expect(gate({ state: violating, fingerprint: later })).toMatch(/changed after the AI review/);
   });
 
   it('a failed run keeps the AI review of exactly this market, so a score under 7 still blocks Create', () => {
