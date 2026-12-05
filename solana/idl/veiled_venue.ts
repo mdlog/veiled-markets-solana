@@ -6303,6 +6303,30 @@ export type VeiledVenue = {
             "type": "u16"
           },
           {
+            "name": "founderLp",
+            "docs": [
+              "Founder LP units outstanding: the LP minted to the creator by MKT_CREATE (kind-3 note, sub 1). The creator fee",
+              "pot belongs to these units alone. 0 on a market created before this field (its creator fees stay in the",
+              "shared LP pot, as before)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "creatorPaid",
+            "docs": [
+              "Creator fees already paid out to founder LP withdrawals."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "parlayExposure",
+            "docs": [
+              "Σ payout of the parlay tickets that use this market as a leg and are still ACTIVE (booked at PARLAY_BUY,",
+              "released when `settle_ticket` settles the ticket): the aggregate leg cap's running total."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "reserved",
             "docs": [
               "Reserved for future fields: new fields are carved from this space, so the account size never changes.",
@@ -6311,7 +6335,7 @@ export type VeiledVenue = {
             "type": {
               "array": [
                 "u8",
-                32
+                8
               ]
             }
           }
@@ -6551,6 +6575,22 @@ export type VeiledVenue = {
             "type": "u64"
           },
           {
+            "name": "legMarginBps",
+            "docs": [
+              "The house margin on each leg: a leg is priced at `odds × (10,000 − leg_margin_bps) / 10,000` (fair odds are",
+              "`1 / price`), so the pool has an edge that grows with the number of legs. 0 = fair odds."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "legExposureCapBps",
+            "docs": [
+              "Aggregate cap per leg market: the open tickets on one market may together pay at most this share (basis",
+              "points) of its depth (`Market.parlay_exposure ≤ depth × cap`). 0 = no aggregate cap (only the per-ticket cap)."
+            ],
+            "type": "u16"
+          },
+          {
             "name": "reserved",
             "docs": [
               "Room for future fields (zero)."
@@ -6558,7 +6598,7 @@ export type VeiledVenue = {
             "type": {
               "array": [
                 "u8",
-                32
+                28
               ]
             }
           }
@@ -7191,6 +7231,14 @@ export type VeiledVenue = {
             "type": "pubkey"
           },
           {
+            "name": "exposureBooked",
+            "docs": [
+              "The ticket's payout was added to its legs' `Market.parlay_exposure` at purchase (false on a ticket bought",
+              "before the aggregate cap existed: `settle_ticket` then has nothing to release)."
+            ],
+            "type": "bool"
+          },
+          {
             "name": "reserved",
             "docs": [
               "Room for future fields (zero)."
@@ -7198,7 +7246,7 @@ export type VeiledVenue = {
             "type": {
               "array": [
                 "u8",
-                16
+                15
               ]
             }
           }
@@ -8091,6 +8139,14 @@ export type VeiledVenue = {
             "type": "u16"
           },
           {
+            "name": "creationFee",
+            "docs": [
+              "Taken from every MKT_CREATE on top of the liquidity, into the new market's protocol fee pot: half of it (the",
+              "`resolver_reward_bps` share) pays the voters who resolve the market, the rest goes to Treasury (micro-USDC)."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "reserved",
             "docs": [
               "Reserved for future fields: new fields are carved from this space, so the account size never changes.",
@@ -8099,7 +8155,7 @@ export type VeiledVenue = {
             "type": {
               "array": [
                 "u8",
-                123
+                115
               ]
             }
           }

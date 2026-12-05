@@ -196,7 +196,7 @@ pub fn handle_initialize(ctx: Context<Initialize>, p: InitializeParams) -> Resul
     cfg.pending_eta = 0;
     cfg.pending = TimelockedUpdate::default();
     cfg.bond_floor_bps = DEFAULT_BOND_FLOOR_BPS;
-    cfg.reserved = [0; 123];
+    cfg.reserved = [0; 115];
     require_valid_config(cfg)?;
     emit!(ConfigChanged { field: "initialized".to_string() });
     Ok(())

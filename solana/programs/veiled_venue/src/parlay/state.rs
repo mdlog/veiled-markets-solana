@@ -30,8 +30,15 @@ pub struct ParlayGlobals {
     pub tickets: u64,
     /// Tickets not settled yet (status ACTIVE).
     pub active_tickets: u64,
+    // --- economics stage: carved from `reserved` (4 of its 32 bytes); 0 on an older account ---
+    /// The house margin on each leg: a leg is priced at `odds × (10,000 − leg_margin_bps) / 10,000` (fair odds are
+    /// `1 / price`), so the pool has an edge that grows with the number of legs. 0 = fair odds.
+    pub leg_margin_bps: u16,
+    /// Aggregate cap per leg market: the open tickets on one market may together pay at most this share (basis
+    /// points) of its depth (`Market.parlay_exposure ≤ depth × cap`). 0 = no aggregate cap (only the per-ticket cap).
+    pub leg_exposure_cap_bps: u16,
     /// Room for future fields (zero).
-    pub reserved: [u8; 32],
+    pub reserved: [u8; 28],
 }
 
 impl ParlayGlobals {
@@ -87,8 +94,11 @@ pub struct Ticket {
     pub settled_ts: i64,
     /// Paid the rent (the relayer of the buy); gets it back from `close_ticket`.
     pub payer: Pubkey,
+    /// The ticket's payout was added to its legs' `Market.parlay_exposure` at purchase (false on a ticket bought
+    /// before the aggregate cap existed: `settle_ticket` then has nothing to release).
+    pub exposure_booked: bool,
     /// Room for future fields (zero).
-    pub reserved: [u8; 16],
+    pub reserved: [u8; 15],
 }
 
 impl Ticket {

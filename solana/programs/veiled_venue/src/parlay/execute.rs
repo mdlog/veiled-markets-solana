@@ -236,7 +236,8 @@ fn buy(
         created_slot: slot,
         settled_ts: 0,
         payer: ctx.accounts.payer.key(),
-        reserved: [0; 16],
+        exposure_booked: false,
+        reserved: [0; 15],
     };
     store(&tacc, &t)?;
 

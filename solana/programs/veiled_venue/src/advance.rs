@@ -289,7 +289,8 @@ mod tests {
             pending_eta: 0,
             pending: TimelockedUpdate::default(),
             bond_floor_bps: 100,
-            reserved: [0; 123],
+            creation_fee: 0,
+            reserved: [0; 115],
         }
     }
 

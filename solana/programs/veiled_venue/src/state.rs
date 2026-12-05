@@ -67,9 +67,13 @@ pub struct VenueConfig {
     /// K-2: a vote's bond is at least this share of the market's collateral (`market_credits`), basis points.
     /// 0 on a Stage 1 account until a timelocked update sets it; `initialize` writes `DEFAULT_BOND_FLOOR_BPS`.
     pub bond_floor_bps: u16,
+    // --- economics stage: carved from `reserved` (8 bytes); 0 on an older account until `set_creation_fee` ---
+    /// Taken from every MKT_CREATE on top of the liquidity, into the new market's protocol fee pot: half of it (the
+    /// `resolver_reward_bps` share) pays the voters who resolve the market, the rest goes to Treasury (micro-USDC).
+    pub creation_fee: u64,
     /// Reserved for future fields: new fields are carved from this space, so the account size never changes.
     /// Must stay zero until a future field is carved out of it.
-    pub reserved: [u8; 123],
+    pub reserved: [u8; 115],
 }
 
 /// Settings that can block or tax exits, so they change only after the timelock. `None` = unchanged.
@@ -207,9 +211,19 @@ pub struct Market {
     /// The share (basis points) of this market's depth that one ticket may pay (K-1); 0 = the default in
     /// `ParlayGlobals.default_leg_cap_bps`.
     pub parlay_leg_cap_bps: u16,
+    // --- economics stage: carved from `reserved` (24 of its 32 bytes); zero on an older account ---
+    /// Founder LP units outstanding: the LP minted to the creator by MKT_CREATE (kind-3 note, sub 1). The creator fee
+    /// pot belongs to these units alone. 0 on a market created before this field (its creator fees stay in the
+    /// shared LP pot, as before).
+    pub founder_lp: u64,
+    /// Creator fees already paid out to founder LP withdrawals.
+    pub creator_paid: u64,
+    /// Σ payout of the parlay tickets that use this market as a leg and are still ACTIVE (booked at PARLAY_BUY,
+    /// released when `settle_ticket` settles the ticket): the aggregate leg cap's running total.
+    pub parlay_exposure: u64,
     /// Reserved for future fields: new fields are carved from this space, so the account size never changes.
     /// Must stay zero until a future field is carved out of it.
-    pub reserved: [u8; 32],
+    pub reserved: [u8; 8],
 }
 
 const _: () = assert!(core::mem::size_of::<u64>() == 8);
@@ -327,7 +341,10 @@ impl Market {
             win_claimed: 0,
             parlay_leg: false,
             parlay_leg_cap_bps: 0,
-            reserved: [0; 32],
+            founder_lp: 0,
+            creator_paid: 0,
+            parlay_exposure: 0,
+            reserved: [0; 8],
         }
     }
 
