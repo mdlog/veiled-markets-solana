@@ -1678,7 +1678,7 @@ fn account_sizes_are_pinned() {
     let mut w = world();
     let id = create(&mut w, 2, 100 * USDC);
     let m = w.env.venue_market(id);
-    assert!(m.reserved.iter().all(|&b| b == 0));
+    assert_eq!(m.launch_lp_rate, [0, 0], "the last 8 bytes (once reserved) are zero on a created market");
     assert_eq!(w.env.svm.get_account(&mk(id)).unwrap().data.len(), 472);
     let a = who(&mut w);
     w.env.set_time(m.close_ts);
@@ -1881,7 +1881,7 @@ fn stage1_accounts_deserialize_with_the_carved_layout() {
     assert_eq!((m.disputer, m.dispute_bond, m.disputed_at, m.dispute_outcome, m.dispute_claimed), (Pubkey::default(), 0, 0, 0, false));
     assert_eq!((m.escalation_tier, m.escalated_at, m.committee_outcome, m.committee_at, m.resolved_by), (0, 0, 0, 0, 0));
     assert_eq!((m.bond_pool, m.resolver_reward, m.win_claimed), (0, 0, 0));
-    assert!(m.reserved.iter().all(|&b| b == 0));
+    assert_eq!(m.launch_lp_rate, [0, 0], "a Stage 1 market reads as not launched");
     // A Stage 1 market the program meets again: settle_market reads it and leaves a final market alone.
     let mut w = world();
     let hash = [77u8; 32];

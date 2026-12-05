@@ -224,9 +224,12 @@ pub struct Market {
     /// Σ payout of the parlay tickets that use this market as a leg and are still ACTIVE (booked at PARLAY_BUY,
     /// released when `settle_ticket` settles the ticket): the aggregate leg cap's running total.
     pub parlay_exposure: u64,
-    /// Reserved for future fields: new fields are carved from this space, so the account size never changes.
-    /// Must stay zero until a future field is carved out of it.
-    pub reserved: [u8; 8],
+    // --- launch stage: carved from the last 8 reserved bytes; `[0, 0]` on every market that did not come from a
+    // launch (MKT_CREATE and every older account) ---
+    /// Founder LP units per pledged micro-USDC of each side (Yes, No), × `launch::LP_RATE_ONE`: set by
+    /// `graduate_launch`, read by a launch note's exit, so the exit needs only this account. Nothing is reserved
+    /// after it: a later field needs a side account.
+    pub launch_lp_rate: [u32; 2],
 }
 
 const _: () = assert!(core::mem::size_of::<u64>() == 8);
@@ -348,8 +351,13 @@ impl Market {
             founder_lp: 0,
             creator_paid: 0,
             parlay_exposure: 0,
-            reserved: [0; 8],
+            launch_lp_rate: [0; 2],
         }
+    }
+
+    /// Came from a launch: a TURBO_CLAIM against it is a launch note's exit.
+    pub fn is_launched(&self) -> bool {
+        self.launch_lp_rate != [0, 0]
     }
 
     pub fn has_dispute(&self) -> bool {

@@ -163,3 +163,20 @@ Interface as in ARCHITECTURE §12 unless noted. Error codes appended (existing c
   `scripts/e2e/start-localnet.sh` binds gossip to the default port 8000, so a second harness next to C's fails
   ("Address already in use"); B's run started the validator by hand with `--gossip-port 28000
   --dynamic-port-range 28001-28040`.
+
+## Venue: launches (6 Dec, the minimal cut of `docs/solana/LAUNCH-DESIGN.md`)
+
+Details, formulas and tests: `programs/veiled_venue/REPORT.md` "Launches".
+
+- **New account:** `Launch` `["launch", market_id u64 LE]`, 190 B, `market_id` at byte 8 (where `Market.id` sits).
+  `Market.launch_lp_rate: [u32; 2]` takes the last 8 reserved bytes (464..472); `[0, 0]` on every other market.
+  `Market` stays 472 B and has no reserved bytes left.
+- **New instructions:** `propose_launch(LaunchParams)` (any payer), `graduate_launch()` (anyone),
+  `cancel_launch()` (admin). No existing instruction's arguments or accounts changed.
+- **Private actions, no `veiled` change:** `execute` 12 (TURBO_BET) against a Launch pledges and mints
+  `(4, market_id, side)`; 13 (TURBO_CLAIM) against the Launch withdraws 1:1, against its graduated Market exits.
+  Any other account goes to `execute_turbo` exactly as before, so turbo rounds are untouched.
+- **Errors:** 6138–6149 appended (`LaunchMismatch` … `LaunchExitTooEarly`). **Events:** `LaunchProposed`,
+  `LaunchPledged`, `LaunchWithdrawn`, `LaunchGraduated`, `LaunchCancelled`, `LaunchExited` (log events).
+- **Upgrade:** the venue ELF is 1,091,776 B, over the devnet ProgramData (1,016,616 B): extend by ≥ 75,205 B
+  (one 65,536 B extend is not enough). `veiled.so` is byte-identical to the economics build.

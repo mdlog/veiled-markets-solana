@@ -3,14 +3,16 @@
 // `emit!`, so its events are `Program data:` log lines; they appear in the venue's own transactions (admin, close,
 // resolution, turbo keeper) and inside `veiled` transactions that CPI into it (private actions 5–13). Discriminators
 // come from the venue IDL. Evidence pots (docs/solana/EVIDENCE-DESIGN.md §4.2) add six more: the admin's open and
-// close, the judge's refresh and verdicts, and the private actions 16–17.
+// close, the judge's refresh and verdicts, and the private actions 16–17. Launches (docs/solana/LAUNCH-DESIGN.md §2.2)
+// add six: propose, graduate and cancel, and the private pledge, withdrawal and exit (turbo's codes 12–13 against a
+// Launch or its Market).
 //
 // A `Program data:` line counts only while the venue program is the innermost running program (the same rule as
 // `parseEvents` for `veiled`), so no other program in the transaction can forge a venue event. A line whose
 // discriminator this SDK does not know (an event added by a later program version) is returned as
 // `{ name: 'Unknown' }` with its raw bytes instead of being dropped or throwing.
 //
-// Layouts follow `veiled_venue/src/events.rs`, `src/turbo/events.rs` and `src/parlay/events.rs` field for field. `Resolved` and `Cancelled`
+// Layouts follow `veiled_venue/src/events.rs`, `src/turbo/events.rs`, `src/parlay/events.rs` and `src/launch/events.rs` field for field. `Resolved` and `Cancelled`
 // gained fields after Stage 1 (appended): a payload that ends after the Stage 1 prefix still decodes, with the later
 // fields null. Bytes after a known layout are ignored, so a field appended by a later program version does not turn
 // an event into `Unknown`.
@@ -489,6 +491,69 @@ export interface EvidencePotSweptEvent {
   unclaimedItems: number;
 }
 
+// ---------------------------------------------------------------------------------------------------- launches
+
+/** `propose_launch`: a launch of the market `marketId` opened for pledges until `fundingDeadline`. */
+export interface LaunchProposedEvent {
+  name: 'LaunchProposed';
+  launch: PublicKey;
+  marketId: bigint;
+  metadataHash: Uint8Array;
+  closeTs: bigint;
+  resolutionDeadline: bigint;
+  fundingDeadline: bigint;
+  /** Gross micro-USDC the pledges must reach. */
+  threshold: bigint;
+  /** The payer of the proposal (the API's relayer in practice). */
+  proposer: PublicKey;
+}
+/** A pledge (TURBO_BET against the launch): `amount` on `side` (1 Yes, 2 No); `pledged` the totals after it [Yes, No]. */
+export interface LaunchPledgedEvent {
+  name: 'LaunchPledged';
+  launch: PublicKey;
+  side: number;
+  amount: bigint;
+  pledged: bigint[];
+}
+/** A withdrawal (TURBO_CLAIM against the launch): `amount` back 1:1; `pledged` the totals after it. */
+export interface LaunchWithdrawnEvent {
+  name: 'LaunchWithdrawn';
+  launch: PublicKey;
+  side: number;
+  amount: bigint;
+  pledged: bigint[];
+}
+/** `graduate_launch` opened `market` (a MarketCreated sits beside it). Per side [Yes, No]: the pledges and their net. */
+export interface LaunchGraduatedEvent {
+  name: 'LaunchGraduated';
+  launch: PublicKey;
+  market: PublicKey;
+  gross: bigint[];
+  net: bigint[];
+  /** 5 % of each side, into the market's protocol fees. */
+  launchFee: bigint;
+  /** The market's opening reserves `[N', Y', 0, 0]`. */
+  reserves: VenueReserves;
+}
+/** `cancel_launch` (admin): every pledge withdraws in full; `pledged` the totals still to withdraw. */
+export interface LaunchCancelledEvent {
+  name: 'LaunchCancelled';
+  launch: PublicKey;
+  admin: PublicKey;
+  pledged: bigint[];
+}
+/** An exit (TURBO_CLAIM against the final market): `units` of a launch note paid its shares part and its LP part. */
+export interface LaunchExitedEvent {
+  name: 'LaunchExited';
+  market: PublicKey;
+  side: number;
+  units: bigint;
+  /** The winning shares redeemed, or the refund on a cancelled market (0 for a losing side). */
+  sharesPaid: bigint;
+  /** The note's founder LP slice. */
+  lpPaid: bigint;
+}
+
 /**
  * A venue log event this decoder cannot read: a later stage's event (its discriminator is not in this IDL), or a known
  * discriminator whose payload does not decode (`idlName` then names it). `data` is the whole payload.
@@ -506,7 +571,8 @@ export type KnownVenueEvent =
   | TurboFeedSetEvent | RoundOpenedEvent | RoundSettledEvent | RoundCancelledEvent | RoundClosedEvent | TurboBetEvent | TurboClaimedEvent
   | ParlayConfigSetEvent | ParlayRiskSetEvent | ParlayLegSetEvent | ParlayPlacedEvent | ParlayPoolChangedEvent | ParlaySettledEvent | TicketClosedEvent
   | EvidencePotOpenedEvent | ForecastRefreshedEvent | EvidenceCommittedEvent | EvidenceJudgedEvent | EvidenceClaimedEvent
-  | EvidencePotClosedEvent | EvidenceAdvancedEvent | CreationFeeSetEvent | EvidencePotSweptEvent;
+  | EvidencePotClosedEvent | EvidenceAdvancedEvent | CreationFeeSetEvent | EvidencePotSweptEvent
+  | LaunchProposedEvent | LaunchPledgedEvent | LaunchWithdrawnEvent | LaunchGraduatedEvent | LaunchCancelledEvent | LaunchExitedEvent;
 export type VenueEvent = KnownVenueEvent | UnknownVenueEvent;
 
 /** Names of the venue events this SDK decodes: every event of the venue IDL. */
@@ -518,6 +584,7 @@ export const VENUE_EVENT_NAMES = [
   'ParlayConfigSet', 'ParlayRiskSet', 'ParlayLegSet', 'ParlayPlaced', 'ParlayPoolChanged', 'ParlaySettled', 'TicketClosed',
   'EvidencePotOpened', 'ForecastRefreshed', 'EvidenceCommitted', 'EvidenceJudged', 'EvidenceClaimed', 'EvidencePotClosed',
   'EvidenceAdvanced', 'CreationFeeSet', 'EvidencePotSwept',
+  'LaunchProposed', 'LaunchPledged', 'LaunchWithdrawn', 'LaunchGraduated', 'LaunchCancelled', 'LaunchExited',
 ] as const satisfies readonly KnownVenueEvent['name'][];
 
 interface Named {
@@ -536,6 +603,8 @@ const reserves = (r: Reader): VenueReserves => [r.u64(), r.u64(), r.u64(), r.u64
 /** A `[u16; 4]` forecast, `[i64; 4]` deltas and `[u64; 4]` sums (one slot per outcome). */
 const bps4 = (r: Reader): number[] => [r.u16(), r.u16(), r.u16(), r.u16()];
 const i64x4 = (r: Reader): bigint[] => [r.i64(), r.i64(), r.i64(), r.i64()];
+/** A `[u64; 2]` per launch side [Yes, No]. */
+const sides = (r: Reader): bigint[] => [r.u64(), r.u64()];
 const i32 = (r: Reader): number => {
   const b = r.fixed(4);
   return new DataView(b.buffer, b.byteOffset, 4).getInt32(0, true);
@@ -690,6 +759,20 @@ function decodeKnown(name: string, r: Reader, end: number): KnownVenueEvent | nu
       return { name, fee: r.u64() };
     case 'EvidencePotSwept':
       return { name, pot: key(r), marketId: r.u64(), amount: r.u64(), unclaimedItems: r.u32() };
+    case 'LaunchProposed':
+      return {
+        name, launch: key(r), marketId: r.u64(), metadataHash: r.fixed(32), closeTs: r.i64(), resolutionDeadline: r.i64(),
+        fundingDeadline: r.i64(), threshold: r.u64(), proposer: key(r),
+      };
+    case 'LaunchPledged':
+    case 'LaunchWithdrawn':
+      return { name, launch: key(r), side: r.u8(), amount: r.u64(), pledged: sides(r) };
+    case 'LaunchGraduated':
+      return { name, launch: key(r), market: key(r), gross: sides(r), net: sides(r), launchFee: r.u64(), reserves: reserves(r) };
+    case 'LaunchCancelled':
+      return { name, launch: key(r), admin: key(r), pledged: sides(r) };
+    case 'LaunchExited':
+      return { name, market: key(r), side: r.u8(), units: r.u64(), sharesPaid: r.u64(), lpPaid: r.u64() };
     default:
       return null;
   }
@@ -712,13 +795,13 @@ export function decodeVenueEvent(data: Uint8Array): VenueEvent | null {
 }
 
 /**
- * The account an event is about: the market (market, resolution and ParlayLegSet events), the round (turbo round
- * events), the feed (TurboFeedSet), the ticket (ParlayPlaced, ParlaySettled, TicketClosed) or the evidence pot (the
- * six evidence events). Null for venue-wide events (ConfigChanged, CommitteeSet, ParlayConfigSet, ParlayRiskSet,
- * ParlayPoolChanged)
- * and unknown ones.
+ * The account an event is about: the launch (the launch events but LaunchExited, LaunchGraduated included), the market
+ * (market, resolution, ParlayLegSet and LaunchExited events), the round (turbo round events), the feed (TurboFeedSet),
+ * the ticket (ParlayPlaced, ParlaySettled, TicketClosed) or the evidence pot (the six evidence events). Null for
+ * venue-wide events (ConfigChanged, CommitteeSet, ParlayConfigSet, ParlayRiskSet, ParlayPoolChanged) and unknown ones.
  */
 export function venueEventSubject(e: VenueEvent): PublicKey | null {
+  if ('launch' in e) return e.launch;
   if ('market' in e) return e.market;
   if ('round' in e) return e.round;
   if ('feed' in e) return e.feed;

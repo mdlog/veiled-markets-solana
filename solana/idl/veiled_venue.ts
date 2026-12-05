@@ -216,6 +216,73 @@ export type VeiledVenue = {
       "args": []
     },
     {
+      "name": "cancelLaunch",
+      "docs": [
+        "Admin: cancel a funding launch; every pledge withdraws in full."
+      ],
+      "discriminator": [
+        120,
+        69,
+        17,
+        7,
+        41,
+        48,
+        40,
+        37
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "launch",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  97,
+                  117,
+                  110,
+                  99,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "launch.marketId",
+                "account": "launch"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "cancelMarket",
       "docs": [
         "Anyone, once the clock has cancelled the market (resolution deadline, committee timeout); the admin before a",
@@ -1576,6 +1643,83 @@ export type VeiledVenue = {
       ]
     },
     {
+      "name": "graduateLaunch",
+      "docs": [
+        "Anyone, before the funding deadline: once the pledges reach the threshold with each side at 5 % or more,",
+        "create the Market at the pledged odds."
+      ],
+      "discriminator": [
+        49,
+        31,
+        22,
+        11,
+        201,
+        190,
+        128,
+        183
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Anyone (the keeper or the relayer): pays the market's rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "launch",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  97,
+                  117,
+                  110,
+                  99,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "launch.marketId",
+                "account": "launch"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "initParlay",
       "docs": [
         "Admin, once: create the parlay globals `[\"parlay\"]` (empty pool)."
@@ -2266,6 +2410,70 @@ export type VeiledVenue = {
           "type": {
             "defined": {
               "name": "timelockedUpdate"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "proposeLaunch",
+      "docs": [
+        "Anyone (the API's relayer): propose a Yes/No market that opens once the crowd funds `threshold`."
+      ],
+      "discriminator": [
+        148,
+        129,
+        120,
+        229,
+        254,
+        119,
+        42,
+        73
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the launch's rent and is recorded as its proposer."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "launch",
+          "writable": true
+        },
+        {
+          "name": "market"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "launchParams"
             }
           }
         }
@@ -3852,6 +4060,19 @@ export type VeiledVenue = {
       ]
     },
     {
+      "name": "launch",
+      "discriminator": [
+        144,
+        51,
+        51,
+        163,
+        206,
+        85,
+        213,
+        38
+      ]
+    },
+    {
       "name": "market",
       "discriminator": [
         219,
@@ -4176,6 +4397,84 @@ export type VeiledVenue = {
         204,
         183,
         215
+      ]
+    },
+    {
+      "name": "launchCancelled",
+      "discriminator": [
+        210,
+        90,
+        18,
+        45,
+        176,
+        239,
+        185,
+        155
+      ]
+    },
+    {
+      "name": "launchExited",
+      "discriminator": [
+        173,
+        55,
+        131,
+        9,
+        5,
+        105,
+        63,
+        15
+      ]
+    },
+    {
+      "name": "launchGraduated",
+      "discriminator": [
+        79,
+        140,
+        188,
+        70,
+        185,
+        121,
+        130,
+        216
+      ]
+    },
+    {
+      "name": "launchPledged",
+      "discriminator": [
+        93,
+        19,
+        156,
+        117,
+        28,
+        241,
+        118,
+        97
+      ]
+    },
+    {
+      "name": "launchProposed",
+      "discriminator": [
+        208,
+        107,
+        220,
+        158,
+        219,
+        137,
+        126,
+        214
+      ]
+    },
+    {
+      "name": "launchWithdrawn",
+      "discriminator": [
+        41,
+        77,
+        154,
+        179,
+        140,
+        45,
+        191,
+        173
       ]
     },
     {
@@ -5142,6 +5441,66 @@ export type VeiledVenue = {
       "code": 6137,
       "name": "evidenceSweepTooEarly",
       "msg": "Evidence: a sweep waits until every item has claimed or EVIDENCE_SWEEP_DELAY has passed since the market became final"
+    },
+    {
+      "code": 6138,
+      "name": "launchMismatch",
+      "msg": "Launch: not the launch PDA of its market id"
+    },
+    {
+      "code": 6139,
+      "name": "launchExists",
+      "msg": "Launch: the launch already exists"
+    },
+    {
+      "code": 6140,
+      "name": "launchBadFunding",
+      "msg": "Launch: the funding deadline must be 1 hour to 14 days from now"
+    },
+    {
+      "code": 6141,
+      "name": "launchBadThreshold",
+      "msg": "Launch: the threshold must be at least 100 USDC and 20 times the creation fee"
+    },
+    {
+      "code": 6142,
+      "name": "launchNotFunding",
+      "msg": "Launch: the launch is not funding (graduated or cancelled)"
+    },
+    {
+      "code": 6143,
+      "name": "launchExpired",
+      "msg": "Launch: the funding deadline has passed"
+    },
+    {
+      "code": 6144,
+      "name": "launchMinPledge",
+      "msg": "Launch: a pledge is at least 1 USDC"
+    },
+    {
+      "code": 6145,
+      "name": "launchBelowThreshold",
+      "msg": "Launch: the pledges have not reached the threshold"
+    },
+    {
+      "code": 6146,
+      "name": "launchSideTooSmall",
+      "msg": "Launch: each side needs at least 5 % of the pledges"
+    },
+    {
+      "code": 6147,
+      "name": "launchAlreadyGraduated",
+      "msg": "Launch: graduated; a pledge exits through its market once that is final"
+    },
+    {
+      "code": 6148,
+      "name": "launchOverWithdraw",
+      "msg": "Launch: the withdrawal exceeds the side's pledges"
+    },
+    {
+      "code": 6149,
+      "name": "launchExitTooEarly",
+      "msg": "Launch: an exit waits for the winner-claim priority window"
     }
   ],
   "types": [
@@ -6277,6 +6636,388 @@ export type VeiledVenue = {
       }
     },
     {
+      "name": "launch",
+      "docs": [
+        "One proposed market waiting for its pledges, PDA `[\"launch\", market_id u64 LE]`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "marketId",
+            "docs": [
+              "The id the graduated Market gets (`derive_market_id(metadata_hash)`), at byte offset 8 where `Market.id` sits,",
+              "so `veiled`'s `market_id_of` reads a launch note's asset unchanged."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "status",
+            "docs": [
+              "LAUNCH_FUNDING, LAUNCH_GRADUATED or LAUNCH_CANCELLED."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "metadataHash",
+            "docs": [
+              "Bound at propose; the Market inherits it."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "closeTs",
+            "docs": [
+              "The Market's times, checked at propose with MKT_CREATE's bounds."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "resolutionDeadline",
+            "type": "i64"
+          },
+          {
+            "name": "fundingDeadline",
+            "docs": [
+              "Pledges and graduation stop here."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "Gross micro-USDC needed to graduate."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "pledged",
+            "docs": [
+              "Gross pledged per side now (index 0 Yes, 1 No); frozen at graduation."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "pledgeCount",
+            "docs": [
+              "Pledge actions so far (informational: withdrawals do not lower it)."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "proposer",
+            "docs": [
+              "Paid `propose_launch` (the relayer, through the API): no fee and no rights."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "createdAt",
+            "type": "i64"
+          },
+          {
+            "name": "graduatedAt",
+            "type": "i64"
+          },
+          {
+            "name": "launchFee",
+            "docs": [
+              "Booked into the market's protocol fees at graduation."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "reserved",
+            "docs": [
+              "Zero, for later fields."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "launchCancelled",
+      "docs": [
+        "`cancel_launch` (admin): every pledge withdraws in full; `pledged` the totals still to withdraw."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "launch",
+            "type": "pubkey"
+          },
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "pledged",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "launchExited",
+      "docs": [
+        "An exit (TURBO_CLAIM against the final market): `units` of a side's launch note paid `shares_paid` (the winning",
+        "shares, or the refund on a cancelled market) plus `lp_paid` (its founder LP slice)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "units",
+            "type": "u64"
+          },
+          {
+            "name": "sharesPaid",
+            "type": "u64"
+          },
+          {
+            "name": "lpPaid",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "launchGraduated",
+      "docs": [
+        "`graduate_launch` opened the market (with `MarketCreated` beside it). `gross` and `net` are per side (Yes, No):",
+        "the pledges and what is left of them after the 5 % launch fee; `reserves` the market's opening reserves."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "launch",
+            "type": "pubkey"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "gross",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "net",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "launchFee",
+            "type": "u64"
+          },
+          {
+            "name": "reserves",
+            "type": {
+              "array": [
+                "u64",
+                4
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "launchParams",
+      "docs": [
+        "`propose_launch` terms: the market's metadata and times (as MKT_CREATE's), the funding deadline and the threshold."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "metadataHash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "closeTs",
+            "type": "i64"
+          },
+          {
+            "name": "resolutionDeadline",
+            "type": "i64"
+          },
+          {
+            "name": "fundingDeadline",
+            "type": "i64"
+          },
+          {
+            "name": "threshold",
+            "docs": [
+              "Gross micro-USDC the pledges must reach."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "launchPledged",
+      "docs": [
+        "A pledge (TURBO_BET against the launch): `amount` micro-USDC on `side`; `pledged` the totals after it (Yes, No)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "launch",
+            "type": "pubkey"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "pledged",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "launchProposed",
+      "docs": [
+        "`propose_launch` created a launch."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "launch",
+            "type": "pubkey"
+          },
+          {
+            "name": "marketId",
+            "type": "u64"
+          },
+          {
+            "name": "metadataHash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "closeTs",
+            "type": "i64"
+          },
+          {
+            "name": "resolutionDeadline",
+            "type": "i64"
+          },
+          {
+            "name": "fundingDeadline",
+            "type": "i64"
+          },
+          {
+            "name": "threshold",
+            "type": "u64"
+          },
+          {
+            "name": "proposer",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "launchWithdrawn",
+      "docs": [
+        "A withdrawal (TURBO_CLAIM against the launch): `amount` back 1:1; `pledged` the totals after it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "launch",
+            "type": "pubkey"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "pledged",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "liquidityChanged",
       "type": {
         "kind": "struct",
@@ -6682,15 +7423,16 @@ export type VeiledVenue = {
             "type": "u64"
           },
           {
-            "name": "reserved",
+            "name": "launchLpRate",
             "docs": [
-              "Reserved for future fields: new fields are carved from this space, so the account size never changes.",
-              "Must stay zero until a future field is carved out of it."
+              "Founder LP units per pledged micro-USDC of each side (Yes, No), × `launch::LP_RATE_ONE`: set by",
+              "`graduate_launch`, read by a launch note's exit, so the exit needs only this account. Nothing is reserved",
+              "after it: a later field needs a side account."
             ],
             "type": {
               "array": [
-                "u8",
-                8
+                "u32",
+                2
               ]
             }
           }

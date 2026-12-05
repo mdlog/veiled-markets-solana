@@ -920,7 +920,6 @@ fn reserved_space_is_zero_and_sizes_are_fixed() {
     assert!(!cfg.reserved.is_empty() && cfg.reserved.iter().all(|&b| b == 0), "VenueConfig.reserved is zero");
     let id = create(&mut w, 2, 100 * USDC);
     let m = w.env.venue_market(id);
-    assert!(!m.reserved.is_empty() && m.reserved.iter().all(|&b| b == 0), "Market.reserved is zero");
     // Account sizes (8-byte discriminator + INIT_SPACE) never change as fields are carved from `reserved`.
     let a = w.env.svm.get_account(&VENUE_CONFIG).unwrap();
     assert_eq!(a.data.len(), 8 + VenueConfig::INIT_SPACE);
@@ -929,12 +928,13 @@ fn reserved_space_is_zero_and_sizes_are_fixed() {
     // Pinned: a later layout that grows either account (instead of carving from `reserved`) fails here.
     assert_eq!(a.data.len(), 526, "VenueConfig size");
     assert_eq!(b.data.len(), 472, "Market size");
-    // Parlays carved `parlay_leg` (1) and `parlay_leg_cap_bps` (2) from the tail, and the economics stage
-    // `founder_lp`, `creator_paid` and `parlay_exposure` (8 each): a new market is not a leg, has paid no creator
-    // fees and books no parlay exposure, and the 8 bytes still reserved are zero.
-    assert_eq!((m.parlay_leg, m.parlay_leg_cap_bps, m.reserved.len()), (false, 0, 8));
+    // Parlays carved `parlay_leg` (1) and `parlay_leg_cap_bps` (2) from the tail, the economics stage
+    // `founder_lp`, `creator_paid` and `parlay_exposure` (8 each), and the launch stage the last 8 bytes,
+    // `launch_lp_rate`: a new market is not a leg, has paid no creator fees, books no parlay exposure and did not
+    // come from a launch (its last 8 bytes are zero, as every older account's).
+    assert_eq!((m.parlay_leg, m.parlay_leg_cap_bps, m.launch_lp_rate), (false, 0, [0, 0]));
     assert_eq!((m.creator_paid, m.parlay_exposure), (0, 0));
-    assert!(b.data[472 - 8..].iter().all(|&x| x == 0), "Market.reserved tail is zero");
+    assert!(b.data[472 - 8..].iter().all(|&x| x == 0), "Market.launch_lp_rate (the old reserved tail) is zero");
 }
 
 /// Market addresses are public once the metadata is posted (and the id is derived from it): anyone can send lamports

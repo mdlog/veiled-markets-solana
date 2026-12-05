@@ -1,5 +1,6 @@
 //! Veiled Markets on Solana: the native FPMM venue. `execute` is the CPI entry point `veiled` calls for private
-//! actions 5–11 (I-1); the public instructions administer the venue and settle markets. The market maker math is
+//! actions 5–17 (I-1; launches ride on turbo's 12–13); the public instructions administer the venue and settle
+//! markets. The market maker math is
 //! `veiled-fpmm`, a reviewed port of the NEAR contract's `math.rs`: nothing here re-implements it.
 #![allow(unexpected_cfgs)]
 #![allow(clippy::result_large_err)]
@@ -18,6 +19,7 @@ pub mod token;
 pub mod turbo;
 pub mod parlay;
 pub mod evidence;
+pub mod launch;
 
 pub use constants::*;
 pub use errors::VenueError;
@@ -25,6 +27,7 @@ pub use instructions::*;
 pub use turbo::instructions::*;
 pub use parlay::instructions::*;
 pub use evidence::instructions::*;
+pub use launch::instructions::*;
 pub use state::{Committee, CommitteeVote, Market, TimelockedUpdate, VenueConfig, Vote};
 
 declare_id!("8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos");
@@ -302,5 +305,23 @@ pub mod veiled_venue {
     /// still holds (forfeits, dust, unclaimed items) to `veiled`'s Treasury USDC; unclaimed items stop claiming.
     pub fn sweep_evidence_pot(ctx: Context<SweepEvidencePot>) -> Result<()> {
         evidence::instructions::handle_sweep_evidence_pot(ctx)
+    }
+
+    // ---- launches (src/launch; the private pledge, withdrawal and exit run through `execute` on turbo's codes) ----
+
+    /// Anyone (the API's relayer): propose a Yes/No market that opens once the crowd funds `threshold`.
+    pub fn propose_launch(ctx: Context<ProposeLaunch>, params: LaunchParams) -> Result<()> {
+        launch::instructions::handle_propose_launch(ctx, params)
+    }
+
+    /// Anyone, before the funding deadline: once the pledges reach the threshold with each side at 5 % or more,
+    /// create the Market at the pledged odds.
+    pub fn graduate_launch(ctx: Context<GraduateLaunch>) -> Result<()> {
+        launch::instructions::handle_graduate_launch(ctx)
+    }
+
+    /// Admin: cancel a funding launch; every pledge withdraws in full.
+    pub fn cancel_launch(ctx: Context<CancelLaunch>) -> Result<()> {
+        launch::instructions::handle_cancel_launch(ctx)
     }
 }

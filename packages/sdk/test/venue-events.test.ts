@@ -1,8 +1,8 @@
 // The venue event decoder (program/venue-events.ts) against @anchor-lang/core's BorshCoder over the same IDL: every one
-// of the 37 IDL events encoded by Anchor with values that reach the edges of their types (u64 above 2^53, negative
+// of the 45 IDL events encoded by Anchor with values that reach the edges of their types (u64 above 2^53, negative
 // i64 and i32, multi-byte strings), decoded field for field; the Stage 1 prefixes of Resolved and Cancelled; trailing
 // bytes; payloads that do not decode and later-stage events (kept as Unknown); the innermost-program rule of
-// parseVenueEvents; and the subject (market, round, feed or ticket) of each event.
+// parseVenueEvents; and the subject (launch, market, round, feed, ticket or pot) of each event.
 import { BN, BorshCoder, type Idl } from '@anchor-lang/core';
 import { createHash } from 'node:crypto';
 import { PublicKey } from '@solana/web3.js';
@@ -91,9 +91,9 @@ function sampleEvent(name: string): { data: Record<string, unknown>; want: Recor
 const asRecord = (e: VenueEvent) => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, k === 'name' ? v : norm(v)]));
 
 describe('decodeVenueEvent: every IDL event, field for field against the Anchor coder', () => {
-  it('the SDK decodes exactly the IDL events (39)', () => {
+  it('the SDK decodes exactly the IDL events (45)', () => {
     expect([...VENUE_EVENT_NAMES].sort()).toEqual(IDL.events.map((e) => e.name).sort());
-    expect(VENUE_EVENT_NAMES).toHaveLength(39);
+    expect(VENUE_EVENT_NAMES).toHaveLength(45);
   });
 
   for (const name of VENUE_EVENT_NAMES) {
@@ -192,7 +192,7 @@ describe('parseVenueEvents and venueEventSubject', () => {
     expect(parseVenueEvents(logs, VENUE).map((e) => e.name)).toEqual(['TurboBet', 'RoundSettled']);
   });
 
-  it('the subject: the market, the round, the feed or the ticket; none for venue-wide events', () => {
+  it('the subject: the launch, the market, the round, the feed or the ticket; none for venue-wide events', () => {
     const subject = (name: string) => venueEventSubject(decodeVenueEvent(anchorPayload(name, sampleEvent(name).data)) as KnownVenueEvent);
     expect(subject('Voted')?.toBase58()).toBe(key(0).toBase58());
     expect(subject('TurboBet')?.toBase58()).toBe(key(0).toBase58());
@@ -209,5 +209,12 @@ describe('parseVenueEvents and venueEventSubject', () => {
     for (const name of ['EvidencePotOpened', 'ForecastRefreshed', 'EvidenceCommitted', 'EvidenceJudged', 'EvidenceClaimed', 'EvidencePotClosed', 'EvidenceAdvanced']) {
       expect(subject(name)?.toBase58(), name).toBe(key(0).toBase58());
     }
+    // The launch events are about the launch (LaunchGraduated too, whose market is its second key); an exit is about
+    // the market it leaves.
+    for (const name of ['LaunchProposed', 'LaunchPledged', 'LaunchWithdrawn', 'LaunchGraduated', 'LaunchCancelled', 'LaunchExited']) {
+      expect(subject(name)?.toBase58(), name).toBe(key(0).toBase58());
+    }
+    const graduated = decodeVenueEvent(anchorPayload('LaunchGraduated', sampleEvent('LaunchGraduated').data)) as KnownVenueEvent;
+    expect(graduated).toMatchObject({ name: 'LaunchGraduated', market: key(1) });
   });
 });

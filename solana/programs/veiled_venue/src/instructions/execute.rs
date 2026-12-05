@@ -132,8 +132,14 @@ pub fn handle_execute(ctx: Context<Execute>, call: VenueCall) -> Result<()> {
             m.try_serialize(&mut w)?;
             r
         }
+        // The launch minimal cut rides on turbo's codes (LAUNCH-DESIGN §4 "Alias"): `veiled` derives the same note
+        // classes for a Launch, and for a claim a launched Market, as for a round. Any other account runs turbo
+        // exactly as before, which refuses all but a TurboRound.
         crate::turbo::ACTION_TURBO_BET | crate::turbo::ACTION_TURBO_CLAIM => {
-            crate::turbo::execute::execute_turbo(&ctx, cfg, &call, now)?
+            match crate::launch::execute::alias_of(&ctx.accounts.market.to_account_info(), call.action) {
+                Some(what) => crate::launch::execute::execute_launch(&ctx, cfg, &call, what, now)?,
+                None => crate::turbo::execute::execute_turbo(&ctx, cfg, &call, now)?,
+            }
         }
         crate::parlay::ACTION_PARLAY_BUY | crate::parlay::ACTION_PARLAY_CLAIM => {
             crate::parlay::execute::execute_parlay(&ctx, cfg, &call, now, slot)?

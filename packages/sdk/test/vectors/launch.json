@@ -1,0 +1,1481 @@
+{
+  "comment": "Written by solana/tests/tests/launch.rs sdk_vectors (LAUNCH_VECTORS_OUT=<this file>). u64 values are decimal strings. graduations: pledged [Yes, No] -> the launch math (fee, net, launchFee, liquidity, lpHalf) and the Market fields the program wrote (launchLpRate u32 per side). exits: the Market as it stood before the exit, the note (side 1 Yes / 2 No, units) -> shares, lp (the note's parts) and what the program paid (sharesPaid, lpPaid, payout).",
+  "constants": {
+    "accountLen": 190,
+    "feeBps": 500,
+    "lpRateOne": "100000000",
+    "maxFunding": 1209600,
+    "minFunding": 3600,
+    "minPledge": "1000000",
+    "minSideBps": 500,
+    "minThreshold": "100000000",
+    "statusCancelled": 3,
+    "statusFunding": 1,
+    "statusGraduated": 2
+  },
+  "eligibility": [
+    {
+      "eligible": true,
+      "error": null,
+      "pledged": [
+        "50000000",
+        "50000000"
+      ],
+      "threshold": "100000000"
+    },
+    {
+      "eligible": false,
+      "error": "LaunchBelowThreshold",
+      "pledged": [
+        "50000000",
+        "49999999"
+      ],
+      "threshold": "100000000"
+    },
+    {
+      "eligible": true,
+      "error": null,
+      "pledged": [
+        "95000000",
+        "5000000"
+      ],
+      "threshold": "100000000"
+    },
+    {
+      "eligible": false,
+      "error": "LaunchSideTooSmall",
+      "pledged": [
+        "95000001",
+        "4999999"
+      ],
+      "threshold": "100000000"
+    },
+    {
+      "eligible": false,
+      "error": "LaunchSideTooSmall",
+      "pledged": [
+        "96000000",
+        "5000000"
+      ],
+      "threshold": "100000000"
+    },
+    {
+      "eligible": true,
+      "error": null,
+      "pledged": [
+        "150000000",
+        "50000000"
+      ],
+      "threshold": "200000000"
+    },
+    {
+      "eligible": false,
+      "error": "LaunchBelowThreshold",
+      "pledged": [
+        "0",
+        "0"
+      ],
+      "threshold": "100000000"
+    }
+  ],
+  "exits": [
+    {
+      "lp": "39900000",
+      "lpPaid": "20900000",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "99750000",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "99750000",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "47500000",
+          "52250000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "99750000",
+        "traderCollateral": "49988094",
+        "winner": 1
+      },
+      "name": "worked example, Yes wins: A 40 Yes",
+      "now": "1900691200",
+      "payout": "58900000",
+      "shares": "38000000",
+      "sharesPaid": "38000000",
+      "side": 1,
+      "units": "40000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "22670454",
+      "lpPaid": "11874999",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "59850000",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "40850000",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "9500000",
+          "52250000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "59850000",
+        "traderCollateral": "49988094",
+        "winner": 1
+      },
+      "name": "worked example, Yes wins: B 25 No",
+      "now": "1900691200",
+      "payout": "11874999",
+      "shares": "23750000",
+      "sharesPaid": "0",
+      "side": 2,
+      "units": "25000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "9975000",
+      "lpPaid": "5225000",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "37179546",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "28975001",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "9500000",
+          "52250000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "37179546",
+        "traderCollateral": "49988094",
+        "winner": 1
+      },
+      "name": "worked example, Yes wins: C 10 Yes",
+      "now": "1900691200",
+      "payout": "14725000",
+      "shares": "9500000",
+      "sharesPaid": "9500000",
+      "side": 1,
+      "units": "10000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "27204545",
+      "lpPaid": "14250000",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "27204546",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "14250001",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "0",
+          "52250000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "27204546",
+        "traderCollateral": "49988094",
+        "winner": 1
+      },
+      "name": "worked example, Yes wins: C 30 No",
+      "now": "1900691200",
+      "payout": "14250000",
+      "shares": "28500000",
+      "sharesPaid": "0",
+      "side": 2,
+      "units": "30000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "39900000",
+      "lpPaid": "19000000",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "99750000",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "99750000",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "47500000",
+          "52250000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "99750000",
+        "traderCollateral": "49988094",
+        "winner": 2
+      },
+      "name": "worked example, No wins: A 40 Yes",
+      "now": "1900691200",
+      "payout": "19000000",
+      "shares": "38000000",
+      "sharesPaid": "0",
+      "side": 1,
+      "units": "40000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "22670454",
+      "lpPaid": "10795454",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "59850000",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "80750000",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "47500000",
+          "52250000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "59850000",
+        "traderCollateral": "49988094",
+        "winner": 2
+      },
+      "name": "worked example, No wins: B 25 No",
+      "now": "1900691200",
+      "payout": "34545454",
+      "shares": "23750000",
+      "sharesPaid": "23750000",
+      "side": 2,
+      "units": "25000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "9975000",
+      "lpPaid": "4750000",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "37179546",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "46204546",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "47500000",
+          "28500000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "37179546",
+        "traderCollateral": "49988094",
+        "winner": 2
+      },
+      "name": "worked example, No wins: C 10 Yes",
+      "now": "1900691200",
+      "payout": "4750000",
+      "shares": "9500000",
+      "sharesPaid": "0",
+      "side": 1,
+      "units": "10000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "27204545",
+      "lpPaid": "12954545",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "27204546",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "41454546",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "47500000",
+          "28500000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "27204546",
+        "traderCollateral": "49988094",
+        "winner": 2
+      },
+      "name": "worked example, No wins: C 30 No",
+      "now": "1900691200",
+      "payout": "41454545",
+      "shares": "28500000",
+      "sharesPaid": "28500000",
+      "side": 2,
+      "units": "30000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "39900000",
+      "lpPaid": "19904762",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "99750000",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "99750000",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "47500000",
+          "52250000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "0",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 4,
+        "totalLp": "99750000",
+        "traderCollateral": "49988094",
+        "winner": 0
+      },
+      "name": "worked example, cancelled: A 40 Yes",
+      "now": "1900000000",
+      "payout": "37999999",
+      "shares": "38000000",
+      "sharesPaid": "18095237",
+      "side": 1,
+      "units": "40000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "22670454",
+      "lpPaid": "11309523",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "59850000",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "61750001",
+        "n": 2,
+        "outcomeCollateral": [
+          "4523810",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "9500000",
+          "52250000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "31892857",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "0",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 4,
+        "totalLp": "59850000",
+        "traderCollateral": "31892857",
+        "winner": 0
+      },
+      "name": "worked example, cancelled: B 25 No",
+      "now": "1900000000",
+      "payout": "23749998",
+      "shares": "23750000",
+      "sharesPaid": "12440475",
+      "side": 2,
+      "units": "25000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "9975000",
+      "lpPaid": "4976190",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "37179546",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "38000003",
+        "n": 2,
+        "outcomeCollateral": [
+          "4523810",
+          "14928572",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "9500000",
+          "28500000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "19452382",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "0",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 4,
+        "totalLp": "37179546",
+        "traderCollateral": "19452382",
+        "winner": 0
+      },
+      "name": "worked example, cancelled: C 10 Yes",
+      "now": "1900000000",
+      "payout": "9500000",
+      "shares": "9500000",
+      "sharesPaid": "4523810",
+      "side": 1,
+      "units": "10000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "27204545",
+      "lpPaid": "13571430",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "27204546",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "28500003",
+        "n": 2,
+        "outcomeCollateral": [
+          "0",
+          "14928572",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "0",
+          "28500000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "14928572",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "0",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 4,
+        "totalLp": "27204546",
+        "traderCollateral": "14928572",
+        "winner": 0
+      },
+      "name": "worked example, cancelled: C 30 No",
+      "now": "1900000000",
+      "payout": "28500002",
+      "shares": "28500000",
+      "sharesPaid": "14928572",
+      "side": 2,
+      "units": "30000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "39820642",
+      "lpPaid": "23482291",
+      "market": {
+        "creatorFees": "110000",
+        "creatorPaid": "0",
+        "founderLp": "100922841",
+        "launchLpRate": [
+          98728867,
+          91542553
+        ],
+        "marketCredits": "152812841",
+        "n": 2,
+        "outcomeCollateral": [
+          "38210835",
+          "34102566",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "75670320",
+          "68639769",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5421727",
+        "refundsOwed": "72313401",
+        "reserves": [
+          "60989367",
+          "70106226",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52367286",
+          "48555555",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "130871577",
+        "traderCollateral": "72313401",
+        "winner": 1
+      },
+      "name": "traded after graduation, Yes wins: note 0",
+      "now": "1900691200",
+      "payout": "61798957",
+      "shares": "38316666",
+      "sharesPaid": "38316666",
+      "side": 1,
+      "units": "40333333",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "22998653",
+      "lpPaid": "13562339",
+      "market": {
+        "creatorFees": "110000",
+        "creatorPaid": "43402",
+        "founderLp": "61102199",
+        "launchLpRate": [
+          98728867,
+          91542553
+        ],
+        "marketCredits": "91013884",
+        "n": 2,
+        "outcomeCollateral": [
+          "38210835",
+          "34102566",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "37353654",
+          "68639769",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5421727",
+        "refundsOwed": "72313401",
+        "reserves": [
+          "60989367",
+          "70106226",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52367286",
+          "48555555",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "91050935",
+        "traderCollateral": "72313401",
+        "winner": 1
+      },
+      "name": "traded after graduation, Yes wins: note 1",
+      "now": "1900691200",
+      "payout": "13562339",
+      "shares": "23867284",
+      "sharesPaid": "0",
+      "side": 2,
+      "units": "25123457",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "10640777",
+      "lpPaid": "6274881",
+      "market": {
+        "creatorFees": "110000",
+        "creatorPaid": "68469",
+        "founderLp": "38103546",
+        "launchLpRate": [
+          98728867,
+          91542553
+        ],
+        "marketCredits": "77451545",
+        "n": 2,
+        "outcomeCollateral": [
+          "38210835",
+          "34102566",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "37353654",
+          "68639769",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5421727",
+        "refundsOwed": "72313401",
+        "reserves": [
+          "60989367",
+          "70106226",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52367286",
+          "48555555",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "68052282",
+        "traderCollateral": "72313401",
+        "winner": 1
+      },
+      "name": "traded after graduation, Yes wins: note 2",
+      "now": "1900691200",
+      "payout": "16513769",
+      "shares": "10238888",
+      "sharesPaid": "10238888",
+      "side": 1,
+      "units": "10777777",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "27462766",
+      "lpPaid": "16194834",
+      "market": {
+        "creatorFees": "110000",
+        "creatorPaid": "80066",
+        "founderLp": "27462769",
+        "launchLpRate": [
+          98728867,
+          91542553
+        ],
+        "marketCredits": "60937776",
+        "n": 2,
+        "outcomeCollateral": [
+          "38210835",
+          "34102566",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "27114766",
+          "68639769",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5421727",
+        "refundsOwed": "72313401",
+        "reserves": [
+          "60989367",
+          "70106226",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1900691200",
+        "snapReserves": [
+          "52367286",
+          "48555555",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "57411505",
+        "traderCollateral": "72313401",
+        "winner": 1
+      },
+      "name": "traded after graduation, Yes wins: note 3",
+      "now": "1900691200",
+      "payout": "16194834",
+      "shares": "28500000",
+      "sharesPaid": "0",
+      "side": 2,
+      "units": "30000001",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "9068181",
+      "lpPaid": "4318181",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "99750000",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "99750000",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "47500000",
+          "52250000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1901382400",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "99750000",
+        "traderCollateral": "49988094",
+        "winner": 2
+      },
+      "name": "worked example, No wins: B exits 10 of 25",
+      "now": "1901382400",
+      "payout": "13818181",
+      "shares": "9500000",
+      "sharesPaid": "9500000",
+      "side": 2,
+      "units": "10000000",
+      "winnerClaimPriority": "0"
+    },
+    {
+      "lp": "13602272",
+      "lpPaid": "6477272",
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "90681819",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "85931819",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "47500000",
+          "42750000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "1901382400",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 3,
+        "totalLp": "90681819",
+        "traderCollateral": "49988094",
+        "winner": 2
+      },
+      "name": "worked example, No wins: B exits the other 15",
+      "now": "1901382400",
+      "payout": "20727272",
+      "shares": "14250000",
+      "sharesPaid": "14250000",
+      "side": 2,
+      "units": "15000000",
+      "winnerClaimPriority": "0"
+    }
+  ],
+  "graduations": [
+    {
+      "fee": [
+        "2500000",
+        "2750000"
+      ],
+      "launchFee": "5250000",
+      "liquidity": "99750000",
+      "lpHalf": [
+        "49875000",
+        "49875000"
+      ],
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "99750000",
+        "launchLpRate": [
+          99750000,
+          90681818
+        ],
+        "marketCredits": "99750000",
+        "n": 2,
+        "outcomeCollateral": [
+          "22619047",
+          "27369047",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "47500000",
+          "52250000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5250000",
+        "refundsOwed": "49988094",
+        "reserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "0",
+        "snapReserves": [
+          "52250000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "status": 1,
+        "totalLp": "99750000",
+        "traderCollateral": "49988094",
+        "winner": 0
+      },
+      "name": "worked example (design §2.3): Y 50, N 55",
+      "net": [
+        "47500000",
+        "52250000"
+      ],
+      "pledged": [
+        "50000000",
+        "55000000"
+      ],
+      "pricesBps": [
+        4761,
+        5238
+      ]
+    },
+    {
+      "fee": [
+        "5000000",
+        "5000000"
+      ],
+      "launchFee": "10000000",
+      "liquidity": "190000000",
+      "lpHalf": [
+        "95000000",
+        "95000000"
+      ],
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "190000000",
+        "launchLpRate": [
+          95000000,
+          95000000
+        ],
+        "marketCredits": "190000000",
+        "n": 2,
+        "outcomeCollateral": [
+          "47500000",
+          "47500000",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "95000000",
+          "95000000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "10000000",
+        "refundsOwed": "95000000",
+        "reserves": [
+          "95000000",
+          "95000000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "0",
+        "snapReserves": [
+          "95000000",
+          "95000000",
+          "0",
+          "0"
+        ],
+        "status": 1,
+        "totalLp": "190000000",
+        "traderCollateral": "95000000",
+        "winner": 0
+      },
+      "name": "even 100 / 100",
+      "net": [
+        "95000000",
+        "95000000"
+      ],
+      "pledged": [
+        "100000000",
+        "100000000"
+      ],
+      "pricesBps": [
+        5000,
+        5000
+      ]
+    },
+    {
+      "fee": [
+        "4750000",
+        "250000"
+      ],
+      "launchFee": "5000000",
+      "liquidity": "95000000",
+      "lpHalf": [
+        "47500000",
+        "47500000"
+      ],
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "95000000",
+        "launchLpRate": [
+          50000000,
+          950000000
+        ],
+        "marketCredits": "95000000",
+        "n": 2,
+        "outcomeCollateral": [
+          "85737500",
+          "237500",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "90250000",
+          "4750000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5000000",
+        "refundsOwed": "85975000",
+        "reserves": [
+          "4750000",
+          "90250000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "0",
+        "snapReserves": [
+          "4750000",
+          "90250000",
+          "0",
+          "0"
+        ],
+        "status": 1,
+        "totalLp": "95000000",
+        "traderCollateral": "85975000",
+        "winner": 0
+      },
+      "name": "No at exactly 5 %",
+      "net": [
+        "90250000",
+        "4750000"
+      ],
+      "pledged": [
+        "95000000",
+        "5000000"
+      ],
+      "pricesBps": [
+        9499,
+        500
+      ]
+    },
+    {
+      "fee": [
+        "250000",
+        "4750000"
+      ],
+      "launchFee": "5000000",
+      "liquidity": "95000000",
+      "lpHalf": [
+        "47500000",
+        "47500000"
+      ],
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "95000000",
+        "launchLpRate": [
+          950000000,
+          50000000
+        ],
+        "marketCredits": "95000000",
+        "n": 2,
+        "outcomeCollateral": [
+          "237500",
+          "85737500",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "4750000",
+          "90250000",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5000000",
+        "refundsOwed": "85975000",
+        "reserves": [
+          "90250000",
+          "4750000",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "0",
+        "snapReserves": [
+          "90250000",
+          "4750000",
+          "0",
+          "0"
+        ],
+        "status": 1,
+        "totalLp": "95000000",
+        "traderCollateral": "85975000",
+        "winner": 0
+      },
+      "name": "Yes at exactly 5 %",
+      "net": [
+        "4750000",
+        "90250000"
+      ],
+      "pledged": [
+        "5000000",
+        "95000000"
+      ],
+      "pricesBps": [
+        500,
+        9499
+      ]
+    },
+    {
+      "fee": [
+        "2555555",
+        "2756172"
+      ],
+      "launchFee": "5311727",
+      "liquidity": "100922841",
+      "lpHalf": [
+        "50461420",
+        "50461421"
+      ],
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "100922841",
+        "launchLpRate": [
+          98728867,
+          91542553
+        ],
+        "marketCredits": "100922841",
+        "n": 2,
+        "outcomeCollateral": [
+          "23360835",
+          "27172566",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "48555555",
+          "52367286",
+          "0",
+          "0"
+        ],
+        "protocolFees": "5311727",
+        "refundsOwed": "50533401",
+        "reserves": [
+          "52367286",
+          "48555555",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "0",
+        "snapReserves": [
+          "52367286",
+          "48555555",
+          "0",
+          "0"
+        ],
+        "status": 1,
+        "totalLp": "100922841",
+        "traderCollateral": "50533401",
+        "winner": 0
+      },
+      "name": "odd amounts",
+      "net": [
+        "48555555",
+        "52367286"
+      ],
+      "pledged": [
+        "51111110",
+        "55123458"
+      ],
+      "pricesBps": [
+        4811,
+        5188
+      ]
+    },
+    {
+      "fee": [
+        "61728394550",
+        "49382716050"
+      ],
+      "launchFee": "111111110600",
+      "liquidity": "2111111101418",
+      "lpHalf": [
+        "1055555550709",
+        "1055555550709"
+      ],
+      "market": {
+        "creatorFees": "0",
+        "creatorPaid": "0",
+        "founderLp": "2111111101418",
+        "launchLpRate": [
+          85500000,
+          106874999
+        ],
+        "marketCredits": "2111111101418",
+        "n": 2,
+        "outcomeCollateral": [
+          "651577495630",
+          "417009604126",
+          "0",
+          "0"
+        ],
+        "outcomeShares": [
+          "1172839496461",
+          "938271604957",
+          "0",
+          "0"
+        ],
+        "protocolFees": "111111110600",
+        "refundsOwed": "1068587099756",
+        "reserves": [
+          "938271604957",
+          "1172839496461",
+          "0",
+          "0"
+        ],
+        "resolvedAt": "0",
+        "snapReserves": [
+          "938271604957",
+          "1172839496461",
+          "0",
+          "0"
+        ],
+        "status": 1,
+        "totalLp": "2111111101418",
+        "traderCollateral": "1068587099756",
+        "winner": 0
+      },
+      "name": "large",
+      "net": [
+        "1172839496461",
+        "938271604957"
+      ],
+      "pledged": [
+        "1234567891011",
+        "987654321007"
+      ],
+      "pricesBps": [
+        5555,
+        4444
+      ]
+    }
+  ],
+  "minThreshold": [
+    {
+      "creationFee": "0",
+      "minThreshold": "100000000"
+    },
+    {
+      "creationFee": "5000000",
+      "minThreshold": "100000000"
+    },
+    {
+      "creationFee": "5000001",
+      "minThreshold": "100000020"
+    },
+    {
+      "creationFee": "10000000",
+      "minThreshold": "200000000"
+    },
+    {
+      "creationFee": "12345678",
+      "minThreshold": "246913560"
+    }
+  ]
+}
