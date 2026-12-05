@@ -441,7 +441,8 @@ export interface EvidenceRouteDeps {
 
 const PATHS = new Set(['/internal/judge', '/internal/vote-decision']);
 
-function readBody(req: IncomingMessage, max: number): Promise<string | null> {
+/** Reads a request body up to `max` bytes; null when it is larger. */
+export function readBody(req: IncomingMessage, max: number): Promise<string | null> {
   if (Number(req.headers['content-length'] ?? 0) > max) return Promise.resolve(null);
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -460,7 +461,8 @@ function readBody(req: IncomingMessage, max: number): Promise<string | null> {
   });
 }
 
-const tokenOk = (given: unknown, token: string) =>
+/** The x-internal-token check of every /internal/* route (standards-ai.ts uses it too). */
+export const tokenOk = (given: unknown, token: string) =>
   typeof given === 'string' && given.length === token.length && timingSafeEqual(Buffer.from(given), Buffer.from(token));
 
 /** The internal routes: true when the request was one of them (answered), false otherwise. */

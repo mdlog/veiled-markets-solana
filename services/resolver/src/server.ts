@@ -1,8 +1,9 @@
 // The standalone resolver service: a plain node:http server built on the copied market-ai-http.ts routes.
 // Endpoints: GET /check-source?url=…, POST /draft, POST /review (same shapes as on NEAR), POST /forecast, plus GET /health.
 // Without MARKET_AI_API_KEY, /draft and /review answer 503, as on NEAR.
-// POST /internal/judge and /internal/vote-decision (evidence-ai.ts) serve the keeper's AI judge and voter; they need
-// the x-internal-token header (AI_INTERNAL_TOKEN_FILE) and answer 503 without it or without a key.
+// POST /internal/judge and /internal/vote-decision (evidence-ai.ts) serve the keeper's AI judge and voter, and
+// POST /internal/standards (standards-ai.ts) the API's market standards check; they need the x-internal-token header
+// (AI_INTERNAL_TOKEN_FILE), share one limiter, and answer 503 without a token or without a key.
 import { readFileSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { anthropicModel } from './anthropic-model.js';
@@ -12,6 +13,7 @@ import { marketAiRoutes, type RouteDeps } from './market-ai-http.js';
 import { RateLimiter } from './rate-limit.js';
 import { checkSource } from './source-check.js';
 import { readSource } from './source-reader.js';
+import { standardsRoutes } from './standards-ai.js';
 
 export interface ResolverConfig {
   host: string;
@@ -115,11 +117,18 @@ export function createHandler(cfg: ResolverConfig, over: HandlerOverrides = {}):
   const routes = marketAiRoutes({ ...buildDeps(cfg), ...routeOver });
   const ai = cfg.apiKey !== undefined;
   const model = evidenceModel ?? (cfg.apiKey ? anthropicModel({ apiKey: cfg.apiKey, model: cfg.model, baseURL: cfg.baseURL }) : undefined);
-  const internal = evidenceRoutes({
+  const internalLimiter = new RateLimiter({ perClient: cfg.internalPerHour, clientWindowMs: 3_600_000, globalPerUtcDay: cfg.internalDailyCap });
+  const evidence = evidenceRoutes({
     token: cfg.internalToken,
     ai: model && ai ? { model, read: readOver ?? ((url) => readSource(url)), modelName: cfg.model } : undefined,
-    limiter: new RateLimiter({ perClient: cfg.internalPerHour, clientWindowMs: 3_600_000, globalPerUtcDay: cfg.internalDailyCap }),
+    limiter: internalLimiter,
   });
+  const standards = standardsRoutes({
+    token: cfg.internalToken,
+    ai: model && ai ? { model, modelName: cfg.model } : undefined,
+    limiter: internalLimiter,
+  });
+  const internal = async (req: IncomingMessage, res: ServerResponse) => (await evidence(req, res)) || standards(req, res);
   return (req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     if (url.pathname === '/health') {

@@ -6,9 +6,18 @@ A standalone Node 22 TypeScript service. It serves the same three endpoints with
 shapes as the pre-hackathon NEAR AI resolver (`backend/src/`), so the app's `market-ai-client.ts` works unchanged:
 
 - `GET /check-source?url=…` — can the resolver read this source?
-- `POST /draft` — turn an idea into a Yes/No market (`{ idea, category? }`)
-- `POST /review` — score a draft market (`{ question, rules, source, closes_at, resolution_deadline_at }`)
+- `POST /draft` — turn an idea into a Yes/No market (`{ idea, category? }`); an idea that breaks a market standard
+  answers 422 `{ error: "breaks_market_standards", message, violated }`
+- `POST /review` — score a draft market (`{ question, rules, source, closes_at, resolution_deadline_at }`); the answer
+  carries `standards_violated` and is never `ready` when it is not empty
+- `POST /forecast` — the forecast a new market opens at (`src/evidence-ai.ts`)
 - `GET /health` — `{ ok: true, ai, drafting }` (`ai` is whether a model key is configured)
+
+Internal routes (header `x-internal-token`, one shared limiter; 503 without a token file or a key):
+
+- `POST /internal/judge`, `POST /internal/vote-decision` — the keeper's AI judge and voter (`src/evidence-ai.ts`)
+- `POST /internal/standards` — the API's market standards check, `{ question, rules, source, outcomes }` →
+  `{ ok, violated: [{ id, title, why }], model, checked_at }` (`src/standards-ai.ts`, docs/solana/MARKET-STANDARDS.md)
 
 Without `MARKET_AI_API_KEY`, `/draft` and `/review` answer 503, as on NEAR.
 
@@ -43,7 +52,7 @@ curl -s "http://127.0.0.1:18791/check-source?url=https://api.coinbase.com/v2/pri
 | `MARKET_AI_API_KEY` | (none) | Owner's model key. Unset → `/draft` and `/review` answer 503 |
 | `MARKET_AI_MODEL` | `claude-sonnet-5-5` | Model name sent to the API (`claude-opus-5-5` until 4 Dec 2026) |
 | `MARKET_AI_BASE_URL` | SDK default (`https://api.anthropic.com`) | Point at an Anthropic-compatible endpoint (e.g. `https://api.meta.ai` with a `muse-*` model) |
-| `AI_INTERNAL_TOKEN_FILE` | (none) | File holding the `x-internal-token` of `POST /internal/judge` and `POST /internal/vote-decision` (the keeper's AI judge and voter, `src/evidence-ai.ts`). Unset → they answer 503 |
+| `AI_INTERNAL_TOKEN_FILE` | (none) | File holding the `x-internal-token` of `POST /internal/judge`, `POST /internal/vote-decision` (the keeper's AI judge and voter, `src/evidence-ai.ts`) and `POST /internal/standards` (the API's market standards check). Unset → they answer 503 |
 | `AI_INTERNAL_PER_HOUR` | `60` | `/internal/*` requests per hour, all callers together |
 | `AI_INTERNAL_DAILY_CAP` | `400` | `/internal/*` requests per UTC day, all callers together |
 
@@ -78,7 +87,7 @@ local Node proxy (`scripts/deploy/serve-web.mjs`), which overwrites that header 
 
 ## Scripts
 
-- `npm test` — vitest (70 tests, no network: the model and the source reader are stubbed)
+- `npm test` — vitest (104 tests, no network: the model and the source reader are stubbed)
 - `npm run typecheck` — `tsc --noEmit`
 - `npm run build` — esbuild bundle to `dist/server.js`
 - `npm start` — run the built server
