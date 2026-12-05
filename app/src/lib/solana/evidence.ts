@@ -606,7 +606,8 @@ export const ownItemIds = (marketId: string): Set<string> =>
 /** The item behind a kind-7 note (its asset is the item id), with its market's pot. */
 export async function findEvidenceItem(itemId: string): Promise<{ marketId: string; view: EvidenceView; item: EvidenceItem } | null> {
   const known = evidenceMarketOf(itemId);
-  const candidates = known ? [known] : (await listVenueMarkets().catch(() => [])).map((m) => m.market_id);
+  // Unlisted markets too: this names a market the wallet already holds evidence on, it does not offer one.
+  const candidates = known ? [known] : (await listVenueMarkets({ includeUnlisted: true }).catch(() => [])).map((m) => m.market_id);
   for (const marketId of candidates) {
     const view = await readEvidence(marketId).catch(() => null);
     const item = view?.items.find((i) => i.itemId === itemId);
@@ -775,7 +776,7 @@ export async function claimEvidence(note: { asset: bigint }, opts: { fee?: bigin
   const itemId = note.asset.toString();
   const found = await findEvidenceItem(itemId);
   if (!found?.view.pot) throw new DataError('not-found', 'This evidence is not on this cluster.');
-  const markets = await listVenueMarkets().catch(() => []);
+  const markets = await listVenueMarkets({ includeUnlisted: true }).catch(() => []);
   const m = markets.find((x) => x.market_id === found.marketId);
   if (!m) throw new DataError('not-found', 'The market of this evidence is not on this cluster.');
   const due = evidenceDue(found.item, found.view.pot, { status: m.status, winner: m.winner }, opts.fee ?? 0n);
@@ -810,7 +811,7 @@ export async function takeEvidenceAdvance(note: { asset: bigint }, opts: { fee?:
   const itemId = note.asset.toString();
   const found = await findEvidenceItem(itemId);
   if (!found?.view.pot) throw new DataError('not-found', 'This evidence is not on this cluster.');
-  const markets = await listVenueMarkets().catch(() => []);
+  const markets = await listVenueMarkets({ includeUnlisted: true }).catch(() => []);
   const m = markets.find((x) => x.market_id === found.marketId);
   if (!m) throw new DataError('not-found', 'The market of this evidence is not on this cluster.');
   const due = evidenceDue(found.item, found.view.pot, { status: m.status, winner: m.winner }, opts.fee ?? 0n);

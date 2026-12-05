@@ -2,6 +2,7 @@
 // and time fields, and which fields an AI review covers. Every new market is Yes/No.
 import { MAX_METADATA, type MarketMetadata } from '../solana/chain';
 import type { MarketDraft, MarketReview, ReviewRequest, SourceCheck } from './market-ai-client';
+import type { ViolatedStandard } from '../market-standards';
 import type { VenueMetadata } from '@veiled/sdk/api/types';
 
 export type MarketOrigin = 'manual' | 'template' | 'ai';
@@ -229,12 +230,20 @@ export function afterReviewFailure(state: ReviewState, fingerprint: string, mess
   return { fallback: true, fingerprint, message };
 }
 
+/** The market standards the AI review found this version of the market breaking (none without a review of it). */
+export function reviewViolations(state: ReviewState, fingerprint: string): ViolatedStandard[] {
+  return state !== null && 'review' in state && state.fingerprint === fingerprint ? state.review.standards_violated ?? [] : [];
+}
+
 /**
- * What the review step still needs before Create, or null. An unedited template needs nothing: its source was checked
- * with a past date. Any other market needs a ready AI review of exactly its current text, source and times, or the
- * creator's tick when the AI could not review this version.
+ * What the review step still needs before Create, or null. A market the AI review found breaking a market standard
+ * is blocked whatever else holds: no template, tick or fall back opens it. An unedited template needs nothing: its
+ * source was checked with a past date. Any other market needs a ready AI review of exactly its current text, source
+ * and times, or the creator's tick when the AI could not review this version.
  */
 export function reviewBlocker(s: { templateLocked: boolean; aiEnabled: boolean; state: ReviewState; fingerprint: string; confirmed: boolean }): string | null {
+  const violated = reviewViolations(s.state, s.fingerprint);
+  if (violated.length) return `This market breaks the market standards (${violated.map((v) => v.id).join(', ')}). Change what it asks, then run the AI review again.`;
   if (s.templateLocked) return null;
   const state = s.state;
   if (!s.aiEnabled || reviewFellBack(state, s.fingerprint)) {

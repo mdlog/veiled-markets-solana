@@ -8,6 +8,7 @@ const footerRoutes: Record<string, string> = {
   'Markets': '/dashboard',
   'Radar': '/radar',
   'Trust & Safety': '/trust',
+  'Market standards': '/standards',
   'Verify a disclosure': '/verify',
   'Turbo': '/turbo',
   'Governance': '/governance',
@@ -63,7 +64,7 @@ export function Footer() {
             {
               title: 'Protocol',
               // Turbo and Governance are venue features: listed only when their FEATURES flag is on.
-              links: ['Markets', ...(FEATURES.pmamm ? ['Radar'] : []), 'Trust & Safety', 'Verify a disclosure', ...(FEATURES.turbo ? ['Turbo'] : []), ...(FEATURES.governance ? ['Governance'] : [])],
+              links: ['Markets', ...(FEATURES.pmamm ? ['Radar'] : []), 'Trust & Safety', 'Market standards', 'Verify a disclosure', ...(FEATURES.turbo ? ['Turbo'] : []), ...(FEATURES.governance ? ['Governance'] : [])],
             },
             {
               title: 'Resources',

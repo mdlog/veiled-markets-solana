@@ -2,6 +2,7 @@
 // a service that cannot answer is CheckServiceUnavailable, whose message the page shows as is while Next stays locked.
 // AI drafting and review (backend/src/market-ai.ts) fail as AiUnavailable, and the page then offers the other ways.
 import { AI_RESOLVER_URL } from '../solana/config';
+import { breaksStandardsMessage, MarketStandardsError, violatedOf, type ViolatedStandard } from '../market-standards';
 
 export type CheckProblem = 'not_a_url' | 'private_address' | 'fetch_failed' | 'http_error' | 'too_little_text' | 'unexpected_shape';
 
@@ -141,12 +142,17 @@ export interface ReviewScores {
   manipulation_resistance: number;
 }
 
-/** POST /review's answer. `ready` comes from the server: every score is at least 7 and it duplicates no open market. */
+/**
+ * POST /review's answer. `ready` comes from the server: every score is at least 7, it duplicates no open market and it
+ * breaks none of the market standards.
+ */
 export interface MarketReview {
   scores: ReviewScores;
   critiques: string[];
   /** The id of an open market that asks the same thing, or null. */
   duplicate_of: string | null;
+  /** The market standards it breaks (lib/market-standards.ts); absent from a resolver older than the standards. */
+  standards_violated?: ViolatedStandard[];
   ready: boolean;
 }
 
@@ -160,7 +166,8 @@ export class AiBadRequest extends Error {
 
 /**
  * The AI could not draft or review: not set up on the service (503), over a limit (429), failed or unreachable (502,
- * another error, a network error, a timeout), or declined the request (422). A 400 is AiBadRequest instead.
+ * another error, a network error, a timeout), or declined the request (422). A 400 is AiBadRequest instead, and a
+ * 422 breaks_market_standards from /draft is MarketStandardsError (lib/market-standards.ts).
  */
 export class AiUnavailable extends Error {
   readonly reason: 'not_set_up' | 'limit' | 'failed' | 'declined';
@@ -210,6 +217,11 @@ async function postAi(path: '/draft' | '/review' | '/forecast', body: unknown, t
     const error = isRecord(answer) && isText(answer.error) ? answer.error : null;
     if (res.status === 503) throw new AiUnavailable('not_set_up', 'AI drafting is not set up on this site yet.');
     if (res.status === 429) throw new AiUnavailable('limit', error ?? 'Too many AI requests. Try again later, or use a template.');
+    if (res.status === 422 && error === 'breaks_market_standards' && isRecord(answer)) {
+      // /draft: the idea breaks a market standard, so there is no draft to offer.
+      const violated = violatedOf(answer.violated);
+      throw new MarketStandardsError(violated, violated.length || !isText(answer.message) ? breaksStandardsMessage(violated) : answer.message);
+    }
     if (res.status === 422) throw new AiUnavailable('declined', 'The AI declined this request. Try another idea, or use a template.');
     if (res.status === 400) throw new AiBadRequest(error ?? 'The AI service could not use this request. Check the question, rules, source and times.');
     if (!res.ok) {
@@ -241,6 +253,8 @@ function asReview(v: unknown): MarketReview | null {
   const s = v.scores;
   if (![s.clarity, s.verifiability, s.time_bounds, s.source_quality, s.manipulation_resistance].every((n) => typeof n === 'number')) return null;
   if (v.duplicate_of !== undefined && v.duplicate_of !== null && !isText(v.duplicate_of)) return null;
+  if (v.standards_violated !== undefined && !Array.isArray(v.standards_violated)) return null;
+  const violated = violatedOf(v.standards_violated);
   return {
     scores: {
       clarity: s.clarity as number,
@@ -251,7 +265,9 @@ function asReview(v: unknown): MarketReview | null {
     },
     critiques: v.critiques.filter(isText),
     duplicate_of: isText(v.duplicate_of) ? v.duplicate_of : null,
-    ready: v.ready,
+    ...(Array.isArray(v.standards_violated) ? { standards_violated: violated } : {}),
+    // The server already counts a violation against `ready`; a market that breaks a standard is never ready here either.
+    ready: v.ready && violated.length === 0,
   };
 }
 

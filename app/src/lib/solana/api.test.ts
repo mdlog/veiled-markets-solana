@@ -1,5 +1,5 @@
 // API mapping: wire responses from @veiled/sdk become the domain shapes the UI reads.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { adaptConfig, adaptMarketDetail, adaptQuote, adaptRadarMarket } from './api';
 
 // Wire fixtures are the minimal SDK shapes these adapters read; cast through unknown (no `any`).
@@ -68,5 +68,56 @@ describe('toDataError names the venue quote refusals', () => {
     const e = toDataError(new ApiClientError(400, 'below_min_liquidity', 'liquidity must be at least 10000000 micro-USDC'), '/v1/quote');
     expect(e.message).toMatch(/after the relayer fee/);
     expect(e.message).not.toMatch(/answered 400/);
+  });
+});
+
+describe('toDataError and the market standards (POST /v1/venue/metadata)', () => {
+  const violated = [{ id: 'S1', title: 'Death, injury or health of a named person', why: 'It asks whether a named singer dies before 2027.' }];
+
+  it('breaks_market_standards keeps the violated standards; standards_unavailable says nothing was spent', async () => {
+    const { toDataError } = await import('./api');
+    const { ApiClientError } = await import('@veiled/sdk/api/client');
+    const { MarketStandardsError, STANDARDS_UNAVAILABLE } = await import('../market-standards');
+    const message = 'This market breaks the market standards: S1 Death, injury or health of a named person.';
+    const e = toDataError(new ApiClientError(422, 'breaks_market_standards', message, { violated }), '/v1/venue/metadata');
+    expect(e).toBeInstanceOf(MarketStandardsError);
+    expect(e.code).toBe('breaks-standards');
+    expect((e as InstanceType<typeof MarketStandardsError>).violated).toEqual(violated);
+    expect(e.message).toBe(message);
+    // No details it can read: the server's sentence stands, with an empty list.
+    const bare = toDataError(new ApiClientError(422, 'breaks_market_standards', 'This market breaks the market standards: S9 Something new.'), '/v1/venue/metadata');
+    expect((bare as InstanceType<typeof MarketStandardsError>).violated).toEqual([]);
+    expect(bare.message).toBe('This market breaks the market standards: S9 Something new.');
+
+    const down = toDataError(new ApiClientError(503, 'standards_unavailable', 'the standards check did not answer'), '/v1/venue/metadata');
+    expect(down.code).toBe('standards-unavailable');
+    expect(down.message).toBe(STANDARDS_UNAVAILABLE);
+    expect(down.message).toBe('The market standards check is unavailable right now. Nothing was spent. Try again in a minute.');
+
+    // The relayer's refusal of a MKT_CREATE whose metadata never passed the check.
+    const unchecked = toDataError(new ApiClientError(400, 'metadata_not_checked', "Post this market's metadata to /v1/venue/metadata first; it must pass the market standards."), '/v1/relay');
+    expect(unchecked.code).toBe('relayer-refused');
+    expect(unchecked.message).toMatch(/has not passed the market standards check.*Nothing was spent/);
+  });
+
+  it("postVenueMetadata reads the API's error envelope into MarketStandardsError", async () => {
+    const { postVenueMetadata } = await import('./venue');
+    const { MarketStandardsError } = await import('../market-standards');
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(JSON.stringify({ error: { code: 'breaks_market_standards', message: 'This market breaks the market standards: S1 Death, injury or health of a named person.', details: { violated } } }), {
+        status: 422,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const metadata = { question: 'Will a named singer die before 2027?', outcomeLabels: ['Yes', 'No'], description: 'x', category: 4, resolutionSource: 'https://example.com/' };
+      const e = await postVenueMetadata(metadata).then(() => null, (err: unknown) => err);
+      expect(e).toBeInstanceOf(MarketStandardsError);
+      expect((e as InstanceType<typeof MarketStandardsError>).violated).toEqual(violated);
+      expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/v1\/venue\/metadata$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

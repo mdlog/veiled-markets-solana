@@ -20,6 +20,7 @@ import type {
 } from '@veiled/sdk/api/types';
 import { API_URL, USDC_MINT, VEILED_PROGRAM } from './config';
 import { DataError } from './errors';
+import { breaksStandardsMessage, MarketStandardsError, STANDARDS_UNAVAILABLE, violatedOf } from '../market-standards';
 import type { ScheduledChange } from './types';
 
 // ------------------------------------------------------------------ domain types the UI reads
@@ -226,6 +227,8 @@ const CODES: Record<string, [DataError['code'], string]> = {
   nothing_to_withdraw: ['relayer-refused', 'There is no liquidity to withdraw here.'],
   market_not_cancelled: ['relayer-refused', 'Refunds open only on a cancelled market.'],
   metadata_hash_required: ['relayer-refused', "The market's description was not attached to the create."],
+  // MKT_CREATE whose metadata is stored without a passed market standards check (stored before the check was on).
+  metadata_not_checked: ['relayer-refused', "This market's text has not passed the market standards check, so the relayer will not create it. Nothing was spent."],
   markets_unavailable: ['network', 'The market list is still loading on the server.'],
   // Evidence pots (actions 16–17: services/api relayer/venue.ts, venue/quote.ts).
   evidence_pot_not_found: ['not-found', 'This market has no evidence pot.'],
@@ -254,6 +257,12 @@ export function toDataError(e: unknown, path = ''): DataError {
   if (e instanceof DataError) return e;
   const err = apiErrorOf(e);
   if (err) {
+    // POST /v1/venue/metadata with the market standards enforced: refused (nothing stored), or not checked (fail closed).
+    if (err.code === 'breaks_market_standards') {
+      const violated = violatedOf((err.details as { violated?: unknown } | undefined)?.violated);
+      return new MarketStandardsError(violated, violated.length ? breaksStandardsMessage(violated) : err.message || breaksStandardsMessage([]));
+    }
+    if (err.code === 'standards_unavailable') return new DataError('standards-unavailable', STANDARDS_UNAVAILABLE, err.message);
     const known = CODES[err.code];
     if (known) return new DataError(known[0], known[1], err.message);
     if (err.status === 0) return new DataError('network', 'Could not reach the Veiled API.', err.message);
