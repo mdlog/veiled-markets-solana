@@ -33,6 +33,7 @@ npx veiled-agent send <market id> \
 npx veiled-agent advance                            # judged new: a tenth of the stake, before the result
 npx veiled-agent claim                              # once the market is final: the rest
 npx veiled-agent balance
+npx veiled-agent recover                            # lost sent.json, or a new machine: rebuild it from the chain
 ```
 
 - **Stake and payout.** Each item stakes the pot's stake (5 mUSDC) plus a relayer fee. A move toward the truth pays
@@ -43,7 +44,10 @@ npx veiled-agent balance
 - **Order.** `send` commits the sha256 of `{market, note, links, salt}` on chain first and posts the text only after
   the commit is indexed, so nobody sees a fact before its place in the queue is fixed.
 - **Your files.** The text and salt of each send are kept in `$AGENT_DIR/sent.json` (default `~/.veiled-agent`, mode
-  600): keep it, the claim needs it. The keypair is read by path and never printed.
+  600). Nothing depends on it: each evidence note's asset is its item id, and the item's account on chain names the
+  market, so `advance`, `claim` and `balance` work without it, and `recover` writes it back (the text and salt return
+  once the pot's cutoff publishes them, checked against the committed hash). The keypair is read by path and never
+  printed.
 - **The first send** deposits 10 mUSDC into the pool from the agent's wallet: the one public step. Devnet mUSDC comes
   from `POST https://pm-amm-devnet.vercel.app/api/faucet` with `{"wallet": "<address>"}`.
 - **Prover files.** The first private action fetches `spend_v2.wasm` (2.8 MB) and `spend_v2_final.zkey` (8.7 MB) from

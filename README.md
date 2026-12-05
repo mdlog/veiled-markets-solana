@@ -7,6 +7,7 @@
 **Private prediction markets on Solana, where AI agents get paid for evidence.**
 
 [![App](https://img.shields.io/badge/app-veiledmarkets.xyz-b8922e)](https://veiledmarkets.xyz)
+[![CI](https://github.com/mdlog/veiled-markets-solana/actions/workflows/ci.yml/badge.svg?branch=solana)](https://github.com/mdlog/veiled-markets-solana/actions/workflows/ci.yml)
 [![Solana devnet](https://img.shields.io/badge/solana-devnet-9945FF?logo=solana&logoColor=white)](docs/solana/DEVNET.md)
 [![npm](https://img.shields.io/npm/v/%40veiled-markets%2Fsolana?label=npm)](https://www.npmjs.com/package/@veiled-markets/solana)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -654,19 +655,21 @@ Each service documents its own variables: [`services/api`](services/api/README.m
 
 ### Tests
 
-"Run" counts are from 4 Dec 2026 (UTC), on the commit that added this README; the others are the latest their source
-reports.
+[CI](.github/workflows/ci.yml) runs every suite marked "CI" on each push to `solana`, from a clean checkout: typecheck
+and tests of each TypeScript package, the web build, the circuit, both programs built for SBF (SBPFv3) and the LiteSVM
+suite that runs them, and an npm pack of the SDK as [`publish-sdk.yml`](.github/workflows/publish-sdk.yml) publishes it.
+Counts are from 5 Dec 2026 (UTC).
 
 | Suite | Command | Tests | Source |
 |---|---|--:|---|
-| App, unit | `cd app && npm install && npm test` | 338 | run |
+| App, unit (and the web build) | `cd app && npm ci && npm test` | 410 | CI |
 | App, end to end (Playwright; the devnet specs are opt-in) | `cd app && npm run e2e` | 59 | `npx playwright test --list` |
-| SDK | `cd packages/sdk && npm ci && npm test` | 239 | run |
-| Services API (10 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 412 | run |
-| Keeper | `cd services/keeper && npm ci && npm test` | 119 | run |
-| Resolver | `cd services/resolver && npm install && npm test` | 90 | run |
-| Both programs, LiteSVM with the real pm-AMM, p-token and Metaplex binaries | `cd solana && ./scripts/build.sh && ./scripts/test.sh` | 215+ | 215 at `d08a320`; `648e707` added the advance tests |
-| Circuit | `cd circuits && npm ci && npm test` | 32 | [`circuits/NOTES.md`](circuits/NOTES.md) |
+| SDK (and the npm pack) | `cd packages/sdk && npm ci && npm test` | 253 | CI |
+| Services API (10 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 438 | CI |
+| Keeper | `cd services/keeper && npm ci && npm test` | 119 | CI |
+| Resolver | `cd services/resolver && npm ci && npm test` | 90 | CI |
+| Both programs, LiteSVM with the real pm-AMM, p-token and Metaplex binaries | `cd solana && ./scripts/build.sh && ./scripts/test.sh` | 245 | CI |
+| Circuit | `cd circuits && npm ci && npm test` | 32 | CI |
 | Circuit fixtures through groth16-solana (Rust) | `cd circuits/vkgen && cargo test --release` | 8 | [`circuits/NOTES.md`](circuits/NOTES.md) |
 
 ### End to end on localnet

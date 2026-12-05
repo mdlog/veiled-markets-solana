@@ -32,8 +32,11 @@ cross-checked in Rust (groth16-solana + light-poseidon).
 | `@veiled/sdk/pmamm`, `/api` | pm-AMM quotes; indexer/relayer wire types | C |
 | `@veiled/sdk/agent` | the evidence agent behind the `veiled-agent` bin (Node only): `runAgent`, `configFromEnv`, `loadProverFiles` | — |
 
-Published to npm as `@veiled-markets/solana` by `node scripts/pack-npm.mjs` (its README is `NPM-README.md`); the
-repository keeps importing it as `@veiled/sdk`.
+Published to npm as `@veiled-markets/solana` from CI, with npm provenance: a tag `sdk-v<version>` runs
+[`publish-sdk.yml`](../../.github/workflows/publish-sdk.yml), which tests the SDK, packs it with
+`node scripts/pack-npm.mjs` (its README is `NPM-README.md`) and publishes through npm trusted publishing, so no npm
+token lives in the repository and the package page links the commit and the run that built it. The repository keeps
+importing it as `@veiled/sdk`.
 
 The root (`@veiled/sdk`) re-exports every module as a namespace (`import { notes, wallet } from '@veiled/sdk'`). It
 also re-exports the most used names flat. Bundles that never prove should import from the sub-paths:
