@@ -39,6 +39,18 @@ const TRUST: [string, string, string, string][] = [
 ];
 
 /**
+ * How resolution compares with two onchain markets whose resolution code is public (docs/solana/COMPARISON.md has
+ * the links to each line of their code). Facts as read on 6 Dec 2026; Veiled's column is devnet.
+ */
+const COMPARE: [string, string, string, string][] = [
+  ['The final vote is counted by the program', 'Yes: the committee votes on chain (on devnet the operator holds its 3 keys)', 'No: TRUE holders\u2019 and attesters\u2019 verdicts are written by an operator role', 'Yes, by UMA\u2019s voting contracts'],
+  ['An admin can set the outcome', 'Only before the first bonded vote (resolve, or cancel with refunds)', 'The operator writes escalated outcomes', 'Yes: flag, then resolve manually after 1 hour'],
+  ['A market nobody can decide', 'Cancelled on schedule; every position and bond refunded', 'Stays open until someone proposes', 'Stays open until someone proposes'],
+  ['Who can see your position', 'Nobody: notes in a zero-knowledge pool', 'Everyone: ERC-20 tokens in your wallet', 'Everyone: ERC-1155 balances of your wallet'],
+];
+const COMPARISON_DOC = 'https://github.com/mdlog/veiled-markets-solana/blob/solana/docs/solana/COMPARISON.md';
+
+/**
  * The tables for this deployment. pm-AMM's curated and external markets, its pooled REDEEM and its expiry rule apply
  * only while FEATURES.pmamm is on; a venue-only build states the venue's own rules instead.
  */
@@ -407,6 +419,39 @@ export function Trust() {
                         <td className="px-4 py-3 text-surface-200">{sees}</td>
                         <td className="px-4 py-3 text-surface-200">{can}</td>
                         <td className="px-4 py-3 text-white">{cannot}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section id="compare" aria-labelledby="compare-h" className="scroll-mt-24">
+              <h2 id="compare-h" className="mb-2 text-xl text-white">How resolution compares</h2>
+              <p className="mb-4 text-sm text-surface-300">
+                Against Trueo and Polymarket, two onchain markets whose resolution code is public. They hold real money and are audited; Veiled is an unaudited devnet.{' '}
+                <a href={COMPARISON_DOC} target="_blank" rel="noopener noreferrer" className="text-brand-300 underline-offset-2 hover:underline">
+                  Each claim with the line of code it comes from
+                </a>
+              </p>
+              <div className="overflow-x-auto rounded-xl border border-white/10">
+                <table className="w-full min-w-[760px] text-left text-sm">
+                  <caption className="sr-only">How resolution and privacy compare with Trueo and Polymarket</caption>
+                  <thead className="bg-surface-900">
+                    <tr className="font-mono text-xs uppercase tracking-wider text-surface-400">
+                      <th scope="col" className="px-4 py-3 font-semibold">Question</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">Veiled (devnet)</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">Trueo</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">Polymarket</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {COMPARE.map(([q, veiled, trueo, poly]) => (
+                      <tr key={q} className="border-t border-white/10 align-top">
+                        <th scope="row" className="px-4 py-3 font-semibold text-white">{q}</th>
+                        <td className="px-4 py-3 text-white">{veiled}</td>
+                        <td className="px-4 py-3 text-surface-200">{trueo}</td>
+                        <td className="px-4 py-3 text-surface-200">{poly}</td>
                       </tr>
                     ))}
                   </tbody>

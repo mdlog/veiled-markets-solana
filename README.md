@@ -263,6 +263,12 @@ Resolution is ported from NEAR and runs in public, wallet-signed instructions.
 - **Settle on use.** Every resolution instruction, and every venue action 5–10, first applies the stage the clock has
   reached, so a REDEEM, REFUND or LP withdrawal needs no crank first.
 
+**How this compares.** [`docs/solana/COMPARISON.md`](docs/solana/COMPARISON.md) sets Veiled's resolution beside
+Trueo's and Polymarket's, with a link to each line of their code it cites. The program counts Veiled's final vote,
+the committee's. Trueo's last two appeal steps are written on chain by an operator role. Polymarket's adapter lets an
+admin resolve a flagged question manually. Positions are private only on Veiled. The weak spots are listed there too:
+on devnet the operator holds every committee key, and one key upgrades both programs.
+
 ### Turbo rounds (actions 12–13)
 
 Pari-mutuel UP/DOWN rounds of 5 minutes on SOL and BTC in USDC, bet and claimed privately.
@@ -862,6 +868,7 @@ from Pyth whether or not anyone bets.
 | [`docs/solana/DEVNET.md`](docs/solana/DEVNET.md) | What is live on devnet, with addresses and signatures; hosting |
 | [`docs/solana/ARCHITECTURE.md`](docs/solana/ARCHITECTURE.md) | Note scheme, circuit, accounts, instructions, events, compliance, HTTP API; change log |
 | [`docs/solana/EVIDENCE-DESIGN.md`](docs/solana/EVIDENCE-DESIGN.md) | Evidence pots and the AI resolver: the design and the scoring |
+| [`docs/solana/COMPARISON.md`](docs/solana/COMPARISON.md) | Who can change the outcome and who can see a position: Veiled, Trueo and Polymarket, with sources |
 | [`docs/solana/ECONOMICS.md`](docs/solana/ECONOMICS.md) | Who pays and who earns: fees, the creation fee, voter rewards, the creator's founder LP, parlay margin, relayer fees, the AI's cost, a market worked through |
 | [`docs/solana/NEAR-PORT.md`](docs/solana/NEAR-PORT.md) | The 54 NEAR features and how each maps to Solana; risks |
 | [`solana/programs/veiled_venue/REPORT.md`](solana/programs/veiled_venue/REPORT.md) | The venue: instructions, invariants, turbo, resolution, parlays, residual risks |
