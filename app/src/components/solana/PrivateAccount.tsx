@@ -30,6 +30,7 @@ import type { VenueStatus } from '@veiled/sdk/api/types'
 import { explainError } from '@/lib/solana/errors'
 import { claimVenuePosition } from '@/lib/solana/executor'
 import { readRefundLedger, refundOf } from '@/lib/solana/venue-refund'
+import { pledgeState, readLaunch, type VenueLaunch } from '@/lib/solana/launches'
 import type { PrivateStep } from '@/lib/solana/private'
 import { useBetsStore } from '@/lib/store'
 import { Dialog } from './Dialog'
@@ -433,6 +434,41 @@ function TurboRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowState
   )
 }
 
+/** The side of a launch pledge, by the launch's own labels when known. */
+const launchSide = (labels: readonly string[] | undefined, outcome: number | undefined) =>
+  (outcome === 2 ? labels?.[1] ?? 'No' : labels?.[0] ?? 'Yes')
+
+/**
+ * A launch pledge (kind 4 through the turbo alias, LAUNCH-DESIGN §7): read only. It never takes a turbo row, whose
+ * round read and claim would not fit it; nothing is claimed here, since withdrawals and exits are script-driven in this
+ * version. Its value is the pledge while it can come back 1:1, unknown once its market opened.
+ */
+function LaunchRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | undefined; hidden: (s: RowState) => boolean; report: Report }) {
+  const [l, setL] = useState<VenueLaunch | null | undefined>(undefined)
+  useEffect(() => {
+    let live = true
+    readLaunch(p.marketId).then((x) => live && setL(x)).catch(() => live && setL(null))
+    return () => { live = false }
+  }, [p.marketId])
+  const s = pledgeState(l ?? null)
+  const labels = l?.metadata?.outcomeLabels?.length === 2 ? l.metadata.outcomeLabels : v?.labels
+  const question = l?.metadata?.question || v?.name || `Launch #${p.marketId}`
+  const opened = l?.status === 'graduated' && FEATURES.venueMarkets
+  useReport(report, positionKey(p), { state: 'open', value: s.withdrawable ? Number(p.shares) : null, claim: null })
+  return (
+    <PositionRow
+      hidden={hidden('open')}
+      attrs={{ 'data-testid': 'launch-position', 'data-market': p.marketId, 'data-state': l?.status ?? 'unknown' }}
+      name={opened ? <Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{question}</Link> : <span>{question}</span>}
+      detail={l === undefined ? 'Launch pledge' : s.text}
+      side={<>Pledge on {launchSide(labels, p.outcome)}</>}
+      size={formatUsdc(p.shares)}
+      price="—"
+      value={s.withdrawable ? formatUsdc(p.shares) : '—'}
+    />
+  )
+}
+
 /**
  * What an evidence row says its stake is owed, in words: while open, each outcome's payout and its gain or loss, and the
  * advance (open now, or taken: part of those payouts); once final, what the claim pays.
@@ -579,6 +615,7 @@ export function PositionsTable({ positions, byId, venues, view, report }: {
         <tbody>
           {positions.map((p) => {
             const key = positionKey(p)
+            if (p.kind === KIND.TURBO && p.launch) return <LaunchRow key={key} p={p} v={venues.get(p.marketId)} hidden={hidden} report={report} />
             if (p.kind === KIND.TURBO) return <TurboRow key={key} p={p} hidden={hidden} report={report} />
             if (p.kind === KIND.EVIDENCE) return <EvidenceRow key={key} p={p} venues={venues} hidden={hidden} report={report} />
             if (p.kind === KIND.PARLAY) return <ParlayRow key={key} p={p} hidden={hidden} report={report} />
@@ -606,6 +643,8 @@ const TRADE_KINDS: readonly HistoryEntry['kind'][] = [
   'evidence_advance',
 ]
 const PAID_IN: readonly HistoryEntry['kind'][] = ['buy', 'lp_add', 'create', 'turbo_bet', 'parlay_buy', 'evidence_commit']
+/** Launch entries go through the turbo action codes (TURBO_BET pledges, TURBO_CLAIM withdraws or exits): their own words. */
+const LAUNCH_LABEL: Record<NonNullable<HistoryEntry['launch']>, string> = { pledge: 'Launch pledge', withdraw: 'Launch withdrawal', exit: 'Launch exit' }
 
 export function History({ history, byId, multiTree, venues }: { history: HistoryEntry[]; byId: Map<string, Market>; multiTree: boolean; venues: Map<string, VenueName> }) {
   if (history.length === 0) return <p className="text-sm text-surface-400">Nothing yet. Your deposits and trades will be listed here, read from your own notes.</p>
@@ -618,7 +657,7 @@ export function History({ history, byId, multiTree, venues }: { history: History
           <li key={h.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3">
             <div className="min-w-0">
               <p className="text-sm text-white">
-                {KIND_LABEL[h.kind]}{' '}
+                {h.launch ? LAUNCH_LABEL[h.launch] : KIND_LABEL[h.kind]}{' '}
                 {!h.venue && h.side && h.shares > 0n && (
                   <>
                     {formatShares(h.shares)} <SideText side={h.side} />
@@ -628,6 +667,7 @@ export function History({ history, byId, multiTree, venues }: { history: History
                   <>{formatShares(h.shares)} {venueSide(v, h.outcome)}</>
                 )}
                 {h.turbo && <>{turboSide(h.outcome)}{h.kind === 'turbo_bet' && h.shares > 0n && <>, stake {formatUsdc(h.shares)}</>}</>}
+                {h.launch && <>{h.launch === 'pledge' ? 'on' : 'of a pledge on'} {launchSide(h.marketId ? venues.get(h.marketId)?.labels : undefined, h.outcome)}</>}
                 {h.parlay && h.kind === 'parlay_buy' && h.shares > 0n && <>paying {formatUsdc(h.shares)} if every leg wins</>}
                 {h.evidence && h.kind === 'evidence_commit' && h.shares > 0n && <>with a stake of {formatUsdc(h.shares)}</>}
                 {(h.kind === 'deposit' || h.kind === 'withdraw') && formatUsdc(h.usdc)}
@@ -637,6 +677,7 @@ export function History({ history, byId, multiTree, venues }: { history: History
               {h.turbo && h.market && (
                 <Link to={`/verify/turbo/${h.market}`} className="truncate text-xs text-surface-500 hover:text-brand-300">Turbo round {h.market.slice(0, 6)}…</Link>
               )}
+              {h.launch && h.marketId && <p className="truncate text-xs text-surface-500">{venues.get(h.marketId)?.name ?? `Launch #${h.marketId}`}</p>}
               {h.parlay && <Link to="/my-parlays" className="truncate text-xs text-surface-500 hover:text-brand-300">My Parlays</Link>}
               {h.evidence && h.marketId && (() => {
                 const id = evidenceMarketOf(h.marketId)

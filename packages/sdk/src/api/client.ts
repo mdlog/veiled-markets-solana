@@ -30,6 +30,9 @@ import type {
   TurboRoundsResponse,
   TurboRoundStatus,
   VenueHistoryResponse,
+  VenueLaunch,
+  VenueLaunchesResponse,
+  VenueLaunchStatus,
   VenueMarketDetailResponse,
   VenueMarketsResponse,
   VenueMetadata,
@@ -332,6 +335,16 @@ export class VeiledApi {
   /** SOL and the cluster's USDC of a wallet, read by the server (cached 10 s). */
   walletBalances(address: string): Promise<WalletBalancesResponse> {
     return this.request('GET', `/v1/wallet/${encodeURIComponent(address)}/balances`);
+  }
+
+  /** Listed crowd-seeded launches, newest first (only those whose text is stored; never a hidden one). */
+  venueLaunches(f: { status?: VenueLaunchStatus; offset?: number; limit?: number } = {}): Promise<VenueLaunchesResponse> {
+    return this.request('GET', '/v1/venue/launches', f);
+  }
+
+  /** One launch by its PDA (base58) or its decimal market id, read live from chain. */
+  venueLaunch(idOrAddress: string | bigint): Promise<VenueLaunch> {
+    return this.request('GET', `/v1/venue/launches/${encodeURIComponent(idOrAddress.toString())}`);
   }
 
   /** One venue market by its PDA (base58) or its decimal market id, read live from chain. */

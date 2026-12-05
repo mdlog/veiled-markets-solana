@@ -37,6 +37,8 @@ import type {
   TurboRound,
   TurboRoundsResponse,
   VenueHistoryResponse,
+  VenueLaunch,
+  VenueLaunchesResponse,
   VenueMarketDetailResponse,
   VenueMarketsResponse,
   VenueMetadataPostResponse,
@@ -48,6 +50,7 @@ import type {
   VenueVotesResponse,
   WalletBalancesResponse,
 } from './sdk.js';
+import { launchMath } from './sdk.js';
 import { ApiError, badRequest, notFound, tooMany, unavailable } from './util/errors.js';
 import { decodePubkey, decodeU64, hex, InputError, isPubkey } from './util/bytes.js';
 import { clientIp, SlidingWindowLimiter } from './util/rate-limit.js';
@@ -59,7 +62,7 @@ import { VENUE_ALT_KEY } from './relayer/relayer.js';
 import { requiredDisputeBond, requiredVoteBond, VENUE_ACTION, VENUE_STATUS, type VenueConfigInfo, type VenueMarket, type VenueProgram } from './venue/program.js';
 import { checkClaim, checkSlip, legOpen, PARLAY_ERRORS } from './venue/parlay.js';
 import { quoteVenue, VENUE_QUOTE_ACTIONS, VenueQuoteError, withSlippage, type VenueQuoteAction } from './venue/quote.js';
-import type { VenueState } from './venue/state.js';
+import type { VenueLaunchAccount, VenueState } from './venue/state.js';
 import type { LivePrices } from './venue/hermes.js';
 import { parseHash, parseMarketId, type EvidenceService } from './venue/evidence.js';
 import {
@@ -67,6 +70,7 @@ import {
   type StandardsInput, type StandardsVerdict, type StandardViolation,
 } from './venue/standards.js';
 import {
+  LAUNCH_STATUS_FILTERS, launchOpeningPrices, launchRef, launchView,
   marketRef, metadataMatches, parlayLegView, parseActivityCursor, VENUE_PHASES, venueActivityView, venuePhase, venueSettingsView, voterView, parlayPoolView, parlayTicketView, parseSlip, ROUND_STATUS_FILTERS, roundRef, ticketRef,
   turboFeedView, turboRoundView, VENUE_STATUS_FILTERS, venueChange, venueDetail, venuePricePoint, venueQuoteView, venueResolution,
   venueSummary,
@@ -854,8 +858,68 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       if (read.kind === 'foreign') throw notFound('not_a_venue_market', `this account is not a venue market (${read.reason})`);
       n = read.market.n;
     }
-    const points = await repo.venuePrices(address.toBase58(), { fromSlot, limit });
-    return { market: address.toBase58(), n, points: points.map(venuePricePoint) };
+    const points = (await repo.venuePrices(address.toBase58(), { fromSlot, limit })).map(venuePricePoint);
+    // A market that graduated from a launch opened at its pledged odds, not at the even split the indexer writes for a
+    // creation: its 'create' point is the graduation's (§8 risk 2). Read only for a market with a 'create' point.
+    const born = points.findIndex((p) => p.source === 'create');
+    if (born >= 0 && n === 2) {
+      const read = await v.state.readMarket(address, 'view');
+      if (read.kind === 'market' && (read.market.launchLpRate[0] !== 0n || read.market.launchLpRate[1] !== 0n)) {
+        const l = await v.state.readLaunch(v.program.launchPda(read.market.id), 'view');
+        if (l.kind === 'launch' && l.launch.status === launchMath.LAUNCH_GRADUATED) {
+          const bps = launchOpeningPrices(l.launch);
+          points[born] = { ...points[born]!, prices: bps.map((b) => b / 10_000) };
+        }
+      }
+    }
+    return { market: address.toBase58(), n, points };
+  });
+
+  // ---- crowd-seeded launches (LAUNCH-DESIGN §5, minimal cut: read only) ----
+
+  /** The view of each launch; `marketExists` says whether its Market PDA already holds an account. */
+  const launchViews = async (v: NonNullable<AppDeps['venue']>, launches: VenueLaunchAccount[], marketExists: (pda: PublicKey) => boolean | null) => {
+    const now = Math.floor(Date.now() / 1000);
+    const [meta, vcfg] = await Promise.all([repo.venueMetadataFor(launches.map((l) => hex(l.metadataHash))), v.state.getConfig().catch(() => null)]);
+    return launches.map((l) => {
+      const marketPda = v.program.marketPda(l.marketId);
+      return launchView(l, meta.get(hex(l.metadataHash)), {
+        now,
+        paused: vcfg?.paused ?? 0,
+        marketPda,
+        marketExists: marketExists(marketPda),
+        enforce: enforceStandards,
+        hidden: cfg.venue.hidden.has(l.marketId.toString()),
+      });
+    });
+  };
+
+  app.get('/v1/venue/launches', async (req): Promise<VenueLaunchesResponse> => {
+    const v = venueOf();
+    const p = q(req);
+    const status = p.status === undefined || p.status === '' ? undefined : p.status;
+    if (status !== undefined && !(LAUNCH_STATUS_FILTERS as readonly string[]).includes(status)) {
+      throw badRequest('bad_input', `status must be one of ${LAUNCH_STATUS_FILTERS.join(', ')}`);
+    }
+    const offset = intParam(p.offset, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
+    const limit = intParam(p.limit, 'limit', 50, 1, 200);
+    const [launches, markets] = await Promise.all([v.state.getLaunches(), v.state.getMarkets().catch(() => null)]);
+    const views = await launchViews(v, [...launches.values()], (pda) => (markets ? markets.has(pda.toBase58()) : null));
+    // Only listed launches: a text stored here (and passed, where enforced), never a hidden market id.
+    let all = views.filter((l) => l.listed).sort((a, b) => b.created_at - a.created_at || (BigInt(b.market_id) > BigInt(a.market_id) ? 1 : -1));
+    if (status) all = all.filter((l) => l.status === status);
+    return { updated_at: Math.floor(Date.now() / 1000), count: all.length, offset, limit, launches: all.slice(offset, offset + limit) };
+  });
+
+  app.get('/v1/venue/launches/:id', async (req): Promise<VenueLaunch> => {
+    const v = venueOf();
+    const address = launchRef((req.params as { id: string }).id, v.program);
+    const read = await v.state.readLaunch(address, 'view');
+    if (read.kind === 'missing') throw notFound('launch_not_found', 'no launch at this address');
+    if (read.kind === 'foreign') throw notFound('not_a_launch', `this account is not a launch (${read.reason})`);
+    const market = await v.state.readMarket(v.program.marketPda(read.launch.marketId), 'view');
+    const [view] = await launchViews(v, [read.launch], () => market.kind !== 'missing');
+    return view!;
   });
 
   // ---- turbo rounds (NEAR-PORT §2.2, actions 12–13) ----

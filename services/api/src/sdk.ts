@@ -14,9 +14,15 @@ export { IDL as VEILED_IDL, eventsFromTransaction, type VeiledEvent } from '../.
 // The venue (NEAR-PORT §2.2): ids/PDAs, the FPMM math twin (the numbers the program computes), the IDL and the
 // event decoder. One copy of each, shared with wallets.
 export {
-  assetIdFromHash, committeePda as venueCommitteePda, marketPda as venueMarketPda, metadataBytes, metadataHash, packCreateTimes, roundId,
-  turboFeedPda, turboRoundPda, unpackCreateTimes, vaultPda as venueVaultPda, venueConfigPda, votePda as venueVotePda,
+  assetIdFromHash, committeePda as venueCommitteePda, launchPda as venueLaunchPda, marketPda as venueMarketPda, metadataBytes, metadataHash,
+  packCreateTimes, roundId, turboFeedPda, turboRoundPda, unpackCreateTimes, vaultPda as venueVaultPda, venueConfigPda, votePda as venueVotePda,
 } from '../../../packages/sdk/src/venue/ids.js';
+// Crowd-seeded launches (docs/solana/LAUNCH-DESIGN.md): the Launch decoder, the graduation gate and the graduation
+// and exit twin of launch/math.rs.
+export * as launchMath from '../../../packages/sdk/src/venue/launch.js';
+export {
+  decodeLaunch, isLaunchAccount, LAUNCH_ACCOUNT_BYTES, launchAccountDiscriminator, LaunchError, marketLaunchLpRate, type LaunchAccount,
+} from '../../../packages/sdk/src/venue/launch.js';
 // Turbo's pari-mutuel twin (fee, stake, payout) for quotes.
 export * as turboMath from '../../../packages/sdk/src/venue/turbo.js';
 export * as venueMath from '../../../packages/sdk/src/venue/math.js';

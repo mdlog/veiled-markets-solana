@@ -41,7 +41,7 @@ describe('VITE_FEATURES', () => {
   });
 
   it('turns on the listed venue flags, trimming spaces', () => {
-    const f = parseFeatures(' pmamm, venueMarkets, create ,liquidity,resolution,committee, governance, turbo,parlays, aiResolver, evidence');
+    const f = parseFeatures(' pmamm, venueMarkets, create ,liquidity,resolution,committee, governance, turbo,parlays, aiResolver, evidence, launches');
     for (const flag of BUILDABLE_FEATURES) expect(f[flag], flag).toBe(true);
     expect(parseFeatures('venueMarkets').pmamm).toBe(false);
   });
@@ -80,6 +80,12 @@ describe('VITE_FEATURES', () => {
     expect(f.evidence).toBe(true);
     expect(f.venueMarkets).toBe(false);
     expect(parseFeatures('venueMarkets').evidence).toBe(false);
+  });
+
+  it('turns on the launches section when listed, alone', () => {
+    expect(parseFeatures('launches').launches).toBe(true);
+    expect(parseFeatures('launches').turbo).toBe(false);
+    expect(parseFeatures('venueMarkets,turbo').launches).toBe(false);
   });
 
   it('cannot turn on proposals, and ignores unknown names', () => {

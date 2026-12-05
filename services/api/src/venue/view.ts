@@ -1,19 +1,22 @@
 // Venue market wire views (packages/sdk/src/api/types.ts, I-4): live Market accounts joined with the posted metadata
 // (by hash; none = "unlisted"), the indexed trades and resolution events; turbo rounds (live account and index) and
-// feeds. Round views are per-side aggregates only: no signature, amount or note of a single bet or claim.
+// feeds; crowd-seeded launches (live Launch accounts and their metadata). Round views are per-side aggregates only: no signature, amount or note of a single bet or claim.
 import { PublicKey } from '@solana/web3.js';
 import type {
   IndexedRound, IndexedVenueState, VenueActivityRow, VenueChangeRow, VenueMetadataRow, VenuePriceRow, VenueTradeRow, VoterBondClaimRow,
   VoterCommitteeVoteRow, VoterDisputeRow, VoterVoteRow,
 } from '../db/repository.js';
 import {
+  launchMath,
   parlayMath,
+  venueMath,
   type ParlayLeg, type ParlayPoolResponse, type ParlayTicketResponse, type TurboFeed, type TurboPrice, type TurboRound, type VenueMarketChange,
   type VenueMarketDetailResponse, type VenueMarketStandards, type VenueMarketSummary, type VenueMetadata, type VenuePricePoint, type VenueQuoteResponse,
   type VenueResolution, type VenueActivity, type VenueBondState, type VenueSettings, type VenueStatus, type VenueTrade, type VenueVoterMarket, type VenueVoterResponse,
+  type VenueLaunch, type VenueLaunchBlock, type VenueLaunchStatus,
 } from '../sdk.js';
 import { badRequest } from '../util/errors.js';
-import { isPubkey, unhex } from '../util/bytes.js';
+import { hex, isPubkey, unhex } from '../util/bytes.js';
 import {
   CANCEL_REASON_NAMES, CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, LEG_STATE_NAMES, PARLAY, PARLAY_STATUS_NAMES, RESOLVED_BY_NAMES, ROUND_STATUS_NAMES, TURBO, TURBO_SIDE_NAMES, VENUE_PAUSE,
   VENUE_STATUS, VENUE_STATUS_NAMES, type CommitteeAccount, type ParlayGlobalsAccount, type ParlayTicketAccount, type TurboFeedAccount,
@@ -21,7 +24,7 @@ import {
 } from './program.js';
 import { legCapBps, legExposureRoom, legMaxPayout, outcomeOdds, PARLAY_ERRORS, pricingReserves, type ClaimCheck } from './parlay.js';
 import { scaledPrice, type PythPrice } from './pyth.js';
-import type { PriceRead } from './state.js';
+import type { PriceRead, VenueLaunchAccount } from './state.js';
 import type { LivePrice } from './hermes.js';
 import { advanceMarket } from './advance.js';
 import { pricesOf, withSlippage, type VenueQuote } from './quote.js';
@@ -524,6 +527,88 @@ export function turboFeedView(f: TurboFeedAccount, p: PriceRead, now: number, li
     price_error: p.ok ? null : p.reason,
     live: live ? { ...price(live.price, live.conf, live.expo, live.publishTime), age_sec: Math.max(0, now - live.publishTime), source: 'pyth_hermes' } : null,
   };
+}
+
+// ---- crowd-seeded launches (LAUNCH-DESIGN §5) ----
+
+export const LAUNCH_STATUS_FILTERS: readonly VenueLaunchStatus[] = ['funding', 'graduated', 'expired', 'cancelled'];
+
+/**
+ * A launch is listed when its text is stored here, passed the market standards where they are enforced, is a Yes/No
+ * question (the market it opens has two outcomes), and its market id is not hidden.
+ */
+export function launchListed(meta: VenueMetadataRow | null | undefined, o: { enforce: boolean; hidden: boolean }): boolean {
+  const doc = metadataDoc(meta);
+  if (!doc || o.hidden) return false;
+  if (o.enforce && meta!.standardsCheckedAt === null) return false;
+  return doc.outcomeLabels.length === 2;
+}
+
+/**
+ * One launch as the API shows it: the live account, its metadata, and whether `graduate_launch` would pass now
+ * (`marketExists`: the Market PDA already holds an account, so the graduation fails; null = not checked).
+ */
+export function launchView(
+  l: VenueLaunchAccount,
+  meta: VenueMetadataRow | null | undefined,
+  o: { now: number; paused: number; marketPda: PublicKey; marketExists: boolean | null; enforce: boolean; hidden: boolean },
+): VenueLaunch {
+  const [yes, no] = l.pledged;
+  const total = yes + no;
+  const status = launchMath.launchState(l, o.now);
+  const g = launchMath.canGraduate(l, { paused: o.paused }, o.now);
+  let reason: VenueLaunchBlock | null = g.ok ? null : g.reason;
+  if (g.ok && o.marketExists) reason = 'market_exists';
+  const market = o.marketPda.toBase58();
+  return {
+    address: l.address,
+    market_id: l.marketId.toString(),
+    market,
+    status,
+    listed: launchListed(meta, { enforce: o.enforce, hidden: o.hidden }),
+    metadata_hash: hex(l.metadataHash),
+    metadata: metadataDoc(meta),
+    standards: venueStandards(meta),
+    pledged_yes: s(yes),
+    pledged_no: s(no),
+    pledged: s(total),
+    threshold: s(l.threshold),
+    progress_bps: launchMath.progressBps(total, l.threshold),
+    open_yes_bps: launchMath.openYesBps(yes, no),
+    pledge_count: l.pledgeCount,
+    close_ts: Number(l.closeTs),
+    resolution_deadline: Number(l.resolutionDeadline),
+    funding_deadline: Number(l.fundingDeadline),
+    created_at: Number(l.createdAt),
+    graduated_at: l.graduatedAt === 0n ? null : Number(l.graduatedAt),
+    launch_fee: s(l.launchFee),
+    proposer: l.proposer.toBase58(),
+    can_graduate: reason === null,
+    graduate_reason: reason,
+    graduate_needed: !g.ok && g.needed !== undefined ? s(g.needed) : null,
+    graduate_side: !g.ok && g.side !== undefined ? g.side : null,
+    market_url: status === 'graduated' ? `/v1/venue/markets/${market}` : null,
+  };
+}
+
+/** A launch reference in a path: its PDA (base58) or its decimal market id (≤ 2^63 − 1). */
+export function launchRef(v: unknown, program: VenueProgram): PublicKey {
+  if (typeof v === 'string' && /^\d{1,19}$/.test(v)) {
+    const id = BigInt(v);
+    if (id > U63_MAX) throw badRequest('bad_input', 'id: a market id is at most 2^63 − 1');
+    return program.launchPda(id);
+  }
+  if (!isPubkey(v)) throw badRequest('bad_input', 'id must be a Launch address (base58) or its decimal market id');
+  return new PublicKey(v);
+}
+
+/**
+ * The opening point of a market that graduated from a launch: the indexer writes a market's creation at even reserves
+ * (MKT_CREATE's), but a launch opens at its pledged odds, `[N′, Y′]` from the pledges frozen at graduation.
+ */
+export function launchOpeningPrices(l: Pick<VenueLaunchAccount, 'pledged'>): number[] {
+  const g = launchMath.graduation(l.pledged[0], l.pledged[1]);
+  return venueMath.pricesBps(g.market.reserves, 2).map(Number);
 }
 
 /** A round reference in a path: its PDA (base58) or its 64-hex round id. */

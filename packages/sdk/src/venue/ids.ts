@@ -128,9 +128,11 @@ export const turboRoundPda = (round: bigint | Uint8Array, program?: PublicKeyLik
 export const parlayGlobalsPda = (program?: PublicKeyLike): PublicKey => find([enc('parlay')], venue(program));
 export const ticketPda = (ticket: bigint | Uint8Array, program?: PublicKeyLike): PublicKey =>
   find([enc('ticket'), idSeed(ticket)], venue(program));
+/** A crowd-seeded launch (LAUNCH-DESIGN §2.1): `["launch", market_id u64 LE]`, the id its graduated Market will have. */
+export const launchPda = (marketId: bigint, program?: PublicKeyLike): PublicKey => find([enc('launch'), u64ToLeBytes(marketId)], venue(program));
 
 /** Every §2.3 seed layout in one place, for tests and for the program to mirror. */
 export const VENUE_SEEDS = {
   config: 'venue', committee: 'committee', vault: 'vault', market: 'market', vote: 'vote',
-  committeeVote: 'cvote', feed: 'feed', round: 'round', parlay: 'parlay', ticket: 'ticket',
+  committeeVote: 'cvote', feed: 'feed', round: 'round', parlay: 'parlay', ticket: 'ticket', launch: 'launch',
 } as const;

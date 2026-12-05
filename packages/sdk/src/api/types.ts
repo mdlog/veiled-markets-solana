@@ -537,6 +537,73 @@ export interface VenueMarketsResponse {
   markets: VenueMarketSummary[];
 }
 
+/**
+ * A crowd-seeded launch (docs/solana/LAUNCH-DESIGN.md): `funding` until its funding deadline, then `expired` unless it
+ * graduated into its market first or the admin cancelled it.
+ */
+export type VenueLaunchStatus = 'funding' | 'graduated' | 'expired' | 'cancelled';
+
+/** Why `graduate_launch` would refuse now, in the program's order (`market_exists`: an MKT_CREATE of the same text). */
+export type VenueLaunchBlock = 'not_funding' | 'funding_closed' | 'paused' | 'below_threshold' | 'side_below_min' | 'market_exists';
+
+/** One launch, from the live Launch account and its posted metadata. Pledges are aggregates: no single pledge is shown. */
+export interface VenueLaunch {
+  /** The Launch PDA `["launch", market_id]`. */
+  address: string;
+  /** The id its market gets (the metadata hash's), decimal. */
+  market_id: string;
+  /** The Market PDA its graduation creates (an account only once graduated). */
+  market: string;
+  status: VenueLaunchStatus;
+  /** Metadata stored (and, where the market standards are enforced, passed), and the market not hidden. */
+  listed: boolean;
+  metadata_hash: string;
+  /** The question: a Yes/No market (`outcomeLabels`, if any, are the stored text's). Null when never posted. */
+  metadata: VenueMetadata | null;
+  standards: VenueMarketStandards;
+  /** Gross micro-USDC pledged on Yes, on No, and both. */
+  pledged_yes: string;
+  pledged_no: string;
+  pledged: string;
+  /** Gross micro-USDC the pledges must reach to graduate. */
+  threshold: string;
+  /** pledged / threshold in basis points, capped at 10,000. */
+  progress_bps: number;
+  /** The implied opening Yes odds, `pledged_yes · 10⁴ / pledged`; null before any pledge. */
+  open_yes_bps: number | null;
+  /** Pledges so far (withdrawals do not lower it). */
+  pledge_count: number;
+  close_ts: number;
+  resolution_deadline: number;
+  /** Pledges and graduation stop here. */
+  funding_deadline: number;
+  created_at: number;
+  /** Null until graduated. */
+  graduated_at: number | null;
+  /** 5 % of each side, booked at graduation (micro-USDC); 0 before. */
+  launch_fee: string;
+  /** Who paid `propose_launch` (the API's relayer when proposed through it). */
+  proposer: string;
+  /** Anyone may call `graduate_launch` now. */
+  can_graduate: boolean;
+  /** Why not (null when it can). */
+  graduate_reason: VenueLaunchBlock | null;
+  /** below_threshold: micro-USDC still to pledge on either side; side_below_min: on `graduate_side`. Else null. */
+  graduate_needed: string | null;
+  graduate_side: 1 | 2 | null;
+  /** Once graduated: the market's path on this API (`/v1/venue/markets/<market>`); null before. */
+  market_url: string | null;
+}
+
+export interface VenueLaunchesResponse {
+  updated_at: number;
+  /** Launches matching the filter (before paging). */
+  count: number;
+  offset: number;
+  limit: number;
+  launches: VenueLaunch[];
+}
+
 export interface VenueTrade {
   signature: string;
   outcome: number;

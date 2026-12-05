@@ -18,6 +18,7 @@ import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
 import { EmptyState } from '@/components/EmptyState'
 import { DashboardHero, type TurboHeroMarket } from '@/components/DashboardHero'
+import { LaunchingSection } from '@/components/LaunchingSection'
 import { cn, formatCredits, getCategoryEmoji, getTokenSymbol } from '@/lib/utils'
 import { getLeadingOutcome, getMarketOutcomeLabels } from '@/lib/market-outcomes'
 import { resolvePendingMarkets, hasPendingMarkets, getPendingMarketsInfo, clearPendingMarkets, type PendingMarketInfo } from '@/lib/solana/pending-markets'
@@ -456,6 +457,9 @@ export function Dashboard() {
                             </div>
                         </motion.div>
                     )}
+
+                    {/* Crowd-seeded launches still collecting pledges (read only; nothing renders when there are none) */}
+                    {FEATURES.launches && <LaunchingSection />}
 
                     {/* Search + Filters + Categories */}
                     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="mb-6 space-y-4">

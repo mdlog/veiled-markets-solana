@@ -141,6 +141,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
       venue: venue
         ? {
             ...venue,
+            hidden: cfg.venue.hidden,
             metadataOutcomes: async (hash) => {
               const row = await repo.getVenueMetadata(hash);
               return row ? (JSON.parse(row.body) as { outcomeLabels: unknown[] }).outcomeLabels.length : null;

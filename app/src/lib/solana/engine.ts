@@ -36,6 +36,7 @@ import { depositTransaction, confirmSignature, latestBlockhash, simulateDeposit,
 import { sendWalletTransaction } from './wallet-store';
 import type { NoteKeys } from './private';
 import { fromHex } from './hex';
+import { isLaunchNote, launchActionOf } from './launch-notes';
 
 export type { Part, Selection };
 
@@ -74,6 +75,8 @@ export interface PositionView {
   kind?: number;
   /** Venue positions: the outcome (1..4); for LP units the LP class (0 regular, 1 the creator's founder LP). */
   outcome?: number;
+  /** A launch pledge: a kind-4 note minted with a Launch as the venue account (lib/solana/launch-notes), not a turbo stake. */
+  launch?: boolean;
 }
 
 export type HistoryKind =
@@ -94,6 +97,12 @@ export interface HistoryEntry {
   venue?: boolean;
   /** Turbo entries (kind 4): `marketId` is the round's asset id, `market` its TurboRound PDA, `outcome` the side. */
   turbo?: boolean;
+  /**
+   * Launch entries (kind 4 through the turbo alias, never `turbo`): what the transaction did, a pledge (TURBO_BET on
+   * the Launch), a withdrawal (TURBO_CLAIM on the Launch) or an exit (TURBO_CLAIM on the market it opened). `marketId`
+   * is the launch's market id, `outcome` the side.
+   */
+  launch?: 'pledge' | 'withdraw' | 'exit';
   /** Parlay entries (kind 5): `marketId` is the ticket's asset id, `market` its Ticket PDA. */
   parlay?: boolean;
   /** Evidence entries (kind 7): `marketId` is the item id, `market` its EvidenceItem PDA, `shares` the stake. */
@@ -344,6 +353,7 @@ export function scanNotes(
       shares: 0n,
       notes: [],
       ...(venue ? { kind: n.kind, outcome: n.sub } : {}),
+      ...(isLaunchNote(n) ? { launch: true } : {}),
     };
     p.shares += n.amount;
     p.notes.push(n);
@@ -400,7 +410,10 @@ export function scanNotes(
         entry.market = shareNote.market;
         if (shareNote.kind === KIND.VENUE_SHARES) entry.outcome = shareNote.sub;
       } else if (shareNote && isVenueAccountKind(shareNote.kind)) {
-        if (shareNote.kind === KIND.TURBO) {
+        if (shareNote.kind === KIND.TURBO && isLaunchNote(shareNote)) {
+          entry.launch = launchActionOf(kind === 'turbo_bet', shareNote.asset, left.market);
+          entry.outcome = shareNote.sub;
+        } else if (shareNote.kind === KIND.TURBO) {
           entry.turbo = true;
           entry.outcome = shareNote.sub;
         } else if (shareNote.kind === KIND.EVIDENCE) entry.evidence = true;

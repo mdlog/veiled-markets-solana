@@ -11,3 +11,5 @@ export * as venueTurbo from '../../../../packages/sdk/src/venue/turbo.ts';
 export * as venueParlay from '../../../../packages/sdk/src/venue/parlay.ts';
 // Opening a new market at a forecast: the buys that move a fresh FPMM to it (no program change).
 export * as venueOpening from '../../../../packages/sdk/src/venue/opening.ts';
+// Crowd-seeded launches (LAUNCH-DESIGN §7, the minimal cut): the Launch account, the opening odds and the graduation twin.
+export * as venueLaunch from '../../../../packages/sdk/src/venue/launch.ts';

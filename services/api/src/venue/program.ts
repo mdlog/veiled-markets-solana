@@ -5,8 +5,8 @@
 import { BorshCoder, type Idl } from '@anchor-lang/core';
 import { PublicKey } from '@solana/web3.js';
 import {
-  assetIdFromHash, parlayGlobalsPda, parlayTicketPda, turboFeedPda, turboRoundPda, VENUE_IDL, venueCommitteePda, venueConfigPda, venueVotePda,
-  venueMarketPda, venueVaultPda, type VenueReserves,
+  assetIdFromHash, marketLaunchLpRate, parlayGlobalsPda, parlayTicketPda, turboFeedPda, turboRoundPda, VENUE_IDL, venueCommitteePda, venueConfigPda,
+  venueLaunchPda, venueVotePda, venueMarketPda, venueVaultPda, type VenueReserves,
 } from '../sdk.js';
 import { hex } from '../util/bytes.js';
 
@@ -189,6 +189,12 @@ export interface VenueMarket {
   creatorPaid: bigint;
   /** Σ payout of the ACTIVE parlay tickets with this market as a leg (the aggregate cap's running total). */
   parlayExposure: bigint;
+  /**
+   * Founder LP units per pledged micro-USDC of each side (Yes, No) × 1e8: the last 8 bytes, carved from `reserved` by
+   * the launch stage (read raw: the IDL this service ships may still call them `reserved`). `[0n, 0n]` unless the
+   * market graduated from a crowd-seeded launch; then every founder LP unit is a pledger's.
+   */
+  launchLpRate: [bigint, bigint];
 }
 
 /** Parlay constants (veiled_venue src/parlay/constants.rs, state.rs). */
@@ -429,6 +435,11 @@ export class VenueProgram {
     return venueMarketPda(id, this.programId);
   }
 
+  /** `["launch", market_id u64 LE]`: the crowd-seeded launch of the market `id` will be. */
+  launchPda(id: bigint): PublicKey {
+    return venueLaunchPda(id, this.programId);
+  }
+
   /** `["round", round_id]`. */
   roundPda(roundId: Uint8Array): PublicKey {
     return turboRoundPda(roundId, this.programId);
@@ -519,6 +530,7 @@ export class VenueProgram {
       founderLp: big(pick(m, 'founder_lp')),
       creatorPaid: big(pick(m, 'creator_paid')),
       parlayExposure: big(pick(m, 'parlay_exposure')),
+      launchLpRate: data.length === MARKET_ACCOUNT_BYTES ? marketLaunchLpRate(data) : [0n, 0n],
     };
   }
 

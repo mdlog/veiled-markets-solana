@@ -151,6 +151,12 @@ const DEFAULT_FEATURES = {
    * EVIDENCE_CLAIM (actions 16–17, kind-7 notes), and the AI resolver's vote card on the resolve panel.
    */
   evidence: false,
+  /**
+   * Crowd-seeded launches (LAUNCH-DESIGN §7, the minimal cut): the Dashboard's read-only Launching section from
+   * /v1/venue/launches. Pledging is script-driven in this version. Pledge notes (kind 4 through the turbo alias) are
+   * told apart from turbo stakes whatever this flag says (lib/solana/launch-notes).
+   */
+  launches: false,
 };
 export type FeatureFlag = keyof typeof DEFAULT_FEATURES;
 
@@ -161,7 +167,9 @@ export type FeatureFlag = keyof typeof DEFAULT_FEATURES;
  * the source check works without a model key; "Describe it to AI" and the AI review show only when its /health
  * reports a key (drafting not off).
  */
-export const BUILDABLE_FEATURES: readonly FeatureFlag[] = ['pmamm', 'venueMarkets', 'create', 'liquidity', 'resolution', 'committee', 'governance', 'turbo', 'parlays', 'aiResolver', 'evidence'];
+export const BUILDABLE_FEATURES: readonly FeatureFlag[] = [
+  'pmamm', 'venueMarkets', 'create', 'liquidity', 'resolution', 'committee', 'governance', 'turbo', 'parlays', 'aiResolver', 'evidence', 'launches',
+];
 
 /** The flags for a VITE_FEATURES value: the defaults, with each listed buildable flag turned on. Unknown names are ignored. */
 export function parseFeatures(list: string | undefined | null): Readonly<Record<FeatureFlag, boolean>> {

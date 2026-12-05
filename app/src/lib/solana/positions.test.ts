@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../store', () => ({}));
 
 import { KIND } from './config';
+import { launchAddresses } from './launch-notes';
 import { chainPositions } from './positions';
 import type { Note } from './private';
 
@@ -59,6 +60,17 @@ describe('chainPositions', () => {
     expect(bet.sharesReceived).toBe(985_050n);
     expect(bet.marketQuestion).toContain('Up or Down');
     expect(bet.id).toBe('chain:turbo:42:2');
+  });
+
+  it('does not take a launch pledge (kind 4 on a Launch, or the Market it opened) for a turbo bet: Portfolio shows it as a pledge', () => {
+    const id = 4_009_151_831_334_233_383n;
+    const { launch, market } = launchAddresses(id);
+    const notes = [
+      note({ kind: KIND.TURBO, asset: id, sub: 1, amount: 10_000_000n, market: launch }),
+      note({ index: 1, commitment: 2n, kind: KIND.TURBO, asset: id, sub: 2, amount: 5_000_000n, market }),
+      note({ index: 2, commitment: 3n, kind: KIND.TURBO, asset: 42n, sub: 1, amount: 985_050n, market: 'RoundPda1111111111111111111111111111111111' }),
+    ];
+    expect(chainPositions(notes, [], () => undefined).map((b) => b.id)).toEqual(['chain:turbo:42:1']);
   });
 
   it('does not list a parlay ticket (kind 5) as a market position: My Parlays shows it', () => {

@@ -17,6 +17,11 @@ export interface Advanced {
   error: 'BadOutcome' | null;
 }
 
+/** `advanceMarket` and the `resolved_at` the pass leaves: the stored one, or the time `resolve` writes when it resolves. */
+export interface AdvancedAt extends Advanced {
+  resolvedAt: number;
+}
+
 /** advance.rs `vote_leader`: the outcome with the strictly largest bond total, or none on a tie at the top. */
 export function voteLeader(bonds: readonly bigint[], n: number): number | null {
   const k = Math.min(n, 4);
@@ -36,6 +41,12 @@ export function voteLeader(bonds: readonly bigint[], n: number): number | null {
 
 /** advance.rs `advance(m, cfg, now)`: the stage the clock has reached, as the program writes it on use. */
 export function advanceMarket(m: VenueMarket, cfg: Pick<VenueConfigInfo, 'minVoters' | 'disputeWindow' | 'disputedTimeout'>, now: number): Advanced {
+  const { status, winner, tier, error } = advanceMarketAt(m, cfg, now);
+  return { status, winner, tier, error };
+}
+
+/** `advanceMarket` with `resolved_at`: the winners-first window of a launch exit runs from it. */
+export function advanceMarketAt(m: VenueMarket, cfg: Pick<VenueConfigInfo, 'minVoters' | 'disputeWindow' | 'disputedTimeout'>, now: number): AdvancedAt {
   let status = m.status;
   let winner = m.winner;
   let voted = m.votedOutcome;
@@ -43,13 +54,15 @@ export function advanceMarket(m: VenueMarket, cfg: Pick<VenueConfigInfo, 'minVot
   let tier = m.escalationTier;
   let escalatedAt = m.escalatedAt;
   let error: Advanced['error'] = null;
-  const resolve = (w: number) => {
+  let resolvedAt = m.resolvedAt;
+  const resolve = (w: number, at: number) => {
     if (w < 1 || w > m.n) {
       error = 'BadOutcome';
       return;
     }
     status = VENUE_STATUS.RESOLVED;
     winner = w;
+    resolvedAt = at;
   };
 
   // The vote window has passed with enough voters: count it (a tie escalates to the committee).
@@ -67,11 +80,11 @@ export function advanceMarket(m: VenueMarket, cfg: Pick<VenueConfigInfo, 'minVot
     }
   }
   // An undisputed count becomes final after the dispute window.
-  if (status === VENUE_STATUS.PENDING_FINALIZATION && m.disputer === null && voted >= 1 && now > disputeDeadline) resolve(voted);
+  if (status === VENUE_STATUS.PENDING_FINALIZATION && m.disputer === null && voted >= 1 && now > disputeDeadline) resolve(voted, disputeDeadline + 1);
   // A dispute: the committee's decision, else escalation and, past the committee's timeout, cancellation.
   if (status === VENUE_STATUS.DISPUTED) {
     if (m.resolutionFlags & FLAG_COMMITTEE_FINALIZED) {
-      resolve(m.committeeOutcome);
+      resolve(m.committeeOutcome, m.committeeAt);
     } else {
       if (tier === 0) {
         const t = m.disputedAt + cfg.disputedTimeout;
@@ -87,5 +100,5 @@ export function advanceMarket(m: VenueMarket, cfg: Pick<VenueConfigInfo, 'minVot
   const windowOpen = m.totalVoters > 0 && now <= m.votingDeadline;
   const undecided = status === VENUE_STATUS.ACTIVE || status === VENUE_STATUS.CLOSED || status === VENUE_STATUS.PENDING_RESOLUTION;
   if (now > m.resolutionDeadline && undecided && !windowOpen) status = VENUE_STATUS.CANCELLED;
-  return { status, winner, tier, error };
+  return { status, winner, tier, error, resolvedAt };
 }
