@@ -70,17 +70,22 @@ export interface NearParlayPool {
   max_leg_odds_bps: string;
   safety_bps: string;
   leg_payout_bps?: string;
+  /** The house margin each leg is sold at, bps of its fair odds (0 = fair odds). */
+  leg_margin_bps?: string;
   paused: boolean;
   count: string;
 }
 
 export interface ParlayQuote {
+  /** The odds each leg is sold at: its fair odds less the house margin (what the ticket stores and pays). */
   leg_odds_bps: string[];
   combined_odds_bps: string;
   potential_payout: string;
   fee_if_won: string;
   net_if_won: string;
   max_stake: string;
+  /** The house margin per leg, bps of its fair odds. */
+  leg_margin_bps: number;
 }
 
 /** One ticket this wallet owns, with what the pages show around it. */
@@ -180,6 +185,7 @@ export async function getParlayPool(): Promise<NearParlayPool> {
     max_leg_odds_bps: '1000000',
     safety_bps: '11000',
     leg_payout_bps: String(p.default_leg_cap_bps),
+    leg_margin_bps: String(p.leg_margin_bps ?? 0),
     paused: p.paused || !p.enabled,
     count: p.tickets,
   };
@@ -192,7 +198,7 @@ export async function getParlayPool(): Promise<NearParlayPool> {
 export async function quoteParlay(_token: number, stake: bigint, legs: { marketId: string; outcome: number }[]): Promise<ParlayQuote> {
   const q = await readParlayQuote(legs, stake);
   // A stake above max_stake is the caller's to show (the slip shows the limit); a refusal of the legs is not.
-  const stakeOnly = ['ParlayMaxPayout', 'ParlayPoolCapacity', 'ParlayLegLiquidity', 'ParlayMinStake', 'Slippage'];
+  const stakeOnly = ['ParlayMaxPayout', 'ParlayPoolCapacity', 'ParlayLegLiquidity', 'ParlayLegExposure', 'ParlayMinStake', 'Slippage'];
   if (!q.ok && (!q.combined_odds_bps || !stakeOnly.includes(q.refusal ?? ''))) throw new ContractRefusal(parlayRefusalText(q.refusal));
   return {
     leg_odds_bps: q.legs.map((l) => l.odds_bps ?? '0'),
@@ -201,6 +207,7 @@ export async function quoteParlay(_token: number, stake: bigint, legs: { marketI
     fee_if_won: q.fee_if_won ?? '0',
     net_if_won: q.net_if_won ?? '0',
     max_stake: q.max_stake ?? '0',
+    leg_margin_bps: q.leg_margin_bps ?? 0,
   };
 }
 

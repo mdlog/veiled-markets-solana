@@ -32,6 +32,8 @@ export const PARLAY_ERRORS: Record<string, [string, string]> = {
   ParlayMaxPayout: ['parlay_max_payout', 'the payout exceeds the pool\'s max_payout'],
   ParlayPoolCapacity: ['parlay_pool_capacity', 'the pool would hold less than 110% of its exposure'],
   ParlayLegLiquidity: ['parlay_leg_liquidity', 'the payout exceeds a leg\'s cap of its depth'],
+  ParlayLegOddsTooLow: ['parlay_leg_odds_too_low', 'a leg\'s odds after the house margin are not above 1x (its outcome is near certain)'],
+  ParlayLegExposure: ['parlay_leg_exposure', 'the open tickets on a leg market would pay more than its aggregate cap: lower the stake'],
   ParlayBadTicket: ['parlay_ticket_mismatch', 'the account is not the ticket of these legs and nullifier'],
   ParlayTicketMismatch: ['parlay_ticket_mismatch', 'the ticket account is not the PDA of these legs, outcomes and nf1'],
   ParlayTicketExists: ['parlay_ticket_exists', 'the ticket already exists'],
@@ -59,6 +61,8 @@ const TWIN_TO_PROGRAM: Record<string, ParlayErrorName> = {
   BadOutcome: 'BadOutcome',
   Slippage: 'Slippage',
   Overflow: 'Overflow',
+  LegOddsTooLow: 'ParlayLegOddsTooLow',
+  LegExposure: 'ParlayLegExposure',
 };
 
 /** execute.rs `pricing_reserves` (K-1): the snapshot when the market traded in `slot`, else the live reserves. */
@@ -70,15 +74,30 @@ export const legCapBps = (m: VenueMarket, g: ParlayGlobalsAccount): number => (m
 /** The largest payout one ticket may have with this leg in it: `depth × cap / 10,000`, floored (`payout × 10,000 ≤ depth × cap`). */
 export const legMaxPayout = (depth: bigint, capBps: number): bigint => (depth * BigInt(capBps)) / PARLAY.ODDS_PRECISION;
 
+/**
+ * What one more ticket may still pay on this market under the aggregate cap (math.rs `exposure_cap` less
+ * `Market.parlay_exposure`, 0 when at or over it); null when the pool has no aggregate cap.
+ */
+export function legExposureRoom(depth: bigint, exposure: bigint, g: Pick<ParlayGlobalsAccount, 'legExposureCapBps'>): bigint | null {
+  if (g.legExposureCapBps === 0) return null;
+  const cap = parlayMath.legExposureCap(depth, BigInt(g.legExposureCapBps));
+  return cap > exposure ? cap - exposure : 0n;
+}
+
 /** A leg is open for a buy: ACTIVE and before its close time, less the relayer's margin (the buy lands later). */
 export const legOpen = (m: VenueMarket, now: number, marginSec: number): boolean => m.status === VENUE_STATUS.ACTIVE && now < m.closeTs - marginSec;
 
-/** One outcome of an approved leg at the read slot: its odds, and whether a buy may back it (above 1x, at most 100x). */
-export function outcomeOdds(m: VenueMarket, slot: number): { outcome: number; oddsBps: bigint; eligible: boolean }[] {
+/**
+ * One outcome of an approved leg at the read slot: its fair odds, the odds a ticket gets (less the house margin), and
+ * whether a buy may back it (fair odds above 1x and at most 100x, and still above 1x after the margin).
+ */
+export function outcomeOdds(m: VenueMarket, slot: number, marginBps = 0): { outcome: number; fairOddsBps: bigint; oddsBps: bigint; eligible: boolean }[] {
   const r = pricingReserves(m, slot);
   return Array.from({ length: m.n }, (_, i) => {
-    const oddsBps = parlayMath.legOddsBps(r, m.n, i + 1);
-    return { outcome: i + 1, oddsBps, eligible: oddsBps > parlayMath.ODDS_PRECISION && oddsBps <= parlayMath.MAX_LEG_ODDS };
+    const fairOddsBps = parlayMath.legOddsBps(r, m.n, i + 1);
+    const oddsBps = parlayMath.marginOdds(fairOddsBps, BigInt(marginBps));
+    const eligible = fairOddsBps > parlayMath.ODDS_PRECISION && fairOddsBps <= parlayMath.MAX_LEG_ODDS && oddsBps > parlayMath.ODDS_PRECISION;
+    return { outcome: i + 1, fairOddsBps, oddsBps, eligible };
   });
 }
 
@@ -89,7 +108,7 @@ export interface SlipLeg {
   market: VenueMarket | null;
 }
 
-/** A priced leg as the ticket would store it, with its cap. */
+/** A priced leg as the ticket would store it (odds after the house margin), with its cap and aggregate room. */
 export interface PricedSlipLeg {
   marketId: bigint;
   outcome: number;
@@ -97,6 +116,10 @@ export interface PricedSlipLeg {
   depth: bigint;
   capBps: number;
   maxPayout: bigint;
+  /** `Market.parlay_exposure`: what the open tickets on this market already pay. */
+  exposure: bigint;
+  /** What this ticket may pay on this market under the aggregate cap; null without one. */
+  exposureRoom: bigint | null;
 }
 
 export interface SlipQuote {
@@ -105,7 +128,7 @@ export interface SlipQuote {
   payout: bigint;
   feeIfWon: bigint;
   netIfWon: bigint;
-  /** math.rs `quote.max_stake`: the largest stake the pool, max_payout and the leg caps accept now. */
+  /** math.rs `quote.max_stake`: the largest stake the pool, max_payout, the leg caps and the aggregate caps accept now. */
   maxStake: bigint;
 }
 
@@ -121,9 +144,10 @@ export interface SlipCheck {
 /**
  * PARLAY_BUY's checks in execute.rs `buy` order, with the venue's error names: the pause, the pool enabled, the stake
  * minimum, the leg count; per leg the market (PDA), not twice, approved, ACTIVE and open; then the pricing in math.rs
- * order (outcome, leg odds, combined odds, overflow, slippage, max payout, pool capacity, leg cap). Legs are priced on
- * the K-1 reserves of `slot`. The quote is returned whenever the legs price, even when an earlier check refuses (the
- * numbers then say what the program would compute once the refusal is gone).
+ * order (outcome, leg odds, the odds after the house margin, combined odds, overflow, slippage, max payout, pool
+ * capacity, leg cap, aggregate cap). Legs are priced on the K-1 reserves of `slot`. The quote is returned whenever
+ * the legs price, even when an earlier check refuses (the numbers then say what the program would compute once the
+ * refusal is gone).
  */
 export function checkSlip(p: {
   cfg: Pick<VenueConfigInfo, 'paused'>;
@@ -156,6 +180,12 @@ export function checkSlip(p: {
   if ((g.pool + p.stake) * PARLAY.ODDS_PRECISION < (g.exposure + q.payout) * PARLAY.SAFETY_BPS) return refuse('ParlayPoolCapacity');
   const tight = q.legs.reduce((best, l, i) => (l.depth * BigInt(l.capBps) < q.legs[best]!.depth * BigInt(q.legs[best]!.capBps) ? i : best), 0);
   if (q.payout * PARLAY.ODDS_PRECISION > q.legs[tight]!.depth * BigInt(q.legs[tight]!.capBps)) return refuse('ParlayLegLiquidity', tight);
+  // The aggregate cap: each leg market's open tickets plus this one (math.rs `exposure_room`, the tightest leg).
+  const rooms = q.legs.map((l) => l.exposureRoom);
+  if (rooms.every((r) => r !== null)) {
+    const least = rooms.reduce((best, r, i) => (r! < rooms[best]! ? i : best), 0);
+    if (q.payout > rooms[least]!) return refuse('ParlayLegExposure', least);
+  }
   return { refusal: null, leg: null, quote: q };
 }
 
@@ -171,15 +201,17 @@ function priceSlip(g: ParlayGlobalsAccount, legs: readonly SlipLeg[], stake: big
     reserves: pricingReserves(l.market!, slot),
     numOutcomes: l.market!.n,
     capBps: BigInt(legCapBps(l.market!, g)),
+    exposure: l.market!.parlayExposure,
   }));
+  const margin = BigInt(g.legMarginBps);
   // The leg a pricing refusal is about: the first leg that fails on its own, in slip order (price_legs' loop).
   const legOf = (code: string): number | null => {
     if (code === 'DuplicateLeg') return inputs.findIndex((l, i) => inputs.slice(0, i).some((o) => o.marketId === l.marketId));
-    if (code !== 'BadOutcome' && code !== 'LegOdds') return null;
+    if (code !== 'BadOutcome' && code !== 'LegOdds' && code !== 'LegOddsTooLow') return null;
     return inputs.findIndex((l) => {
       try {
         const o = parlayMath.legOddsBps(l.reserves, l.numOutcomes, l.outcome);
-        return o <= parlayMath.ODDS_PRECISION || o > parlayMath.MAX_LEG_ODDS;
+        return o <= parlayMath.ODDS_PRECISION || o > parlayMath.MAX_LEG_ODDS || parlayMath.marginOdds(o, margin) <= parlayMath.ODDS_PRECISION;
       } catch {
         return true;
       }
@@ -198,6 +230,8 @@ function priceSlip(g: ParlayGlobalsAccount, legs: readonly SlipLeg[], stake: big
         feeBps: BigInt(g.feeBps),
         maxCombinedOddsBps: g.maxCombinedOddsBps,
         legPayoutBps: BigInt(g.defaultLegCapBps),
+        legMarginBps: margin,
+        legExposureCapBps: BigInt(g.legExposureCapBps),
       },
     });
   } catch (e) {
@@ -209,7 +243,11 @@ function priceSlip(g: ParlayGlobalsAccount, legs: readonly SlipLeg[], stake: big
     quote: {
       legs: q.legs.map((l, i) => {
         const capBps = Number(inputs[i]!.capBps);
-        return { marketId: l.marketId, outcome: l.outcome, oddsBps: l.oddsBps, depth: l.depth, capBps, maxPayout: legMaxPayout(l.depth, capBps) };
+        const exposure = inputs[i]!.exposure;
+        return {
+          marketId: l.marketId, outcome: l.outcome, oddsBps: l.oddsBps, depth: l.depth, capBps, maxPayout: legMaxPayout(l.depth, capBps),
+          exposure, exposureRoom: legExposureRoom(l.depth, exposure, g),
+        };
       }),
       combinedOddsBps: q.combinedOddsBps,
       payout: q.potentialPayout,

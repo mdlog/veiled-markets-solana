@@ -2792,6 +2792,77 @@ export type VeiledVenue = {
       ]
     },
     {
+      "name": "setParlayRisk",
+      "docs": [
+        "Admin: the house margin per leg (≤ 2,000 bps) and the aggregate cap per leg market (bps of depth, 0 = none)."
+      ],
+      "discriminator": [
+        228,
+        128,
+        225,
+        166,
+        176,
+        181,
+        255,
+        66
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  110,
+                  117,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "globals",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  114,
+                  108,
+                  97,
+                  121
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "legMarginBps",
+          "type": "u16"
+        },
+        {
+          "name": "legExposureCapBps",
+          "type": "u16"
+        }
+      ]
+    },
+    {
       "name": "setPaused",
       "docs": [
         "Guardian or admin: pause or unpause an entry action (never an exit, D-8)."
@@ -4005,6 +4076,19 @@ export type VeiledVenue = {
       ]
     },
     {
+      "name": "parlayRiskSet",
+      "discriminator": [
+        89,
+        83,
+        68,
+        53,
+        26,
+        88,
+        142,
+        26
+      ]
+    },
+    {
       "name": "parlaySettled",
       "discriminator": [
         143,
@@ -4653,7 +4737,7 @@ export type VeiledVenue = {
     {
       "code": 6095,
       "name": "parlayLegAccounts",
-      "msg": "Parlay: the leg accounts are not the ticket's (count, order or market)"
+      "msg": "Parlay: the leg accounts are not the ticket's (count, order or market), or a buy's legs are not writable"
     },
     {
       "code": 6096,
@@ -4839,6 +4923,16 @@ export type VeiledVenue = {
       "code": 6132,
       "name": "evidenceWrongAdvance",
       "msg": "Evidence: an advance spends exactly the advance's amount of the note (evidence::math::advance)"
+    },
+    {
+      "code": 6133,
+      "name": "parlayLegOddsTooLow",
+      "msg": "Parlay: a leg's odds after the house margin must be above 1x"
+    },
+    {
+      "code": 6134,
+      "name": "parlayLegExposure",
+      "msg": "Parlay: the open tickets on a leg market would pay more than its aggregate cap of depth"
     }
   ],
   "types": [
@@ -6775,6 +6869,25 @@ export type VeiledVenue = {
       }
     },
     {
+      "name": "parlayRiskSet",
+      "docs": [
+        "`set_parlay_risk`: the house margin per leg and the aggregate cap per leg market (bps of its depth, 0 = none)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "legMarginBps",
+            "type": "u16"
+          },
+          {
+            "name": "legExposureCapBps",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
       "name": "parlaySettled",
       "docs": [
         "A ticket left ACTIVE (`settle_ticket`, or the claim that settled it), or was claimed (`paid` > 0)."
@@ -7281,7 +7394,8 @@ export type VeiledVenue = {
     {
       "name": "ticketLeg",
       "docs": [
-        "One leg of a ticket: the market, the outcome backed and the odds it was priced at."
+        "One leg of a ticket: the market, the outcome backed and the odds it was priced at (after the house margin: what",
+        "the ticket pays)."
       ],
       "type": {
         "kind": "struct",

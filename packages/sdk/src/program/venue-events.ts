@@ -305,6 +305,12 @@ export interface ParlayConfigSetEvent {
   maxCombinedOddsBps: bigint;
   defaultLegCapBps: number;
 }
+/** The parlay pool's risk settings were set (`set_parlay_risk`): the house margin per leg, the aggregate cap per leg market. */
+export interface ParlayRiskSetEvent {
+  name: 'ParlayRiskSet';
+  legMarginBps: number;
+  legExposureCapBps: number;
+}
 /** A market was approved (or withdrawn) as a parlay leg, with its exposure cap. */
 export interface ParlayLegSetEvent {
   name: 'ParlayLegSet';
@@ -477,7 +483,7 @@ export type KnownVenueEvent =
   | TradingClosedEvent | EarlyCloseSetEvent | VotedEvent | VotesCountedEvent | DisputedEvent | EscalatedEvent
   | CommitteeVotedEvent | CommitteeDecidedEvent | CommitteeSetEvent | BondClaimedEvent
   | TurboFeedSetEvent | RoundOpenedEvent | RoundSettledEvent | RoundCancelledEvent | RoundClosedEvent | TurboBetEvent | TurboClaimedEvent
-  | ParlayConfigSetEvent | ParlayLegSetEvent | ParlayPlacedEvent | ParlayPoolChangedEvent | ParlaySettledEvent | TicketClosedEvent
+  | ParlayConfigSetEvent | ParlayRiskSetEvent | ParlayLegSetEvent | ParlayPlacedEvent | ParlayPoolChangedEvent | ParlaySettledEvent | TicketClosedEvent
   | EvidencePotOpenedEvent | ForecastRefreshedEvent | EvidenceCommittedEvent | EvidenceJudgedEvent | EvidenceClaimedEvent
   | EvidencePotClosedEvent | EvidenceAdvancedEvent;
 export type VenueEvent = KnownVenueEvent | UnknownVenueEvent;
@@ -488,7 +494,7 @@ export const VENUE_EVENT_NAMES = [
   'TradingClosed', 'EarlyCloseSet', 'Voted', 'VotesCounted', 'Disputed', 'Escalated',
   'CommitteeVoted', 'CommitteeDecided', 'CommitteeSet', 'BondClaimed',
   'TurboFeedSet', 'RoundOpened', 'RoundSettled', 'RoundCancelled', 'RoundClosed', 'TurboBet', 'TurboClaimed',
-  'ParlayConfigSet', 'ParlayLegSet', 'ParlayPlaced', 'ParlayPoolChanged', 'ParlaySettled', 'TicketClosed',
+  'ParlayConfigSet', 'ParlayRiskSet', 'ParlayLegSet', 'ParlayPlaced', 'ParlayPoolChanged', 'ParlaySettled', 'TicketClosed',
   'EvidencePotOpened', 'ForecastRefreshed', 'EvidenceCommitted', 'EvidenceJudged', 'EvidenceClaimed', 'EvidencePotClosed',
   'EvidenceAdvanced',
 ] as const satisfies readonly KnownVenueEvent['name'][];
@@ -612,6 +618,8 @@ function decodeKnown(name: string, r: Reader, end: number): KnownVenueEvent | nu
       return {
         name, enabled: r.bool(), minStake: r.u64(), maxPayout: r.u64(), feeBps: r.u16(), maxCombinedOddsBps: r.u64(), defaultLegCapBps: r.u16(),
       };
+    case 'ParlayRiskSet':
+      return { name, legMarginBps: r.u16(), legExposureCapBps: r.u16() };
     case 'ParlayLegSet':
       return { name, market: key(r), marketId: r.u64(), approved: r.bool(), capBps: r.u16() };
     case 'ParlayPlaced':
@@ -678,7 +686,8 @@ export function decodeVenueEvent(data: Uint8Array): VenueEvent | null {
 /**
  * The account an event is about: the market (market, resolution and ParlayLegSet events), the round (turbo round
  * events), the feed (TurboFeedSet), the ticket (ParlayPlaced, ParlaySettled, TicketClosed) or the evidence pot (the
- * six evidence events). Null for venue-wide events (ConfigChanged, CommitteeSet, ParlayConfigSet, ParlayPoolChanged)
+ * six evidence events). Null for venue-wide events (ConfigChanged, CommitteeSet, ParlayConfigSet, ParlayRiskSet,
+ * ParlayPoolChanged)
  * and unknown ones.
  */
 export function venueEventSubject(e: VenueEvent): PublicKey | null {

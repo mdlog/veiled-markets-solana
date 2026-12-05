@@ -27,7 +27,7 @@ export const LEG_CANCELLED = 3;
 
 export type ParlayErrorCode =
   | 'LegCount' | 'DuplicateLeg' | 'LegOdds' | 'CombinedOdds' | 'MaxPayout' | 'PoolCapacity' | 'LegLiquidity' | 'MinStake' | 'BadOutcome' | 'Slippage'
-  | 'Overflow';
+  | 'Overflow' | 'LegOddsTooLow' | 'LegExposure';
 export class ParlayError extends Error {
   readonly code: ParlayErrorCode;
   constructor(code: ParlayErrorCode) {
@@ -40,13 +40,20 @@ const fail = (code: ParlayErrorCode): never => { throw new ParlayError(code); };
 /** The ticket's payout is a u64 on chain (math.rs `payout_of`). */
 const U64_MAX = (1n << 64n) - 1n;
 
-/** NEAR ParlayGlobals::default(): min stake, max single payout, 2% fee on wins, 1000x combined cap. */
+/**
+ * NEAR ParlayGlobals::default(): min stake, max single payout, 2% fee on wins, 1000x combined cap; and the house's
+ * risk settings (`set_parlay_risk`), 0 on a pool that never set them: no margin (fair odds), no aggregate cap.
+ */
 export interface ParlayConfig {
   minStake: bigint;
   maxPayout: bigint;
   feeBps: bigint;
   maxCombinedOddsBps: bigint;
   legPayoutBps: bigint;
+  /** ParlayGlobals.leg_margin_bps: each leg is sold at `odds × (10,000 − margin) / 10,000`, floored. */
+  legMarginBps: bigint;
+  /** ParlayGlobals.leg_exposure_cap_bps: the open tickets on one leg market pay at most this share of its depth; 0 = no cap. */
+  legExposureCapBps: bigint;
 }
 export const DEFAULT_PARLAY_CONFIG: ParlayConfig = {
   minStake: 100_000n,
@@ -54,7 +61,11 @@ export const DEFAULT_PARLAY_CONFIG: ParlayConfig = {
   feeBps: 200n,
   maxCombinedOddsBps: 10_000_000n,
   legPayoutBps: DEFAULT_LEG_PAYOUT_BPS,
+  legMarginBps: 0n,
+  legExposureCapBps: 0n,
 };
+/** The house margin per leg may never exceed 20 % (constants.rs `MAX_LEG_MARGIN_BPS`, `set_parlay_risk`). */
+export const MAX_LEG_MARGIN_BPS = 2_000n;
 
 /** Depth of a leg's pool: n * smallest active reserve (NEAR leg_depth). */
 export function legDepth(reserves: Reserves, n: number): bigint {
@@ -89,6 +100,21 @@ export function combineOdds(oddsBps: readonly bigint[]): bigint {
   return acc;
 }
 
+/**
+ * The odds a leg is sold at (math.rs `margin_odds`): `odds × (10,000 − marginBps) / 10,000`, floored in the pool's
+ * favour. A margin of 0 is the fair odds exactly.
+ */
+export function marginOdds(oddsBps: bigint, marginBps: bigint): bigint {
+  const keep = ODDS_PRECISION - marginBps;
+  return (oddsBps * (keep > 0n ? keep : 0n)) / ODDS_PRECISION;
+}
+
+/** A leg market's aggregate cap (math.rs `exposure_cap`): `depth × capBps / 10,000`, floored. */
+export function legExposureCap(depth: bigint, capBps: bigint): bigint {
+  return (depth * capBps) / ODDS_PRECISION;
+}
+
+/** One priced leg: `oddsBps` after the house margin (what the ticket stores and pays). */
 export interface PricedLeg { marketId: bigint; outcome: number; oddsBps: bigint; depth: bigint }
 export interface ParlayLegInput {
   marketId: bigint;
@@ -101,6 +127,11 @@ export interface ParlayLegInput {
    * traded in the current slot (`snap_slot`), else the live reserves (K-1).
    */
   capBps?: bigint;
+  /**
+   * `Market.parlay_exposure`: Σ payout of the open (ACTIVE) tickets on this market, which the aggregate cap
+   * (`config.legExposureCapBps`) bounds together with this ticket's payout. Undefined = 0.
+   */
+  exposure?: bigint;
 }
 
 export interface ParlayQuote {
@@ -109,7 +140,7 @@ export interface ParlayQuote {
   potentialPayout: bigint;
   feeIfWon: bigint;
   netIfWon: bigint;
-  /** Largest stake the pool/caps accept for these legs right now (NEAR quote_parlay). */
+  /** Largest stake the pool, max payout, leg caps and aggregate caps accept for these legs right now (NEAR quote_parlay). */
   maxStake: bigint;
 }
 
@@ -126,16 +157,22 @@ function resolveConfig(c?: Partial<ParlayConfig>): ParlayConfig {
   return { ...DEFAULT_PARLAY_CONFIG, ...(c ?? {}) };
 }
 
-/** Prices legs from their pools and validates count/duplicates/odds (NEAR price_legs, minus market status). */
-export function priceLegs(legs: readonly ParlayLegInput[]): PricedLeg[] {
+/**
+ * Prices legs from their pools and validates count/duplicates/odds (NEAR price_legs, minus market status), each sold
+ * at its fair odds less `marginBps` (math.rs `price_leg`): the fair odds must be above 1x and at most 100x
+ * (`LegOdds`), and the margined odds still above 1x (`LegOddsTooLow`).
+ */
+export function priceLegs(legs: readonly ParlayLegInput[], marginBps = 0n): PricedLeg[] {
   if (legs.length < PARLAY_MIN_LEGS || legs.length > PARLAY_MAX_LEGS) fail('LegCount');
   const seen = new Set<bigint>();
   const out: PricedLeg[] = [];
   for (const l of legs) {
     if (seen.has(l.marketId)) fail('DuplicateLeg');
     seen.add(l.marketId);
-    const oddsBps = legOddsBps(l.reserves, l.numOutcomes, l.outcome);
-    if (oddsBps <= ODDS_PRECISION || oddsBps > MAX_LEG_ODDS) fail('LegOdds');
+    const fair = legOddsBps(l.reserves, l.numOutcomes, l.outcome);
+    if (fair <= ODDS_PRECISION || fair > MAX_LEG_ODDS) fail('LegOdds');
+    const oddsBps = marginOdds(fair, marginBps);
+    if (oddsBps <= ODDS_PRECISION) fail('LegOddsTooLow');
     out.push({ marketId: l.marketId, outcome: l.outcome, oddsBps, depth: legDepth(l.reserves, l.numOutcomes) });
   }
   return out;
@@ -159,12 +196,28 @@ function legBound(inputs: readonly ParlayLegInput[], legs: readonly PricedLeg[],
 }
 
 /**
+ * The most one more ticket on these legs may pay under the aggregate cap (math.rs `exposure_room`): the smallest
+ * `cap_i − exposure_i` over the legs, 0 where a market is at or over its cap; null without an aggregate cap.
+ */
+export function exposureRoom(inputs: readonly ParlayLegInput[], legs: readonly PricedLeg[], capBps: bigint): bigint | null {
+  if (capBps === 0n) return null;
+  let room: bigint | null = null;
+  for (let i = 0; i < legs.length; i++) {
+    const left = legExposureCap(legs[i]!.depth, capBps) - (inputs[i]?.exposure ?? 0n);
+    const r = left > 0n ? left : 0n;
+    room = room === null ? r : minBig(room, r);
+  }
+  return room ?? 0n;
+}
+
+/**
  * The exact quote NEAR `quote_parlay` gives: combined odds, payout, fee on a win, and max_stake from
- * the pool-capacity, max-payout and thinnest-leg caps (same floor order as NEAR).
+ * the pool-capacity, max-payout and thinnest-leg caps (same floor order as NEAR), and the aggregate room of every
+ * leg market. The legs are priced with the house margin.
  */
 export function quoteParlay(input: QuoteParlayInput): ParlayQuote {
   const cfg = resolveConfig(input.config);
-  const legs = priceLegs(input.legs);
+  const legs = priceLegs(input.legs, cfg.legMarginBps);
   const combined = combineOdds(legs.map((l) => l.oddsBps));
   if (combined > cfg.maxCombinedOddsBps) fail('CombinedOdds');
   const payout = (input.stake * combined) / ODDS_PRECISION;
@@ -180,13 +233,17 @@ export function quoteParlay(input: QuoteParlayInput): ParlayQuote {
   const byPool = room / perStake;
   const byCap = (cfg.maxPayout * ODDS_PRECISION) / combined;
   const byLeg = ((bound / FEE_DENOMINATOR) * ODDS_PRECISION) / combined;
+  // Largest s with s × c ≤ room × 10,000 (as byLeg), so the payout fits the aggregate room of every leg.
+  const aggRoom = exposureRoom(input.legs, legs, cfg.legExposureCapBps);
+  const byAgg = aggRoom === null ? null : (aggRoom * ODDS_PRECISION) / combined;
+  const maxStake = minBig(minBig(byPool, byCap), byLeg);
   return {
     legs,
     combinedOddsBps: combined,
     potentialPayout: payout,
     feeIfWon: fee,
     netIfWon: payout - fee,
-    maxStake: minBig(minBig(byPool, byCap), byLeg),
+    maxStake: byAgg === null ? maxStake : minBig(maxStake, byAgg),
   };
 }
 
@@ -197,9 +254,10 @@ export interface CheckParlayInput extends QuoteParlayInput {
 
 /**
  * Every acceptance check of NEAR `act_parlay_buy`, in NEAR's order, returning the quote when accepted:
- * min stake, leg pricing, combined-odds cap, slippage, max_payout, pool >= 110% of exposure after the
- * stake lands, and payout <= every leg's cap of its depth (veiled_venue `parlay::math::check_parlay_buy`; the
- * shared vectors are test/vectors/parlay.json).
+ * min stake, leg pricing (with the house margin), combined-odds cap, slippage, max_payout, pool >= 110% of exposure
+ * after the stake lands, payout <= every leg's cap of its depth, then every leg market's open tickets plus this one
+ * within the aggregate cap (veiled_venue `parlay::math::check_parlay_buy`; the shared vectors are
+ * test/vectors/parlay.json).
  */
 export function checkParlayBuy(input: CheckParlayInput): ParlayQuote {
   const cfg = resolveConfig(input.config);
@@ -211,6 +269,8 @@ export function checkParlayBuy(input: CheckParlayInput): ParlayQuote {
   const pool = input.pool + input.stake;
   if (pool * ODDS_PRECISION < exposure * SAFETY_BPS) fail('PoolCapacity');
   if (quote.potentialPayout * FEE_DENOMINATOR > legBound(input.legs, quote.legs, cfg)) fail('LegLiquidity');
+  const room = exposureRoom(input.legs, quote.legs, cfg.legExposureCapBps);
+  if (room !== null && quote.potentialPayout > room) fail('LegExposure');
   return quote;
 }
 

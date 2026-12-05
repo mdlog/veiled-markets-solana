@@ -182,11 +182,12 @@ async function relayAndMeasure(env: Env, name: Name, body: RelayRequest, legs: P
 }
 
 describe('relay: parlay actions 14–15 accepted (real proofs)', () => {
-  it(`parlay_buy, 4 legs: the ticket PDA, [globals (w), legs (r)], ${VENUE_CU_LIMITS[14]} CU, ≤ ${PACKET_DATA_SIZE} B`, async () => {
+  it(`parlay_buy, 4 legs: the ticket PDA, [globals (w), legs (w)], ${VENUE_CU_LIMITS[14]} CU, ≤ ${PACKET_DATA_SIZE} B`, async () => {
     const env = await ready('parlay_buy');
     const p = proven.get('parlay_buy')!;
     const ix = await relayAndMeasure(env, 'parlay_buy', p.body, legKeys);
-    expect(ix.keys.slice(-4).every((k) => !k.isWritable)).toBe(true);
+    // Writable: the buy books its payout to each leg's parlay_exposure.
+    expect(ix.keys.slice(-4).every((k) => k.isWritable)).toBe(true);
     // The proof binds the ticket (`market`) the planner derived from the legs and nf1, and the body names the legs.
     expect(p.body.market).toBe(p.plan.parlay!.ticket.toBase58());
     expect(p.body.legs).toEqual(legKeys.map((k) => k.toBase58()));
@@ -383,6 +384,21 @@ describe('relay: parlay_buy refusals (stable codes, before any SOL is spent)', (
     await env.setMarket(legMarket(BUY_LEGS[1]!, { raw: { parlay_leg_cap_bps: 1 } }));
     expect((await rejects(env.relay(bodyOf('parlay_buy')), 'parlay_leg_liquidity')).details).toMatchObject({ leg: 1 });
     expect(env.run).not.toHaveBeenCalled();
+  });
+
+  it('the house margin and the aggregate cap (set_parlay_risk)', async () => {
+    // A margin set after the quote lowers the payout below the proof's min_output (the fair-odds payout).
+    let env = await ready('parlay_buy', {}, { legMarginBps: 300 });
+    await rejects(env.relay(bodyOf('parlay_buy')), 'slippage_exceeded');
+    // Leg 3's open tickets already pay its whole aggregate cap: refused with the leg, as the venue refuses it.
+    env = await ready('parlay_buy', {}, { legExposureCapBps: 1_000 });
+    await env.setMarket(legMarket(BUY_LEGS[2]!, { raw: { parlay_exposure: bn(1_000_000n * M) } }));
+    const e = await rejects(env.relay(bodyOf('parlay_buy')), 'parlay_leg_exposure');
+    expect(e.details).toMatchObject({ error: 'ParlayLegExposure', leg: 2 });
+    // The same cap with no open tickets on the legs: accepted.
+    env = await ready('parlay_buy', {}, { legExposureCapBps: 1_000 });
+    expect(await env.relay(bodyOf('parlay_buy'))).toMatchObject({ status: 'confirmed' });
+    expect(env.run).toHaveBeenCalledTimes(1);
   });
 
   it('the ticket already exists', async () => {

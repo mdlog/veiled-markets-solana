@@ -357,6 +357,9 @@ export interface GlobalsFields {
   maxCombinedOddsBps: bigint;
   tickets: bigint;
   activeTickets: bigint;
+  /** set_parlay_risk: the house margin per leg and the aggregate cap per leg market (0 = fair odds / no cap). */
+  legMarginBps?: number;
+  legExposureCapBps?: number;
 }
 
 /** NEAR's defaults (min stake 0.1 USDC, 2 % win fee, 1 % leg cap, 1,000× combined) with a 500 USDC pool. */
@@ -389,6 +392,8 @@ export async function encodeGlobals(g: GlobalsFields): Promise<Buffer> {
     max_combined_odds_bps: bn(g.maxCombinedOddsBps),
     tickets: bn(g.tickets),
     active_tickets: bn(g.activeTickets),
+    leg_margin_bps: g.legMarginBps ?? 0,
+    leg_exposure_cap_bps: g.legExposureCapBps ?? 0,
   }));
 }
 

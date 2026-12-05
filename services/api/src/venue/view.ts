@@ -19,7 +19,7 @@ import {
   VENUE_STATUS, VENUE_STATUS_NAMES, type CommitteeAccount, type ParlayGlobalsAccount, type ParlayTicketAccount, type TurboFeedAccount,
   type TurboRoundAccount, type VenueConfigInfo, type VenueMarket, type VenueProgram,
 } from './program.js';
-import { legCapBps, legMaxPayout, outcomeOdds, PARLAY_ERRORS, pricingReserves, type ClaimCheck } from './parlay.js';
+import { legCapBps, legExposureRoom, legMaxPayout, outcomeOdds, PARLAY_ERRORS, pricingReserves, type ClaimCheck } from './parlay.js';
 import { scaledPrice, type PythPrice } from './pyth.js';
 import type { PriceRead } from './state.js';
 import type { LivePrice } from './hermes.js';
@@ -205,6 +205,8 @@ export function venueSettingsView(
           max_combined_odds_bps: s(globals.maxCombinedOddsBps),
           min_legs: PARLAY.MIN_LEGS,
           max_legs: PARLAY.MAX_LEGS,
+          leg_margin_bps: globals.legMarginBps,
+          leg_exposure_cap_bps: globals.legExposureCapBps,
         }
       : null,
     turbo_feeds: turboFeeds,
@@ -584,6 +586,8 @@ export function parlayPoolView(g: ParlayGlobalsAccount, cfg: VenueConfigInfo | n
     max_combined_odds_bps: s(g.maxCombinedOddsBps),
     min_legs: PARLAY.MIN_LEGS,
     max_legs: PARLAY.MAX_LEGS,
+    leg_margin_bps: g.legMarginBps,
+    leg_exposure_cap_bps: g.legExposureCapBps,
     tickets: s(g.tickets),
     active_tickets: s(g.activeTickets),
     slot,
@@ -591,11 +595,12 @@ export function parlayPoolView(g: ParlayGlobalsAccount, cfg: VenueConfigInfo | n
   };
 }
 
-/** One approved leg as /v1/venue/parlay/legs lists it, priced on the K-1 reserves of `slot`. */
+/** One approved leg as /v1/venue/parlay/legs lists it, priced on the K-1 reserves of `slot` less the house margin. */
 export function parlayLegView(m: VenueMarket, g: ParlayGlobalsAccount, slot: number, meta: VenueMetadataRow | null | undefined): ParlayLeg {
   const r = pricingReserves(m, slot);
   const cap = legCapBps(m, g);
   const depth = parlayMath.legDepth(r, m.n);
+  const room = legExposureRoom(depth, m.parlayExposure, g);
   return {
     market_id: s(m.id),
     market: m.address,
@@ -605,7 +610,11 @@ export function parlayLegView(m: VenueMarket, g: ParlayGlobalsAccount, slot: num
     own_cap: m.parlayLegCapBps !== 0,
     depth: s(depth),
     max_payout: s(legMaxPayout(depth, cap)),
-    outcomes: outcomeOdds(m, slot).map((o) => ({ outcome: o.outcome, odds_bps: s(o.oddsBps), eligible: o.eligible })),
+    exposure: s(m.parlayExposure),
+    exposure_room: room === null ? null : s(room),
+    outcomes: outcomeOdds(m, slot, g.legMarginBps).map((o) => ({
+      outcome: o.outcome, odds_bps: s(o.oddsBps), fair_odds_bps: s(o.fairOddsBps), eligible: o.eligible,
+    })),
     reserves: first(r, m.n),
     metadata: metadataDoc(meta),
   };

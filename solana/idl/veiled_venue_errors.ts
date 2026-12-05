@@ -132,7 +132,9 @@ export const VeiledVenueErrorCode = {
   EvidencePotClosed: 6129,
   EvidenceNoAdvance: 6130,
   EvidenceAdvanceTaken: 6131,
-  EvidenceWrongAdvance: 6132
+  EvidenceWrongAdvance: 6132,
+  ParlayLegOddsTooLow: 6133,
+  ParlayLegExposure: 6134
 };
 
 export type VeiledVenueErrorName = keyof typeof VeiledVenueErrorCode;

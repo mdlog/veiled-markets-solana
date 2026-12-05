@@ -137,6 +137,10 @@ export interface VenueSettings {
     max_combined_odds_bps: string;
     min_legs: number;
     max_legs: number;
+    /** The house margin per leg: each leg is sold at `odds × (10,000 − leg_margin_bps) / 10,000` (0 = fair odds). */
+    leg_margin_bps: number;
+    /** The open tickets on one leg market may pay at most this share of its depth together (0 = no aggregate cap). */
+    leg_exposure_cap_bps: number;
   } | null;
   /** How many TurboFeed accounts exist (enabled or not). */
   turbo_feeds: number;
@@ -830,6 +834,10 @@ export interface ParlayPoolResponse {
   max_combined_odds_bps: string;
   min_legs: number;
   max_legs: number;
+  /** The house margin per leg, bps of its fair odds (0 = fair odds). */
+  leg_margin_bps: number;
+  /** The aggregate cap per leg market: what all its open tickets may pay together, bps of its depth (0 = none). */
+  leg_exposure_cap_bps: number;
   /** Tickets bought, and those not settled yet. */
   tickets: string;
   active_tickets: string;
@@ -840,9 +848,11 @@ export interface ParlayPoolResponse {
 
 export interface ParlayLegOutcome {
   outcome: number;
-  /** Odds in bps of the stake on the K-1 pricing reserves (25,000 = 2.5×). */
+  /** The odds a ticket gets, in bps of the stake: the K-1 fair odds less the house margin (25,000 = 2.5×). */
   odds_bps: string;
-  /** A buy may back it: odds above 1× and at most 100×. */
+  /** The fair odds on the K-1 pricing reserves, before the margin. */
+  fair_odds_bps: string;
+  /** A buy may back it: fair odds above 1× and at most 100×, and still above 1× after the margin. */
   eligible: boolean;
 }
 
@@ -859,6 +869,10 @@ export interface ParlayLeg {
   depth: string;
   /** The largest payout one ticket with this leg may have: `depth × cap_bps / 10,000`. */
   max_payout: string;
+  /** What the open tickets with this leg pay together (`Market.parlay_exposure`). */
+  exposure: string;
+  /** What one more ticket with this leg may pay under the aggregate cap; null when the pool has none. */
+  exposure_room: string | null;
   outcomes: ParlayLegOutcome[];
   /** The reserves legs are priced on at `slot` (K-1: the slot's first-trade snapshot when the market traded in it). */
   reserves: string[];
@@ -885,6 +899,9 @@ export interface ParlayQuoteLeg {
   depth: string | null;
   cap_bps: number | null;
   max_payout: string | null;
+  /** What the open tickets on this market pay together, and what this ticket may add under the aggregate cap (null: none). */
+  exposure: string | null;
+  exposure_room: string | null;
 }
 
 /**
@@ -907,8 +924,10 @@ export interface ParlayQuoteResponse {
   fee_bps: number;
   fee_if_won: string | null;
   net_if_won: string | null;
-  /** The largest stake the pool, max_payout and the leg caps accept now. */
+  /** The largest stake the pool, max_payout, the leg caps and the aggregate caps accept now. */
   max_stake: string | null;
+  /** The house margin each leg's `odds_bps` already carries. */
+  leg_margin_bps: number;
   /** `payout` less `slippage_bps`: a min_output (minimum payout) to bind. */
   min_payout: string | null;
   slippage_bps: number;

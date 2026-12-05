@@ -1,11 +1,13 @@
 {
-  "comment": "Parlay vectors shared by packages/sdk/test/venue-parlay-vectors.test.ts (parlay.ts) and solana/tests/tests/parlay_venue.rs (veiled_venue: host math and on chain). Expected values were generated from parlay.ts; amounts are micro-USDC strings, odds basis points (10000 = 1x). config overrides DEFAULT_PARLAY_CONFIG (minStake 100000, maxPayout 100000000000, feeBps 200, maxCombinedOddsBps 10000000, legPayoutBps 100); capBps is a market's own cap (Market.parlay_leg_cap_bps).",
+  "comment": "Parlay vectors shared by packages/sdk/test/venue-parlay-vectors.test.ts (parlay.ts) and solana/tests/tests/parlay_venue.rs (veiled_venue: host math and on chain). Expected values were generated from parlay.ts; amounts are micro-USDC strings, odds basis points (10000 = 1x). config overrides DEFAULT_PARLAY_CONFIG (minStake 100000, maxPayout 100000000000, feeBps 200, maxCombinedOddsBps 10000000, legPayoutBps 100, legMarginBps 0, legExposureCapBps 0; the last two are set_parlay_risk); capBps is a market's own cap (Market.parlay_leg_cap_bps), exposure what the open tickets on a market already pay (Market.parlay_exposure, 0 when absent).",
   "defaults": {
     "minStake": "100000",
     "maxPayout": "100000000000",
     "feeBps": "200",
     "maxCombinedOddsBps": "10000000",
-    "legPayoutBps": "100"
+    "legPayoutBps": "100",
+    "legMarginBps": "0",
+    "legExposureCapBps": "0"
   },
   "buys": [
     {
@@ -1360,6 +1362,616 @@
         "feeIfWon": "83428",
         "netIfWon": "4087998",
         "maxStake": "1973057"
+      }
+    },
+    {
+      "name": "house margin 3 %: two even legs at 1.94x each",
+      "stake": "200000",
+      "pool": "50000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "config": {
+        "legMarginBps": "300"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "19400",
+          "19400"
+        ],
+        "combinedOddsBps": "37636",
+        "payout": "752720",
+        "feeIfWon": "15054",
+        "netIfWon": "737666",
+        "maxStake": "265703"
+      }
+    },
+    {
+      "name": "house margin 3 %: three legs over 2, 3 and 4 outcomes",
+      "stake": "300000",
+      "pool": "5000000000",
+      "exposure": "250000000",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "21",
+          "outcome": 1,
+          "reserves": [
+            "800000000",
+            "1200000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "22",
+          "outcome": 3,
+          "reserves": [
+            "700000000",
+            "900000000",
+            "1500000000",
+            "0"
+          ],
+          "numOutcomes": 3
+        },
+        {
+          "marketId": "23",
+          "outcome": 4,
+          "reserves": [
+            "2000000000",
+            "1800000000",
+            "2200000000",
+            "2500000000"
+          ],
+          "numOutcomes": 4
+        }
+      ],
+      "config": {
+        "legMarginBps": "300"
+      },
+      "expect": {
+        "legOddsBps": [
+          "16166",
+          "46652",
+          "46319"
+        ],
+        "combinedOddsBps": "349324",
+        "payout": "10479720",
+        "feeIfWon": "209594",
+        "netIfWon": "10270126",
+        "maxStake": "458027"
+      }
+    },
+    {
+      "name": "house margin 20 % (the most set_parlay_risk allows)",
+      "stake": "3000000",
+      "pool": "10000000000",
+      "exposure": "100000000",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "11",
+          "outcome": 2,
+          "reserves": [
+            "9090000000",
+            "11000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "12",
+          "outcome": 1,
+          "reserves": [
+            "30000000000",
+            "10000000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "config": {
+        "legMarginBps": "2000"
+      },
+      "expect": {
+        "legOddsBps": [
+          "17680",
+          "32000"
+        ],
+        "combinedOddsBps": "56576",
+        "payout": "16972800",
+        "feeIfWon": "339456",
+        "netIfWon": "16633344",
+        "maxStake": "32133766"
+      }
+    },
+    {
+      "name": "house margin 3 %: a 1.03x leg sells below 1x",
+      "stake": "100000",
+      "pool": "50000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "config": {
+        "legMarginBps": "300"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "3",
+          "outcome": 1,
+          "reserves": [
+            "3000000",
+            "100000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "capBps": "10000"
+        }
+      ],
+      "expect": {
+        "error": "LegOddsTooLow"
+      }
+    },
+    {
+      "name": "no margin: the same 1.03x leg is a leg as before",
+      "stake": "100000",
+      "pool": "50000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "3",
+          "outcome": 1,
+          "reserves": [
+            "3000000",
+            "100000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "capBps": "10000"
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "10300"
+        ],
+        "combinedOddsBps": "20600",
+        "payout": "206000",
+        "feeIfWon": "4120",
+        "netIfWon": "201880",
+        "maxStake": "485436"
+      }
+    },
+    {
+      "name": "house margin 1 %: a leg margined to exactly 1x is refused",
+      "stake": "100000",
+      "pool": "50000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "config": {
+        "legMarginBps": "100"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "3",
+          "outcome": 1,
+          "reserves": [
+            "1020000",
+            "100000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "capBps": "10000"
+        }
+      ],
+      "expect": {
+        "error": "LegOddsTooLow"
+      }
+    },
+    {
+      "name": "house margin 1 %: one bps above 1x is accepted",
+      "stake": "100000",
+      "pool": "50000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "config": {
+        "legMarginBps": "100"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "3",
+          "outcome": 1,
+          "reserves": [
+            "1030000",
+            "100000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "capBps": "10000"
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "19800",
+          "10001"
+        ],
+        "combinedOddsBps": "19801",
+        "payout": "198010",
+        "feeIfWon": "3960",
+        "netIfWon": "194050",
+        "maxStake": "505024"
+      }
+    },
+    {
+      "name": "aggregate cap 2 %: the open tickets on a leg reach the cap exactly",
+      "stake": "125000",
+      "pool": "50000000",
+      "exposure": "1500000",
+      "minPayout": "0",
+      "config": {
+        "legExposureCapBps": "200"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "exposure": "1500000"
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "20000"
+        ],
+        "combinedOddsBps": "40000",
+        "payout": "500000",
+        "feeIfWon": "10000",
+        "netIfWon": "490000",
+        "maxStake": "125000"
+      }
+    },
+    {
+      "name": "aggregate cap 2 %: one unit over",
+      "stake": "125001",
+      "pool": "50000000",
+      "exposure": "1500000",
+      "minPayout": "0",
+      "config": {
+        "legExposureCapBps": "200"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "exposure": "1500000"
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "LegExposure"
+      }
+    },
+    {
+      "name": "aggregate cap 2 %: a market over its cap takes nothing",
+      "stake": "100000",
+      "pool": "50000000",
+      "exposure": "2100000",
+      "minPayout": "0",
+      "config": {
+        "legExposureCapBps": "200"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "exposure": "2100000"
+        }
+      ],
+      "expect": {
+        "error": "LegExposure"
+      }
+    },
+    {
+      "name": "no aggregate cap: the open tickets on a leg are not counted",
+      "stake": "250000",
+      "pool": "50000000",
+      "exposure": "1500000",
+      "minPayout": "0",
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "exposure": "1500000"
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "20000"
+        ],
+        "combinedOddsBps": "40000",
+        "payout": "1000000",
+        "feeIfWon": "20000",
+        "netIfWon": "980000",
+        "maxStake": "250000"
+      }
+    },
+    {
+      "name": "aggregate cap 2 %: the per-ticket cap is checked first",
+      "stake": "250001",
+      "pool": "50000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "config": {
+        "legExposureCapBps": "200"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        }
+      ],
+      "expect": {
+        "error": "LegLiquidity"
+      }
+    },
+    {
+      "name": "margin 3 % and aggregate cap 2 % together: the aggregate room binds",
+      "stake": "120000",
+      "pool": "50000000",
+      "exposure": "1500000",
+      "minPayout": "0",
+      "config": {
+        "legMarginBps": "300",
+        "legExposureCapBps": "200"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2
+        },
+        {
+          "marketId": "2",
+          "outcome": 1,
+          "reserves": [
+            "50000000",
+            "50000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "exposure": "1500000"
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "19400",
+          "19400"
+        ],
+        "combinedOddsBps": "37636",
+        "payout": "451632",
+        "feeIfWon": "9032",
+        "netIfWon": "442600",
+        "maxStake": "132851"
+      }
+    },
+    {
+      "name": "aggregate cap 2 % on a deep and a thin leg: the thin one binds",
+      "stake": "500000",
+      "pool": "1000000000",
+      "exposure": "0",
+      "minPayout": "0",
+      "config": {
+        "legExposureCapBps": "200"
+      },
+      "legs": [
+        {
+          "marketId": "1",
+          "outcome": 1,
+          "reserves": [
+            "500000000",
+            "500000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "capBps": "5000",
+          "exposure": "3000000"
+        },
+        {
+          "marketId": "2",
+          "outcome": 2,
+          "reserves": [
+            "200000000",
+            "100000000",
+            "0",
+            "0"
+          ],
+          "numOutcomes": 2,
+          "capBps": "5000",
+          "exposure": "2500000"
+        }
+      ],
+      "expect": {
+        "legOddsBps": [
+          "20000",
+          "15000"
+        ],
+        "combinedOddsBps": "30000",
+        "payout": "1500000",
+        "feeIfWon": "30000",
+        "netIfWon": "1470000",
+        "maxStake": "500000"
       }
     }
   ],

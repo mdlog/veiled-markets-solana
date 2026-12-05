@@ -108,7 +108,8 @@ describe('GET /v1/venue/parlay', () => {
       address: venueProgram.parlayGlobalsPda.toBase58(), enabled: true, paused: false, pool: '500000000', exposure: '40000000', fees: '1234',
       // ceil(40 × 1.1) USDC held back for the open exposure.
       reserved: '44000000', headroom: '456000000', min_stake: '100000', max_payout: '100000000000', fee_bps: 200, default_leg_cap_bps: 100,
-      max_combined_odds_bps: '10000000', min_legs: 2, max_legs: 4, tickets: '7', active_tickets: '3', slot: env.chain.slot,
+      max_combined_odds_bps: '10000000', min_legs: 2, max_legs: 4, leg_margin_bps: 0, leg_exposure_cap_bps: 0, tickets: '7', active_tickets: '3',
+      slot: env.chain.slot,
     });
     expect(reservedForExposure(1n)).toBe(2n);
   });
@@ -138,7 +139,9 @@ describe('GET /v1/venue/parlay/legs', () => {
     expect(r.legs.map((l: { market_id: string }) => l.market_id)).toEqual(['302', '303', '301']);
     const [b, c, a] = r.legs;
     expect(b).toMatchObject({ market: venueProgram.marketPda(302n).toBase58(), n: 3, close_ts: T + 3_600, cap_bps: 50, own_cap: true, depth: '4500000000', max_payout: '22500000' });
-    expect(b.outcomes).toEqual([1, 2, 3].map((o) => ({ outcome: o, odds_bps: '30000', eligible: true })));
+    // No margin set: the odds a ticket gets are the fair odds; no aggregate cap: no room to report.
+    expect(b.outcomes).toEqual([1, 2, 3].map((o) => ({ outcome: o, odds_bps: '30000', fair_odds_bps: '30000', eligible: true })));
+    expect(b).toMatchObject({ exposure: '0', exposure_room: null });
     expect(a).toMatchObject({ cap_bps: 100, own_cap: false, depth: '4000000000', max_payout: '40000000' });
     // C traded in this slot: priced on its snapshot (depth 4 × 500 USDC), not its live reserves (4 × 1,000).
     expect(c).toMatchObject({ depth: '2000000000', reserves: C_SNAP.map(String) });
@@ -176,9 +179,16 @@ describe('GET /v1/venue/parlay/quote', () => {
       relayer_fee: '10000', out_amount: '1010000', pool: '500000000', exposure: '40000000', slot: env.chain.slot,
     });
     expect(q.legs).toEqual([
-      { market_id: '301', market: venueProgram.marketPda(301n).toBase58(), outcome: 1, odds_bps: '20000', depth: '4000000000', cap_bps: 100, max_payout: '40000000' },
-      { market_id: '302', market: venueProgram.marketPda(302n).toBase58(), outcome: 2, odds_bps: '30000', depth: '4500000000', cap_bps: 50, max_payout: '22500000' },
+      {
+        market_id: '301', market: venueProgram.marketPda(301n).toBase58(), outcome: 1, odds_bps: '20000', depth: '4000000000', cap_bps: 100, max_payout: '40000000',
+        exposure: '0', exposure_room: null,
+      },
+      {
+        market_id: '302', market: venueProgram.marketPda(302n).toBase58(), outcome: 2, odds_bps: '30000', depth: '4500000000', cap_bps: 50, max_payout: '22500000',
+        exposure: '0', exposure_room: null,
+      },
     ]);
+    expect(q.leg_margin_bps).toBe(0);
     // max_stake: B's 22.5 USDC cap at 6× is the binding limit.
     expect(q.max_stake).toBe('3750000');
   });
@@ -228,8 +238,82 @@ describe('GET /v1/venue/parlay/quote', () => {
   });
 });
 
+describe('the house margin and the aggregate cap (set_parlay_risk)', () => {
+  const plain = globalsFields({ exposure: 40_000_000n, fees: 1_234n, tickets: 7n, activeTickets: 3n });
+  // A 3 % margin per leg and a 2 % aggregate cap; B's open tickets already pay 88 of its 90 USDC (2 % of 4,500).
+  const withRisk = async (fn: () => Promise<void>) => {
+    await env.setGlobals({ ...plain, legMarginBps: 300, legExposureCapBps: 200 });
+    await env.setMarket({ ...B, raw: { ...B.raw, parlay_exposure: bn(88n * M) } });
+    try {
+      await fn();
+    } finally {
+      await env.setGlobals(plain);
+      await env.setMarket(B);
+    }
+  };
+  const quote = async (qs: string) => (await get(`/v1/venue/parlay/quote?${qs}`)).json();
+
+  it('the pool, /v1/config and the legs show both; each outcome is listed at its margined odds with the fair ones', () =>
+    withRisk(async () => {
+      expect((await get('/v1/venue/parlay')).json()).toMatchObject({ leg_margin_bps: 300, leg_exposure_cap_bps: 200 });
+      expect((await get('/v1/config')).json().venue.parlay).toMatchObject({ leg_margin_bps: 300, leg_exposure_cap_bps: 200 });
+      const legs = (await get('/v1/venue/parlay/legs')).json().legs as { market_id: string; outcomes: unknown[]; exposure: string; exposure_room: string | null }[];
+      const b = legs.find((l) => l.market_id === '302')!;
+      const a = legs.find((l) => l.market_id === '301')!;
+      expect(b.outcomes).toEqual([1, 2, 3].map((o) => ({ outcome: o, odds_bps: '29100', fair_odds_bps: '30000', eligible: true })));
+      expect([b.exposure, b.exposure_room, a.exposure, a.exposure_room]).toEqual(['88000000', '2000000', '0', '80000000']);
+    }));
+
+  it('the quote prices each leg less the margin; the aggregate room bounds max_stake and refuses past it, with the leg', () =>
+    withRisk(async () => {
+      const q = await quote('legs=301:1,302:2&stake=1000000');
+      // 1.94 × 2.91 = 5.6454×: 5.6454 USDC is more than B's 2 USDC of room.
+      expect(q).toMatchObject({
+        ok: false, refusal: 'ParlayLegExposure', refusal_code: 'parlay_leg_exposure', refusal_leg: 1, combined_odds_bps: '56454', payout: '5645400',
+        leg_margin_bps: 300, max_stake: '354270',
+      });
+      expect(q.legs.map((l: { odds_bps: string; exposure: string; exposure_room: string }) => [l.odds_bps, l.exposure, l.exposure_room])).toEqual([
+        ['19400', '0', '80000000'], ['29100', '88000000', '2000000'],
+      ]);
+      const twin = parlayMath.quoteParlay({
+        stake: 1n,
+        legs: [
+          { marketId: 301n, outcome: 1, reserves: [2_000n * M, 2_000n * M, 0n, 0n], numOutcomes: 2 },
+          { marketId: 302n, outcome: 2, reserves: [1_500n * M, 1_500n * M, 1_500n * M, 0n], numOutcomes: 3, capBps: 50n, exposure: 88n * M },
+        ],
+        pool: 500n * M,
+        exposure: 40n * M,
+        config: { legMarginBps: 300n, legExposureCapBps: 200n },
+      });
+      expect(twin.maxStake).toBe(354_270n);
+      // The largest stake pays 1.999995 USDC; one unit more pays 2.000001.
+      expect(await quote('legs=301:1,302:2&stake=354270')).toMatchObject({ ok: true, payout: '1999995' });
+      expect(await quote('legs=301:1,302:2&stake=354271')).toMatchObject({ refusal: 'ParlayLegExposure', refusal_leg: 1 });
+    }));
+
+  it('a near-certain leg sells at or below 1x after the margin: listed not eligible, refused as ParlayLegOddsTooLow', async () => {
+    // 1.03× fair (a 30 : 1,000 pool), 0.9991× after 3 %.
+    const sure = mk({ id: 307n, n: 2, reserves: [30n * M, 1_000n * M] });
+    await env.setMarket(sure);
+    try {
+      // Without a margin it is a leg as before (0.1 USDC: its own depth is thin).
+      expect(await quote('legs=301:1,307:1&stake=100000')).toMatchObject({ ok: true, combined_odds_bps: '20600', payout: '206000' });
+      await withRisk(async () => {
+        const l = ((await get('/v1/venue/parlay/legs')).json().legs as { market_id: string; outcomes: { odds_bps: string; fair_odds_bps: string; eligible: boolean }[] }[])
+          .find((x) => x.market_id === '307')!;
+        expect(l.outcomes[0]).toEqual({ outcome: 1, odds_bps: '9991', fair_odds_bps: '10300', eligible: false });
+        expect(await quote('legs=301:1,307:1&stake=100000')).toMatchObject({
+          ok: false, refusal: 'ParlayLegOddsTooLow', refusal_code: 'parlay_leg_odds_too_low', refusal_leg: 1, payout: null,
+        });
+      });
+    } finally {
+      env.chain.accounts.delete(venueProgram.marketPda(307n).toBase58());
+    }
+  });
+});
+
 describe('math.rs equivalence: the shared vectors through the program-order check', () => {
-  interface VLeg { marketId: string; outcome: number; reserves: string[]; numOutcomes: number; capBps?: string }
+  interface VLeg { marketId: string; outcome: number; reserves: string[]; numOutcomes: number; capBps?: string; exposure?: string }
   interface VBuy {
     name: string; stake: string; pool: string; exposure: string; minPayout: string; legs: VLeg[]; config?: Record<string, string>;
     expect: { error?: string; legOddsBps?: string[]; combinedOddsBps?: string; payout?: string; feeIfWon?: string; netIfWon?: string; maxStake?: string };
@@ -242,11 +326,15 @@ describe('math.rs equivalence: the shared vectors through the program-order chec
   const PROGRAM_NAME: Record<string, string> = {
     LegLiquidity: 'ParlayLegLiquidity', CombinedOdds: 'ParlayCombinedOdds', LegOdds: 'ParlayLegOdds', BadOutcome: 'BadOutcome', DuplicateLeg: 'ParlayDuplicateLeg',
     LegCount: 'ParlayLegCount', MinStake: 'ParlayMinStake', Slippage: 'Slippage', MaxPayout: 'ParlayMaxPayout', PoolCapacity: 'ParlayPoolCapacity',
+    LegOddsTooLow: 'ParlayLegOddsTooLow', LegExposure: 'ParlayLegExposure',
   };
   const template = new Map<bigint, VenueMarket>();
   const marketOf = async (l: VLeg): Promise<VenueMarket> => {
     const id = BigInt(l.marketId);
-    const f = mk({ id, n: l.numOutcomes, reserves: l.reserves.map(BigInt).slice(0, l.numOutcomes), raw: { parlay_leg_cap_bps: Number(l.capBps ?? 0) } });
+    const f = mk({
+      id, n: l.numOutcomes, reserves: l.reserves.map(BigInt).slice(0, l.numOutcomes),
+      raw: { parlay_leg_cap_bps: Number(l.capBps ?? 0), parlay_exposure: new BN(l.exposure ?? '0') },
+    });
     const m = venueProgram.decodeMarket(venueProgram.marketPda(id), await encodeMarket(f));
     template.set(id, m);
     return m;
@@ -260,6 +348,7 @@ describe('math.rs equivalence: the shared vectors through the program-order chec
         address: venueProgram.parlayGlobalsPda.toBase58(), enabled: true, pool: BigInt(v.pool), exposure: BigInt(v.exposure), fees: 0n,
         minStake: BigInt(c.minStake!), maxPayout: BigInt(c.maxPayout!), feeBps: Number(c.feeBps), defaultLegCapBps: Number(c.legPayoutBps),
         maxCombinedOddsBps: BigInt(c.maxCombinedOddsBps!), tickets: 0n, activeTickets: 0n,
+        legMarginBps: Number(c.legMarginBps ?? 0), legExposureCapBps: Number(c.legExposureCapBps ?? 0),
       } as ParlayGlobalsAccount;
       const legs: SlipLeg[] = [];
       for (const l of v.legs) legs.push({ marketId: BigInt(l.marketId), outcome: l.outcome, market: await marketOf(l) });
@@ -275,7 +364,7 @@ describe('math.rs equivalence: the shared vectors through the program-order chec
       }
       checked++;
     }
-    expect(checked).toBe(32);
+    expect(checked).toBe(46);
   });
 
   it(`${doc.claims.length} claims (claim_amount) and ${doc.settle.length} settles (settle_status, through checkClaim)`, async () => {

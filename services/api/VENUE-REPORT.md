@@ -719,7 +719,7 @@ and `veiled`'s parlay binding.
 | Where | What |
 | --- | --- |
 | `packages/sdk/src/program/pda.ts` | `parlayGlobalsPda` (`["parlay"]`), `parlayTicketId(legs, nf1)` (`sha256(id_1 u64 LE ‖ outcome_1 ‖ … ‖ nf1)`, 2–4 legs, outcomes 1–4), `parlayTicketPda` (`["ticket", id]`), `parlayAssetId` (the low 63 bits of big-endian bytes 24..32) |
-| `packages/sdk/src/program/instructions.ts` | `transact` accepts actions 5–15. 12–13 take the round as the venue account. 14 takes the Ticket plus remaining accounts `[ParlayGlobals (w), legs (r)]`, with `side` = n. 15 takes the Ticket plus `[ParlayGlobals (w), legs (w)]`, with the legs empty or all n. Every earlier layout is unchanged. `transactRemainingAccounts` builds the remaining accounts. |
+| `packages/sdk/src/program/instructions.ts` | `transact` accepts actions 5–15. 12–13 take the round as the venue account. 14 takes the Ticket plus remaining accounts `[ParlayGlobals (w), legs (w)]`, with `side` = n. 15 takes the Ticket plus `[ParlayGlobals (w), legs (w)]`, with the legs empty or all n. Every earlier layout is unchanged. `transactRemainingAccounts` builds the remaining accounts. |
 | `packages/sdk/src/api/*` | `RelayRequest.legs`; `quote({legs})`; `parlayPool`, `parlayLegs`, `parlayQuote`, `parlayTicket` and their response types; `toRelayRequest(…, legs)` |
 | `src/venue/program.ts` | Actions 14 and 15 as rows of `VENUE_ACTION_SPECS`; `PAUSE_PARLAY` (16); the `Market` fields `snap_reserves`, `snap_slot`, `parlay_leg`, `parlay_leg_cap_bps`; ParlayGlobals and Ticket decoders; the ticket PDA |
 | `src/venue/advance.ts` | A port of `advance.rs`: the status a leg market moves to when a claim settles it on use |
@@ -745,12 +745,12 @@ the ext hash, then Groth16. All of it runs before any SOL is spent. Each refusal
 
 | Action | Shape (400) | Chain, in the program's order |
 | --- | --- | --- |
-| 14 PARLAY_BUY | `side` 2–4 (`parlay_leg_count`). `recipient` bytes 0..n are the outcomes 1–4 and the rest are 0 (`parlay_bad_outcomes`). `legs` has n entries (`parlay_legs_required`). `market` = the Ticket (`market_required`). `out > fee` (`bad_amount`). | `PAUSE_PARLAY` (`venue_paused`). One read of globals, legs and ticket at one slot. Globals exist (503 `parlay_not_initialized`). Each leg is a venue Market (`market_not_found` / `not_a_venue_market`, with `leg`). The ticket is the PDA of the leg ids in slip order, the outcomes and nf1 (`parlay_ticket_mismatch`, with `expected`). Then `checkSlip` with stake = `out − fee` and min payout = `min_output`: `parlay_disabled`, `parlay_min_stake`, `parlay_duplicate_leg`, `parlay_leg_not_approved`, `parlay_leg_closed` (ACTIVE and more than the margin before close), `bad_outcome`, `parlay_leg_odds`, `parlay_combined_odds`, `parlay_overflow`, `slippage_exceeded`, `parlay_max_payout`, `parlay_pool_capacity`, `parlay_leg_liquidity` (each with `leg`, and `payout` / `max_stake` when priced). The ticket address is empty: system-owned with no data, though lamports are allowed (`parlay_ticket_exists`). |
+| 14 PARLAY_BUY | `side` 2–4 (`parlay_leg_count`). `recipient` bytes 0..n are the outcomes 1–4 and the rest are 0 (`parlay_bad_outcomes`). `legs` has n entries (`parlay_legs_required`). `market` = the Ticket (`market_required`). `out > fee` (`bad_amount`). | `PAUSE_PARLAY` (`venue_paused`). One read of globals, legs and ticket at one slot. Globals exist (503 `parlay_not_initialized`). Each leg is a venue Market (`market_not_found` / `not_a_venue_market`, with `leg`). The ticket is the PDA of the leg ids in slip order, the outcomes and nf1 (`parlay_ticket_mismatch`, with `expected`). Then `checkSlip` with stake = `out − fee` and min payout = `min_output`: `parlay_disabled`, `parlay_min_stake`, `parlay_duplicate_leg`, `parlay_leg_not_approved`, `parlay_leg_closed` (ACTIVE and more than the margin before close), `bad_outcome`, `parlay_leg_odds`, `parlay_leg_odds_too_low`, `parlay_combined_odds`, `parlay_overflow`, `slippage_exceeded`, `parlay_max_payout`, `parlay_pool_capacity`, `parlay_leg_liquidity`, `parlay_leg_exposure` (each with `leg`, and `payout` / `max_stake` when priced). The ticket address is empty: system-owned with no data, though lamports are allowed (`parlay_ticket_exists`). |
 | 15 PARLAY_CLAIM | `side` 0 (`bad_side`), `min_output` 0 (`bad_min_output`), zero recipient (`unexpected_recipient`), `market` given (`market_required`), no `legs` (`unexpected_legs`) | Never paused. The Ticket exists (`ticket_not_found`). It is owned by the venue, decodes as a Ticket, and sits at the PDA of its id with that id's asset id (`not_a_parlay_ticket`). Not claimed (`parlay_already_claimed`). `out_amount` = payout (`parlay_wrong_amount`). An ACTIVE ticket has every leg settled with `advance` (`parlay_leg_accounts`, `parlay_not_final`, `ticket_lost`); a settled one is used as stored. Globals exist (503). What it pays must exceed the fee (`proceeds_below_fee`). |
 
 **Accounts.** `venue_market` (writable) is the Ticket. The remaining accounts are ParlayGlobals (writable) plus the
-legs. For 14 the legs are read-only. For 15 the legs are writable when the ticket is ACTIVE, and absent once it is
-settled. The test checks this account list and the data against the SDK builder, key by key.
+legs. For 14 the legs are writable (the buy books its payout to each leg's `parlay_exposure`). For 15 the legs are
+writable when the ticket is ACTIVE, and absent once it is settled. The test checks this account list and the data against the SDK builder, key by key.
 
 **Fee (USDC only).**
 - For 14 the fee comes out of `out_amount`. It includes the 218-byte Ticket's rent, as MKT_CREATE's fee includes
@@ -761,12 +761,12 @@ settled. The test checks this account list and the data against the SDK builder,
   - won: the payout less the ticket's win fee;
   - cancelled: the stake.
 
-**Simulation errors.** The 27 parlay error names map by Anchor name, `veiled`'s ParlayTicketMismatch included.
+**Simulation errors.** The 29 parlay error names map by Anchor name, `veiled`'s ParlayTicketMismatch included.
 
 | Action | CU limit | Measured (program report, LiteSVM) | Size here (v0, one combined table) |
 | --- | --- | --- | --- |
-| 14 PARLAY_BUY, 4 legs | 300,000 | 241,776 | 1,125 B |
-| 15 PARLAY_CLAIM, 4 legs settled on use | 300,000 | 240,774 | 1,125 B |
+| 14 PARLAY_BUY, 4 legs | 300,000 | 256,187 | 1,125 B |
+| 15 PARLAY_CLAIM, 4 legs settled on use | 300,000 | 259,126 | 1,125 B |
 | 15 PARLAY_CLAIM, ticket already settled | 300,000 | not measured | 993 B |
 
 **ALT.** No new entries. The relayer's venue table is unchanged (program, config, vault, trees). ParlayGlobals and

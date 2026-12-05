@@ -48,11 +48,14 @@ fn parlay_accounts_have_fixed_sizes() {
     assert_eq!((ga.owner, ta.owner), (VENUE, VENUE));
     assert_eq!(ga.lamports, w.env.svm.minimum_balance_for_rent_exemption(110));
     assert_eq!(ta.lamports, w.env.svm.minimum_balance_for_rent_exemption(218));
-    // The reserved tails are zero.
+    // The reserved tails are zero. The globals' last 32 bytes are the margin, the aggregate cap (both 0 by default)
+    // and `reserved`; the ticket's last 16 are `exposure_booked` (true on every new ticket) and `reserved`.
     let g = w.globals();
     let t = w.ticket(&ticket);
     assert!(g.reserved.iter().all(|&b| b == 0) && t.reserved.iter().all(|&b| b == 0));
-    assert!(ga.data[110 - 32..].iter().all(|&b| b == 0) && ta.data[218 - 16..].iter().all(|&b| b == 0));
+    assert_eq!((g.leg_margin_bps, g.leg_exposure_cap_bps, t.exposure_booked), (0, 0, true));
+    assert!(ga.data[110 - 32..].iter().all(|&b| b == 0) && ta.data[218 - 15..].iter().all(|&b| b == 0));
+    assert_eq!(ta.data[218 - 16], 1);
 }
 
 #[test]
@@ -91,8 +94,10 @@ fn near_behaviour_two_even_legs() {
     assert_eq!((ev[0].stake, ev[0].payout, ev[0].combined_odds_bps, ev[0].fee_bps), (200_000, 800_000, 40_000, 200));
     assert_eq!((ev[0].pool, ev[0].exposure), (POOL + 200_000, 800_000));
     assert_eq!(ev[0].legs, t.legs().to_vec());
-    // The legs were read, not written.
+    // The legs were not traded; each books the payout against its aggregate cap (none is set here).
     assert_eq!(w.env.venue_market(a).trades, 0);
+    assert_eq!((w.env.venue_market(a).parlay_exposure, w.env.venue_market(b).parlay_exposure), (800_000, 800_000));
+    assert!(t.exposure_booked);
 
     // 0.3 at 4× is above 1 % of the 100 USDC depth; 0.25 is exactly the cap (NEAR max_stake).
     let before = books(&w);
@@ -107,6 +112,7 @@ fn near_behaviour_two_even_legs() {
     ok(r);
     let g = w.globals();
     assert_eq!((g.tickets, g.active_tickets, g.exposure), (3, 3, 2_800_000));
+    assert_eq!((w.env.venue_market(a).parlay_exposure, w.env.venue_market(b).parlay_exposure), (2_800_000, 2_800_000));
 }
 
 #[test]
@@ -190,8 +196,12 @@ fn buy_refusals_move_nothing() {
     let mut bad = rem.clone();
     bad[2] = AccountMeta::new_readonly(w.auth_usdc, false);
     venue_err(w.send_buy(ticket, call.clone(), bad), VenueError::MarketMismatch);
+    // The legs must be writable: the buy books its payout to each.
     let mut bad = rem.clone();
-    bad.push(AccountMeta::new_readonly(venue_market_pda(c), false));
+    bad[2] = AccountMeta::new_readonly(venue_market_pda(b), false);
+    venue_err(w.send_buy(ticket, call.clone(), bad), VenueError::ParlayLegAccounts);
+    let mut bad = rem.clone();
+    bad.push(AccountMeta::new(venue_market_pda(c), false));
     venue_err(w.send_buy(ticket, call.clone(), bad), VenueError::ParlayLegAccounts);
     venue_err(w.send_buy(ticket, call.clone(), rem[..2].to_vec()), VenueError::ParlayLegAccounts);
     let mut short = call.clone();
@@ -312,6 +322,195 @@ fn k1_a_same_slot_lp_add_does_not_raise_the_leg_cap() {
     w.env.warp_slots(1);
     let (r, _) = w.buy(&[(a, 1), (b, 1)], 400_000, 0);
     ok(r);
+}
+
+#[test]
+fn the_house_margin_prices_every_leg_below_fair_odds() {
+    // The NEAR world at a 3 % margin: 1.94× a leg, 3.7636× combined; 0.2 pays 0.75272 (0.8 at fair odds).
+    let (mut w, a, b) = near_world();
+    ok(set_parlay_risk(&mut w.env, 300, 0));
+    let (r, ticket) = w.buy(&[(a, 1), (b, 1)], 200_000, 752_720);
+    let s = ok(r);
+    assert_eq!(result_of(&s), (752_720, 0));
+    let t = w.ticket(&ticket);
+    // The ticket stores and pays the margined odds.
+    assert_eq!(t.legs().iter().map(|l| l.odds_bps).collect::<Vec<_>>(), vec![19_400, 19_400]);
+    assert_eq!((t.combined_odds_bps, t.payout, t.stake), (37_636, 752_720, 200_000));
+    assert_eq!((placed(&s)[0].legs.clone(), placed(&s)[0].payout), (t.legs().to_vec(), 752_720));
+    assert_eq!(w.globals().exposure, 752_720);
+    // A min_output from a fair-odds quote is not met.
+    venue_err(w.buy(&[(a, 2), (b, 2)], 200_000, 800_000).0, VenueError::Slippage);
+    // The per-ticket cap (1 USDC) at 3.7636×: 0.265703 is the largest stake.
+    venue_err(w.buy(&[(a, 2), (b, 2)], 265_704, 0).0, VenueError::ParlayLegLiquidity);
+    let (r, _) = w.buy(&[(a, 2), (b, 2)], 265_703, 0);
+    ok(r);
+
+    // A near-certain leg (1.03×, a 3 : 100 pool, cap 100 %) sells at 0.9991× under 3 %: refused, so no ticket can pay
+    // less than its stake. Without the margin it is a leg as before.
+    let likely = w.leg(2, 100 * USDC, 3_600);
+    write_reserves(&mut w.env, likely, [3 * USDC, 100 * USDC, 0, 0]);
+    ok(set_leg(&mut w.env, likely, true, 10_000));
+    assert_eq!(odds([3 * USDC, 100 * USDC, 0, 0], 2, 1), 10_300);
+    let before = books(&w);
+    venue_err(w.buy(&[(a, 1), (likely, 1)], 100_000, 0).0, VenueError::ParlayLegOddsTooLow);
+    assert_eq!(books(&w), before);
+
+    // Margin 0: the fair odds exactly, as before the margin existed. Open tickets keep the odds they were bought at.
+    ok(set_parlay_risk(&mut w.env, 0, 0));
+    let (r, fair) = w.buy(&[(a, 1), (b, 2)], 200_000, 800_000);
+    ok(r);
+    assert_eq!((w.ticket(&fair).legs[0].odds_bps, w.ticket(&fair).payout), (20_000, 800_000));
+    let (r, sure) = w.buy(&[(a, 1), (likely, 1)], 100_000, 0);
+    ok(r);
+    assert_eq!((w.ticket(&sure).combined_odds_bps, w.ticket(&sure).payout), (20_600, 206_000));
+    assert_eq!(w.ticket(&ticket).payout, 752_720);
+
+    // The won margined ticket pays its payout less the win fee.
+    resolve(&mut w.env, a, 1);
+    resolve(&mut w.env, b, 1);
+    let s = ok(w.claim(ticket, 752_720, &[a, b]));
+    assert_eq!(result_of(&s), (752_720 - 15_054, 752_720 - 15_054));
+}
+
+/// The parlay exposure booked on each of `ids`' markets.
+fn exposures<const N: usize>(w: &PW, ids: [u64; N]) -> [u64; N] {
+    ids.map(|id| w.env.venue_market(id).parlay_exposure)
+}
+
+/// The host quote's `max_stake` on these legs as they stand (the program's own math on the accounts).
+fn max_stake(w: &PW, legs: &[(u64, u8)]) -> u128 {
+    let g = w.globals();
+    let slot = w.env.svm.get_sysvar::<Clock>().slot;
+    let inputs: Vec<math::LegInput> = legs
+        .iter()
+        .map(|&(id, outcome)| {
+            let m = w.env.venue_market(id);
+            math::LegInput {
+                market_id: id,
+                outcome,
+                reserves: if m.snap_slot == slot { m.snap_reserves } else { m.reserves },
+                n: m.n,
+                cap_bps: if m.parlay_leg_cap_bps == 0 { g.default_leg_cap_bps } else { m.parlay_leg_cap_bps },
+                exposure: m.parlay_exposure,
+            }
+        })
+        .collect();
+    let mut priced = [math::PricedLeg::default(); parlay::MAX_LEGS];
+    let n = math::price_legs(&inputs, g.leg_margin_bps, &mut priced).unwrap();
+    math::quote(1, &priced[..n], &g.limits(), g.pool, g.exposure).unwrap().max_stake
+}
+
+#[test]
+fn the_aggregate_cap_books_each_leg_and_settlement_releases_it() {
+    // Three 100 USDC legs (4× a pair, 1 USDC per ticket at the 1 % cap) and an aggregate cap of 2 % of depth: the
+    // open tickets on one market may pay 2 USDC together.
+    let mut w = PW::new(ParlayParams::default(), POOL);
+    let a = w.leg(2, 100 * USDC, 3_600);
+    let b = w.leg(2, 100 * USDC, 7_200);
+    let c = w.leg(2, 100 * USDC, 7_200);
+    ok(set_parlay_risk(&mut w.env, 0, 200));
+    let (r, t1) = w.buy(&[(a, 1), (c, 1)], 250_000, 0);
+    ok(r);
+    let (r, t2) = w.buy(&[(b, 1), (c, 1)], 250_000, 0);
+    ok(r);
+    assert_eq!(exposures(&w, [a, b, c]), [1_000_000, 1_000_000, 2_000_000]);
+    // c is full: the smallest ticket on it is refused and moves nothing; the quote's max stake is 0 there, and 0.25
+    // (the per-ticket cap, b's 1 USDC of room) elsewhere.
+    let before = (books(&w), exposures(&w, [a, b, c]));
+    venue_err(w.buy(&[(b, 2), (c, 2)], 100_000, 0).0, VenueError::ParlayLegExposure);
+    assert_eq!((books(&w), exposures(&w, [a, b, c])), before);
+    assert_eq!((max_stake(&w, &[(b, 2), (c, 2)]), max_stake(&w, &[(a, 2), (b, 2)])), (0, 250_000));
+    // Without the aggregate cap the same ticket is accepted (only the per-ticket cap binds); with it, refused again.
+    ok(set_parlay_risk(&mut w.env, 0, 0));
+    assert_eq!(max_stake(&w, &[(b, 2), (c, 2)]), 250_000);
+    ok(set_parlay_risk(&mut w.env, 0, 200));
+
+    // t1 loses (a resolves to 2): settle_ticket releases its 1 USDC from a and c.
+    resolve(&mut w.env, a, 2);
+    ok(settle_ticket(&mut w.env, t1, &[a, c]));
+    assert_eq!(exposures(&w, [a, b, c]), [0, 1_000_000, 1_000_000]);
+    assert_eq!(max_stake(&w, &[(b, 2), (c, 2)]), 250_000);
+    let (r, t3) = w.buy(&[(b, 2), (c, 2)], 125_000, 0);
+    ok(r);
+    let (r, t4) = w.buy(&[(b, 1), (c, 1)], 125_000, 0);
+    ok(r);
+    assert_eq!(exposures(&w, [b, c]), [2_000_000, 2_000_000]);
+    venue_err(w.buy(&[(c, 1), (b, 1)], 100_000, 0).0, VenueError::ParlayLegExposure);
+
+    // b and c resolve to 1: t2 and t4 won, t3 lost. A claim settles t2 on use and releases it.
+    resolve(&mut w.env, b, 1);
+    resolve(&mut w.env, c, 1);
+    ok(w.claim(t2, 1_000_000, &[b, c]));
+    assert_eq!(exposures(&w, [b, c]), [1_000_000, 1_000_000]);
+    // t4 settled first, then claimed without its legs: released once.
+    ok(settle_ticket(&mut w.env, t4, &[b, c]));
+    assert_eq!(exposures(&w, [b, c]), [500_000, 500_000]);
+    ok(w.claim(t4, 500_000, &[]));
+    assert_eq!(exposures(&w, [b, c]), [500_000, 500_000]);
+    ok(settle_ticket(&mut w.env, t3, &[b, c]));
+    assert_eq!(exposures(&w, [a, b, c]), [0, 0, 0]);
+    venue_err(settle_ticket(&mut w.env, t3, &[b, c]), VenueError::ParlayAlreadySettled);
+    assert_eq!(w.globals().exposure, 0);
+}
+
+#[test]
+fn a_ticket_bought_before_the_aggregate_cap_releases_nothing() {
+    // As the earlier program left it: the ticket not booked, its markets' exposure 0 (the field was reserved space).
+    let (mut w, a, b, old) = near_ticket();
+    unbook_ticket(&mut w.env, &old);
+    write_exposure(&mut w.env, a, 0);
+    write_exposure(&mut w.env, b, 0);
+    ok(set_parlay_risk(&mut w.env, 0, 200));
+    // A ticket bought now books as usual.
+    let (r, new) = w.buy(&[(b, 2), (a, 2)], 100_000, 0);
+    ok(r);
+    assert_eq!(exposures(&w, [a, b]), [400_000, 400_000]);
+    resolve(&mut w.env, a, 1);
+    resolve(&mut w.env, b, 1);
+    // The old ticket wins and is claimed (settled on use) as before; it releases nothing. The new one, lost, releases
+    // its own payout.
+    let s = ok(w.claim(old, 800_000, &[a, b]));
+    assert_eq!(result_of(&s), (784_000, 784_000));
+    assert_eq!(exposures(&w, [a, b]), [400_000, 400_000]);
+    ok(settle_ticket(&mut w.env, new, &[b, a]));
+    assert_eq!(exposures(&w, [a, b]), [0, 0]);
+
+    // An old ticket settled by settle_ticket (lost) likewise.
+    let (mut w, a, b, old) = near_ticket();
+    unbook_ticket(&mut w.env, &old);
+    write_exposure(&mut w.env, a, 300_000);
+    resolve(&mut w.env, a, 2);
+    ok(settle_ticket(&mut w.env, old, &[a, b]));
+    assert_eq!(exposures(&w, [a, b]), [300_000, 800_000]);
+
+    // A booked ticket whose market reads less than its payout still settles: the release saturates at 0.
+    let (mut w, a, b, t) = near_ticket();
+    write_exposure(&mut w.env, a, 300_000);
+    resolve(&mut w.env, a, 2);
+    ok(settle_ticket(&mut w.env, t, &[a, b]));
+    assert_eq!(exposures(&w, [a, b]), [0, 0]);
+}
+
+#[test]
+fn parlay_risk_is_admin_only_and_bounded() {
+    let mut w = PW::new(ParlayParams::default(), 0);
+    let stranger = Keypair::new();
+    w.env.svm.airdrop(&stranger.pubkey(), 10_000_000_000).unwrap();
+    venue_err(set_parlay_risk_by(&mut w.env, &stranger, 300, 500), VenueError::NotAdmin);
+    venue_err(set_parlay_risk(&mut w.env, 2_001, 0), VenueError::BadConfig);
+    venue_err(set_parlay_risk(&mut w.env, 0, 10_001), VenueError::BadConfig);
+    let s = ok(set_parlay_risk(&mut w.env, 2_000, 10_000));
+    let ev = decode_events::<parlay::events::ParlayRiskSet>(&s.meta.logs);
+    assert_eq!((ev[0].leg_margin_bps, ev[0].leg_exposure_cap_bps), (2_000, 10_000));
+    ok(set_parlay_risk(&mut w.env, 300, 500));
+    let g = w.globals();
+    assert_eq!((g.leg_margin_bps, g.leg_exposure_cap_bps), (300, 500));
+    // set_parlay_config (its arguments as old clients send them) leaves both as they are.
+    ok(set_parlay_config(&mut w.env, ParlayParams { fee_bps: 100, ..ParlayParams::default() }));
+    let g = w.globals();
+    assert_eq!((g.leg_margin_bps, g.leg_exposure_cap_bps, g.fee_bps), (300, 500, 100));
+    let r: [u8; 28] = g.reserved;
+    assert!(r.iter().all(|&x| x == 0));
 }
 
 #[test]
@@ -645,11 +844,18 @@ fn params_of(c: &serde_json::Value) -> ParlayParams {
                 "feeBps" => p.fee_bps = num(v),
                 "maxCombinedOddsBps" => p.max_combined_odds_bps = num(v),
                 "legPayoutBps" => p.default_leg_cap_bps = num(v),
+                "legMarginBps" | "legExposureCapBps" => {}
                 _ => panic!("unknown config key {k}"),
             }
         }
     }
     p
+}
+
+/// The vector's `set_parlay_risk`: (leg margin, aggregate cap), 0 when absent.
+fn risk_of(c: &serde_json::Value) -> (u16, u16) {
+    let get = |k: &str| c.get("config").and_then(|v| v.get(k)).map(num).unwrap_or(0);
+    (get("legMarginBps"), get("legExposureCapBps"))
 }
 
 struct VLeg {
@@ -658,6 +864,8 @@ struct VLeg {
     reserves: [u64; 4],
     n: u8,
     cap_bps: u16,
+    /// `Market.parlay_exposure`: what the open tickets on the market already pay.
+    exposure: u64,
 }
 
 fn legs_of(c: &serde_json::Value) -> Vec<VLeg> {
@@ -673,6 +881,7 @@ fn legs_of(c: &serde_json::Value) -> Vec<VLeg> {
                 reserves: [r[0], r[1], r[2], r[3]],
                 n: l["numOutcomes"].as_u64().unwrap() as u8,
                 cap_bps: l.get("capBps").map(num).unwrap_or(0),
+                exposure: l.get("exposure").map(num).unwrap_or(0),
             }
         })
         .collect()
@@ -690,6 +899,8 @@ fn refusal_error(code: &str) -> VenueError {
         "MaxPayout" => VenueError::ParlayMaxPayout,
         "PoolCapacity" => VenueError::ParlayPoolCapacity,
         "LegLiquidity" => VenueError::ParlayLegLiquidity,
+        "LegOddsTooLow" => VenueError::ParlayLegOddsTooLow,
+        "LegExposure" => VenueError::ParlayLegExposure,
         _ => panic!("unknown refusal {code}"),
     }
 }
@@ -711,7 +922,15 @@ fn twin_vectors_on_the_host_math() {
     for c in buys {
         let name = c["name"].as_str().unwrap();
         let p = params_of(c);
-        let lim = math::Limits { min_stake: p.min_stake, max_payout: p.max_payout, fee_bps: p.fee_bps, max_combined_odds_bps: p.max_combined_odds_bps };
+        let (leg_margin_bps, leg_exposure_cap_bps) = risk_of(c);
+        let lim = math::Limits {
+            min_stake: p.min_stake,
+            max_payout: p.max_payout,
+            fee_bps: p.fee_bps,
+            max_combined_odds_bps: p.max_combined_odds_bps,
+            leg_margin_bps,
+            leg_exposure_cap_bps,
+        };
         let inputs: Vec<math::LegInput> = legs_of(c)
             .iter()
             .map(|l| math::LegInput {
@@ -720,6 +939,7 @@ fn twin_vectors_on_the_host_math() {
                 reserves: l.reserves,
                 n: l.n,
                 cap_bps: if l.cap_bps == 0 { p.default_leg_cap_bps } else { l.cap_bps },
+                exposure: l.exposure,
             })
             .collect();
         let r = math::check_parlay_buy(num(&c["stake"]), &inputs, &lim, num(&c["pool"]), num(&c["exposure"]), num(&c["minPayout"]));
@@ -765,6 +985,8 @@ fn twin_vectors_on_chain() {
         let name = c["name"].as_str().unwrap();
         let p = params_of(c);
         ok(set_parlay_config(&mut w.env, p.clone()));
+        let (margin, cap) = risk_of(c);
+        ok(set_parlay_risk(&mut w.env, margin, cap));
         // Fresh markets for this case, one per distinct vector market id, with the vector's reserves and cap.
         let mut ids: HashMap<u64, u64> = HashMap::new();
         let vlegs = legs_of(c);
@@ -774,6 +996,7 @@ fn twin_vectors_on_chain() {
             }
             let id = w.market(l.n, 100 * USDC, 86_400);
             write_reserves(&mut w.env, id, l.reserves);
+            write_exposure(&mut w.env, id, l.exposure);
             ok(set_leg(&mut w.env, id, true, l.cap_bps));
             ids.insert(l.id, id);
         }
@@ -802,7 +1025,11 @@ fn twin_vectors_on_chain() {
         assert_eq!(result_of(&s).0, t.payout, "{name}");
         let g = w.globals();
         assert_eq!((g.pool, g.exposure), (num::<u64>(&c["pool"]) + stake, num::<u64>(&c["exposure"]) + t.payout), "{name}");
+        // Each leg booked the payout on top of what its market already carried.
+        for l in &vlegs {
+            assert_eq!(w.env.venue_market(ids[&l.id]).parlay_exposure, l.exposure + t.payout, "{name}");
+        }
         accepted += 1;
     }
-    assert!(accepted >= 12 && refused >= 14, "accepted {accepted}, refused {refused}");
+    assert!(accepted >= 25 && refused >= 21, "accepted {accepted}, refused {refused}");
 }

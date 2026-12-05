@@ -2,9 +2,9 @@
 //!
 //! - **PARLAY_BUY (14)**: USDC in (already in the vault), a kind-5 note `(5, ticket.asset_id, 0)` out whose amount is
 //!   the potential payout. `side` is the leg count; `extra` is `nf1 (32) ‖ outcome_1 … outcome_n`; the remaining
-//!   accounts are `[ParlayGlobals, leg market 1 … n]` in slip order. The venue re-derives the ticket id from the leg
-//!   accounts' ids, the outcomes and `nf1`, and creates the Ticket at that PDA (`market` in the fixed ABI). Pausable
-//!   (`PAUSE_PARLAY`).
+//!   accounts are `[ParlayGlobals, leg market 1 … n]` in slip order, all writable (the payout is booked to each leg's
+//!   `parlay_exposure`). The venue re-derives the ticket id from the leg accounts' ids, the outcomes and `nf1`, and
+//!   creates the Ticket at that PDA (`market` in the fixed ABI). Pausable (`PAUSE_PARLAY`).
 //! - **PARLAY_CLAIM (15)**: the whole kind-5 note in (`amount_in` = payout), USDC out. Settles every leg market on
 //!   use (`advance`), then pays the payout less the ticket's win fee (won) or the stake back (a cancelled leg, no lost
 //!   one). A lost leg refuses the claim (`TicketLost`). Never pausable (D-8).
@@ -96,8 +96,10 @@ pub fn settle_legs(cfg: &VenueConfig, t: &Ticket, legs: &[AccountInfo], now: i64
 }
 
 /// Moves an ACTIVE ticket to `status` and re-books what the pool owes it (NEAR `apply_settlement`): a lost ticket
-/// owes nothing, a cancelled one owes its stake instead of its payout, a won one still owes its payout.
-pub fn apply_settlement(g: &mut ParlayGlobals, t: &mut Ticket, status: u8, now: i64) -> Result<()> {
+/// owes nothing, a cancelled one owes its stake instead of its payout, a won one still owes its payout. This is the
+/// one place a ticket leaves ACTIVE, so it also releases the ticket's payout from its legs' aggregate exposure, once.
+/// `legs` are the ticket's leg markets in order, writable (`settle_legs` has checked them).
+pub fn apply_settlement(g: &mut ParlayGlobals, t: &mut Ticket, status: u8, now: i64, legs: &[AccountInfo]) -> Result<()> {
     require!(t.status == PARLAY_ACTIVE, VenueError::ParlayAlreadySettled);
     let ovf = || error!(VenueError::Overflow);
     match status {
@@ -111,6 +113,23 @@ pub fn apply_settlement(g: &mut ParlayGlobals, t: &mut Ticket, status: u8, now: 
     g.active_tickets = g.active_tickets.checked_sub(1).ok_or_else(ovf)?;
     t.status = status;
     t.settled_ts = now;
+    if t.exposure_booked {
+        release_exposure(t, legs)?;
+    }
+    Ok(())
+}
+
+/// Takes a settled ticket's payout off each leg market's `parlay_exposure` (what PARLAY_BUY added). Saturating: the
+/// running total only gates new buys, so it may never block a settlement. A ticket bought before the aggregate cap
+/// (`exposure_booked` false) booked nothing and releases nothing.
+fn release_exposure(t: &Ticket, legs: &[AccountInfo]) -> Result<()> {
+    require!(legs.len() == t.n as usize, VenueError::ParlayLegAccounts);
+    for (acc, l) in legs.iter().zip(t.legs()) {
+        let mut m = load_leg(acc)?;
+        require!(m.id == l.market_id, VenueError::ParlayLegAccounts);
+        m.parlay_exposure = m.parlay_exposure.saturating_sub(t.payout);
+        store(acc, &m)?;
+    }
     Ok(())
 }
 
@@ -175,12 +194,13 @@ fn buy(
     nf1.copy_from_slice(&call.extra[..32]);
     let outcomes = &call.extra[32..];
 
-    // The legs as they stand (NEAR `price_legs`): approved, open for trading, priced on the K-1 reserves. A leg
-    // must still be ACTIVE before its close time, which is exactly when `advance` has nothing to move, so the
-    // markets are read, never written (they may be passed read-only).
+    // The legs as they stand (NEAR `price_legs`): approved, open for trading, priced on the K-1 reserves with the
+    // house margin. A leg must still be ACTIVE before its close time, which is exactly when `advance` has nothing to
+    // move; the buy writes only `parlay_exposure` back (so the legs must be writable).
     let mut inputs = [LegInput::default(); MAX_LEGS];
     for (i, acc) in legs.iter().enumerate() {
         let m = load_leg(acc)?;
+        require!(acc.is_writable, VenueError::ParlayLegAccounts);
         require!(!inputs[..i].iter().any(|l| l.market_id == m.id), VenueError::ParlayDuplicateLeg);
         require!(m.parlay_leg, VenueError::ParlayLegNotApproved);
         require!(m.is_active() && now < m.close_ts, VenueError::ParlayLegClosed);
@@ -190,10 +210,11 @@ fn buy(
             reserves: pricing_reserves(&m, slot),
             n: m.n,
             cap_bps: leg_cap(&m, g),
+            exposure: m.parlay_exposure,
         };
     }
     let mut priced = [PricedLeg::default(); MAX_LEGS];
-    math::price_legs(&inputs[..n], &mut priced)?;
+    math::price_legs(&inputs[..n], g.leg_margin_bps, &mut priced)?;
     let q = math::check_buy(stake, &priced[..n], &g.limits(), g.pool, g.exposure, call.min_output)?;
     let combined = u64::try_from(q.combined_odds_bps).map_err(|_| error!(VenueError::Overflow))?;
 
@@ -236,13 +257,19 @@ fn buy(
         created_slot: slot,
         settled_ts: 0,
         payer: ctx.accounts.payer.key(),
-        exposure_booked: false,
+        exposure_booked: true,
         reserved: [0; 15],
     };
     store(&tacc, &t)?;
 
-    // The stake joins the pool; the payout is now owed.
+    // The stake joins the pool; the payout is now owed, by the pool and against each leg's aggregate cap (released
+    // by `apply_settlement`).
     let ovf = || error!(VenueError::Overflow);
+    for acc in legs {
+        let mut m = load_leg(acc)?;
+        m.parlay_exposure = m.parlay_exposure.checked_add(q.payout).ok_or_else(ovf)?;
+        store(acc, &m)?;
+    }
     g.pool = g.pool.checked_add(stake).ok_or_else(ovf)?;
     g.exposure = g.exposure.checked_add(q.payout).ok_or_else(ovf)?;
     g.tickets = g.tickets.checked_add(1).ok_or_else(ovf)?;
@@ -288,7 +315,7 @@ fn claim(
         let status = math::settle_status(&states[..t.n as usize]);
         require!(status != PARLAY_LOST, VenueError::TicketLost);
         require!(status != PARLAY_ACTIVE, VenueError::ParlayNotFinal);
-        apply_settlement(g, &mut t, status, now)?;
+        apply_settlement(g, &mut t, status, now, legs)?;
         read = t.n as usize;
     } else {
         // Already settled by `settle_ticket`: the legs are not needed; if passed, they must be the ticket's.

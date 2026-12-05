@@ -187,6 +187,8 @@ export interface VenueMarket {
   founderLp: bigint;
   /** Creator fees already paid out to founder LP withdrawals. */
   creatorPaid: bigint;
+  /** Σ payout of the ACTIVE parlay tickets with this market as a leg (the aggregate cap's running total). */
+  parlayExposure: bigint;
 }
 
 /** Parlay constants (veiled_venue src/parlay/constants.rs, state.rs). */
@@ -229,6 +231,10 @@ export interface ParlayGlobalsAccount {
   maxCombinedOddsBps: bigint;
   tickets: bigint;
   activeTickets: bigint;
+  /** The house margin per leg (bps of the fair odds); 0 = fair odds. */
+  legMarginBps: number;
+  /** The aggregate cap per leg market, bps of its depth; 0 = none. */
+  legExposureCapBps: number;
 }
 
 /** One parlay `Ticket` (`["ticket", ticket_id]`). It holds no owner: the kind-5 note is the claim right. */
@@ -510,6 +516,7 @@ export class VenueProgram {
       parlayLegCapBps: num(pick(m, 'parlay_leg_cap_bps')),
       founderLp: big(pick(m, 'founder_lp')),
       creatorPaid: big(pick(m, 'creator_paid')),
+      parlayExposure: big(pick(m, 'parlay_exposure')),
     };
   }
 
@@ -540,6 +547,8 @@ export class VenueProgram {
       maxCombinedOddsBps: big(pick(g, 'max_combined_odds_bps')),
       tickets: big(pick(g, 'tickets')),
       activeTickets: big(pick(g, 'active_tickets')),
+      legMarginBps: num(pick(g, 'leg_margin_bps')),
+      legExposureCapBps: num(pick(g, 'leg_exposure_cap_bps')),
     };
   }
 

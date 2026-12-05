@@ -8,7 +8,7 @@ import {
 } from '../src/venue/parlay.js';
 import type { Reserves } from '../src/venue/math.js';
 
-interface Leg { marketId: string; outcome: number; reserves: string[]; numOutcomes: number; capBps?: string }
+interface Leg { marketId: string; outcome: number; reserves: string[]; numOutcomes: number; capBps?: string; exposure?: string }
 interface Expect { error?: string; legOddsBps?: string[]; combinedOddsBps?: string; payout?: string; feeIfWon?: string; netIfWon?: string; maxStake?: string }
 interface BuyCase { name: string; stake: string; pool: string; exposure: string; minPayout: string; config?: Record<string, string>; legs: Leg[]; expect: Expect }
 interface Doc {
@@ -34,6 +34,7 @@ function input(c: BuyCase) {
       reserves: l.reserves.map(B) as unknown as Reserves,
       numOutcomes: l.numOutcomes,
       ...(l.capBps !== undefined ? { capBps: B(l.capBps) } : {}),
+      ...(l.exposure !== undefined ? { exposure: B(l.exposure) } : {}),
     })),
   };
 }
@@ -44,7 +45,7 @@ describe('parlay vectors (shared with the program)', () => {
   });
 
   it('every buy gives the recorded odds, payout, fee and max stake, or the recorded refusal', () => {
-    expect(doc.buys.length).toBeGreaterThan(25);
+    expect(doc.buys.length).toBeGreaterThan(40);
     const refusals = new Set<string>();
     for (const c of doc.buys) {
       if (c.expect.error) {
@@ -64,7 +65,7 @@ describe('parlay vectors (shared with the program)', () => {
     }
     // Every refusal of the twin is exercised.
     expect([...refusals].sort()).toEqual(
-      ['BadOutcome', 'CombinedOdds', 'DuplicateLeg', 'LegCount', 'LegLiquidity', 'LegOdds', 'MaxPayout', 'MinStake', 'PoolCapacity', 'Slippage'],
+      ['BadOutcome', 'CombinedOdds', 'DuplicateLeg', 'LegCount', 'LegExposure', 'LegLiquidity', 'LegOdds', 'LegOddsTooLow', 'MaxPayout', 'MinStake', 'PoolCapacity', 'Slippage'],
     );
   });
 

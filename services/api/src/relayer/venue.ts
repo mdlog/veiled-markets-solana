@@ -520,7 +520,8 @@ async function checkParlayBuyRelay(
     // The proof binds the outcomes through ext.recipient (as MKT_CREATE binds its metadata hash).
     extRecipient: a.recipient,
     marketRentLamports: await deps.state.ticketRentLamports(),
-    remaining: [{ pubkey: deps.program.parlayGlobalsPda, isWritable: true }, ...input.legs!.map((pubkey) => ({ pubkey, isWritable: false }))],
+    // The legs writable: the venue books the ticket's payout to each leg's parlay_exposure (the aggregate cap).
+    remaining: [{ pubkey: deps.program.parlayGlobalsPda, isWritable: true }, ...input.legs!.map((pubkey) => ({ pubkey, isWritable: true }))],
   };
 }
 

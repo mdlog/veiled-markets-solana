@@ -9,10 +9,14 @@
 //   node scripts/devnet/run.mjs venue-admin parlay-init               # NEAR defaults, max payout 250 mUSDC (devnet)
 //   node scripts/devnet/run.mjs venue-admin parlay-fund 300           # mUSDC from the admin's ATA into the pool
 //   node scripts/devnet/run.mjs venue-admin parlay-leg <market id|address> [cap_bps] [--revoke]
+//   node scripts/devnet/run.mjs venue-admin parlay-risk 300 2000      # house margin per leg, aggregate cap per leg market
 //
 // Parlay limits on devnet: NEAR's defaults (min stake 0.1, win fee 2 %, combined odds ≤ 1,000×, leg cap 1 % of a
 // leg's depth) except `max_payout`, 250 mUSDC instead of 100,000, since the devnet pool holds hundreds. The demo legs
 // get a 25 % cap (`parlay-leg <id> 2500`): at 1 % a 100 mUSDC market caps a ticket's payout near 2 mUSDC.
+// `parlay-risk <margin_bps> <exposure_cap_bps>` (set_parlay_risk): each leg is sold at its fair odds less the margin
+// (≤ 2,000 bps), and the open tickets on one leg market may pay at most the cap's share of its depth together
+// (≤ 10,000 bps, 0 = no cap). Both 0 until set; they apply to tickets bought afterwards.
 //
 // The committee members on devnet are keys this operator holds (devnet-committee-{1,2,3}.json, created here with
 // mode 600, never printed). That is disclosed: on mainnet the committee needs distinct signers or a multisig.
@@ -152,6 +156,7 @@ async function parlayStatus() {
   const g = coder.decode('ParlayGlobals', info.data) as Record<string, { toString(): string }> & { enabled: boolean };
   console.log(`parlay ${globals.toBase58()}: enabled ${g.enabled}, pool ${fmt(g.pool!)} mUSDC, exposure ${fmt(g.exposure!)}, fees ${fmt(g.fees!)}`);
   console.log(`  min_stake ${fmt(g.min_stake!)}, max_payout ${fmt(g.max_payout!)}, fee ${g.fee_bps} bps, max combined ${g.max_combined_odds_bps} bps, default leg cap ${g.default_leg_cap_bps} bps`);
+  console.log(`  leg margin ${g.leg_margin_bps} bps, leg exposure cap ${g.leg_exposure_cap_bps} bps of depth (0 = none)`);
   console.log(`  tickets ${g.tickets}, active ${g.active_tickets}`);
 }
 
@@ -215,6 +220,22 @@ async function parlayLeg(ref: string, capBps: number, approved: boolean) {
   console.log(`market ${m.id.toString()} (${market.toBase58()}): status ${m.status}, closes in ${Math.round(left / 3600)} h`);
 }
 
+/** set_parlay_risk: the house margin per leg and the aggregate cap per leg market, both in bps (the program bounds them). */
+async function parlayRisk(marginBps: number, capBps: number) {
+  if (!Number.isInteger(marginBps) || marginBps < 0 || marginBps > 2_000) throw new Error('margin_bps must be 0..2000');
+  if (!Number.isInteger(capBps) || capBps < 0 || capBps > 10_000) throw new Error('exposure_cap_bps must be 0..10000 (0 = no aggregate cap)');
+  await send(`set_parlay_risk leg_margin_bps=${marginBps} leg_exposure_cap_bps=${capBps}`, [new TransactionInstruction({
+    programId: VENUE,
+    keys: [
+      { pubkey: admin.publicKey, isSigner: true, isWritable: false },
+      { pubkey: config, isSigner: false, isWritable: false },
+      { pubkey: globals, isSigner: false, isWritable: true },
+    ],
+    data: Buffer.concat([disc('set_parlay_risk'), u16le(marginBps), u16le(capBps)]),
+  })]);
+  await parlayStatus();
+}
+
 const argv = process.argv.slice(2);
 const revoke = argv.includes('--revoke');
 const [cmd, arg, arg2] = argv.filter((a) => a !== '--revoke');
@@ -222,6 +243,10 @@ const run = {
   status, apply, committee: setCommittee, 'propose-bond-floor': () => proposeBondFloor(Number(arg)),
   'parlay-status': parlayStatus, 'parlay-init': parlayInit, 'parlay-fund': () => parlayFund(musdc(arg ?? '')),
   'parlay-leg': () => parlayLeg(arg ?? '', Number(arg2 ?? 0), !revoke),
+  'parlay-risk': () => parlayRisk(Number(arg ?? NaN), Number(arg2 ?? NaN)),
 }[cmd ?? 'status'];
-if (!run) throw new Error('usage: venue-admin status | propose-bond-floor <bps> | apply | committee | parlay-status | parlay-init | parlay-fund <mUSDC> | parlay-leg <id|address> [cap_bps] [--revoke]');
+if (!run) {
+  throw new Error('usage: venue-admin status | propose-bond-floor <bps> | apply | committee | parlay-status | parlay-init | parlay-fund <mUSDC> '
+    + '| parlay-leg <id|address> [cap_bps] [--revoke] | parlay-risk <margin_bps> <exposure_cap_bps>');
+}
 await run();

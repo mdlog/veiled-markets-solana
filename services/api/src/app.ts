@@ -923,6 +923,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
           depth: pl ? pl.depth.toString() : null,
           cap_bps: pl ? pl.capBps : null,
           max_payout: pl ? pl.maxPayout.toString() : null,
+          exposure: pl ? pl.exposure.toString() : null,
+          exposure_room: pl && pl.exposureRoom !== null ? pl.exposureRoom.toString() : null,
         };
       }),
       combined_odds_bps: qt ? qt.combinedOddsBps.toString() : null,
@@ -931,6 +933,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       fee_if_won: qt ? qt.feeIfWon.toString() : null,
       net_if_won: qt ? qt.netIfWon.toString() : null,
       max_stake: qt ? qt.maxStake.toString() : null,
+      leg_margin_bps: g.legMarginBps,
       min_payout: qt ? withSlippage(qt.payout, slippageBps).toString() : null,
       slippage_bps: slippageBps,
       relayer_fee: fee === null ? null : fee.toString(),

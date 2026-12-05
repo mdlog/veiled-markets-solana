@@ -201,7 +201,7 @@ pub enum VenueError {
     ParlayMinStake,
     #[msg("Parlay: a ticket has 2 to 4 legs")]
     ParlayLegCount,
-    #[msg("Parlay: the leg accounts are not the ticket's (count, order or market)")]
+    #[msg("Parlay: the leg accounts are not the ticket's (count, order or market), or a buy's legs are not writable")]
     ParlayLegAccounts,
     #[msg("Parlay: two legs on the same market")]
     ParlayDuplicateLeg,
@@ -278,4 +278,9 @@ pub enum VenueError {
     EvidenceAdvanceTaken,
     #[msg("Evidence: an advance spends exactly the advance's amount of the note (evidence::math::advance)")]
     EvidenceWrongAdvance,
+    // --- parlay risk (economics stage; appended, never reordered) ---
+    #[msg("Parlay: a leg's odds after the house margin must be above 1x")]
+    ParlayLegOddsTooLow,
+    #[msg("Parlay: the open tickets on a leg market would pay more than its aggregate cap of depth")]
+    ParlayLegExposure,
 }

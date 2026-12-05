@@ -301,11 +301,18 @@ export async function getParlayCreateReadiness(params: {
 }
 
 export interface ParlayStakeLimits {
-  /** The largest stake quote_parlay allows on these legs now: pool solvency, max payout and the thinnest leg's depth. */
+  /**
+   * The largest stake quote_parlay allows on these legs now: pool solvency, max payout, the thinnest leg's depth and
+   * what the open tickets on each leg's market leave of its aggregate cap.
+   */
   maxStake: bigint
   minStake: bigint
   /** The stake token's parlay pool. */
   pool: bigint
+  /** Each leg's odds as the venue sells it now (its fair odds less the house margin), in slip order. */
+  legOddsBps: bigint[]
+  /** The house margin per leg, bps of its fair odds. */
+  legMarginBps: number
 }
 
 /** Floors an amount to whole cents (0.01), so a limit shown with two decimals is never above the real one. */
@@ -320,11 +327,17 @@ export async function getParlayStakeLimits(
 ): Promise<ParlayStakeLimits> {
   const token = TOKEN_TYPE_TO_ID[tokenType]
   const [quote, p] = await Promise.all([quoteParlay(token, 1_000_000n, legs), getParlayPool()])
-  return { maxStake: BigInt(quote.max_stake), minStake: BigInt(p.min_stake), pool: BigInt(p.pool[token] ?? '0') }
+  return {
+    maxStake: BigInt(quote.max_stake),
+    minStake: BigInt(p.min_stake),
+    pool: BigInt(p.pool[token] ?? '0'),
+    legOddsBps: quote.leg_odds_bps.map((x) => BigInt(x)),
+    legMarginBps: quote.leg_margin_bps,
+  }
 }
 
 /** Why this stake cannot go on these legs now, or null (`limits` from getParlayStakeLimits). */
-export function parlayStakeLimitError(stake: bigint, limits: ParlayStakeLimits, tokenType: ParlayTokenType): string | null {
+export function parlayStakeLimitError(stake: bigint, limits: Pick<ParlayStakeLimits, 'maxStake' | 'minStake' | 'pool'>, tokenType: ParlayTokenType): string | null {
   const label = tokenLabel(tokenType)
   if (limits.pool === 0n) {
     return `The ${label} parlay pool is not funded yet, so it cannot back a payout.`
@@ -357,7 +370,8 @@ export async function checkParlayPlacement(params: {
   if (!readiness.canCreate) {
     throw new Error(readiness.reason ?? 'Parlay is not ready for on-chain submission.')
   }
-  // A ticket may pay only a share of its thinnest leg's pool; the quote's max_stake folds that in with the pool limits.
+  // A ticket may pay only a share of its thinnest leg's pool, and a leg market's open tickets only a share of it together;
+  // the quote's max_stake folds both in with the pool limits.
   const limitError = parlayStakeLimitError(
     params.stake,
     { maxStake: BigInt(quote.max_stake), minStake: readiness.minStake, pool: readiness.pool },

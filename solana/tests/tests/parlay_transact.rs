@@ -301,6 +301,35 @@ fn parlay_lost_and_cancelled_through_veiled() {
 }
 
 #[test]
+fn parlay_margin_and_aggregate_cap_through_veiled() {
+    let mut w = world();
+    let a = w.leg("pm-a", 2, 100 * USDC);
+    let b = w.leg("pm-b", 2, 100 * USDC);
+    // A 3 % margin per leg, and open tickets may pay 1.5 % of a leg's depth (1.5 USDC here) together.
+    ok(set_parlay_risk(&mut w.env, 300, 150));
+    // 0.2 at 1.94 × 1.94 = 3.7636×: the ticket note holds the margined payout, booked on both legs.
+    let p = w.prep_buy(&[(a, 1), (b, 1)], 200_000, 752_720);
+    let (ticket, note) = w.buy(&p);
+    assert_eq!(w.env.notes[note].amount, 752_720);
+    let t = w.env.ticket(&ticket);
+    assert_eq!((t.legs[0].odds_bps, t.legs[1].odds_bps, t.combined_odds_bps, t.payout), (19_400, 19_400, 37_636, 752_720));
+    assert!(t.exposure_booked);
+    assert_eq!([a, b].map(|id| w.env.venue_market(id).parlay_exposure), [752_720; 2]);
+    // Another 0.2 would put 1.50544 USDC on each leg, above 1.5: the venue refuses it and the note stays unspent.
+    let q = w.prep_buy(&[(a, 2), (b, 2)], 200_000, 0);
+    assert_code(w.env.try_submit(&q), venue_code_of(VenueError::ParlayLegExposure));
+    assert!(!w.env.notes[q.spent[0]].spent);
+    // The claim settles the ticket on use and releases its payout from both legs.
+    resolve(&mut w.env, a, 1);
+    resolve(&mut w.env, b, 1);
+    let c = w.env.prepare_parlay_claim(note, ticket, &[a, b]);
+    ok(w.env.submit(&c));
+    assert_eq!(w.env.notes.last().unwrap().amount, 752_720 - 15_054 - MIN_FEE);
+    assert_eq!([a, b].map(|id| w.env.venue_market(id).parlay_exposure), [0; 2]);
+    w.check();
+}
+
+#[test]
 fn parlay_buy_survives_a_prefunded_ticket_address_through_veiled() {
     let mut w = world();
     let a = w.leg("pf-a", 2, 100 * USDC);

@@ -1144,7 +1144,9 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
                 </P>
                 <Bullets>
                   <li>Each leg is priced from its market&apos;s reserves at the start of the slot, so a trade in the same slot cannot move the odds; at most 100× per leg and 1,000× combined.</li>
+                  <li>Each leg is sold at its fair odds less the house margin (odds × (10,000 − margin) / 10,000, rounded down) before the legs are combined; the ticket keeps those odds. A leg that would be at or below 1× after the margin is refused. The margin is 0 until the admin sets it.</li>
                   <li>The parlay pool must cover 110% of what open tickets can win, and each leg&apos;s payout is capped at a share of its market&apos;s depth (1% by default).</li>
+                  <li>Once the admin sets an aggregate cap, everything the open tickets on one market can win together is capped at a share of its depth too; a ticket that would go over it is refused, and settling a ticket frees its share.</li>
                   <li>The ticket&apos;s address is derived from the legs, the outcomes and the first nullifier, so the relayer cannot swap a leg.</li>
                   <li>A winning ticket pays its potential payout minus a 2% fee, fixed at purchase. A lost leg loses the ticket; a cancelled leg with none lost returns the stake, without the fee. A claim needs every leg final.</li>
                   <li>On devnet: a stake of at least 0.1 mUSDC and a payout of at most 250 mUSDC.</li>
@@ -1335,6 +1337,7 @@ remaining accounts: parlays (14–15) the parlay pool, then the leg markets; evi
                     { name: 'fund_parlay_pool(amount)', tag: 'admin', desc: 'Moves USDC from the admin into the pool.' },
                     { name: 'withdraw_parlay_pool(amount), withdraw_parlay_fees', tag: 'admin', desc: 'To Veiled’s Treasury USDC only. The pool keeps 110% of the open exposure.' },
                     { name: 'set_parlay_leg(approved, cap_bps)', tag: 'admin', desc: 'Approves or withdraws a market as a leg, with its own payout cap (0 = the pool’s default). Open tickets are never affected.' },
+                    { name: 'set_parlay_risk(leg_margin_bps, leg_exposure_cap_bps)', tag: 'admin', desc: 'The house margin per leg (at most 20%) and the aggregate cap per leg market, a share of its depth (0 = none). Tickets already sold keep their odds.' },
                     { name: 'settle_ticket, close_ticket', tag: 'anyone', desc: 'Settles a ticket from its legs; closes one that owes nothing, its rent back to its payer.' },
                   ]}
                 />
@@ -1835,7 +1838,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                 <li><B>One relayer.</B> If it is down, private actions wait. It pays the fees and cannot alter a trade.</li>
                 <li><B>Small anonymity set.</B> With few users, a position is hidden among few. The pool hides who trades, not when or how much. See <A href="#privacy">Privacy model</A>.</li>
                 <li><B>Screened exits.</B> The screening service can refuse a wallet&apos;s attestation, and with it that wallet&apos;s withdrawal.</li>
-                <li><B>The parlay house.</B> The parlay pool takes the other side of every ticket. Leg caps bound one ticket, not the sum of tickets on one leg, so a run of winning tickets can drain the pool down to what the 110% rule allows.</li>
+                <li><B>The parlay house.</B> The parlay pool takes the other side of every ticket. Until the admin sets the aggregate cap, leg caps bound one ticket, not the sum of tickets on one leg, so a run of winning tickets can drain the pool down to what the 110% rule allows.</li>
                 <li><B>Your note key.</B> It is derived from your wallet&apos;s signature. If you lose the wallet, you lose the notes.</li>
               </Bullets>
             )}

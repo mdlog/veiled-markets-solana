@@ -150,7 +150,7 @@ describe('transact for the venue actions 12–15', () => {
     }
   });
 
-  it('PARLAY_BUY: the ticket is the venue account, then [ParlayGlobals (w), legs (read-only)] in slip order', () => {
+  it('PARLAY_BUY: the ticket is the venue account, then [ParlayGlobals (w), legs (w)] in slip order', () => {
     const ticket = parlayTicketPda(new Uint8Array(32).fill(1));
     for (const n of [2, 3, 4]) {
       const legs = LEGS.slice(0, n);
@@ -160,7 +160,7 @@ describe('transact for the venue actions 12–15', () => {
       expect(metas(ix).slice(0, named)).toEqual(metas(transact(params(5, 1, { market: ticket }))));
       expect(metas(ix).slice(named)).toEqual([
         [parlayGlobalsPda().toBase58(), false, true],
-        ...legs.map((l) => [l.toBase58(), false, false]),
+        ...legs.map((l) => [l.toBase58(), false, true]),
       ]);
     }
   });

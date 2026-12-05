@@ -401,9 +401,9 @@ export interface TransactVenue {
   programId?: PublicKeyLike;
   /**
    * Parlays only: the leg Market PDAs in slip order, passed after `transact`'s accounts as
-   * `[ParlayGlobals (writable), leg 1 … n]`. PARLAY_BUY (14): exactly `side` (2–4) legs, read-only (a leg must be
-   * ACTIVE and open, so the venue writes nothing to it). PARLAY_CLAIM (15): the ticket's legs, writable (each is
-   * settled on use), or none when the ticket is already settled (`settle_ticket`).
+   * `[ParlayGlobals (writable), leg 1 … n]`. PARLAY_BUY (14): exactly `side` (2–4) legs, writable (the venue adds
+   * the ticket's payout to each leg's `parlay_exposure`). PARLAY_CLAIM (15): the ticket's legs, writable (each is
+   * settled on use and its exposure released), or none when the ticket is already settled (`settle_ticket`).
    */
   legs?: readonly PublicKeyLike[];
   /**
@@ -531,8 +531,9 @@ const EVIDENCE_COMMIT = 16;
 const EVIDENCE_CLAIM = 17;
 
 /**
- * The accounts after `transact`'s named ones (Anchor remaining accounts): `[ParlayGlobals (w), leg 1 … n]` for the
- * parlay actions (veiled `venue::parlay_accounts` / `parlay_binding`, veiled_venue `parlay::execute`),
+ * The accounts after `transact`'s named ones (Anchor remaining accounts): `[ParlayGlobals (w), leg 1 … n (w)]` for the
+ * parlay actions (veiled `venue::parlay_accounts` / `parlay_binding`, veiled_venue `parlay::execute`: a buy books its
+ * payout to each leg's `parlay_exposure`, a claim settles each leg on use),
  * `[EvidencePot (w), Market]` for the evidence actions (veiled `venue::evidence_accounts`, veiled_venue
  * `evidence::execute`), none otherwise.
  */
@@ -567,7 +568,7 @@ export function transactRemainingAccounts(p: Pick<TransactParams, 'args' | 'venu
   const venueProgram = p.venue.programId ?? VENUE_PROGRAM_ID;
   return [
     { pubkey: parlayGlobalsPda(venueProgram), isSigner: false, isWritable: true },
-    ...(legs ?? []).map((l) => ({ pubkey: pk(l), isSigner: false, isWritable: action === PARLAY_CLAIM })),
+    ...(legs ?? []).map((l) => ({ pubkey: pk(l), isSigner: false, isWritable: true })),
   ];
 }
 
