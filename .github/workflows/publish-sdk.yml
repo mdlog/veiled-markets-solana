@@ -1,0 +1,77 @@
+# Publishes the SDK to npm as @veiled-markets/solana from CI, with npm provenance: the package page links the exact
+# commit and this workflow run that built it. Triggered by a tag `sdk-v<version>` (it must match
+# packages/sdk/package.json) or by hand from the Actions tab.
+#
+# Auth is npm trusted publishing (OIDC): no npm token is stored in this repository. One-time setup by the owner of the
+# @veiled-markets scope, on npmjs.com → the package → Settings → Trusted Publisher → GitHub Actions:
+#   organization/user mdlog, repository veiled-markets-solana, workflow publish-sdk.yml, environment npm.
+name: Publish SDK
+
+on:
+  push:
+    tags: ['sdk-v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Pack and check only, publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-sdk
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing + provenance
+    defaults:
+      run:
+        working-directory: packages/sdk
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: packages/sdk/package-lock.json
+      - name: npm with trusted publishing (11.5.1 or later)
+        run: npm install -g npm@11 && npm --version
+      - name: The tag names the version in package.json
+        if: github.event_name == 'push'
+        run: |
+          want="${GITHUB_REF_NAME#sdk-v}"
+          have="$(node -p "require('./package.json').version")"
+          [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME but packages/sdk/package.json says $have"; exit 1; }
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Pack (dist, sources, README, LICENSE)
+        id: pack
+        run: |
+          node scripts/pack-npm.mjs --out "$RUNNER_TEMP/npm"
+          echo "tgz=$(ls "$RUNNER_TEMP"/npm/*.tgz)" >> "$GITHUB_OUTPUT"
+      - name: The version is not on npm yet
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          if npm view "@veiled-markets/solana@$v" version >/dev/null 2>&1; then
+            msg="@veiled-markets/solana@$v is already published; bump packages/sdk/package.json"
+            if [ "${{ github.event_name }}" = workflow_dispatch ] && [ "${{ inputs.dry_run }}" = true ]; then echo "::warning::$msg"; exit 0; fi
+            echo "::error::$msg"; exit 1
+          fi
+      - name: Publish with provenance
+        if: github.event_name == 'push' || inputs.dry_run == false
+        run: npm publish "${{ steps.pack.outputs.tgz }}" --access public --provenance
+      - name: Dry run
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        run: npm publish "${{ steps.pack.outputs.tgz }}" --access public --dry-run

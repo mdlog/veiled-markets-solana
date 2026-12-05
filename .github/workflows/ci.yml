@@ -1,0 +1,126 @@
+# Every push to `solana` and every pull request runs the suites the README's test table lists, from a clean checkout:
+# the TypeScript packages (typecheck + tests), the circuit, both Anchor programs built for SBF and the LiteSVM suite
+# that runs them, and an npm pack of the SDK exactly as publish-sdk.yml would publish it. Nothing here holds a secret
+# or sends a transaction; the only network reads are package registries and three program dumps from devnet RPC.
+name: CI
+
+on:
+  push:
+    branches: [solana, 'ci/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  node:
+    name: ${{ matrix.pkg }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: [packages/sdk, services/api, services/keeper, services/resolver, app]
+    defaults:
+      run:
+        working-directory: ${{ matrix.pkg }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ${{ matrix.pkg }}/package-lock.json
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build the web app
+        if: matrix.pkg == 'app'
+        run: npm run build
+      - name: Pack the SDK for npm (no publish)
+        if: matrix.pkg == 'packages/sdk'
+        run: |
+          node scripts/pack-npm.mjs --out "$RUNNER_TEMP/npm"
+          npm publish "$(ls "$RUNNER_TEMP"/npm/*.tgz)" --dry-run --access public
+
+  circuit:
+    name: circuits
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: circuits
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: circuits/package-lock.json
+      - name: Install circom 2.2.3
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/circom" https://github.com/iden3/circom/releases/download/v2.2.3/circom-linux-amd64
+          chmod +x "$RUNNER_TEMP/circom" && echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: npm ci
+      - name: Test
+        run: npm test
+
+  programs:
+    name: solana programs (SBF build + LiteSVM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      VEILED_B: ${{ github.workspace }}/../veiled-b
+      CARGO_HOME_VEILED: /home/runner/.cargo
+      VEILED_RUSTUP_HOME: /home/runner/.rustup
+      SOLANA_VERSION: v3.1.14
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: circuits/package-lock.json
+      - name: Install the circuit's prover (the tests call circuits/scripts/prove-cli.mjs)
+        working-directory: circuits
+        run: npm ci
+      - name: Cache Solana CLI, platform tools and cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cache/solana
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ github.workspace }}/../veiled-b/target
+          key: programs-${{ runner.os }}-${{ env.SOLANA_VERSION }}-${{ hashFiles('solana/Cargo.lock', 'solana/tests/Cargo.lock') }}
+          restore-keys: programs-${{ runner.os }}-${{ env.SOLANA_VERSION }}-
+      - name: Install the Solana CLI and platform tools v1.58
+        run: |
+          [ -x ~/.local/share/solana/install/active_release/bin/solana ] || sh -c "$(curl -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+          solana --version
+          cargo-build-sbf --install-only --tools-version v1.58
+      - name: Fetch the third-party programs the tests load (pm-AMM, SPL Token, Metaplex; read-only devnet RPC)
+        run: ./solana/scripts/fetch-programs.sh
+      - name: Build both programs (SBPFv3)
+        run: ./solana/scripts/build.sh --no-idl
+      - name: LiteSVM suite
+        run: ./solana/scripts/test.sh
+      - name: Program unit tests
+        working-directory: solana
+        env:
+          RUSTUP_HOME: /home/runner/.rustup
+          CARGO_TARGET_DIR: ${{ github.workspace }}/../veiled-b/target
+        run: cargo +1.98.1 test -p veiled-venue -p veiled-fpmm -p veiled-pyth --lib
