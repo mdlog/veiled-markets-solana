@@ -48,7 +48,8 @@ receipt, which anyone can dispute.
 - **Turbo rounds and parlays.** 5-minute UP/DOWN rounds on SOL and BTC, opened and settled from Pyth on chain, and
   parlays of 2–4 legs against a house pool.
 - **Built for agents.** A read-only starter in one command, a [`skill.md`](app/public/skill.md), and the
-  `veiled-agent` command on npm, which sends, advances and claims evidence with the same SDK and prover as the app.
+  `veiled-agent` command on npm (`pots`, `show`, `send`, `advance`, `claim`, `balance`, `recover`, `deposit`), which
+  sends, advances and claims evidence with the same SDK and prover as the app.
 - **Compliance by design.** Screened deposits and exits, caps, pauses that can never block an exit, and selective
   disclosure of any note.
 
@@ -107,21 +108,21 @@ only to the wallet that deposited (see [Trust model and compliance](#trust-model
 This is the one place where per-feature status is kept; other documents link here. "In the app" follows `FEATURES`
 in [`app/src/lib/solana/config.ts`](app/src/lib/solana/config.ts) as the release build sets it
 ([`app/.env.production`](app/.env.production) `VITE_FEATURES`). Each "Yes" there was run through the UI on devnet
-([`app/tests/e2e/venue-devnet.spec.ts`](app/tests/e2e/venue-devnet.spec.ts) and the turbo and parlay devnet specs),
+([`app/tests/e2e/venue-devnet.spec.ts`](app/tests/e2e/venue-devnet.spec.ts) and the turbo, parlay and evidence devnet specs),
 and each relayed step was checked not to name the wallet.
 
 | Feature | On chain (devnet) | In the app | Proof |
 |---|---|---|---|
 | Screened deposit into the pool | Yes | Yes | [deposit `25D91S…rVXvZ`](https://explorer.solana.com/tx/25D91SLiNAJbooKzfCv6nKe2oJa3DBmyffD8ZVwruwG8Y9TmqAVhcw1GfabLps5VnDtfjCZDi9cofPSHF1KrVXvZ?cluster=devnet) |
 | WITHDRAW, only to the wallet that deposited | Yes | Yes | [WITHDRAW `4Fp7UA…gLR39`](https://explorer.solana.com/tx/4Fp7UA2y9xkLiFD1G2tKAmU83SZuLTxqqzP7kjm66zER2iSzu6vvbu3ys1HB6pk2NQD3t8jvups26EcbiSZgLR39?cluster=devnet) |
-| Venue markets: private MKT_CREATE of a Yes/No market with creator liquidity | Yes: 24 markets created privately by 4 Dec | Yes (`venueMarkets`, `create`): created from the Create page with the wallet in no transaction, e.g. [`3ofP6A…MAsD`](https://explorer.solana.com/tx/3ofP6AQDV8YnG2TSDhAUiFcLE9T3KbQuFvvKS6t7qnLKdmPou4XTHW5y4gtxiuW51rspfWnrAzFtTJLX7NBDMAsD?cluster=devnet). The app creates and lists Yes/No markets only (since 4 Dec); test markets are hidden | [create `4wsCs3…7Bc2k4Zr`](https://explorer.solana.com/tx/4wsCs3GykS2jptLEmKAVvnSKeAnwN6zXzY21mmQJ37VcJ1KS1wDnpvexYWcb6aevN91tg9EsR5KLwGRq7Bc2k4Zr?cluster=devnet) (market [`9fjasR…i7bR`](https://explorer.solana.com/address/9fjasR5g58uDE9MW7DqKcbTkxLwvqhZGH19EybR2i7bR?cluster=devnet)) |
+| Venue markets: private MKT_CREATE of a Yes/No market with creator liquidity | Yes: 28 markets created privately by 5 Dec | Yes (`venueMarkets`, `create`): created from the Create page with the wallet in no transaction, e.g. [`3ofP6A…MAsD`](https://explorer.solana.com/tx/3ofP6AQDV8YnG2TSDhAUiFcLE9T3KbQuFvvKS6t7qnLKdmPou4XTHW5y4gtxiuW51rspfWnrAzFtTJLX7NBDMAsD?cluster=devnet). The app creates and lists Yes/No markets only (since 4 Dec); test markets are hidden | [create `4wsCs3…7Bc2k4Zr`](https://explorer.solana.com/tx/4wsCs3GykS2jptLEmKAVvnSKeAnwN6zXzY21mmQJ37VcJ1KS1wDnpvexYWcb6aevN91tg9EsR5KLwGRq7Bc2k4Zr?cluster=devnet) (market [`9fjasR…i7bR`](https://explorer.solana.com/address/9fjasR5g58uDE9MW7DqKcbTkxLwvqhZGH19EybR2i7bR?cluster=devnet)) |
 | Venue trading: private MKT_BUY and MKT_SELL | Yes | Yes (`venueMarkets`), e.g. the buy [`3bg5U5…7sf8G`](https://explorer.solana.com/tx/3bg5U54q8AfxtwyVTuvrF5G5vcdsup2PzmCtyzZcotDwUXcj3u4FUpXDZhBVfQpE1Fy81UcfRNm9YaWFpan7sf8G?cluster=devnet) | [MKT_BUY `CrS2jM…4YG1RRg`](https://explorer.solana.com/tx/CrS2jML5SZv8mv5hdpjJFVUZYgnrvoQv5EghDnoojxABAWpLQV9Awx1Fq9UiKW32GGqDgPTNrZB9iALT4YG1RRg?cluster=devnet) · [MKT_SELL `g8DTQS…hX24G5w`](https://explorer.solana.com/tx/g8DTQSfEk86gu9C69zHyVtV9UYBqq3rVRDrWDnn3j9n8nZG4FH8gCvSssSNtEKY4vX9GB4sWMs2UeZmJhX24G5w?cluster=devnet) |
 | Venue liquidity: private LP_ADD, LP_WITHDRAW, MKT_REDEEM and MKT_REFUND | LP_ADD, LP_WITHDRAW and MKT_REDEEM: yes ([resolution run](docs/solana/DEVNET.md#venue-resolution-end-to-end-3-dec-2026-utc)). MKT_REFUND (a cancelled market) is tested in LiteSVM, not yet run on devnet | Yes (`liquidity`): LP_ADD from the market's Liquidity tab, [`3rYHxV…1PxmC`](https://explorer.solana.com/tx/3rYHxVqErNnnrsRgE1exfMB49U9PWcsRA4dXLGCDDDUzazyLYBcfVLQaCCyrF3w7bMJanZiiUCfGBHrncZQ1PxmC?cluster=devnet) | [LP_ADD `5UabYg…aGau2TEh`](https://explorer.solana.com/tx/5UabYg7uAc2bUzxAi398s9NkyPjYiyBw4G2kEmyU6HyaN2FaFeEWvVj6PtSJ9rEAvt6Fuoy97cW8LLmxaGau2TEh?cluster=devnet) |
 | Before a trade: the rules locked on chain | Reads the chain | Yes (`venueMarkets`): the browser hashes the rules it shows and compares the hash with the Market account's `metadata_hash`, read from the Solana RPC, and with the market id; the card states the resolution schedule | [`rules-lock.ts`](app/src/lib/solana/rules-lock.ts) |
 | AI drafting, review and source check for new markets (`services/resolver`) | Off chain | Yes (`aiResolver`): "Describe it to AI" drafts the question, rules, a readable source and the deadlines; the AI review (every score 7 or more) opens Create. Market [`6900538206191021275`](https://veiledmarkets.xyz/market/6900538206191021275) came from one sentence | [`services/resolver/README.md`](services/resolver/README.md) |
 | AI review before a market opens: clarity, verifiability, time bounds, source quality and manipulation or insider risk, plus a duplicate check against the open markets | Off chain | Yes (`aiResolver`): every score 7 or more and no duplicate. On 3 Dec it refused a chess market and a Swiss election market twice ([why](docs/solana/DEVNET.md#real-event-markets-opened-at-the-ai-forecast-3-dec-2026-utc)) | [`market-ai.ts`](services/resolver/src/market-ai.ts) |
-| Real-event markets opened at the AI forecast, each with an evidence pot | Yes: 14 on 3 Dec, 4 of which stay open through judging, closing between 19 and 31 Dec ([list](docs/solana/DEVNET.md#real-event-markets-opened-at-the-ai-forecast-3-dec-2026-utc)) | Yes: the public list shows 17 Yes/No markets (13 trading, 2 in resolution, 2 settled) | [`venue-demo-markets.mts`](scripts/devnet/venue-demo-markets.mts) `--events --review --open` |
-| Resolution: bonded votes, disputes, committee | Yes, end to end on 3 Dec: three bonded votes, a dispute, the committee (2 of 3), settle and the bond claims, on a market resolved from Pyth ([run](docs/solana/DEVNET.md#venue-resolution-end-to-end-3-dec-2026-utc)) | Yes (`resolution`, `committee`): Close Market and a bonded vote from the market page; the committee desk lists the members from `/v1/config` | [committee `BCNiTo…W7u5m`](https://explorer.solana.com/address/BCNiToqHjkSTsf3JxzPQcav7dbny7LczLNaVyyDW7u5m?cluster=devnet) |
+| Real-event markets opened at the AI forecast, each with an evidence pot | Yes: 14 on 3 Dec, 4 of which stay open through judging, closing between 19 and 31 Dec ([list](docs/solana/DEVNET.md#real-event-markets-opened-at-the-ai-forecast-3-dec-2026-utc)) | Yes: on 5 Dec the public list shows 20 Yes/No markets (15 trading, 1 closed and awaiting resolution, 4 resolved) | [`venue-demo-markets.mts`](scripts/devnet/venue-demo-markets.mts) `--events --review --open` |
+| Resolution: bonded votes, disputes, committee | Yes, end to end on 3 Dec: three bonded votes, a dispute, the committee (2 of 3), settle and the bond claims, on a market resolved from Pyth ([run](docs/solana/DEVNET.md#venue-resolution-end-to-end-3-dec-2026-utc)) | Yes (`resolution`, `committee`): Close Market and a bonded vote from the market page. The committee's desk (the Govern page, `governance`) is off in the release build; on devnet escalation and committee votes go through [`venue-resolution.mts`](scripts/devnet/venue-resolution.mts) | [committee `BCNiTo…W7u5m`](https://explorer.solana.com/address/BCNiToqHjkSTsf3JxzPQcav7dbny7LczLNaVyyDW7u5m?cluster=devnet) |
 | Settlement report: how each market was decided, step by step | Reads the chain | Yes (`venueMarkets`): close, evidence, the AI's vote and receipt, bonded votes, dispute, committee, settlement and claims, each with its transaction | [`SettlementReport.tsx`](app/src/components/solana/SettlementReport.tsx) |
 | Refunds on a cancelled market | MKT_REFUND pays `q × outcome_collateral / outcome_shares` | Yes: Portfolio states each position's refund, read from the Market account, before the claim | [`venue-refund.ts`](app/src/lib/solana/venue-refund.ts) |
 | Evidence pots: private EVIDENCE_COMMIT (stake and content hash), the AI judge's on-chain forecasts, private EVIDENCE_CLAIM | Yes, 3 Dec: pots on 3 markets; an agent's item judged "new information" (forecast 50 % → 66 %), a restatement judged "duplicate of #0" with no move | Yes (`evidence`): the market page's "AI forecast and evidence" panel sends from the private balance, with no wallet signature, e.g. [`5gkMx8…Vxx1`](https://explorer.solana.com/tx/5gkMx8CEyepggU897LYt2Y2CLQDi9y9uHj2ZQ6U2eWDm1T2MWNve8ErVtJ2omEuZoEqp3eVC1haQ5dSkZPm8Vxx1?cluster=devnet), judged new information (70 % → 91 %) ([screenshot](app/docs/port-screens/evidence-devnet-judged.png)); Portfolio claims | [commit `iDqSYo…cd9`](https://explorer.solana.com/tx/iDqSYok4u7riAcHrwzfVZSAG4rNbkHjpb4tqRbBQ79ZEnMCYDwAGKBzo8tidqiNqCxxKovZxLqRCYhKhfyTKcd9?cluster=devnet) (relayer-signed; the agent's wallet is not in it) · [judge `4GoXWV…uDwN`](https://explorer.solana.com/tx/4GoXWVmJ5Yey4ru9C2Wth93j8BxqcTPJBLChT18k3w8dw7ME7DW7q8uHB6bPurFjLLnwXvP297dYRzr2vJpVuDwN?cluster=devnet) · [duplicate `4KAwqB…U9Au`](https://explorer.solana.com/tx/4KAwqBeRzVKNM2D6pwzSxyUA2iyTxkvMQMEpdGh983gGHMqNh95wHmb37Tqpi9RFDwCBiY2txSD5U8cqvGiiU9Au?cluster=devnet) |
@@ -135,8 +136,8 @@ and each relayed step was checked not to name the wallet.
 | Radar: pm-AMM holders by wallet, and the pool's trail | Reads the chain | Only with `pmamm` (off in the release since 3 Dec) | [screenshot](app/docs/port-screens/radar.png) |
 
 Sources: [`docs/solana/DEVNET.md`](docs/solana/DEVNET.md) (every run above, with its signatures) and the live API
-(`/v1/tree`, `/v1/venue/*`, read on 4 Dec 2026 at about 16:15 UTC). The app's own devnet runs (3 Dec) are the opt-in
-specs `app/tests/e2e/{devnet,venue-devnet,turbo-devnet,parlay-devnet}.spec.ts`, run with
+(`/v1/tree`, `/v1/venue/*`, read on 5 Dec 2026 at about 10:20 UTC). The app's own devnet runs (3 Dec) are the opt-in
+specs `app/tests/e2e/{devnet,venue-devnet,turbo-devnet,parlay-devnet,evidence-devnet}.spec.ts`, run with
 `playwright.devnet.config.ts` against a build of the site and a funded devnet key.
 
 ## How it works
@@ -327,12 +328,15 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
   voter, and the market still needs three voters. Once the market is final it claims its bond back, with its share
   of any slashed bonds.
 - **The model.** The AI steps (drafting, review, opening forecasts, verdicts and votes) run on Claude Sonnet 5.5
-  through the Anthropic API (`MARKET_AI_MODEL`); every receipt names the model that wrote it.
+  through the Anthropic API (`MARKET_AI_MODEL`) since 4 Dec (commit `e6a1ba6`); before that they ran on Claude Opus 5.5.
+  Every receipt names the model that wrote it, so the 3 Dec receipts linked above name Claude Opus 5.5.
 - **Agents** use [`skill.md`](app/public/skill.md) and the SDK's `veiled-agent` command, published on npm as
   [`@veiled-markets/solana`](https://www.npmjs.com/package/@veiled-markets/solana)
   (`npx -y -p @veiled-markets/solana@0.2.0 veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent);
-  from a clone, [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) runs it). It uses the same
-  SDK and prover as the app, fetches the prover files from the site, and checks them against the ceremony's hashes.
+  from a clone, [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) runs it). Its commands are
+  `pots`, `show`, `send`, `advance`, `claim`, `balance`, `recover` (rebuilds the agent's record of its items from the
+  chain) and `deposit`. It uses the same SDK and prover as the app, fetches the prover files from the site, and checks
+  them against the ceremony's hashes.
   The [For agents](https://veiledmarkets.xyz/agents) page has a read-only starter:
   `curl -fsSL https://veiledmarkets.xyz/agent-start.mjs | node --input-type=module - pots`.
 
@@ -379,15 +383,15 @@ The services API keeps less than the chain: it stores no turbo bet amounts and n
   a v0 transaction with lookup tables, under the 1,232-byte limit.
 - **Oracles as accounts.** Turbo reads Pyth price accounts inside the program, so the operator never supplies a price.
 
-| Private action (LiteSVM, real binaries) | Compute units | Bytes (v0 + lookup tables) |
+| Private action (LiteSVM, real binaries; CI run 47505137569, 5 Dec) | Compute units | Bytes (v0 + lookup tables) |
 |---|--:|--:|
-| `deposit` (with the attestation check) | 45,749 | — |
-| pm-AMM BUY, typical / worst case found | 404,616–415,490 / 858,447 (budget 1.2M) | 954 |
-| pm-AMM SELL | 312,257 | 954 |
-| WITHDRAW (with the attestation) | 200,555 | 1,100 |
-| Venue MKT_CREATE / MKT_BUY / MKT_SELL / LP_ADD | 223,887 / 224,582 / 237,761 / 222,844 | 951 |
-| TURBO_BET / TURBO_CLAIM | 212,160 / 214,001 | 951 |
-| PARLAY_BUY / PARLAY_CLAIM, 4 legs | 256,187 / 259,126 | 992 |
+| `deposit` (with the attestation check) | 47,698 | — |
+| pm-AMM BUY, typical / worst case found | 405,524 / 854,481 (budget 1.2M) | 958 |
+| pm-AMM SELL | 308,324 | 958 |
+| WITHDRAW (with the attestation) | 200,378 | 1,104 |
+| Venue MKT_CREATE / MKT_BUY / MKT_SELL / LP_ADD | 220,769 / 221,348 / 232,950 / 218,358 | 951 |
+| TURBO_BET / TURBO_CLAIM | 210,857 / 209,646 | 951 |
+| PARLAY_BUY / PARLAY_CLAIM, 4 legs | 257,687 / 251,626 | 992, with the parlay globals and the legs in a lookup table |
 
 **Measured on devnet:** deposit 47,399 CU and 877 B; BUY / SELL 679,988 / 633,091 CU, 931 B each; WITHDRAW
 200,864 CU and 1,112 B; a 2-leg PARLAY_BUY 228,957 CU and 1,059 B.
@@ -549,27 +553,32 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
 **Costs and infrastructure**
 - **What a private action costs.** The relayer pays SOL for every private action and charges it back in USDC inside
   its fee, plus a 20 % margin. A venue trade or turbo bet costs 5,000 lamports for the signature, 6,000 of priority
-  fee (300,000 CU at 20,000 µlamports) and the rent of its two nullifier accounts (2 × 946,560, never recovered):
-  1,904,120 lamports. At SOL $70 that is 0.1333 USDC of cost and a 0.1599 USDC fee; at $150, 0.2856 and 0.3427. A
-  withdrawal (two signatures, 1.2M CU) pays 0.1619 at $70 and 0.3469 at $150, or 0.3332 and 0.7140 when it creates
-  the recipient's token account. An action that creates an account adds its rent: MKT_CREATE (the Market, 4,176,000
-  lamports) 0.5107 and 1.0944 (charged 1, the cap), PARLAY_BUY (the Ticket) 0.3622 and 0.7762, EVIDENCE_COMMIT (the
-  item) 0.3377 and 0.7236.
-- **Devnet charges it from 5 Dec 2026.** The relayer prices the SOL at Pyth's SOL/USD (`RELAYER_SOL_USD=pyth`, read on
-  chain, cached 60 s), as mainnet will; before, devnet charged only the 0.01 USDC floor. At devnet's $57.56 on 5 Dec a
-  trade's fee is 0.1315 USDC. If Pyth goes stale the relayer keeps the last good price, then a configured fallback,
-  never 0.
+  fee (300,000 CU at 20,000 µlamports) and the rent of its two nullifier accounts, never recovered. The relayer prices
+  rent at what the cluster charges (`getMinimumBalanceForRentExemption`): an 8-byte nullifier is 350,200 lamports on
+  devnet and 690,880 on mainnet, so a trade spends 711,400 lamports on devnet and 1,392,760 on mainnet. On mainnet at
+  SOL $70 that is 0.0975 USDC of cost and a 0.1170 USDC fee; at $150, 0.2089 and 0.2507. A withdrawal (two
+  signatures, 1.2M CU) pays 0.1189 at $70 and 0.2548 at $150, or 0.2440 and 0.5228 when it creates the recipient's
+  token account (1,488,440 lamports). An action that creates an account adds its rent: MKT_CREATE (the 472-byte
+  Market, 3,048,000 lamports) 0.3730 and 0.7993, PARLAY_BUY (the Ticket, 1,757,680) 0.2646 and 0.5671,
+  EVIDENCE_COMMIT (the item, 1,544,320) 0.2467 and 0.5287. Devnet's rent is about half (Market 1,545,000, Ticket
+  890,950, item 782,800, token account 754,475 lamports), and so are its fees at the same SOL price.
+- **Devnet charges it from 5 Dec 2026.** The relayer prices the SOL at Pyth's SOL/USD (`RELAYER_SOL_USD=pyth`: Pyth's
+  Hermes API when `PYTH_API_KEY` is set, as on the live API, else the on-chain `PriceUpdateV2` account; cached 60 s),
+  as mainnet will; before, devnet charged only the 0.01 USDC floor. On 5 Dec at 10:10 UTC (`/v1/relayer/fees`, SOL
+  $57.21 from Hermes) a venue trade's fee was 0.0488 USDC, a withdrawal's 0.0504, PARLAY_BUY's 0.1100,
+  EVIDENCE_COMMIT's 0.1026 and MKT_CREATE's 0.1549. If Pyth goes stale the relayer keeps the last good price, then a
+  configured fallback, never 0.
 - **The minimum practical trade.** The fee is fixed per action and comes off the amount first, and the venue needs
-  0.1 USDC after it, so the smallest buy is 0.26 USDC at SOL $70 and 0.45 at $150 (the app shows the fee, hides quick
-  amounts below the minimum and refuses smaller ones). A 1 USDC buy pays 16 % of it to the relayer at $70 and 34 % at
-  $150; the fee falls under 1 % from about 16 USDC ($70) and 34 USDC ($150), and a round trip (buy, then sell or
-  redeem) pays it twice.
-- **The fee cap.** The program caps every fee at 1 USDC. An action that creates an account is refused when its cost
-  alone is above `max_fee` (`create_fee_above_max`): with the 1 USDC ceiling, MKT_CREATE above SOL $164.47,
-  PARLAY_BUY above $231.90 and EVIDENCE_COMMIT above $248.76. Devnet's `max_fee` of 0.2 refuses all three above
-  $32.89, $46.38 and $49.75, so it is raised to 1 (`veiled-admin propose-fees 0.01 1`, then `apply` after the 600 s
-  timelock; 72 h on mainnet). Other actions are charged the cap and the relayer absorbs the rest, a trade above SOL
-  $437.65.
+  0.1 USDC after it, so the smallest buy on mainnet is 0.22 USDC at SOL $70 and 0.36 at $150, and on devnet at $57.21
+  0.15 (the app shows the fee, hides quick amounts below the minimum and refuses smaller ones). A 1 USDC buy pays 12 %
+  of it to the relayer on mainnet at $70 and 25 % at $150 (5 % on devnet at $57.21); the fee falls under 1 % from
+  about 12 USDC ($70) and 25 USDC ($150), and a round trip (buy, then sell or redeem) pays it twice.
+- **The fee cap.** The program caps every fee at 1 USDC, and devnet's `max_fee` is 1 (raised from 0.2 on 5 Dec 2026
+  with `veiled-admin propose-fees 0.01 1`, then `apply` after the 600 s timelock; 72 h on mainnet). An action that
+  creates an account is refused when its cost alone is above `max_fee` (`create_fee_above_max`): on mainnet,
+  MKT_CREATE above SOL $225.19, PARLAY_BUY above $317.42 and EVIDENCE_COMMIT above $340.47; on devnet, above $443.18,
+  $624.08 and $669.25. Other actions are charged the cap and the relayer absorbs the rest: a trade above SOL $598.33
+  on mainnet and $1,171.40 on devnet.
 - **RPC on devnet.** The API (indexer, relayer, venue reads) reads Helius's devnet RPC on its free plan (1M credits a
   month). The keeper and the devnet scripts read the public endpoint, which rate-limits hard ("429 Connection rate
   limits exceeded"); both retry with backoff, and the keeper budgets its requests. Browsers read the public endpoint
@@ -578,7 +587,7 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
   4 Dec, updates only about every 5 minutes: too slow for a round, which opens on a price at most 60 s old and settles
   inside a close window of at most 300 s. BTC updates every 62–89 s, so the keeper sometimes skips a boundary. The chart's live price needs a Pyth Hermes key on the API; without it the
   chart falls back to the slower on-chain price.
-- **Each action's nullifier rent (2 × 946,560 lamports) is not recovered.**
+- **Each action's nullifier rent (2 × 350,200 lamports on devnet, 2 × 690,880 on mainnet) is not recovered.**
 
 **Privacy and product**
 - **The anonymity set is small.** A position hides among the pool's other users, and today they are all our own
@@ -594,7 +603,8 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
 - R-1, scope: closed. The app is the venue; pm-AMM markets left the list on 3 Dec.
 - R-2, the new program and the `veiled` CPI change are unaudited.
 - R-4, Pyth on devnet.
-- R-6, compute and size. The tightest relayed action is a 4-leg PARLAY_BUY at 1,125 B.
+- R-6, compute and size. The tightest relayed action is a 4-leg PARLAY_BUY at 1,125 B as the relayer sends it, with
+  the parlay globals and the legs as static keys (the 992 B above puts them in a lookup table).
 - R-7, the app's NEAR-to-Solana shim layer is fragile.
 - R-8, TypeScript and Rust math can drift. Shared vectors guard it, and W3.7 above is the one known gap.
 - R-9, the committee is operator-held.
@@ -624,7 +634,11 @@ export E2E_DIR=$HOME/.cache/veiled/e2e
 ### Run the app locally
 
 ```bash
-# 1. The services API against devnet, on the port the app's dev server proxies to
+# 0. The SDK's dependencies: the app and the services import packages/sdk from source
+(cd packages/sdk && npm ci)
+
+# 1. The services API against devnet, on the port the app's dev server proxies to. It serves reads only: the indexer
+#    and the relayer stay off unless INDEXER_ENABLED / RELAYER_ENABLED are set (services/api/src/config.ts)
 cd services/api && npm ci && npm run build
 PORT=18790 RPC_URL=https://api.devnet.solana.com npm start
 
@@ -656,19 +670,21 @@ Each service documents its own variables: [`services/api`](services/api/README.m
 ### Tests
 
 [CI](.github/workflows/ci.yml) runs every suite marked "CI" on each push to `solana`, from a clean checkout: typecheck
-and tests of each TypeScript package, the web build, the circuit, both programs built for SBF (SBPFv3) and the LiteSVM
-suite that runs them, and an npm pack of the SDK as [`publish-sdk.yml`](.github/workflows/publish-sdk.yml) publishes it.
-Counts are from 5 Dec 2026 (UTC).
+and tests of each TypeScript package, the web build, the circuit, both programs built for SBF (SBPFv3), the LiteSVM
+suite that runs them and the program crates' unit tests, and an npm pack of the SDK as [`publish-sdk.yml`](.github/workflows/publish-sdk.yml) publishes it.
+Counts are from 5 Dec 2026 (UTC), CI run 47505137569 at `8d3d05f`. The app and the services import `packages/sdk` from
+source, so run `cd packages/sdk && npm ci` before their tests.
 
 | Suite | Command | Tests | Source |
 |---|---|--:|---|
-| App, unit (and the web build) | `cd app && npm ci && npm test` | 410 | CI |
-| App, end to end (Playwright; the devnet specs are opt-in) | `cd app && npm run e2e` | 59 | `npx playwright test --list` |
+| App, unit (and the web build) | `cd app && npm ci && npm test` | 412 | CI |
+| App, end to end (Playwright): `npm run e2e` runs the flow and smoke specs; 66 tests exist, 10 of them in the opt-in devnet specs | `cd app && npm run e2e` | 43 | `npx playwright test --list` |
 | SDK (and the npm pack) | `cd packages/sdk && npm ci && npm test` | 253 | CI |
 | Services API (10 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 438 | CI |
 | Keeper | `cd services/keeper && npm ci && npm test` | 119 | CI |
 | Resolver | `cd services/resolver && npm ci && npm test` | 90 | CI |
-| Both programs, LiteSVM with the real pm-AMM, p-token and Metaplex binaries | `cd solana && ./scripts/build.sh && ./scripts/test.sh` | 245 | CI |
+| Both programs, LiteSVM with the real pm-AMM, p-token and Metaplex binaries (from a clean clone, as CI runs it) | `(cd circuits && npm ci) && ./solana/scripts/fetch-programs.sh && ./solana/scripts/build.sh && ./solana/scripts/test.sh` | 245 | CI |
+| Program crates, unit (`veiled-venue`, `veiled-fpmm`, `veiled-pyth`) | `cd solana && cargo test -p veiled-venue -p veiled-fpmm -p veiled-pyth --lib` | 33 | CI |
 | Circuit | `cd circuits && npm ci && npm test` | 32 | CI |
 | Circuit fixtures through groth16-solana (Rust) | `cd circuits/vkgen && cargo test --release` | 8 | [`circuits/NOTES.md`](circuits/NOTES.md) |
 
@@ -689,12 +705,12 @@ run it again" section is the runbook (`scripts/devnet/run.mjs`).
 | What | Devnet |
 |---|---|
 | Admin and upgrade authority of both programs | `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R` (one key) |
-| Guardian (pauses deposits only) | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
+| Guardian (pauses deposits and the venue's entries: trading, market creation, LP adds, turbo bets and parlay buys; never an exit) | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
 | Relayer fee payer | `WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd` |
 | Treasury USDC (every relay fee) | `CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85` |
 | VenueConfig / venue vault | `fS5RpBUikiyLWo1ZCQ252aFmN3ix1bU4zJyVYNiejgB` / `C5NwwBJ5CBtwayrKvRvYcwjmZp97VW2wEjWCURHuyNmz` |
-| Pool config | Relayer fee: the SOL the relayer spends at Pyth's SOL/USD plus 20 %, between 0.01 and 0.2 mUSDC (`max_fee`, going to 1, the ceiling); deposit 1–1,000 mUSDC; 5,000 mUSDC per wallet per 24 h; pool cap 100,000 mUSDC; pm-AMM BUY ≤ 10 % of the vault |
-| Builds | SBPFv3, upgraded through [`upgrade-program.mts`](scripts/devnet/upgrade-program.mts): `veiled` at `d08a320` (3 Dec), `veiled_venue` at `648e707` (4 Dec) |
+| Pool config | Relayer fee: the SOL the relayer spends at Pyth's SOL/USD plus 20 %, between 0.01 and 1 mUSDC (`max_fee` 1, the program's ceiling, since 5 Dec); deposit 1–1,000 mUSDC; 5,000 mUSDC per wallet per 24 h; pool cap 100,000 mUSDC; pm-AMM BUY ≤ 10 % of the vault |
+| Builds | SBPFv3, upgraded through [`upgrade-program.mts`](scripts/devnet/upgrade-program.mts): both at `d33b8e3`, the economics stage, on 5 Dec (`veiled` at 07:57 UTC, slot 529,675,800; `veiled_venue` at 08:11 UTC, slot 529,679,430) |
 
 ## Deployment
 
@@ -783,7 +799,8 @@ File counts are at commit `33a7052` (2 Dec).
 | Resolution you can check, and a venue-only app (3 Dec): the settlement report, the rules-locked card, the AI review's manipulation score and duplicate check, opening at the AI forecast, refunds in Portfolio, the For agents page and starter, 14 real-event markets with pots; pm-AMM taken off the list | `app/`, `services/resolver/`, `scripts/devnet/` | — | `1c375f8`, `250c7c4`, `568b073`, `7f56d6b`, `de7c809`, `55f7498`, `9f0ed74` |
 | The evidence advance and the agent on npm (4 Dec): part of a payout before the result, `veiled-agent` in the SDK, `@veiled-markets/solana` 0.1.0 | `solana/programs/veiled_venue/`, `packages/sdk/`, `app/` | — | `648e707`, `9900588` |
 | Production deployment (4 Dec): Railway, `veiledmarkets.xyz`, Pyth's live price on the turbo chart, light and dark themes, and the build's secret guard | `deploy/railway/`, `scripts/deploy/`, `services/api/`, `app/` | — | `afaefb1`, `4a2e4d3`, `a649ec1`, `86280a8`, `d95a1eb` |
-| The economics stage (5 Dec): every correct voter shares the resolver reward, a creation fee funds each market's resolution, the creator's founder LP takes the creator fee alone, a parlay margin and aggregate cap per leg, evidence pots swept to Treasury, relay fees at Pyth's SOL/USD, [`ECONOMICS.md`](docs/solana/ECONOMICS.md) | `solana/programs/`, `packages/sdk/`, `services/api/`, `app/`, `docs/` | — | `834274e`, `696e959`, `7b5a227`, `9b00875`, `2c152e3` |
+| The economics stage, on devnet since 5 Dec (both programs upgraded to `d33b8e3`): a 5 USDC creation fee funds each market's resolution, the creator's founder LP class takes the creator fee alone, every winning bond shares the resolver reward by bond, a 3 % parlay margin per leg and an aggregate exposure cap per leg market, evidence pots swept to Treasury, protocol fees withdrawn only from final markets, relay fees at Pyth's SOL/USD with a 1 USDC fee cap, [`ECONOMICS.md`](docs/solana/ECONOMICS.md) | `solana/programs/`, `packages/sdk/`, `services/api/`, `app/`, `docs/` | — | `834274e`, `696e959`, `7b5a227`, `9b00875`, `2c152e3`, `d33b8e3` |
+| Release and agents (5 Dec): GitHub Actions CI for every suite, SDK 0.2.0 published from CI with npm provenance, `veiled-agent recover`, relayer rent at the cluster's rate (`getMinimumBalanceForRentExemption`) | `.github/workflows/`, `packages/sdk/`, `services/api/` | — | `7c2a398`, `88a0e2f`, `5cbff6d` |
 | Rules snapshot, research, positioning, PRD, architecture, NEAR-PORT, evidence design, review, devnet record, submission | `docs/` | 17 | — |
 
 </details>
@@ -791,27 +808,27 @@ File counts are at commit `33a7052` (2 Dec).
 ### Traction
 
 **Devnet only, no real money, and all of it our own testing.** Read from the live indexer
-(`/v1/tree`, `/v1/venue/*`) on 4 Dec 2026 at about 16:15 UTC; the depositing wallets come from each deposit
+(`/v1/tree`, `/v1/venue/*`) on 5 Dec 2026 at about 10:20 UTC; the depositing wallets come from each deposit
 transaction.
 
 | What | Count |
 |---|--:|
-| Wallets that deposited | 6, all the team's: 3 test keys, the team lead's wallet and 2 wallets for agent tests |
-| Screened deposits into the pool | 32 |
-| Relayed private actions | 122 |
-| … venue MKT_CREATE / MKT_BUY / MKT_SELL | 24 / 33 / 6 |
-| … venue LP_ADD / LP_WITHDRAW / MKT_REDEEM | 4 / 1 / 1 |
-| … EVIDENCE_COMMIT / EVIDENCE_CLAIM (one of them the advance) | 7 / 6 |
+| Wallets that deposited | 7: the 6 of 4 Dec, all the team's (3 test keys, the team lead's wallet and 2 wallets for agent tests), and `ATR5Zk9z…`, which first deposited on 5 Dec at 10:08 UTC |
+| Screened deposits into the pool | 48 |
+| Relayed private actions | 158 |
+| … venue MKT_CREATE / MKT_BUY / MKT_SELL | 28 / 37 / 7 |
+| … venue LP_ADD / LP_WITHDRAW / MKT_REDEEM | 21 / 3 / 2 |
+| … EVIDENCE_COMMIT / EVIDENCE_CLAIM (one of them the advance) | 9 / 6 |
 | … TURBO_BET / TURBO_CLAIM | 6 / 3 |
-| … PARLAY_BUY | 2 |
+| … PARLAY_BUY | 3 |
 | … pm-AMM BUY / SELL / REDEEM | 13 / 7 / 1 |
-| … WITHDRAW to the origin wallet | 8 |
-| Venue markets on the public list | 17 Yes/No: 13 trading, 2 in resolution, 2 settled |
-| Venue trades and volume | 39 trades, 193.70 mUSDC |
-| Turbo rounds opened by the keeper from Pyth, SOL and BTC (since 2 Dec 22:20 UTC) | 908. Five took bets (6 bets): 3 settled, and 2 were cancelled and refunded because the winning side had no stake. Every other round had no bet and was cancelled |
-| Parlay pool | 303 mUSDC; open exposure 17.84 mUSDC on 2 tickets |
+| … WITHDRAW to the origin wallet | 12 |
+| Venue markets on the public list | 20 Yes/No: 15 trading, 1 closed and awaiting resolution, 4 resolved |
+| Venue trades and volume on the public list | 36 trades, 198.00 mUSDC |
+| Turbo rounds opened by the keeper from Pyth, SOL and BTC (since 2 Dec 22:20 UTC) | About 1,340. Five took bets (6 bets): 3 settled, and 2 were cancelled and refunded because the winning side had no stake. Every other round had no bet and was cancelled |
+| Parlay pool | 303.5 mUSDC; open exposure 21.75 mUSDC on 3 tickets |
 
-Every wallet that deposited is the team's, so we count no users yet. Turbo rounds open and settle every 5 minutes
+The 6 wallets of 4 Dec are the team's, so we count no users from them. Turbo rounds open and settle every 5 minutes
 from Pyth whether or not anyone bets.
 
 <!-- TODO(traction): final counts at submission. -->

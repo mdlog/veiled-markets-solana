@@ -55,7 +55,7 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 
 | What | Address |
 |---|---|
-| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (ProgramData `EHWBKXqWwEboTuXSFovjS8W5DmeQbD6P3h1FaAWHUqTR`, 714,968 B). Upgraded on 2 Dec (UTC) to e04dc17 (venue actions 5–13), then later that day to the parlay build (actions 14–15): SBPFv3 ELF sha256 `0fc333bb…` = commit e12c8db, 628,464 B, upgrade `4AUqCeFx…`. The pm-AMM smoke (deposit → BUY → SELL → WITHDRAW, privacy-checked) passed on it at 22:19 UTC (`smoke.json`). |
+| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (ProgramData `EHWBKXqWwEboTuXSFovjS8W5DmeQbD6P3h1FaAWHUqTR`, 633,005 B on 5 Dec after the extend). Upgraded on 2 Dec (UTC) to e04dc17 (venue actions 5–13), then later that day to the parlay build (actions 14–15): SBPFv3 ELF sha256 `0fc333bb…` = commit e12c8db, 628,464 B, upgrade `4AUqCeFx…`. The pm-AMM smoke (deposit → BUY → SELL → WITHDRAW, privacy-checked) passed on it at 22:19 UTC (`smoke.json`). Upgraded on 3 Dec to `d08a320` (below), and on 5 Dec 07:57 UTC (slot 529,675,800) to the economics-stage build of `d33b8e3`, after extending the ProgramData by 16,384 B (`2AoUqaYC…`): upgrade [`2uPKT882…`](https://explorer.solana.com/tx/2uPKT882khw2SYAN51QcYP6Z6zHdLYa4LdFJ4gsHNZaKM9R192YrAEz1yKVmsV2Zz3VTEEC6Skf3AnA1DMtMNC1L?cluster=devnet). |
 | Admin + upgrade authority | `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R` |
 | Guardian | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
 | Screening signer (`/v1/screen`) | `FjtjukKPmJeRwwtmiH7qJx7eoz8G4PD6RGT8gst83Ke6` |
@@ -70,7 +70,7 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 | mUSDC mint (pm-AMM devnet collateral) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
 | pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
 | pm-AMM DAO mUSDC (`dao_usdc`, ATA of `4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph`) | `8b3zL2mXyVC33xuobCRcDhSGxzFHm61HJvZWDEyYm7Dp` |
-| Venue program `veiled_venue` (deployed 2 Dec; upgraded on 2 Dec (UTC) to e04dc17, then later that day to the parlay build: SBPFv3 ELF sha256 `40ae8bd1…` = commit e12c8db, 876,120 B, upgrade `4XQzi7KN…`; upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 1,016,616 B) |
+| Venue program `veiled_venue` (deployed 2 Dec; upgraded on 2 Dec (UTC) to e04dc17, then later that day to the parlay build: SBPFv3 ELF sha256 `40ae8bd1…` = commit e12c8db, 876,120 B, upgrade `4XQzi7KN…`; to `d08a320` on 3 Dec and `648e707` on 4 Dec (below); on 5 Dec 08:11 UTC (slot 529,679,430) to the economics-stage build of `d33b8e3`, after extending the ProgramData by 65,536 B (`H5Er96EQ…`): upgrade [`4Fx3MTbb…`](https://explorer.solana.com/tx/4Fx3MTbb89jFSCv9u9UUSLNPh3ao9Tcyq8V7NsZC63n4hoax2FnKavTSwq6wCFwc5paGuMpvTMKC5H2Gop2oUEfT?cluster=devnet); upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 1,016,616 B) |
 | Venue committee (2 Dec UTC; operator-held devnet keys `devnet-committee-{1,2,3}`, quorum 2, disclosed: NEAR-PORT R-9) | `BCNiToqHjkSTsf3JxzPQcav7dbny7LczLNaVyyDW7u5m` (members `Ef4ZeQPd…`, `CK8dvsDW…`, `CfWssfih…`) |
 | Venue bond floor (2 Dec UTC, timelocked `propose_config` → `apply_config`) | `bond_floor_bps` = 100: a vote's bond is max(1 mUSDC, 1 % of the market's collateral) |
 | Parlay pool `["parlay"]` (2 Dec 22:17 UTC, `venue-admin parlay-init` then `parlay-fund 300`) | `Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes`: enabled; 300 mUSDC from the admin (init `3iR8m8Vg…`, fund `2a5qhHNr…`). NEAR's limits (min stake 0.1, win fee 2 %, combined odds ≤ 1,000×, default leg cap 1 % of depth) except max payout 250 mUSDC. Demo legs get a 25 % cap. House margin and aggregate leg cap 0 (fair odds, no aggregate cap) until `venue-admin parlay-risk <margin_bps> <exposure_cap_bps>` sets them. |
@@ -286,7 +286,7 @@ active since slot 461,808,000. Read both feature accounts with `getAccountInfo`:
 | Field | Value |
 |---|---|
 | cluster | 1 (devnet). Since 2 Dec 11:0x UTC the vk is the ceremony key (`SETUP_LEVEL = "ceremony"`, [result](../../circuits/ceremony/RESULT.md)); upgrade signature `5WBdttDwKcbNYYLM3xjHEt7D1qwJ2EbaJ1J7x8GDzzveHpSQ8k2X2XU3x1Sp81WSpy2ExSLn3XieTgQ5DYVGESrv`. |
-| min_fee / max_fee | 0.01 / 0.2 mUSDC. From 5 Dec 2026 relay fees are priced at Pyth's SOL/USD (about 0.13 mUSDC for a trade at $57.56), so `max_fee` goes to 1, the program's ceiling: at 0.2 the relayer refuses MKT_CREATE above SOL $32.89, PARLAY_BUY above $46.38 and EVIDENCE_COMMIT above $49.75. `veiled-admin propose-fees 0.01 1`, then `veiled-admin apply` after 600 s; `bootstrap.mts` expects 1. |
+| min_fee / max_fee | 0.01 / 1 mUSDC. `max_fee` was 0.2 until 5 Dec 2026, when relay fees began to be priced at Pyth's SOL/USD; it was raised to 1, the program's ceiling, with `veiled-admin propose-fees 0.01 1`, then `veiled-admin apply` after 600 s; `bootstrap.mts` expects 1. With rent at the cluster's rate, a venue trade's fee was 0.0488 mUSDC at SOL $57.21 (5 Dec, 10:10 UTC, `/v1/relayer/fees`). |
 | min_deposit / max_deposit | 1 / 1,000 mUSDC |
 | wallet_cap_24h | 5,000 mUSDC |
 | tvl_cap | 100,000 mUSDC |

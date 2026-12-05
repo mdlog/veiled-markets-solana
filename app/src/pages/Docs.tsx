@@ -12,7 +12,7 @@ import { AGENT_NPX } from '@/lib/agent-package'
 // Docs: the developer reference for Veiled Markets on Solana devnet. Route /docs (/api-docs redirects here).
 // Facts follow docs/solana/ARCHITECTURE.md, DEVNET.md, EVIDENCE-DESIGN.md and NEAR-PORT.md,
 // solana/programs/veiled_venue/REPORT.md, services/api (src/app.ts, VENUE-REPORT.md), circuits/build/MANIFEST.json and
-// circuits/ceremony/RESULT.md. The API examples are real output of the devnet API's read-only GETs (3 Dec 2026).
+// circuits/ceremony/RESULT.md. The API examples are real output of the devnet API's read-only GETs (3 and 5 Dec 2026).
 // FEATURES says what the app shows today; the venue features are deployed on devnet and switched on in the app one by
 // one (NEAR-PORT §4.3). With FEATURES.pmamm on, the page reads as it did before the pm-AMM sunset (pm-AMM markets,
 // curated and external, and their recipes); with it off, it documents the venue alone: markets, resolution with the AI
@@ -390,15 +390,18 @@ console.log('trades  ', m.trades + ', volume', Number(m.volume) / 1e6, 'mUSDC; o
 
 const VENUE_QUOTE = `// What a private buy of 5 mUSDC of Yes would get now, and every fee on it. Read-only. Node 18+.
 const API = 'https://veiledmarkets.xyz'
-const MARKET = '8877569551314935789' // the Fed funds market (trading closes 9 Dec 18:00 UTC)
+const get = (path) => fetch(API + path).then((r) => r.json())
 
-// The relayer quotes by the market's address, which the market's own record gives.
-const { market } = await fetch(API + '/v1/venue/markets/' + MARKET).then((r) => r.json())
-const q = await fetch(API + '/v1/quote?action=mkt_buy&market=' + market + '&side=1&amount=5000000').then((r) => r.json())
+// A market open for trading now. The relayer quotes by the market's address, which the list gives.
+const { markets } = await get('/v1/venue/markets?phase=trading&limit=1')
+if (!markets.length) throw new Error('no market is open for trading')
+const { market, market_id, metadata } = markets[0]
+const q = await get('/v1/quote?action=mkt_buy&market=' + market + '&side=1&amount=5000000')
 if (q.error) throw new Error(q.error.code + ': ' + q.error.message)
 const usdc = (s) => (Number(s) / 1e6).toFixed(6)
+console.log('market        ', market_id, metadata?.question ?? '')
 console.log('shares out    ', usdc(q.expected_output), '(at least', usdc(q.min_output) + ' with', q.slippage_bps, 'bps slippage)')
-console.log('relayer fee   ', usdc(q.relayer_fee), 'mUSDC, to', q.fee_recipient)
+console.log('relayer fee   ', usdc(q.relayer_fee), 'mUSDC at SOL $' + q.sol_usd.toFixed(2) + ', to', q.fee_recipient)
 console.log('venue fees    ', usdc(q.venue_fee), 'mUSDC')
 console.log('price Yes     ', q.price_before.toFixed(4), '→', q.price_after.toFixed(4))
 console.log('buy cap       ', usdc(q.buy_cap), 'mUSDC per private buy')`
@@ -712,7 +715,7 @@ services/keeper           turbo rounds; with AI_AGENT=1 it sends the judge's for
                 pm
                   ? [
                       ['deposit, with the Ed25519 screening attestation before it', 'your wallet', 'wallet, amount'],
-                      ['transact: BUY, SELL, REDEEM, WITHDRAW and venue actions 5–13', 'the relayer (fee payer)', 'the action, market, outcome and amounts, not your wallet; a WITHDRAW names its recipient'],
+                      ['transact: BUY, SELL, REDEEM, WITHDRAW and venue actions 5–17', 'the relayer (fee payer)', 'the action, market, outcome and amounts, not your wallet; a WITHDRAW names its recipient'],
                       ['register_market, settle, settle_market, open_round, settle_round, initiate_escalation', 'anyone', 'everything'],
                       ['vote_outcome, dispute_resolution, claim_voter_bond, claim_dispute_bond', 'the voter or disputer', 'everything'],
                       ['committee_vote_resolve', 'a committee member (on devnet, keys the operator holds)', 'everything'],
@@ -721,7 +724,7 @@ services/keeper           turbo rounds; with AI_AGENT=1 it sends the judge's for
                   : [
                       ['deposit, with the Ed25519 screening attestation before it', 'your wallet', 'wallet, amount'],
                       ['transact: WITHDRAW and venue actions 5–17', 'the relayer (fee payer)', 'the action, market, outcome and amounts, not your wallet; a WITHDRAW names its recipient'],
-                      ['settle_market, initiate_escalation, open_round, settle_round, settle_ticket', 'anyone', 'everything'],
+                      ['close_market (after the close), settle_market, initiate_escalation, open_round, settle_round, settle_ticket, sweep_evidence_pot', 'anyone', 'everything'],
                       ['vote_outcome, dispute_resolution, claim_voter_bond, claim_dispute_bond', 'the voter or disputer, the AI resolver included', 'everything'],
                       ['refresh_forecast, judge_evidence', 'the pot’s judge (the AI judge’s key)', 'everything on chain; the receipt behind each hash is public from the pot’s cutoff'],
                       ['committee_vote_resolve', 'a committee member (on devnet, keys the operator holds)', 'everything'],
@@ -757,14 +760,14 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
                   ? [
                       ['1', 'Private balance', '1 (USDC)', '0', 'micro-USDC'],
                       ['2', 'pm-AMM shares', 'pm-AMM market id', '1 YES, 2 NO', 'shares'],
-                      ['3', 'Venue LP', 'venue market id', '0', 'LP units'],
+                      ['3', 'Venue LP', 'venue market id', '0 regular, 1 founder (the creator’s)', 'LP units'],
                       ['4', 'Turbo stake', 'round id', '1 UP, 2 DOWN', 'stake after the fee'],
-                      ['5', 'Parlay ticket', 'reserved: parlays are not deployed', '—', '—'],
+                      ['5', 'Parlay ticket', 'ticket id', '0', 'the potential payout'],
                       ['6', 'Venue shares', 'venue market id', 'outcome 1–4', 'shares'],
                     ]
                   : [
                       ['1', 'Private balance', '1 (USDC)', '0', 'micro-USDC'],
-                      ['3', 'Venue LP', 'venue market id', '0', 'LP units'],
+                      ['3', 'Venue LP', 'venue market id', '0 regular, 1 founder (the creator’s)', 'LP units'],
                       ['4', 'Turbo stake', 'round id', '1 UP, 2 DOWN', 'stake after the fee'],
                       ['5', 'Parlay ticket', 'ticket id', '0', 'the potential payout'],
                       ['6', 'Venue shares', 'venue market id', 'outcome 1–4', 'shares'],
@@ -887,7 +890,8 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
               which pays its resolution; the rest of the creator&apos;s USDC becomes the first liquidity and comes back as
               a private creator LP note. There is no creator account on chain, so the creator fee goes to that note
               alone: withdrawing it pays its share of the pool plus the creator fee not yet paid. Liquidity added later
-              shares the pool, not the creator fee.
+              shares the pool, not the creator fee. Markets created before the venue&apos;s 5 December 2026 upgrade
+              (<C>founder_lp</C> &quot;0&quot; in the API) share the creator fee across all LP units.
             </P>
             {!pm && (
               <>
@@ -927,12 +931,14 @@ sell outcome i, releasing t (gross) for the shares offered:
               ]}
             />
             <P muted>
-              The admin moves a market&apos;s protocol fees with <C>withdraw_fees</C>, and only to Veiled&apos;s Treasury.
-              Fee changes are timelocked (10 minutes on devnet), and the program caps the total at 10%.
+              The creator fee goes to the creator&apos;s founder LP; on markets created before the 5 December 2026
+              upgrade it goes to every LP unit. The admin moves a market&apos;s protocol fees with <C>withdraw_fees</C>, only once the
+              market is final (resolved or cancelled), and only to Veiled&apos;s Treasury. Fee changes are timelocked
+              (10 minutes on devnet), and the program caps the total at 10%.
             </P>
             <H3>Trading rules</H3>
             <Bullets>
-              <li>Minimum trade 0.1 mUSDC; minimum liquidity, to create a market or add to one, 10 mUSDC.</li>
+              <li>Minimum trade 0.1 mUSDC. Creating a market needs at least 15 mUSDC (the 5 mUSDC creation fee plus 10 of liquidity) plus the relayer fee; adding liquidity needs at least 10 mUSDC.</li>
               <li>One private buy can use at most 20% of the market&apos;s reserves (<C>max_buy_bps</C> 2,000).</li>
               <li>Buying, selling and adding liquidity stop at the market&apos;s close time, even if nobody has written Closed yet.</li>
               <li>Create bounds: the close at least 1 hour and at most 366 days away; the resolution deadline at least two vote windows plus one dispute window after the close, and at most 90 days.</li>
@@ -1088,7 +1094,7 @@ pay     = stake × (1 + r·Δ)      if Δ > 0`}</CodeBlock>
               reads the baseline and the close from a Pyth price account on chain. {status(FEATURES.turbo)} On devnet the
               admin has set two feeds, SOL/USD and BTC/USD, both with 300-second rounds, and a keeper opens, settles and closes
               their rounds. Bets and claims go through the note pool like trades (actions 12 and 13)
-              {FEATURES.turbo ? '.' : '; the relayer does not accept them yet.'}
+              {FEATURES.turbo ? '.' : '; this build of the app does not offer them.'}
             </P>
             <Table
               head={['Instruction', 'Who', 'What']}
@@ -1127,18 +1133,16 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
             <SectionHeader id="parlays" icon={ListOrdered} title="Parlays" />
             {pm ? (
               <>
-                <Callout tone="warn">
-                  Parlays are not deployed on Solana. Note kind 5 and actions 14 (PARLAY_BUY) and 15 (PARLAY_CLAIM) are
-                  reserved; the Veiled program refuses them today, and the app keeps parlays off.
-                </Callout>
                 <P muted>
-                  The plan (N-33 to N-38 in the port plan, docs/solana) puts parlays on Veiled&apos;s own markets: a ticket of 2 to 4
-                  legs, each one outcome on a different market approved as a leg, that pays only if every leg wins. pm-AMM
-                  markets cannot be legs.
+                  Parlays are deployed on devnet on Veiled&apos;s own markets: a ticket of 2 to 4 legs, each one outcome on
+                  a different market approved as a leg, that pays only if every leg wins, against a house pool the admin
+                  funds. The buy (action 14, PARLAY_BUY) and the claim (15, PARLAY_CLAIM) are private and relayed, with
+                  note kind 5. pm-AMM markets cannot be legs. {status(FEATURES.parlays)}
                 </P>
                 <Bullets>
                   <li>Each leg is priced from its market&apos;s reserves at the start of the slot, so a trade in the same slot cannot move the odds; at most 100× per leg and 1000× combined.</li>
-                  <li>The parlay pool must cover 110% of what open tickets can win, and each leg&apos;s payout is capped at a share of its market&apos;s depth (1% by default).</li>
+                  <li>On devnet each leg is sold at its fair odds less a 3% margin (<C>leg_margin_bps</C> 300).</li>
+                  <li>The parlay pool must cover 110% of what open tickets can win, and each leg&apos;s payout is capped at a share of its market&apos;s depth (1% by default). On devnet the open tickets on one market can pay at most 100% of its depth together (<C>leg_exposure_cap_bps</C> 10,000).</li>
                   <li>A winning ticket pays its potential payout minus a 2% fee.</li>
                 </Bullets>
               </>
@@ -1146,14 +1150,14 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
               <>
                 <P>
                   A ticket of 2 to 4 legs, each one outcome on a different market the admin approved as a leg, against a
-                  house pool the admin funds (300 mUSDC on devnet). It pays only if every leg wins. The buy (action 14) and
+                  house pool the admin funds (about 300 mUSDC on devnet). It pays only if every leg wins. The buy (action 14) and
                   the claim (15) are private and relayed. {status(FEATURES.parlays)}
                 </P>
                 <Bullets>
                   <li>Each leg is priced from its market&apos;s reserves at the start of the slot, so a trade in the same slot cannot move the odds; at most 100× per leg and 1,000× combined.</li>
-                  <li>Each leg is sold at its fair odds less the house margin (odds × (10,000 − margin) / 10,000, rounded down) before the legs are combined; the ticket keeps those odds. A leg that would be at or below 1× after the margin is refused. The margin is 0 until the admin sets it.</li>
+                  <li>Each leg is sold at its fair odds less the house margin (odds × (10,000 − margin) / 10,000, rounded down) before the legs are combined; the ticket keeps those odds. A leg that would be at or below 1× after the margin is refused. On devnet the margin is 300 bps, 3% per leg (<C>leg_margin_bps</C>).</li>
                   <li>The parlay pool must cover 110% of what open tickets can win, and each leg&apos;s payout is capped at a share of its market&apos;s depth (1% by default).</li>
-                  <li>Once the admin sets an aggregate cap, everything the open tickets on one market can win together is capped at a share of its depth too; a ticket that would go over it is refused, and settling a ticket frees its share.</li>
+                  <li>An aggregate cap bounds everything the open tickets on one market can win together. On devnet it is 10,000 bps (<C>leg_exposure_cap_bps</C>): the open tickets on one market can pay at most 100% of its depth. A ticket that would go over it is refused, and settling a ticket frees its share.</li>
                   <li>The ticket&apos;s address is derived from the legs, the outcomes and the first nullifier, so the relayer cannot swap a leg.</li>
                   <li>A winning ticket pays its potential payout minus a 2% fee, fixed at purchase. A lost leg loses the ticket; a cancelled leg with none lost returns the stake, without the fee. A claim needs every leg final.</li>
                   <li>On devnet: a stake of at least 0.1 mUSDC and a payout of at most 250 mUSDC.</li>
@@ -1186,7 +1190,7 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
               )}{' '}
               A deposit also needs a little devnet SOL for its transaction
               fee. Private actions need no SOL: the relayer pays the Solana fees and the rent of the two nullifier
-              accounts each action creates (about 0.00095 SOL each, not recovered), and charges for them in USDC.
+              accounts each action creates (0.0003502 SOL each on devnet, not recovered), and charges for them in USDC.
             </P>
           </section>
 
@@ -1203,8 +1207,10 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
               Both programs are built with Anchor 1.2.2. Users reach the markets only through <C>veiled::transact</C>;{' '}
               <C>veiled_venue::execute</C> accepts calls only from the Veiled program&apos;s Authority PDA. The SDK
               builds every argument below (<C>planTransact</C>). It is on npm as <C>@veiled-markets/solana</C> (Node 22
-              or later); its <C>veiled-agent</C> command lists the open evidence pots and sends, advances and claims
-              evidence: <C>{AGENT_NPX} pots</C>. The source is <C>packages/sdk</C>.
+              or later). Its <C>veiled-agent</C> command has <C>pots</C>, <C>show</C>, <C>send</C>, <C>advance</C>,{' '}
+              <C>claim</C>, <C>balance</C>, <C>recover</C> and <C>deposit</C>: it lists the open evidence pots, sends,
+              advances and claims evidence, shows the private notes, rebuilds its record of sent items from the chain,
+              and deposits: <C>{AGENT_NPX} pots</C>. The source is <C>packages/sdk</C>.
             </P>
             <H3>veiled: transact</H3>
             <CodeBlock title="transact(nf1: [u8; 32], nf2: [u8; 32], args: TransactArgs)">{`TransactArgs {
@@ -1212,7 +1218,9 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
   root, tree_id       a recent root of the tree the spent notes are in
   change_commitment   the change note
   out_amount          released from the spent notes (USDC or shares)
-  action, side        see below; side = outcome${pm ? '' : ', the leg count for PARLAY_BUY'}, or 0
+  action, side        see below; side = the outcome (1–4); n, the outcome count, for MKT_CREATE;
+                      the LP class (0 or 1) for LP_WITHDRAW; 1 UP or 2 DOWN for turbo${pm ? '' : `;
+                      the leg count for PARLAY_BUY`}; else 0
   min_output          slippage bound
   fee                 relayer fee in micro-USDC, min_fee ≤ fee ≤ max_fee, paid to Treasury USDC
   mint_owner_blind    owner field of the note the program mints
@@ -1246,7 +1254,7 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
                 ['8', 'MKT_REFUND', 'venue shares', 'balance', 'pro rata from the outcome’s collateral on a cancelled market'],
                 ['9', 'LP_ADD', 'balance', 'venue LP', 'adds liquidity'],
                 ['10', 'LP_WITHDRAW', 'venue LP', 'balance', 'after resolution or cancellation; side = the LP class (0, or 1 for the creator’s LP, which also takes the creator fee)'],
-                ['11', 'MKT_CREATE', 'balance', 'venue LP', 'creates the market (n outcomes, close and resolution deadline in min_output)'],
+                ['11', 'MKT_CREATE', 'balance', 'venue LP', 'creates the market (n outcomes in side, close and resolution deadline in min_output); at least 15 mUSDC after the relayer fee: the 5 mUSDC creation fee to the market’s fee pot, the rest liquidity'],
                 ['12', 'TURBO_BET', 'balance', 'turbo stake', 'bet UP or DOWN on a round'],
                 ['13', 'TURBO_CLAIM', 'turbo stake', 'balance', 'a winner’s payout or a cancelled round’s refund'],
                 ...(pm
@@ -1263,19 +1271,11 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
             <MethodList
               methods={[
                 { name: 'deposit(amount, inner, memo)', tag: 'depositor', desc: 'Needs the Ed25519 screening attestation instruction right before it. Enforces the caps, moves USDC to Pool USDC and inserts the note with the depositor’s origin.' },
-                ...(pm
-                  ? [
-                      { name: 'register_market()', tag: 'anyone', desc: 'Checks a pm-AMM market (owner, collateral mint, not resolved, end in the future) and creates its MarketRecord and the pool’s YES and NO accounts.' },
-                      { name: 'settle()', tag: 'anyone', desc: 'After pm-AMM resolution: claims the pool’s whole winning position by CPI and records the winning side.' },
-                    ]
-                  : []),
+                { name: 'register_market()', tag: 'anyone', desc: 'Checks a pm-AMM market (owner, collateral mint, not resolved, end in the future) and creates its MarketRecord and the pool’s YES and NO accounts.' },
+                { name: 'settle()', tag: 'anyone', desc: 'After pm-AMM resolution: claims the pool’s whole winning position by CPI and records the winning side.' },
                 { name: 'advance_tree(id)', tag: 'payer', desc: 'Grows a tree account toward its full size (at most 10,240 bytes a call); trees roll over when one fills up.' },
-                ...(pm
-                  ? [
-                      { name: 'create_curated_market(params), resolve_curated_market(side)', tag: 'admin', desc: 'Creates a pm-AMM market whose authority is the Veiled Authority PDA, funded from the Treasury, and resolves it after its end.' },
-                      { name: 'set_market_listed(listed)', tag: 'admin', desc: 'Opens or closes a market for new private buys. Sells, redeems and withdrawals are never blocked.' },
-                    ]
-                  : []),
+                { name: 'create_curated_market(params), resolve_curated_market(side)', tag: 'admin', desc: 'Creates a pm-AMM market whose authority is the Veiled Authority PDA, funded from the Treasury, and resolves it after its end.' },
+                { name: 'set_market_listed(listed)', tag: 'admin', desc: `Opens or closes a pm-AMM market for new private buys. Sells, redeems and withdrawals are never blocked.${pm ? '' : ' The app has taken no new pm-AMM buys since 3 December 2026.'}` },
                 { name: 'set_deposits_paused(paused)', tag: 'guardian or admin', desc: 'Pauses deposits only. Trades, redeems and withdrawals have no pause.' },
                 { name: 'update_config(update)', tag: 'admin', desc: 'Caps and roles, at once.' },
                 { name: 'propose_config, apply_config, cancel_config', tag: 'admin', desc: 'Fee limits and the screening key, only after a public timelock (600 s on devnet, 72 h on mainnet).' },
@@ -1285,18 +1285,11 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
               ]}
             />
             <H3>veiled_venue: execute</H3>
-            {pm ? (
-              <CodeBlock title="called by veiled's transact for actions 5–13">{`execute(VenueCall { action: u8, amount_in: u64, side: u8, min_output: u64, extra: Vec<u8> })
-return data: VenueResult { minted: u64 LE, usdc_out: u64 LE }
-accounts: [caller = veiled Authority PDA (signer), payer = relayer (signer), config, vault, market | round,
-           caller_usdc, fee_to, token_program, system_program]`}</CodeBlock>
-            ) : (
-              <CodeBlock title="called by veiled's transact for actions 5–17">{`execute(VenueCall { action: u8, amount_in: u64, side: u8, min_output: u64, extra: Vec<u8> })
+            <CodeBlock title="called by veiled's transact for actions 5–17">{`execute(VenueCall { action: u8, amount_in: u64, side: u8, min_output: u64, extra: Vec<u8> })
 return data: VenueResult { minted: u64 LE, usdc_out: u64 LE }
 accounts: [caller = veiled Authority PDA (signer), payer = relayer (signer), config, vault,
            market | round | ticket | evidence item, caller_usdc, fee_to, token_program, system_program]
 remaining accounts: parlays (14–15) the parlay pool, then the leg markets; evidence (16–17) the pot, then the market`}</CodeBlock>
-            )}
             <P muted>
               After every action the vault must equal its balance before minus <C>usdc_out</C>; the venue checks this,
               and <C>veiled</C> measures the same deltas on its side.
@@ -1308,8 +1301,8 @@ remaining accounts: parlays (14–15) the parlay pool, then the leg markets; evi
                 { name: 'close_trading(evidence)', tag: 'admin or trading closer', desc: 'Ends trading early on an active market, with up to 300 bytes of evidence in the event.' },
                 { name: 'set_early_close(allowed)', tag: 'admin', desc: 'Withdraws a market from early close by the trading closer, or reopens it.' },
                 { name: 'cancel_market', tag: 'admin before any bonded vote; anyone once the clock cancelled it', desc: 'Opens MKT_REFUND.' },
-                { name: 'withdraw_fees(market, amount)', tag: 'admin', desc: 'Moves protocol fees to Veiled’s Treasury USDC only.' },
-                { name: 'set_paused(paused, bits)', tag: 'admin or guardian', desc: 'PAUSE_TRADING, PAUSE_CREATE, PAUSE_LP_ADD, PAUSE_TURBO, PAUSE_PARLAY. Redeem, refund, LP withdrawal and claims have no pause.' },
+                { name: 'withdraw_fees(market, amount)', tag: 'admin', desc: 'Once the market is final (resolved or cancelled): moves its protocol fees to Veiled’s Treasury USDC only.' },
+                { name: 'set_paused(paused, actions)', tag: 'admin or guardian', desc: 'PAUSE_TRADING, PAUSE_CREATE, PAUSE_LP_ADD, PAUSE_TURBO, PAUSE_PARLAY. Redeem, refund, LP withdrawal and claims have no pause.' },
                 { name: 'set_guardian, set_trading_closer, propose_admin, accept_admin', tag: 'admin', desc: 'Roles; the admin handover takes two steps.' },
                 { name: 'set_creation_fee(fee)', tag: 'admin', desc: 'Immediate: what each new market pays into its own fee pot, at most 100 mUSDC (0 = none).' },
                 { name: 'propose_config, apply_config, cancel_config', tag: 'admin', desc: 'Timelocked change of fees (total at most 10%), limits and resolution parameters.' },
@@ -1326,7 +1319,7 @@ remaining accounts: parlays (14–15) the parlay pool, then the leg markets; evi
                 { name: 'set_committee(members, quorum)', tag: 'admin', desc: '1–15 distinct members and a quorum above half of them. On devnet: three keys the operator holds, quorum 2.' },
                 { name: 'committee_vote_resolve(outcome), finalize_committee_vote, close_committee_vote', tag: 'committee member / anyone / member', desc: 'One vote per member; finalizing needs the quorum on one outcome and no tie.' },
                 { name: 'admin_resolve(winner), resolve_admin(winner)', tag: 'admin', desc: 'Writes the committee’s decision, or resolves a market with no bonded vote once trading is over.' },
-                { name: 'claim_voter_bond, claim_dispute_bond', tag: 'the voter / the disputer', desc: 'After the market is final: the bond, the share of losing bonds and, for the resolver, the reward.' },
+                { name: 'claim_voter_bond, claim_dispute_bond', tag: 'the voter / the disputer', desc: 'After the market is final: the bond, its share of the losing bonds and, for every winning bond, its share by bond of the resolver reward.' },
               ]}
             />
             <H3>veiled_venue: turbo</H3>
@@ -1402,10 +1395,9 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
             <SectionHeader id="api" icon={Send} title="Services API (/v1)" />
             <P>
               The app&apos;s own API, on the same origin: <C>{SITE}/v1/…</C>. Amounts are decimal strings in micro
-              units, times are Unix seconds, and fields are snake_case
-              {pm ? '' : <>, except in the evidence routes (<C>/v1/evidence/…</C> and the receipts) and in market metadata, which use camelCase (<C>marketId</C>, <C>contentHash</C>, <C>pRefresh</C>, <C>outcomeLabels</C>)</>}. Errors have the shape{' '}
+              units, times are Unix seconds, and fields are snake_case, except in the evidence routes (<C>/v1/evidence/…</C> and the receipts) and in market metadata, which use camelCase (<C>marketId</C>, <C>contentHash</C>, <C>pRefresh</C>, <C>outcomeLabels</C>). Errors have the shape{' '}
               <C>{'{"error":{"code","message","details?"}}'}</C>. Requests are rate-limited per IP (by default 600 reads,
-              10 relays, 20 screenings and 10 metadata posts a minute{pm ? '' : ', and 20 evidence texts an hour'}).
+              10 relays, 20 screenings and 10 metadata posts a minute, and 20 evidence texts an hour).
             </P>
             {pm ? (
               <>
@@ -1426,30 +1418,39 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/nullifiers', 'from, limit', 'spent nullifiers in order'],
                     ['GET /v1/radar/market/:market', '—', 'every holder of YES and NO, with the Veiled pool labelled'],
                     ['GET /v1/radar/wallet/:wallet', '—', 'a wallet’s pm-AMM positions and its pool deposits and withdrawals'],
-                    ['GET /v1/venue/markets', 'status, category (1–8), listed, limit (≤ 200), offset', 'venue markets with metadata, prices, reserves and volume'],
+                    ['GET /v1/venue/markets', 'status, phase = trading | closed | voting | dispute_window | disputed | committee | resolved | cancelled, category (1–8), listed, q, include_hidden, limit (≤ 200), offset', 'venue markets with metadata, prices, reserves, volume, phase and resolution state; hidden test markets only with include_hidden=true'],
                     ['GET /v1/venue/markets/:id', '—', 'one venue market'],
+                    ['GET /v1/venue/markets/:id/votes', '—', 'the resolution stage, the bonds required now, the votes, the dispute, the committee and the bond claims'],
+                    ['GET /v1/venue/votes', 'voter, limit', 'a wallet’s votes, disputes and committee votes, with each bond’s claim state'],
                     ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, side (lp_withdraw: 0, or 1 for the creator’s LP), slippage_bps', 'output, min_output, fees, prices before and after'],
                     ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
                     ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
+                    ['GET /v1/evidence/:marketId', '—', 'the pot, the forecast path and every item; texts and salts from the cutoff'],
+                    ['POST /v1/evidence/:marketId/content', 'note, links (≤ 2), salt', 'an item’s text, taken only once its hash is on chain'],
+                    ['GET /v1/evidence/receipts/:hash, GET /v1/ai/receipts/:hash', '—', 'a judge receipt (whole from the cutoff), or an AI resolver vote receipt'],
+                    ['GET /v1/venue/rounds, GET /v1/venue/rounds/:id, GET /v1/venue/turbo/feeds', 'symbol, status, offset, limit', 'turbo rounds with per-side totals, one round, and the feeds with their on-chain and live Pyth prices'],
+                    ['GET /v1/venue/parlay, /parlay/legs, /parlay/quote, /parlay/tickets/:address', 'legs = <market_id>:<outcome>,…, stake, min_payout, slippage_bps (quote)', 'the parlay pool, the markets a slip may use, a slip priced as PARLAY_BUY would price it, and a ticket'],
                   ]}
                 />
                 <P muted>
                   <C>/v1/quote</C> takes <C>action</C> = buy, sell, redeem, withdraw, mkt_buy, mkt_sell, mkt_redeem,
-                  mkt_refund, lp_add, lp_withdraw or mkt_create. The <C>/v1/admin/*</C> routes (relayer pause, lookup
-                  tables, listing) need the operator&apos;s bearer token.
+                  mkt_refund, lp_add, lp_withdraw, mkt_create, turbo_bet, turbo_claim, parlay_buy, parlay_claim,
+                  evidence_commit or evidence_claim. The <C>/v1/admin/*</C> routes (relayer pause, lookup tables,
+                  listing) need the operator&apos;s bearer token.
                 </P>
                 <CodeBlock title="GET /v1/quote?action=buy&market=aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C&amount=5000000&side=1">{`{"action":"buy","market":"aNn5LN8ttmxAymucEnAGMDrMDSHxACivXKJ5B25X71C","side":1,"amount":"5000000",
- "expected_output":"10725276","min_output":"10618023","slippage_bps":100,
- "relayer_fee":"10000","pmamm_fee":"99800","network_rent_lamports":"1893120","network_fee_lamports":"29000",
- "network_cost_usdc":"0","relayer_margin_usdc":"10000","sol_usd":0,"creates_token_account":false,
- "price_before":0.45368550430926746,"price_after":0.458217163055975,"avg_price":0.465256092244153,
- "fee_recipient":"CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85","valid_until_suggested":1796228379,
- "max_fee":"200000","listed":true,"buy_cap":"75063829"}`}</CodeBlock>
+ "expected_output":"8541754","min_output":"8456336","slippage_bps":100,
+ "relayer_fee":"49928","pmamm_fee":"99001","network_rent_lamports":"700400","network_fee_lamports":"29000",
+ "network_cost_usdc":"41606","relayer_margin_usdc":"8322","sol_usd":57.04131187,"creates_token_account":false,
+ "price_before":0.5659816211809274,"price_after":0.5698663892673506,"avg_price":0.5795146992058071,
+ "fee_recipient":"CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85","valid_until_suggested":1796466589,
+ "max_fee":"1000000","listed":true,"buy_cap":"87684233"}`}</CodeBlock>
                 <P muted>
-                  That quote is from 3 December, when devnet charged only the fee floor (<C>sol_usd</C> 0). Since 5
-                  December the relayer prices the SOL it spends at Pyth&apos;s SOL/USD, as mainnet will, and{' '}
-                  <C>sol_usd</C> is that price: the same buy (1,922,120 lamports) costs 0.132765 mUSDC at SOL $57.56
-                  and 0.345982 at $150, the 20% margin included.
+                  The relayer fee is the action&apos;s network cost, priced at Pyth&apos;s SOL/USD (<C>sol_usd</C>) and
+                  multiplied by 1.2: the rent of the two nullifier accounts at the cluster&apos;s rate (700,400 lamports
+                  on devnet) plus the transaction fees (29,000 lamports for a pm-AMM buy), at least 0.01 and at most 1
+                  mUSDC. That quote was taken on 5 December 2026 at 10:19 UTC, at SOL $57.04; at $150 the same buy
+                  would pay 0.131292 mUSDC.
                 </P>
                 <CodeBlock title="GET /v1/venue/quote?market=4009151831334233383&action=buy&outcome=1&amount=1000000">{`{"market":"33nMFd8KFgsA8vHpzf2twmhyDC1s4Bk4NGx7MfogoXhd","action":"buy","outcome":1,"amount_in":"1000000",
  "out":"2037343","gross":null,"min_output":"2016969","slippage_bps":100,
@@ -1468,7 +1469,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                   rows={[
                     ['GET /v1/health', '—', 'RPC, database, indexer, relayer, screening and tree status'],
                     ['GET /v1/config', '—', 'program ids, PDAs, fee bounds, caps, lookup tables, the venue’s accounts, fees, limits and resolution rules'],
-                    ['GET /v1/venue/markets', 'status, phase, category (1–8), listed, q, include_hidden, limit (≤ 200), offset', 'markets with metadata, prices, reserves, volume, phase and resolution state; hidden test markets only with include_hidden=true'],
+                    ['GET /v1/venue/markets', 'status, phase = trading | closed | voting | dispute_window | disputed | committee | resolved | cancelled, category (1–8), listed, q, include_hidden, limit (≤ 200), offset', 'markets with metadata, prices, reserves, volume, phase and resolution state; hidden test markets only with include_hidden=true'],
                     ['GET /v1/venue/markets/:id', 'id = decimal market id or address', 'one market: the list fields, its limits and fees, and the last 20 trades'],
                     ['GET /v1/venue/markets/:id/trades', 'limit (≤ 200), before', 'trades and liquidity changes, newest first; no wallet'],
                     ['GET /v1/venue/markets/:id/history', 'limit (≤ 2,000), from_slot', 'outcome prices after each trade or liquidity change'],
@@ -1504,12 +1505,21 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                   evidence_claim{pm ? '' : ' (sell and redeem also still quote, for pm-AMM shares already held)'}. The <C>/v1/admin/*</C> routes (relayer pause, lookup tables) need the operator&apos;s
                   bearer token.
                 </P>
-                <CodeBlock title="GET /v1/quote?action=mkt_buy&market=9E51vjJsCkbDafoiXNrkQ19oqjWqVHfQDxt3nDVdtVsA&side=1&amount=5000000 (excerpt)">{`{"action":"mkt_buy","market":"9E51vjJsCkbDafoiXNrkQ19oqjWqVHfQDxt3nDVdtVsA","side":1,"amount":"5000000",
- "expected_output":"7777584","min_output":"7699808","slippage_bps":100,
- "relayer_fee":"10000","venue_fee":"49900","network_rent_lamports":"1893120","network_fee_lamports":"11000",
- "price_before":0.5998,"price_after":0.669,"avg_price":0.641587,
- "fee_recipient":"CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85","valid_until_suggested":1796313659,
- "max_fee":"200000","buy_cap":"10203506","cu_limit":300000}`}</CodeBlock>
+                <CodeBlock title="GET /v1/quote?action=mkt_buy&market=3mCrMZKy5G5L4RwDKXKaKiLeRZMhmWKBzmPyDd16YkWH&side=1&amount=5000000 (excerpt)">{`{"action":"mkt_buy","market":"3mCrMZKy5G5L4RwDKXKaKiLeRZMhmWKBzmPyDd16YkWH","side":1,"amount":"5000000",
+ "expected_output":"10180450","min_output":"10078645","slippage_bps":100,
+ "relayer_fee":"48818","venue_fee":"49510","network_rent_lamports":"700400","network_fee_lamports":"11000",
+ "network_cost_usdc":"40682","relayer_margin_usdc":"8136","sol_usd":57.18500117,
+ "price_before":0.4701,"price_after":0.4927,"avg_price":0.486342,
+ "fee_recipient":"CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85","valid_until_suggested":1796466400,
+ "max_fee":"1000000","buy_cap":"45011821","cu_limit":300000}`}</CodeBlock>
+                <P muted>
+                  The relayer fee is the action&apos;s network cost, priced at Pyth&apos;s SOL/USD (<C>sol_usd</C>) and
+                  multiplied by 1.2: the rent of the two nullifier accounts at the cluster&apos;s rate (700,400 lamports
+                  on devnet, plus the rent of any account the action creates) and the transaction fees (11,000
+                  lamports for a venue action), at least 0.01 and at most 1 mUSDC. That quote was taken on 5 December
+                  2026 at 10:16 UTC, at SOL $57.19. <C>GET /v1/relayer/fees</C> lists every action&apos;s fee at the
+                  current price.
+                </P>
                 <CodeBlock title="GET /v1/venue/quote?market=3103259059688688541&action=buy&outcome=1&amount=1000000">{`{"market":"9fjasR5g58uDE9MW7DqKcbTkxLwvqhZGH19EybR2i7bR","action":"buy","outcome":1,"amount_in":"1000000",
  "out":"1767422","gross":null,"min_output":"1749747","slippage_bps":100,
  "fees":{"protocol":"5000","creator":"5000","lp":"0"},
@@ -1626,18 +1636,18 @@ trades   1, volume 5.66424 mUSDC; one private buy at most 10.203506 mUSDC`}</Cod
             </P>
             <CodeBlock title="pool-state.mjs">{POOL_STATE}</CodeBlock>
             {pm ? (
-              <CodeBlock title="output (devnet, 3 Dec 2026)">{`program DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i on devnet
-pool holds 42.835638 mUSDC; cap 100000
-relayer fee 0.01 to 0.2 mUSDC, paid to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
-tree 0 leaves 54 of 1048576 root 0a72308b684549fb…
+              <CodeBlock title="output (devnet, 5 Dec 2026, 10:19 UTC)">{`program DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i on devnet
+pool holds 412.131861 mUSDC; cap 100000
+relayer fee 0.01 to 1 mUSDC, paid to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
+tree 0 leaves 412 of 1048576 root 142208bf96876dcb…
 leaf 0 0a6605fee9c4766b… memo 79 bytes
 leaf 1 0000000000000000… memo 0 bytes
 leaf 2 25356dbe7b42cf2b… memo 79 bytes`}</CodeBlock>
             ) : (
-              <CodeBlock title="output (devnet, 3 Dec 2026)">{`program DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i on devnet
-pool holds 455.558745 mUSDC; cap 100000
-relayer fee 0.01 to 0.2 mUSDC, paid to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
-tree 0 leaves 274 of 1048576 root 26262ed9370f3eee…
+              <CodeBlock title="output (devnet, 5 Dec 2026, 10:19 UTC)">{`program DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i on devnet
+pool holds 412.131861 mUSDC; cap 100000
+relayer fee 0.01 to 1 mUSDC, paid to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
+tree 0 leaves 412 of 1048576 root 142208bf96876dcb…
 leaf 0 0a6605fee9c4766b… memo 79 bytes
 leaf 1 0000000000000000… memo 0 bytes
 leaf 2 25356dbe7b42cf2b… memo 79 bytes`}</CodeBlock>
@@ -1653,11 +1663,11 @@ leaf 2 25356dbe7b42cf2b… memo 79 bytes`}</CodeBlock>
                   <C>fee</C>. Nothing is signed or sent.
                 </P>
                 <CodeBlock title="quote.mjs">{QUOTE}</CodeBlock>
-                <CodeBlock title="output (devnet, 3 Dec 2026)">{`shares out     10.725275 (at least 10.618022 with 100 bps slippage)
-relayer fee    0.010000 mUSDC, to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
-pm-AMM fee     0.099800 mUSDC
-price YES      0.4537 → 0.4582
-buy cap        75.063829 mUSDC per private buy`}</CodeBlock>
+                <CodeBlock title="output (devnet, 5 Dec 2026, 10:19 UTC)">{`shares out     8.541754 (at least 8.456336 with 100 bps slippage)
+relayer fee    0.049928 mUSDC, to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
+pm-AMM fee     0.099001 mUSDC
+price YES      0.5660 → 0.5699
+buy cap        87.684233 mUSDC per private buy`}</CodeBlock>
               </>
             ) : (
               <>
@@ -1668,11 +1678,12 @@ buy cap        75.063829 mUSDC per private buy`}</CodeBlock>
                   outcome&apos;s price and the fee split, without the relayer. Nothing is signed or sent.
                 </P>
                 <CodeBlock title="quote.mjs">{VENUE_QUOTE}</CodeBlock>
-                <CodeBlock title="output (devnet, 3 Dec 2026)">{`shares out     7.777584 (at least 7.699808 with 100 bps slippage)
-relayer fee    0.010000 mUSDC, to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
-venue fees     0.049900 mUSDC
-price Yes      0.5998 → 0.6690
-buy cap        10.203506 mUSDC per private buy`}</CodeBlock>
+                <CodeBlock title="output (devnet, 5 Dec 2026, 10:16 UTC)">{`market         1363010329361028415 Will Broadcom (AVGO) close at or above $320.00 on Wednesday 9 December 2026?
+shares out     10.180450 (at least 10.078645 with 100 bps slippage)
+relayer fee    0.048818 mUSDC at SOL $57.19, to CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85
+venue fees     0.049510 mUSDC
+price Yes      0.4701 → 0.4927
+buy cap        45.011821 mUSDC per private buy`}</CodeBlock>
               </>
             )}
           </section>
@@ -1713,7 +1724,10 @@ forecast 27% / 73% after 8 updates on chain; 4 of 4 items judged
                 fresh local API lists the markets without their text.
               </P>
             )}
-            <CodeBlock title="terminal">{`# 1. Services API (Node 22), read-only against devnet
+            <CodeBlock title="terminal">{`# 0. The SDK's dependencies: the app and the API import packages/sdk from source
+(cd packages/sdk && npm ci)
+
+# 1. Services API (Node ≥ 22.12), read-only against devnet
 cd services/api
 npm ci && npm run build
 PORT=18790 RPC_URL=https://api.devnet.solana.com npm start
@@ -1737,8 +1751,9 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                 The devnet deployment is set up with <C>scripts/devnet/</C> (<C>run.mjs bootstrap</C>,{' '}
                 <C>venue-init</C>, <C>venue-smoke</C>, <C>venue-demo-markets</C>, <C>venue-resolution</C>,{' '}
                 <C>evidence-pots</C>), which need the operator&apos;s keys. It runs as four Railway services that{' '}
-                <C>deploy/railway/stage.mjs</C> builds. Both programs&apos; instructions run on a local runtime in the LiteSVM suite:{' '}
-                <C>cd solana &amp;&amp; ./scripts/build.sh &amp;&amp; ./scripts/test.sh</C>.
+                <C>deploy/railway/stage.mjs</C> builds. Both programs&apos; instructions run on a local runtime in the LiteSVM suite,
+                from a clean clone as CI runs it:{' '}
+                <C>(cd circuits &amp;&amp; npm ci) &amp;&amp; ./solana/scripts/fetch-programs.sh &amp;&amp; ./solana/scripts/build.sh &amp;&amp; ./solana/scripts/test.sh</C>.
               </P>
             )}
           </section>
@@ -1752,7 +1767,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
               head={['Config (Veiled program)', 'Devnet value']}
               rows={[
                 ['cluster', '1 (devnet)'],
-                ['relayer fee (min_fee, max_fee)', '0.01 to 0.2 mUSDC, max_fee raised to 1 (the program’s ceiling) since fees are priced at Pyth’s SOL/USD'],
+                ['relayer fee (min_fee, max_fee)', '0.01 to 1 mUSDC (1 is the program’s ceiling). In between, the fee is the network cost (rent at the cluster’s rate plus transaction fees) × SOL/USD from Pyth × 1.2'],
                 ['deposit (min, max)', '1 to 1,000 mUSDC'],
                 ['wallet_cap_24h', '5,000 mUSDC'],
                 ['tvl_cap', '100,000 mUSDC'],
@@ -1772,9 +1787,9 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                       ['Private market creation', 'deployed', FEATURES.create ? 'yes' : 'not yet'],
                       ['Liquidity from the private balance', 'deployed', FEATURES.liquidity ? 'yes' : 'not yet'],
                       ['Bonded resolution, disputes', 'deployed', FEATURES.resolution ? 'yes' : 'not yet'],
-                      ['Committee', 'deployed: 3 operator-held keys, quorum 2', FEATURES.committee ? 'yes' : 'not yet'],
+                      ['Committee', 'deployed: 3 operator-held keys, quorum 2', FEATURES.governance ? 'yes' : 'no: its desk is not in this build; escalation and votes go through scripts/devnet/venue-resolution.mts'],
                       ['Turbo rounds', 'deployed: SOL and BTC feeds, run by a keeper', FEATURES.turbo ? 'yes' : 'not yet'],
-                      ['Parlays', 'not deployed', FEATURES.parlays ? 'yes' : 'no'],
+                      ['Parlays', 'deployed: a house pool of about 300 mUSDC from the admin', FEATURES.parlays ? 'yes' : 'not yet'],
                     ]
                   : [
                       ['Note pool: deposit, withdraw', 'deployed', 'yes'],
@@ -1783,11 +1798,11 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                       ['AI drafting, review and opening forecast', 'off chain: services/resolver', FEATURES.aiResolver ? 'yes' : 'not yet'],
                       ['Liquidity from the private balance', 'deployed', FEATURES.liquidity ? 'yes' : 'not yet'],
                       ['Bonded resolution, disputes', 'deployed', FEATURES.resolution ? 'yes' : 'not yet'],
-                      ['Committee', 'deployed: 3 operator-held keys, quorum 2', FEATURES.committee ? 'yes' : 'not yet'],
+                      ['Committee', 'deployed: 3 operator-held keys, quorum 2', FEATURES.governance ? 'yes' : 'no: its desk is not in this release; escalation and votes go through scripts/devnet/venue-resolution.mts'],
                       ['Evidence pots and the AI judge', 'deployed: the judge runs in the keeper', FEATURES.evidence ? 'yes' : 'not yet'],
                       ['The AI resolver’s bonded vote', 'deployed: the keeper votes with the AI key', FEATURES.evidence ? 'yes' : 'not yet'],
                       ['Turbo rounds', 'deployed: SOL and BTC feeds, run by a keeper', FEATURES.turbo ? 'yes' : 'not yet'],
-                      ['Parlays', 'deployed: a 300 mUSDC house pool from the admin', FEATURES.parlays ? 'yes' : 'not yet'],
+                      ['Parlays', 'deployed: a house pool of about 300 mUSDC from the admin', FEATURES.parlays ? 'yes' : 'not yet'],
                     ]
               }
             />
@@ -1818,15 +1833,19 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
             <H3>Not in the app, or not built yet</H3>
             {pm ? (
               <P muted>
-                Veiled&apos;s own markets, private creation, liquidity, bonded resolution, the committee and Turbo are
-                deployed on devnet and switched on in the app one at a time; the table above shows which are on.
-                Parlays, governance proposals and the AI resolver&apos;s votes are not on Solana. Turbo bets are not
-                relayed yet.
+                Veiled&apos;s own markets, private creation, liquidity, bonded resolution, the committee, Turbo,
+                parlays, evidence pots and the AI resolver&apos;s votes are deployed on devnet, and turbo bets and
+                parlays are relayed like trades; the app switches them on one at a time, and the table above shows
+                which are on. Governance proposals are not on Solana.
               </P>
             ) : (
               <P muted>
                 Every feature in the table above is on devnet and switched on in the app one at a time; the table shows
-                which are on. Governance proposals are not on Solana. Not built: NEAR&apos;s gasless deposits and
+                which are on.
+                {FEATURES.governance
+                  ? ''
+                  : ' The committee runs on devnet, but its desk is not in this release: escalation and committee votes go through scripts/devnet/venue-resolution.mts.'}{' '}
+                Governance proposals are not on Solana. Not built: NEAR&apos;s gasless deposits and
                 cross-chain USDC, an exit to Privacy Rings, and perps.
               </P>
             )}
@@ -1851,11 +1870,11 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                 <li><B>Trusted setup.</B> The proving key comes from a ceremony whose three contributions came from one party. See <A href="#circuit">Circuit</A>.</li>
                 <li><B>Resolution trust.</B> The committee is three keys the operator holds (quorum 2), so the operator can decide a disputed market. See <A href="#resolution">Resolution</A>.</li>
                 <li><B>The AI judge.</B> One key the operator runs, trusted for its forecasts only; its model call is not verified on chain. Every forecast is on chain before the outcome is known, with a receipt that is public from the cutoff. See <A href="#evidence">Evidence pots</A>.</li>
-                <li><B>Central roles.</B> The admin changes caps at once and fees or the screening key after the timelock, pauses deposits and venue trading, opens evidence pots, funds the parlay pool and approves its legs, and upgrades both programs. It cannot freeze withdrawals, take more than the capped fee, send fees anywhere but the Treasury, or spend notes.</li>
+                <li><B>Central roles.</B> The admin changes caps at once and fees or the screening key after the timelock, pauses deposits and venue trading, opens evidence pots, funds the parlay pool and approves its legs, and upgrades both programs. Some venue settings take effect at once, without the timelock: the creation fee (<C>set_creation_fee</C>, at most 100 mUSDC) and the parlay pool&apos;s settings and risk limits (<C>set_parlay_config</C>, <C>set_parlay_risk</C>). It cannot freeze withdrawals, take more than the capped fee, send fees anywhere but the Treasury, or spend notes.</li>
                 <li><B>One relayer.</B> If it is down, private actions wait. It pays the fees and cannot alter a trade.</li>
                 <li><B>Small anonymity set.</B> With few users, a position is hidden among few. The pool hides who trades, not when or how much. See <A href="#privacy">Privacy model</A>.</li>
                 <li><B>Screened exits.</B> The screening service can refuse a wallet&apos;s attestation, and with it that wallet&apos;s withdrawal.</li>
-                <li><B>The parlay house.</B> The parlay pool takes the other side of every ticket. Until the admin sets the aggregate cap, leg caps bound one ticket, not the sum of tickets on one leg, so a run of winning tickets can drain the pool down to what the 110% rule allows.</li>
+                <li><B>The parlay house.</B> The parlay pool takes the other side of every ticket. Leg caps bound one ticket, and on devnet the open tickets on one market can pay at most 100% of its depth together (<C>leg_exposure_cap_bps</C> 10,000; tickets bought before the 5 December 2026 upgrade are not counted). A run of winning tickets across markets can still drain the pool down to what the 110% rule allows.</li>
                 <li><B>Your note key.</B> It is derived from your wallet&apos;s signature. If you lose the wallet, you lose the notes.</li>
               </Bullets>
             )}

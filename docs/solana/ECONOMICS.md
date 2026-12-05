@@ -51,7 +51,7 @@ three agreeing voters.
 | Fee pot at resolution | 18.00 | 9.00 to the voters (3.00 each), 9.00 to Treasury |
 | Creator fee, 0.5 % of 2,600 | 13.00 | The creator's founder LP only |
 | LP fee, 1 % of 600 sells | 6.00 | Every LP unit (here, only the creator's) |
-| Relayer fees, per action | 0.16 at SOL $70, 0.34 at SOL $150 | Treasury: network cost back to the relayer, 1/6 of it margin |
+| Relayer fees, per trade | 0.12 at SOL $70, 0.25 at SOL $150 (mainnet rent; about half on devnet) | Treasury: network cost back to the relayer, 1/6 of it margin |
 
 The creator's result depends on how far the price moved before the outcome was known. An FPMM LP ends holding more of
 the losing outcome as traders buy the winner, so the move itself costs the LP:
@@ -107,25 +107,32 @@ depth; and the payouts of all open tickets on one leg market are capped at 100 %
 Every private action is relayed, and its fee covers what the relayer pays in SOL:
 
 - 5,000 lamports per signature, and a priority fee of 20,000 micro-lamports per compute unit;
-- two nullifier accounts, 946,560 lamports each, never recovered;
-- the rent of any account the action creates: a Market (4,176,000), a parlay Ticket (2,408,160), an evidence item
-  (2,115,840) or a token account.
+- two nullifier accounts (8 B each), never recovered;
+- the rent of any account the action creates: a Market (472 B), a parlay Ticket (218 B), an evidence item (176 B) or a
+  token account (165 B).
+
+Rent is what the cluster charges (`getMinimumBalanceForRentExemption`, `services/api/src/relayer/fees.ts`). On devnet
+a nullifier is 350,200 lamports, a Market 1,545,000, a Ticket 890,950, an item 782,800 and a token account 754,475; on
+mainnet 690,880, 3,048,000, 1,757,680, 1,544,320 and 1,488,440.
 
 `fee = network cost in SOL × SOL/USD × 1.2`, at least the 0.01 USDC floor. The SOL/USD price is Pyth's, read live
-(`RELAYER_SOL_USD=pyth`), cached 60 s, with the last good price and then 150 as fallbacks; never 0.
+(`RELAYER_SOL_USD=pyth`: Pyth's Hermes API when `PYTH_API_KEY` is set, else the on-chain account), cached 60 s, with
+the last good price and then 150 as fallbacks; never 0. Devnet's column is `/v1/relayer/fees` on 5 Dec 2026 at 10:10
+UTC.
 
-| Action | SOL $70 | SOL $150 |
-|---|---|---|
-| Venue trade, turbo bet | 0.16 | 0.34 |
-| Withdrawal | 0.16 | 0.35 |
-| EVIDENCE_COMMIT | 0.34 | 0.72 |
-| PARLAY_BUY | 0.36 | 0.78 |
-| MKT_CREATE | 0.51 | 1.09, charged the 1 USDC cap |
+| Action | Devnet, SOL $57.21 | Mainnet, SOL $70 | Mainnet, SOL $150 |
+|---|---|---|---|
+| Venue trade, turbo bet | 0.05 | 0.12 | 0.25 |
+| Withdrawal | 0.05 | 0.12 | 0.25 |
+| EVIDENCE_COMMIT | 0.10 | 0.25 | 0.53 |
+| PARLAY_BUY | 0.11 | 0.26 | 0.57 |
+| MKT_CREATE | 0.15 | 0.37 | 0.80 |
 
-The nullifier rent is most of it, so a private trade costs a near-fixed amount: about 16 % of a 1 USDC buy at SOL $70,
-under 1 % from about 16 USDC. The app shows the fee and refuses an amount that cannot cover it. With the pool's
-1 USDC `max_fee`, the relayer refuses MKT_CREATE above SOL ≈ $164 and PARLAY_BUY above ≈ $232, because their
-network cost alone is over the cap.
+The nullifier rent is most of it, so a private trade costs a near-fixed amount: on mainnet about 12 % of a 1 USDC buy
+at SOL $70, under 1 % from about 12 USDC (on devnet at $57.21, 5 % and about 5 USDC). The app shows the fee and
+refuses an amount that cannot cover it. With the pool's 1 USDC `max_fee`, the relayer refuses MKT_CREATE above SOL
+≈ $225 on mainnet (≈ $443 on devnet), PARLAY_BUY above ≈ $317 (≈ $624) and EVIDENCE_COMMIT above ≈ $340 (≈ $669),
+because their network cost alone is over the cap.
 
 ## The AI's cost
 
@@ -164,8 +171,9 @@ and per day, so the cost per day is bounded whatever the traffic.
 
 - **The LP carries the price move.** A market with little volume and a large move loses its creator money; the table
   above is the honest arithmetic. There are no liquidity rewards beyond the creator and LP fees.
-- **MKT_CREATE above SOL ≈ $164** is refused by the 1 USDC fee cap, because the Market account's rent alone exceeds it.
-  The fix is to take that rent from the creation fee on chain; it is not built.
+- **MKT_CREATE above SOL ≈ $225 on mainnet** (≈ $443 on devnet) is refused by the 1 USDC fee cap, because its network
+  cost, mostly the Market account's rent, exceeds it. The fix is to take that rent from the creation fee on chain; it
+  is not built.
 - **The nullifier rent** makes small private trades expensive. It is the price of the privacy design: two accounts
   per action that can never be closed.
 - **The committee and the admin are operator keys on devnet**, so a disputed market is decided by the operator.
