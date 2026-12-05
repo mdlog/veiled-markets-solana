@@ -703,8 +703,8 @@ fn the_relayer_fee_is_usdc_to_treasury() {
     assert_veiled_err(w.env.submit(&p), VeiledError::InvalidProof);
 }
 
-/// F-01 / N-10: a market's protocol fees leave the vault only for `veiled`'s Treasury USDC, only by the admin, and
-/// never more than the market accrued; the vault and the books stay in step.
+/// F-01 / N-10: a market's protocol fees leave the vault only for `veiled`'s Treasury USDC, only by the admin, only
+/// from a final market, and never more than the market accrued; the vault and the books stay in step.
 #[test]
 fn protocol_fees_go_only_to_the_veiled_treasury() {
     let mut w = world();
@@ -741,6 +741,15 @@ fn protocol_fees_go_only_to_the_veiled_treasury() {
     let stranger = Keypair::new();
     w.env.svm.airdrop(&stranger.pubkey(), 1_000_000_000).unwrap();
     assert_failed(w.env.send(&[withdraw(stranger.pubkey(), TREASURY_ADDRESS, accrued)], &[&stranger]));
+    // An open market is refused: its fee pot is what pays its voters at resolution.
+    assert_failed(w.env.send(&[withdraw(admin.pubkey(), TREASURY_ADDRESS, accrued)], &[&admin]));
+    let cancel_ix = Instruction {
+        program_id: VENUE,
+        accounts: venue::accounts::CancelMarket { signer: admin.pubkey(), config: VENUE_CONFIG, market: m }.to_account_metas(None),
+        data: venue::instruction::CancelMarket {}.data(),
+    };
+    ok(w.env.send(&[cancel_ix], &[&admin]));
+    assert_eq!(w.env.venue_market(id).protocol_fees, accrued, "a cancel keeps the fee pot");
     // More than accrued is refused.
     assert_failed(w.env.send(&[withdraw(admin.pubkey(), TREASURY_ADDRESS, accrued + 1)], &[&admin]));
 
