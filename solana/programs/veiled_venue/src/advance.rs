@@ -17,8 +17,9 @@
 //! [`resolve`] is the only place a market becomes RESOLVED (votes, committee, dispute and the admin all go through
 //! it). It fixes the K-2 split: the winning stake W (bonds on the winner, plus a dispute bond that proposed it) and
 //! the losing stake L. Each winning bond later claims `bond + floor(bond × L / W)`; with W = 0 nobody was right and
-//! L goes to the protocol fee pot. If there is a resolver (W > 0), `resolver_reward_bps` of the protocol fees is set
-//! aside for them.
+//! L goes to the protocol fee pot. If someone was right (W > 0), `resolver_reward_bps` of the protocol fees (trade
+//! fees and the creation fee) is set aside as the resolver reward R, which the winning stake shares pro rata
+//! ([`voter_reward`]).
 use anchor_lang::prelude::*;
 
 use crate::constants::*;
@@ -203,8 +204,8 @@ pub fn resolve(m: &mut Market, cfg: &VenueConfig, w: u8, by: u8, at: i64, out: &
     m.tally_finalized = true;
     let (win, lose) = m.win_lose()?;
     if win > 0 {
-        // There is a resolver: the first bond on `w`, else the disputer who proposed it. Their reward is a share
-        // of what the protocol fee pot holds now, floored, and leaves the pot so `withdraw_fees` cannot take it.
+        // Someone bonded `w` (votes, or the disputer who proposed it): the winning stake shares a part of what the
+        // protocol fee pot holds now, floored, which leaves the pot so `withdraw_fees` cannot take it.
         let reward = mul_div_floor(m.protocol_fees, cfg.resolver_reward_bps as u64, BPS)?;
         m.protocol_fees = sub_u(m.protocol_fees, reward)?;
         m.resolver_reward = add_u(m.resolver_reward, reward)?;
@@ -245,9 +246,19 @@ pub fn book_winning_claim(m: &mut Market, stake: u64, share: u64) -> Result<u64>
     Ok(0)
 }
 
-/// Takes the resolver's reward out of the market (it is paid with their claim).
-pub fn take_resolver_reward(m: &mut Market) -> u64 {
-    core::mem::take(&mut m.resolver_reward)
+/// A winning claim of `stake`'s share of the resolver reward, taken out of `m.resolver_reward`; call it before
+/// [`book_winning_claim`] books the stake. With W the winning stake and C the part already claimed, it pays
+/// `floor(R × stake / (W − C))` of the R still set aside, and the claim that completes W takes all of R that is left.
+/// So every winning bond (a vote, or a dispute that proposed the winner) gets at least `floor(R₀ × stake / W)` of the
+/// reward R₀ whatever the claim order, and the claims sum to R₀ exactly. A disputer who alone proposed the winner
+/// (nobody voted it) is all of W and takes all of R, as before.
+pub fn voter_reward(m: &mut Market, stake: u64) -> Result<u64> {
+    let (win, _) = m.win_lose()?;
+    let left = sub_u(win, m.win_claimed)?;
+    require!(stake <= left, VenueError::Overflow);
+    let reward = if stake == left { m.resolver_reward } else { mul_div_floor(m.resolver_reward, stake, left)? };
+    m.resolver_reward = sub_u(m.resolver_reward, reward)?;
+    Ok(reward)
 }
 
 #[cfg(test)]
@@ -543,6 +554,87 @@ mod tests {
         { let t = m.dispute_deadline + 1; advance(&mut m, &c, t) }.unwrap();
         assert_eq!(m.winner, 1);
         assert_eq!(winning_share(&m, 5_000_000).unwrap(), 3_000_001);
+    }
+
+    /// Books one winning claim as `claim_voter_bond` / `claim_dispute_bond` do: the reward first, then the stake.
+    fn claim(m: &mut Market, stake: u64) -> u64 {
+        let reward = voter_reward(m, stake).unwrap();
+        let share = winning_share(m, stake).unwrap();
+        book_winning_claim(m, stake, share).unwrap();
+        reward
+    }
+
+    #[test]
+    fn every_winning_bond_shares_the_resolver_reward_in_any_order() {
+        let c = cfg();
+        // Three equal winning bonds and one losing: R = half of the 2 USDC of fees. 1,000,000 / 3 does not divide.
+        for order in [[0usize, 1, 2], [2, 0, 1], [1, 2, 0]] {
+            let mut m = voted([3_000_000, 1_000_000, 0, 0], 4, T + 10);
+            { let t = m.dispute_deadline + 1; advance(&mut m, &c, t) }.unwrap();
+            assert_eq!(m.resolver_reward, 1_000_000);
+            let mut paid = [0u64; 3];
+            for &i in &order {
+                paid[i] = claim(&mut m, 1_000_000);
+            }
+            // The first two take floor(R × 1/3) and floor(R' × 1/2) of what is left; the last takes the rest.
+            let mut sorted = paid;
+            sorted.sort();
+            assert_eq!(sorted, [333_333, 333_333, 333_334]);
+            assert_eq!((paid.iter().sum::<u64>(), m.resolver_reward), (1_000_000, 0));
+        }
+    }
+
+    #[test]
+    fn unequal_bonds_share_the_reward_pro_rata_and_never_below_their_floor() {
+        let c = cfg();
+        // Bonds of 5, 3 and 1 on the winner: R = 1,000,000 split 5:3:1 (exact shares 555,555.5, 333,333.3, 111,111.1).
+        let bonds = [5_000_000u64, 3_000_000, 1_000_000];
+        for order in [[0usize, 1, 2], [2, 1, 0], [1, 0, 2]] {
+            let mut m = voted([9_000_000, 2_000_000, 0, 0], 4, T + 10);
+            { let t = m.dispute_deadline + 1; advance(&mut m, &c, t) }.unwrap();
+            let r0 = m.resolver_reward;
+            let mut paid = [0u64; 3];
+            for &i in &order {
+                paid[i] = claim(&mut m, bonds[i]);
+            }
+            for i in 0..3 {
+                let floor = (r0 as u128 * bonds[i] as u128 / 9_000_000) as u64;
+                assert!(paid[i] >= floor && paid[i] <= floor + 1, "bond {i}: {} vs floor {floor}", paid[i]);
+            }
+            assert_eq!((paid.iter().sum::<u64>(), m.resolver_reward, m.bond_pool), (r0, 0, 0));
+        }
+        // A claim larger than the winning stake left is refused, never paid.
+        let mut m = voted([2_000_000, 1_000_000, 0, 0], 3, T + 10);
+        { let t = m.dispute_deadline + 1; advance(&mut m, &c, t) }.unwrap();
+        assert!(voter_reward(&mut m, 3_000_000).is_err());
+        assert_eq!(claim(&mut m, 2_000_000), 1_000_000, "one bond is all of W: it takes all of R");
+        assert!(voter_reward(&mut m, 1).is_err(), "nothing of W is left");
+    }
+
+    #[test]
+    fn a_disputer_who_alone_proposed_the_winner_takes_the_whole_reward() {
+        let c = cfg();
+        // Votes 2 on outcome 1, 1 on outcome 2... the committee picks 3, which only the disputer proposed.
+        let mut m = disputed(T + 120);
+        m.n = 3;
+        m.dispute_outcome = 3;
+        m.committee_outcome = 3;
+        m.committee_at = T + 130;
+        m.resolution_flags |= FLAG_COMMITTEE_FINALIZED;
+        let fx = advance(&mut m, &c, T + 131).unwrap();
+        assert_eq!((fx.resolved, fx.resolver_reward, m.win_lose().unwrap()), (Some(3), 1_000_000, (9_000_000, 3_000_000)));
+        assert_eq!(claim(&mut m, 9_000_000), 1_000_000);
+        assert_eq!((m.resolver_reward, m.bond_pool), (0, 0));
+        // A disputer on the side some voters also bonded shares R with them by stake: 9 of 10 bonds.
+        let mut m = disputed(T + 120);
+        m.committee_outcome = 2;
+        m.committee_at = T + 130;
+        m.resolution_flags |= FLAG_COMMITTEE_FINALIZED;
+        advance(&mut m, &c, T + 131).unwrap();
+        assert_eq!(m.win_lose().unwrap(), (10_000_000, 2_000_000));
+        assert_eq!(claim(&mut m, 9_000_000), 900_000);
+        assert_eq!(claim(&mut m, 1_000_000), 100_000);
+        assert_eq!(m.resolver_reward, 0);
     }
 
     #[test]

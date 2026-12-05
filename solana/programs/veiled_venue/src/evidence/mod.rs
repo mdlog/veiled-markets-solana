@@ -5,11 +5,12 @@
 //! - `math`: the score, the deltas, the payout and the item id as pure integer functions (the SDK twin is
 //!   `packages/sdk/src/venue/evidence.ts`, with the same vectors).
 //! - `state`: `EvidencePot` and `EvidenceItem`.
-//! - `instructions`: `open_evidence_pot`, `refresh_forecast`, `judge_evidence`, `close_evidence_pot`.
+//! - `instructions`: `open_evidence_pot`, `refresh_forecast`, `judge_evidence`, `close_evidence_pot`,
+//!   `sweep_evidence_pot`.
 //! - `execute`: the private actions EVIDENCE_COMMIT (16) and EVIDENCE_CLAIM (17), run by `execute`.
 //!
 //! The venue's solvency rule with pots: `vault = Σ market books + parlay pool and fees + Σ pot.balance` (a pot's
-//! balance is its subsidy, plus every stake, less every payout and the funder's refund).
+//! balance is its subsidy, plus every stake, less every payout, the funder's refund and a sweep).
 pub mod execute;
 pub mod instructions;
 pub mod math;

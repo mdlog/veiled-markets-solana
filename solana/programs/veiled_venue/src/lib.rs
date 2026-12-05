@@ -78,6 +78,11 @@ pub mod veiled_venue {
         instructions::admin::handle_set_trading_closer(ctx, closer)
     }
 
+    /// Admin: the fee every MKT_CREATE pays into the new market's protocol fee pot (≤ 100 USDC; immediate).
+    pub fn set_creation_fee(ctx: Context<AdminOnly>, fee: u64) -> Result<()> {
+        instructions::admin::handle_set_creation_fee(ctx, fee)
+    }
+
     /// Anyone after the close time; before it, the admin or the trading closer: stop trading on a market.
     pub fn close_market(ctx: Context<CloseMarket>) -> Result<()> {
         instructions::resolution::handle_close_market(ctx)
@@ -291,5 +296,11 @@ pub mod veiled_venue {
     /// Admin, once the market is final: the unearned subsidy back to the funder; claims keep working.
     pub fn close_evidence_pot(ctx: Context<CloseEvidencePot>) -> Result<()> {
         evidence::instructions::handle_close_evidence_pot(ctx)
+    }
+
+    /// Anyone, on a closed pot once every item has claimed or 30 days after the market became final: what the pot
+    /// still holds (forfeits, dust, unclaimed items) to `veiled`'s Treasury USDC; unclaimed items stop claiming.
+    pub fn sweep_evidence_pot(ctx: Context<SweepEvidencePot>) -> Result<()> {
+        evidence::instructions::handle_sweep_evidence_pot(ctx)
     }
 }

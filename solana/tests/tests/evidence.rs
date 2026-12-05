@@ -8,7 +8,8 @@ use parlay_common::*;
 use venue::evidence::math;
 use venue::evidence::{EvidenceItem, EvidencePot, EVIDENCE_ITEM_LEGACY_LEN};
 use venue::events::{
-    EvidenceAdvanced, EvidenceClaimed, EvidenceCommitted, EvidenceJudged, EvidencePotClosed, EvidencePotOpened, ForecastRefreshed,
+    EvidenceAdvanced, EvidenceClaimed, EvidenceCommitted, EvidenceJudged, EvidencePotClosed, EvidencePotOpened, EvidencePotSwept,
+    ForecastRefreshed,
 };
 use venue::{VERDICT_DUPLICATE, VERDICT_IRRELEVANT, VERDICT_NEW, VERDICT_UNVERIFIABLE};
 
@@ -83,6 +84,22 @@ fn close_ix(signer: &Pubkey, id: u64, funder_usdc: Pubkey) -> Instruction {
             token_program: TOKEN_PROGRAM_ID,
         },
         venue::instruction::CloseEvidencePot {},
+    )
+}
+
+/// `sweep_evidence_pot` of market `id`'s pot, by `caller` (anyone), to `to` (only Treasury USDC is accepted).
+fn sweep_ix(caller: &Pubkey, id: u64, to: Pubkey) -> Instruction {
+    admin_ix(
+        venue::accounts::SweepEvidencePot {
+            caller: *caller,
+            config: VENUE_CONFIG,
+            market: venue_market_pda(id),
+            pot: evidence_pot_pda(id),
+            vault: VENUE_VAULT,
+            to,
+            token_program: TOKEN_PROGRAM_ID,
+        },
+        venue::instruction::SweepEvidencePot {},
     )
 }
 
@@ -248,6 +265,18 @@ impl EW {
         let admin = self.env.admin.insecure_clone();
         let to = admin_usdc(&mut self.env);
         self.close_by(&admin, id, to)
+    }
+
+    /// A sweep by a fresh wallet (the instruction is permissionless) to `to`.
+    fn sweep_to(&mut self, id: u64, to: Pubkey) -> Res {
+        let (anyone, _) = self.env.venue_caller(0);
+        let r = self.env.send(&[sweep_ix(&anyone.pubkey(), id, to)], &[&anyone]);
+        self.books();
+        r
+    }
+
+    fn sweep(&mut self, id: u64) -> Res {
+        self.sweep_to(id, TREASURY_ADDRESS)
     }
 
     fn pot(&self, id: u64) -> EvidencePot {
@@ -625,7 +654,7 @@ fn claims_pay_the_score_and_close_returns_only_the_unearned_subsidy() {
     let s = ok(w.claim(u, id));
     assert_eq!(result_of(&s).0, STAKE);
     assert!(!decode_events::<EvidenceClaimed>(&s.meta.logs)[0].judged);
-    // Nothing moves the forfeited part: it stays in the pot (here exactly b's loss, the gains rounding to nothing).
+    // The forfeited part stays in the pot (here exactly b's loss, the gains rounding to nothing) until a sweep.
     let p = w.pot(id);
     assert_eq!((p.claimed, p.balance), (4, 800_000));
     w.books();
@@ -726,6 +755,120 @@ fn a_claim_settles_the_market_on_use_and_a_lost_item_pays_nothing() {
     resolve(&mut w.env, id2, 1);
     assert_eq!(result_of(&ok(w.claim(l, id2))), (0, 0));
     assert_eq!(w.pot(id2).balance, SUBSIDY + STAKE, "the lost stake stays in the pot");
+    w.books();
+}
+
+// ------------------------------------------------------------------ the sweep (economics stage)
+
+/// Every item claimed: a sweep moves exactly what is left, the forfeited parts of stakes plus the rounding dust
+/// (`G − Σ gains`), to Treasury, and nothing before the pot is closed. With a 1 USDC subsidy the gains are scaled
+/// (r < 1), so they floor.
+#[test]
+fn a_sweep_after_every_claim_moves_exactly_the_forfeits_and_dust_to_treasury() {
+    let mut w = EW::new();
+    let id = w.market(2, 7 * DAY);
+    let close = w.close_ts(id);
+    ok(w.open_with(id, STAKE, USDC, close - DAY, f2(1_000)));
+    let items: Vec<Pubkey> = (0..4).map(|_| w.item_ok(id)).collect();
+    ok(w.judge(id, items[0], 0, f2(1_000), f2(6_133), VERDICT_NEW));
+    ok(w.judge(id, items[1], 1, f2(6_133), f2(4_000), VERDICT_NEW));
+    ok(w.judge(id, items[2], 2, f2(4_000), f2(8_777), VERDICT_NEW));
+    ok(w.judge(id, items[3], 3, f2(8_777), f2(8_777), VERDICT_DUPLICATE));
+    // Not final, not closed: no sweep.
+    venue_err(w.sweep(id), VenueError::EvidencePotOpen);
+    resolve(&mut w.env, id, 1);
+    venue_err(w.sweep(id), VenueError::EvidencePotOpen);
+    let p = w.pot(id);
+    let g = math::gains_owed(STAKE, USDC, p.pos[0]);
+    ok(w.close(id));
+    // Closed, items still to claim, the market final only now: too early.
+    venue_err(w.sweep(id), VenueError::EvidenceSweepTooEarly);
+    let paid: Vec<u64> = items.iter().map(|&it| result_of(&ok(w.claim(it, id))).0).collect();
+    let forfeits: u64 = paid.iter().map(|&x| STAKE.saturating_sub(x)).sum();
+    let gains: u64 = paid.iter().map(|&x| x.saturating_sub(STAKE)).sum();
+    assert!(forfeits > 0 && gains <= g);
+    let p = w.pot(id);
+    assert_eq!((p.claimed, p.balance), (4, forfeits + (g - gains)));
+    // Only to Treasury USDC.
+    let elsewhere = admin_usdc(&mut w.env);
+    venue_err(w.sweep_to(id, elsewhere), VenueError::BadTokenAccount);
+    let (t0, v0) = (w.env.balance(&TREASURY_ADDRESS), w.env.vault());
+    let s = ok(w.sweep(id));
+    let amount = forfeits + (g - gains);
+    assert_eq!(w.env.balance(&TREASURY_ADDRESS) - t0, amount);
+    assert_eq!(v0 - w.env.vault(), amount);
+    let e = decode_events::<EvidencePotSwept>(&s.meta.logs);
+    assert_eq!((e.len(), e[0].pot, e[0].market_id, e[0].amount, e[0].unclaimed_items), (1, evidence_pot_pda(id), id, amount, 0));
+    let p = w.pot(id);
+    assert_eq!((p.balance, p.claimed, p.items, p.closed), (0, 4, 4, true));
+    // Nothing left: a second sweep moves nothing and is refused.
+    venue_err(w.sweep(id), VenueError::NothingToWithdraw);
+    // The account keeps its size: the sweep is recorded in fields it already has.
+    assert_eq!(w.env.svm.get_account(&evidence_pot_pda(id)).unwrap().data.len(), 8 + EvidencePot::INIT_SPACE);
+    w.books();
+}
+
+/// Items that never claim: 30 days after the market became final (`resolved_at`) anyone sweeps their share to
+/// Treasury, and their claim is then refused with `EvidencePotSwept`, never an arithmetic error.
+#[test]
+fn after_the_delay_unclaimed_items_are_swept_and_their_claim_is_refused() {
+    let mut w = EW::new();
+    let id = w.market(2, 7 * DAY);
+    let close = w.close_ts(id);
+    ok(w.open(id, close - DAY, EVEN));
+    let a = w.item_ok(id);
+    let u = w.item_ok(id);
+    let v = w.item_ok(id);
+    ok(w.judge(id, a, 0, EVEN, f2(7_000), VERDICT_NEW));
+    ok(w.judge(id, u, 1, f2(7_000), f2(6_000), VERDICT_NEW));
+    resolve(&mut w.env, id, 1);
+    let resolved_at = w.env.venue_market(id).resolved_at;
+    ok(w.claim(a, id));
+    ok(w.close(id));
+    let p = w.pot(id);
+    assert_eq!((p.claimed, p.items), (1, 3));
+    w.env.set_time(resolved_at + venue::EVIDENCE_SWEEP_DELAY - 1);
+    venue_err(w.sweep(id), VenueError::EvidenceSweepTooEarly);
+    w.env.set_time(resolved_at + venue::EVIDENCE_SWEEP_DELAY);
+    let held = w.pot(id).balance;
+    let t0 = w.env.balance(&TREASURY_ADDRESS);
+    let s = ok(w.sweep(id));
+    assert_eq!(w.env.balance(&TREASURY_ADDRESS) - t0, held);
+    let e = decode_events::<EvidencePotSwept>(&s.meta.logs);
+    assert_eq!((e[0].amount, e[0].unclaimed_items), (held, 2));
+    let p = w.pot(id);
+    assert_eq!((p.balance, p.claimed), (0, 3));
+    // The swept items' claims: refused, explicitly; a claimed one is still "already claimed".
+    venue_err(w.claim(u, id), VenueError::EvidencePotSwept);
+    venue_err(w.claim(v, id), VenueError::EvidencePotSwept);
+    venue_err(w.claim(a, id), VenueError::EvidenceAlreadyClaimed);
+    assert!(!w.item(&u).claimed && !w.item(&v).claimed);
+    assert_eq!(w.env.svm.get_account(&evidence_pot_pda(id)).unwrap().data.len(), 8 + EvidencePot::INIT_SPACE);
+    w.books();
+}
+
+/// A cancelled market records no time: the delay runs from the latest time the clock cancels it, one second past its
+/// resolution deadline (an admin cancel is earlier, so its claim window only gets longer).
+#[test]
+fn a_cancelled_markets_pot_is_swept_from_its_resolution_deadline() {
+    let mut w = EW::new();
+    let id = w.market(2, 7 * DAY);
+    let close = w.close_ts(id);
+    ok(w.open(id, close - DAY, EVEN));
+    let a = w.item_ok(id);
+    let u = w.item_ok(id);
+    cancel(&mut w.env, id);
+    ok(w.claim(a, id));
+    ok(w.close(id));
+    assert_eq!(w.pot(id).balance, STAKE, "the unclaimed stake is all that is left");
+    let deadline = w.env.venue_market(id).resolution_deadline;
+    w.env.set_time(deadline + venue::EVIDENCE_SWEEP_DELAY);
+    venue_err(w.sweep(id), VenueError::EvidenceSweepTooEarly);
+    w.env.set_time(deadline + 1 + venue::EVIDENCE_SWEEP_DELAY);
+    let t0 = w.env.balance(&TREASURY_ADDRESS);
+    ok(w.sweep(id));
+    assert_eq!(w.env.balance(&TREASURY_ADDRESS) - t0, STAKE);
+    venue_err(w.claim(u, id), VenueError::EvidencePotSwept);
     w.books();
 }
 

@@ -35,9 +35,9 @@ Goals
 - A sender's wallet never appears in an evidence transaction; only the content hash is public until the cutoff.
 - Every number that decides a payout is on chain or reproducible from on-chain data plus revealed content.
 - The judge is trusted for its forecasts only, and every forecast is on chain with a receipt that becomes public at the
-  cutoff. Nobody, the judge, the funder and us included, can take a sender's stake: a forfeited stake stays locked in
-  the pot for good, and the funder can take back only the part of its subsidy that no item earned. A slow judge
-  costs nothing: an unjudged item is refunded.
+  cutoff. Nobody, the judge, the funder and us included, can take a sender's stake: a forfeited stake stays in the
+  pot until the sweep sends it to the Treasury (never to the funder or the judge), and the funder can take back only
+  the part of its subsidy that no item earned. A slow judge costs nothing: an unjudged item is refunded.
 - Works end to end on devnet through the app UI, and for agents through a documented API (skill.md).
 
 Non-goals (v1)
@@ -100,9 +100,14 @@ When the market resolves with winner w:
 Where the money goes (so that no one can profit from a sender's loss):
 - Gains are paid from the subsidy only (that is why `r` has no forfeit term). Hedging still nets ≤ 0: the loss side
   is whole, the gain side scaled by r ≤ 1.
-- A forfeited part of a stake stays locked in the pot: no instruction moves it.
+- A forfeited part of a stake stays in the pot until the sweep; only `sweep_evidence_pot` moves it, to the Treasury.
 - Once the market is final the funder may close the pot and take back `B − G`, with `G = ceil(r·S·P_w)` the gains the
-  items can still claim. Item claims never expire.
+  items can still claim.
+- Sweep (economics stage): once the pot is closed, anyone may call `sweep_evidence_pot` when every item has claimed
+  (`claimed == items`) or 30 days (`EVIDENCE_SWEEP_DELAY`) after the market became final (`resolved_at`; a cancelled
+  market: one second past the latest time the clock could have cancelled it). It sends the whole balance (forfeits,
+  rounding dust, unclaimed payouts) to Treasury USDC and sets `claimed = items`; an item that had not claimed is then
+  refused (`EvidencePotSwept`). Item claims are open until the sweep.
 
 ### 3.4 Privacy
 
@@ -175,7 +180,9 @@ Instructions
 - `judge_evidence(index, p_refresh, p_after, verdict, receipt_hash)`: judge; `index == judged`; before `close_ts`;
   computes Δ, updates pos/neg/forecast.
 - `close_evidence_pot()`: admin; once the market is final; pays the funder `B − G` (§3.3) and marks the pot closed.
-  Claims keep working after it.
+  Claims keep working after it, until the sweep.
+- `sweep_evidence_pot()`: anyone; a closed pot of a final market, once every item claimed or 30 days after the market
+  became final; the pot's balance to Treasury USDC (§3.3, economics stage).
 - `execute` actions 16 (create item, `now < cutoff`, pot open) and 17 (pay per §3.3 once the market is resolved or
   cancelled, spending the rest of the note: `S − prepaid`; marks claimed; pays from the vault to the pool, returns
   `usdc_out`). Before the market is final, 17 of exactly the advance (§3.5) pays it and records `prepaid`; any other

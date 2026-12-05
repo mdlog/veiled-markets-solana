@@ -47,7 +47,8 @@ pub struct TradeDone {
 }
 
 /// Creates a market's initial state: `liquidity` split evenly over `n` outcomes, LP units equal to it (NEAR
-/// `internal_create_market`).
+/// `internal_create_market`). `creation_fee` opens the protocol fee pot, booked as a trade's protocol fee is: held
+/// in the vault beside `market_credits`, never part of it.
 #[allow(clippy::too_many_arguments)]
 pub fn create(
     m: &mut Market,
@@ -55,6 +56,7 @@ pub fn create(
     bump: u8,
     n: u8,
     liquidity: u64,
+    creation_fee: u64,
     metadata_hash: [u8; 32],
     close_ts: i64,
     resolution_deadline: i64,
@@ -83,10 +85,10 @@ pub fn create(
     m.outcome_collateral = [0; 4];
     m.outcome_shares = [0; 4];
     m.trader_collateral = 0;
-    // `liquidity` is the market's own liquidity (the pool's, after `veiled`'s fee left for Treasury): the vault
-    // receives exactly it.
+    // `liquidity` is the market's own liquidity (the pool's, after `veiled`'s fee left for Treasury and the creation
+    // fee left for the fee pot): the vault receives exactly `liquidity + creation_fee`.
     m.market_credits = liquidity;
-    m.protocol_fees = 0;
+    m.protocol_fees = creation_fee;
     m.creator_fees = 0;
     m.lp_fees = 0;
     m.created_at = now;

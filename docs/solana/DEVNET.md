@@ -121,7 +121,8 @@ market is open past the judging. All four are approved parlay legs with a 25 % c
 5. **The committee** (2 of the 3 operator-held devnet keys) votes No: [member 1](https://explorer.solana.com/tx/4y4cLDUvZtNvHqyE12JHLekT9hBcwB2sS74V6FHccjA1G2N2SoQpLSpxK7atQh11WzopdEZeUaL8DpmETG4BT2xY?cluster=devnet) · [member 2](https://explorer.solana.com/tx/28v5nSzm4JehoJWh1EutoAX5pWY2akTwg6cC2GC2r9o2jFHTygudcMwZYdUcJ2ArdKQU4yPqK7Mup9AZop7TxsFZ?cluster=devnet) ·
    [CommitteeDecided](https://explorer.solana.com/tx/617VnQjorzBJWbh9KUeGKz7D8tyrznJsXSDagELqrCjEcYc4m6YyZMkTBYpSGrjbajUstPau2tbEVjtvgaLCzqvK?cluster=devnet) · [Resolved](https://explorer.solana.com/tx/5cEhwuE8KqEA87AWiQ2Sa7GnGg6wD7xQTBVnUELN1KvtwQd8JWCJ6DhfuEpdPrJLpkThRjsczUo94DgFiNYLkFzX?cluster=devnet) (winner No, by the committee).
 6. **Bonds.** The two right voters claimed 6.00995 and 6 mUSDC: their own bond plus half each of the slashed 10
-   (the wrong vote and the dispute). The first right voter also earned the resolver reward of 0.00995 mUSDC.
+   (the wrong vote and the dispute). The first right voter also earned the resolver reward of 0.00995 mUSDC (the
+   rule then; since the economics stage every winning bond shares it by bond, so each would get 0.004975).
    [claim 1](https://explorer.solana.com/tx/LgxLG38vArknnD76jpek6fhAAAtL8ks8kZxGbqz453Ymy735FNCLkUxsm7mFFAHRPgzxXCyiRgCSgLJ99vdhXYb?cluster=devnet) · [claim 2](https://explorer.solana.com/tx/5LuZFxi4AcFTEya4zCeQWtPmSbEhKDuJWkcysS6yYaheFMrq955Tvweu8VBQ18xCzE79X8tS5AkbKWri1C6Ep9yu?cluster=devnet). The wrong voter claimed 0: [claim 3](https://explorer.solana.com/tx/4ix65r8zp8bgfmEmZh9U8yJwmapbwz7LR85YjsM3bFNjkYXcRuFJheYrmt1ZztxjtmC48nSCE5kyJqBeS2iE1feZ?cluster=devnet). The disputer's claim is
    refused with `LosingDispute` (simulated, not sent). The committee members closed their votes and took back
    the rent: [close 1](https://explorer.solana.com/tx/4eabC8XieN8QXy87G46NxWpJXkoCEnLKVz7uijb2JUn5UfRpHWCgE2G23nKrm7vU9n3nbKV6CA4vmY9NzpvvuQgm?cluster=devnet) · [close 2](https://explorer.solana.com/tx/V84EKdNY7piydamfpvRCnS9XugNGnY9kyFwgrVXAaWLBxa4rCGyQoF89MNHRpNEcpfvA7i19LLFZ4vpf3LjHgPB?cluster=devnet).
@@ -176,8 +177,8 @@ program computed each from the forecasts on chain, with No the winner:
 | 2 | −33,810,000 (moved toward Yes) | 3.30 | [from Portfolio in the web app](https://explorer.solana.com/tx/3LxexdvtP6zV6h8644BDtsqTpDzNdA18HE8tYHMoGxXWaXomWU4EmG7XYdp6Zc8Zu82znW4yzqSCpu17MkdiJu6Z?cluster=devnet) (relayer-signed; the tester's wallet is not in it) |
 | 3 | +73,710,000 (moved toward No) | 8.68: the stake plus 3.69 from the subsidy | [agent](https://explorer.solana.com/tx/5H2tPunnLFWHdazWdzMGToKDGYz84Asriui8oCJJMw7hbZhoMx4KtCjT3mNLsFzQqtvzEV97ei7gxWNJN7BfxdWq?cluster=devnet) |
 
-The pot kept 48.933 mUSDC: the 50 subsidy, plus the 2.62 lost by #0 and #2 (locked in the pot for good), less the
-3.69 paid to #3. Its funder can take back only the part no item earned (`close_evidence_pot`).
+The pot kept 48.933 mUSDC: the 50 subsidy, plus the 2.62 lost by #0 and #2 (held in the pot; since the economics
+stage `sweep_evidence_pot` sends what a closed pot holds to the Treasury), less the 3.69 paid to #3. Its funder can take back only the part no item earned (`close_evidence_pot`).
 
 A second pot, on "Will SOL/USD be above $70 at 00:00 UTC on 15 Dec 2026?" (3103259059688688541, cutoff 7 Dec
 12:00 UTC), took one agent item the same morning: SOL at $68.31 and needing +2.5 %, judged new information

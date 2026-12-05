@@ -15,6 +15,7 @@ const DEVNET_VENUE: VenueSettings = {
   fees: { protocol_bps: 50, creator_bps: 50, lp_bps: 100 },
   min_trade: '100000',
   min_liquidity: '10000000',
+  creation_fee: '5000000',
   max_buy_bps: 2000,
   close_time: { min_delay_sec: 3600, max_delay_sec: 31622400, min_resolution_delay_sec: 5400, max_resolution_delay_sec: 7776000 },
   resolution: {
@@ -110,10 +111,16 @@ describe('venueParamsOf (/v1/config venue)', () => {
       lpFeeBps: 100,
       minTrade: 100_000n,
       minLiquidity: 10_000_000n,
+      creationFee: 5_000_000n,
       maxBuyBps: 2000,
       paused: 0,
       vault: 'Vault',
     });
+  });
+
+  it('reads no creation fee from an API that does not send one', () => {
+    const { creation_fee: _, ...old } = DEVNET_VENUE;
+    expect(venueParamsOf(old as VenueSettings, { usdc_mint: 'm', venue_vault: null }).creationFee).toBe(0n);
   });
 
   it('reads a quorum of 0 before a committee is set', () => {
@@ -151,12 +158,15 @@ describe('stateOfResolution (the API resolution as the Market account)', () => {
     expect(stateOfResolution({ ...RESOLVED, resolution: { ...RESOLVED.resolution!, dispute_claimed: true } })!.disputeClaimed).toBe(true);
   });
 
-  it('previews the claims the devnet run paid from the served reward: 6.009950 to the first voter, 6 to the second', () => {
+  it('previews each winning claim from the served reward: the two 1 USDC bonds share 0.009950 by stake, first or not', () => {
     const j = stateOfResolution(JUST_RESOLVED)!;
     expect(j.resolverReward).toBe(9_950n);
-    expect(voterClaim(j, { outcome: 2, bond: 1_000_000n, first: true })).toBe(6_009_950n);
-    expect(voterClaim(j, { outcome: 2, bond: 1_000_000n, first: false })).toBe(6_000_000n);
+    expect(voterClaim(j, { outcome: 2, bond: 1_000_000n, first: true })).toBe(6_004_975n);
+    expect(voterClaim(j, { outcome: 2, bond: 1_000_000n, first: false })).toBe(6_004_975n);
     expect(voterClaim(j, { outcome: 1, bond: 1_000_000n, first: true })).toBe(0n);
+    // After one claim, the other takes what is left.
+    const half = stateOfResolution({ ...JUST_RESOLVED, resolution: { ...JUST_RESOLVED.resolution!, resolver_reward: '4975', win_claimed: '1000000' } })!;
+    expect(voterClaim(half, { outcome: 2, bond: 1_000_000n })).toBe(6_004_975n);
   });
 
   it('is final, so the rules twin leaves it as it is', () => {

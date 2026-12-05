@@ -41,7 +41,7 @@ const api = new VeiledApi({ baseUrl: API, timeoutMs: 180_000 });
 const MUSDC = new PublicKey(PM_AMM_USDC.devnet);
 const CLUSTER = 1;
 const ARTIFACTS = { wasmUrl: `${REPO}/circuits/build/spend_v2.wasm`, zkeyUrl: `${REPO}/circuits/build/spend_v2_final.zkey` };
-const LIQUIDITY = 20_000_000n; // MKT_CREATE out_amount (liquidity = this − fee ≥ min_liquidity 10)
+const LIQUIDITY = 20_000_000n; // MKT_CREATE out_amount (liquidity = this − relayer fee − creation fee ≥ min_liquidity 10)
 const BUY = 3_000_000n;
 const LP = 11_000_000n;
 const NEEDED = LIQUIDITY + BUY + LP;

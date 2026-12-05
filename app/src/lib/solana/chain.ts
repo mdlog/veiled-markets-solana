@@ -135,13 +135,15 @@ export interface NearConfig {
   dispute_bond_multiplier: number;
   min_trade: string;
   min_liquidity: string;
+  /** Venue: what every new market pays into its fee pot out of the create amount (micro-USDC). */
+  creation_fee?: string;
   protocol_fee_bps: string;
   creator_fee_bps: string;
   lp_fee_bps: string;
   committee_quorum: number;
   /** Venue: a vote's bond is at least this share of the market's collateral (bps). */
   bond_floor_bps?: number;
-  /** Venue: the resolver's share of the protocol fees (bps). */
+  /** Venue: the share of the protocol fees the winning bonds share at resolution (bps). */
   resolver_reward_bps?: number;
 }
 

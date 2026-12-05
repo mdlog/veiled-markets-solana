@@ -971,8 +971,8 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
 
             {/* Who resolved it, and what they were paid */}
             {nearMarket && nearMarket.tally && (() => {
-              // The resolver is the first voter of the winning outcome or, if nobody voted for it, the disputer
-              // who proposed it. The call that settled the market paid them; nobody had to claim.
+              // Every bond on the winning outcome (votes, and the dispute when it proposed the winner) resolved it
+              // and shares the reward by bond, each with its own claim. The first vote is shown as the proposer.
               const winner = nearMarket.tally.winning_outcome
               const disputerWon = nearMarket.dispute?.proposed_outcome === winner
               const payee = proposer ?? (disputerWon ? nearMarket.dispute?.disputer ?? null : null)
@@ -987,7 +987,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                     {nearMarket.committee_finalized ? 'Disputed, then decided by the committee. ' : 'Decided by the bonded vote, with no dispute. '}
                     {payee ? (
                       <>
-                        Resolver: <span className="text-white font-mono">{payee}</span>, {proposer ? 'the first to vote for this outcome' : 'who disputed for it'}.
+                        {proposer ? 'First vote for this outcome' : 'Proposed by the disputer'}: <span className="text-white font-mono">{payee}</span>.
                         {' '}{resolvedRewardText({ setAside: resolverReward, fmt: nearAmount })}
                       </>
                     ) : votedForWinner ? (
@@ -1054,7 +1054,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                     </p>
                     <p className="text-xs text-surface-400 mt-1">
                       Your vote: <span className="text-white">{votedOutcomeLabel}</span>. Final outcome: <span className="text-white">{winningOutcomeLabel}</span>.
-                      {account && account === proposer && ` ${RESOLVER_CLAIMED_TEXT}`}
+                      {bondIndicator.receipt?.votedOutcome && bondIndicator.receipt.votedOutcome === resolution?.winning_outcome && ` ${RESOLVER_CLAIMED_TEXT}`}
                     </p>
                   </div>
                 </div>
@@ -1382,7 +1382,7 @@ export function ResolvePanel({ market, resolution, onResolutionChange }: Resolve
                     </div>
                     {proposer && (
                       <div className="text-xs text-surface-400 pt-1">
-                        Resolver: <span className="text-white font-mono">{proposer}</span>, the first to vote for this outcome
+                        First vote for this outcome: <span className="text-white font-mono">{proposer}</span>
                         {proposerEvidence && <>. Evidence: <Evidence text={proposerEvidence} /></>}
                       </div>
                     )}

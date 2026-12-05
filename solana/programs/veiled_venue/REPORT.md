@@ -17,6 +17,7 @@ through `veiled`'s private `transact` (actions 5–11), which CPIs into `execute
 | `propose_admin` / `accept_admin` | admin, then the new admin | Two-step admin |
 | `set_paused(paused, bits)` | admin or guardian | `PAUSE_TRADING` (BUY and SELL), `PAUSE_CREATE`, `PAUSE_LP_ADD`. REDEEM, REFUND and LP_WITHDRAW have no pause check (D-8) |
 | `set_guardian`, `set_trading_closer` | admin | |
+| `set_creation_fee(fee)` | admin | Immediate (no timelock): what each new market pays into its fee pot, `≤ MAX_CREATION_FEE` (100 mUSDC; `BadConfig`). `initialize` writes 5 mUSDC; 0 = no fee. Emits `CreationFeeSet` |
 | `close_market` | anyone after `close_ts`; the trading closer before it (moves `close_ts` to now) | Ends trading |
 | `resolve_admin(winner)` | admin, after trading ends | Interim resolution. The bonded vote, dispute and committee come in the resolution stage; `Market` already carries their fields |
 | `cancel_market` | admin, unless resolved | Enables MKT_REFUND by collateral (T-1) |
@@ -40,7 +41,7 @@ accounts: [caller (signer), payer (signer, writable), config = venue PDA, vault,
 | 8 MKT_REFUND | shares, cancelled market | outcome | 0 | — | pays pro rata from `outcome_collateral` (T-1) |
 | 9 LP_ADD | USDC already in the vault | 0 | min LP | — | `minted` = LP units |
 | 10 LP_WITHDRAW | LP units | LP class: 0 regular, 1 founder | min USDC | — | pays from the LP pool, after the winner-claim priority window; a founder unit also takes its part of the unpaid creator fees |
-| 11 MKT_CREATE | USDC already in the vault | 0 | 0 | `n u8 ‖ close_ts i64 ‖ resolution_deadline i64 ‖ metadata_hash [32]` | creates the Market PDA (the relayer pays rent); `minted` = LP units, all founder units (`founder_lp`) |
+| 11 MKT_CREATE | USDC already in the vault | 0 | 0 | `n u8 ‖ close_ts i64 ‖ resolution_deadline i64 ‖ metadata_hash [32]` | creates the Market PDA (the relayer pays rent); `amount_in ≥ creation_fee + min_liquidity` (`BelowMinLiquidity`); `creation_fee` goes to `protocol_fees`, the rest is the liquidity; `minted` = LP units = `amount_in − creation_fee`, all founder units (`founder_lp`) |
 
 After every action the vault must equal `before − usdc_out`. The venue checks this itself, and `veiled` measures the
 same deltas on its own side.
@@ -382,8 +383,8 @@ vault (`["vault"]`, checked against the config). Each transfer is checked agains
 | `initiate_escalation` | anyone | | NEAR `initiate_escalation`: sends a dispute to the committee now. The committee has `disputed_timeout` from then |
 | `committee_vote_resolve(outcome)` | a committee member (pays the CommitteeVote rent) | `committee`, `cvote` (init) | One vote per member per market, on an escalated market not yet decided |
 | `finalize_committee_vote` | anyone | `committee`; remaining accounts: the CommitteeVote PDAs to count | NEAR `finalize_committee_vote`. Each account must be owned by the program, deserialize as CommitteeVote, sit at its PDA, belong to this market, and appear once. Votes of members no longer on the committee are skipped. One outcome needs `quorum` votes and no tie (`NoQuorum`, `NoMajority`). Writes `committee_outcome`, `committee_at` and `FLAG_COMMITTEE_FINALIZED`; the next touch resolves |
-| `claim_voter_bond` | the voter (gets the rent) | `vote` (closed to the voter), `voter_usdc`, `vault`, token program | Final market only (`NotFinal`). Cancelled: the bond. Winning vote: bond + K-2 share + the resolver reward if it is the resolver's vote. Losing vote: 0. The Vote account is always closed, so a second claim fails |
-| `claim_dispute_bond` | the disputer | `disputer_usdc`, `vault`, token program | Cancelled: the bond. Won: bond + K-2 share (+ the reward if nobody voted that outcome). Lost: `LosingDispute`. Once (`AlreadyClaimed`) |
+| `claim_voter_bond` | the voter (gets the rent) | `vote` (closed to the voter), `voter_usdc`, `vault`, token program | Final market only (`NotFinal`). Cancelled: the bond. Winning vote: bond + K-2 share + its share of the resolver reward (`advance::voter_reward`). Losing vote: 0. The Vote account is always closed, so a second claim fails |
+| `claim_dispute_bond` | the disputer | `disputer_usdc`, `vault`, token program | Cancelled: the bond. Won: bond + K-2 share + its share of the resolver reward (all of it if nobody voted that outcome). Lost: `LosingDispute`. Once (`AlreadyClaimed`) |
 | `close_committee_vote` | the member (gets the rent) | `cvote` (closed) | Final market only |
 | `execute` actions 5–10 | unchanged | unchanged | Run `advance` after loading the market, so a REDEEM, REFUND or LP_WITHDRAW needs no crank first. BUY, SELL and LP_ADD are refused from `close_ts` on (`MarketEnded`), even if nobody wrote CLOSED. MKT_REDEEM still pays only on RESOLVED, MKT_REFUND only on CANCELLED |
 
@@ -415,8 +416,11 @@ disputer proposed it. L is everything else bonded (losing votes, and a losing di
 - **W > 0.** Each winning bond claims `bond + floor(bond × L / W)`. When the whole of W has claimed, the rounding
   dust left in `bond_pool` goes to the protocol fee pot.
 - **Resolver reward (W > 0).** `floor(protocol_fees × resolver_reward_bps / 10,000)` moves from `protocol_fees` to
-  `market.resolver_reward`, out of reach of `withdraw_fees`. The resolver is the first bond on the winner (the Vote's
-  `first` flag); if no vote was on the winner, it is the disputer who proposed it.
+  `market.resolver_reward`, out of reach of `withdraw_fees`. Every winning bond (votes, and the dispute when it
+  proposed the winner) shares it by stake (economics stage; it used to go to the first bond): a claim of stake `s`
+  takes `floor(resolver_reward × s / (W − win_claimed))` and the claim that brings `win_claimed` to W takes the rest,
+  so the claims pay it exactly, each at least `floor(R × s / W)`, in any order. The Vote's `first` flag is kept as a
+  record and decides nothing.
 - **W = 0** (nobody bonded the winner). L goes to the protocol fee pot (NEAR sent it to the treasury), and there is
   no reward.
 
@@ -449,6 +453,8 @@ A cancel refunds traders by collateral (T-1) and returns every bond in full. The
 - The protocol fees may already have been withdrawn (`withdraw_fees` works on an open market; F7 test).
 - The LP fees belong to the LPs and the creator fees to the founder LP units (the creator's own); both are withdrawn
   with LP_WITHDRAW.
+- The creation fee (economics stage) is in `protocol_fees` too, so a market created only to be cancelled still pays
+  it to the Treasury.
 
 ## Choices where the brief left room (the safer one for user funds)
 - **Collateral for the bond floor** is `market_credits`, which does not change after trading ends. All bonds on a
@@ -509,9 +515,9 @@ What `venue_resolution.rs` covers:
 
 ## Deviations from NEAR
 - **Time** is unix seconds, not ticks.
-- **The resolver reward is pulled, not pushed.**
-  - It is set aside on the Market at resolution, then credited to the resolver's Vote and paid by
-    `claim_voter_bond` (or `claim_dispute_bond`).
+- **The resolver reward is pulled, not pushed, and shared.**
+  - It is set aside on the Market at resolution; each winning bond's `claim_voter_bond` (or `claim_dispute_bond`)
+    takes its share by stake. NEAR paid it all to one resolver.
   - It cannot be written to the Vote at resolution: settle on use runs in instructions that do not carry that
     account.
 - **Losing bonds go to the winning side pro rata** (K-2), not to the treasury. They go to the protocol fee pot only
@@ -532,7 +538,8 @@ What `venue_resolution.rs` covers:
 - `total_voters` is a `u8`, so a market takes at most 255 votes (`TooManyVoters`).
   - Someone could fill a market with wrong votes. Each costs a bond that is slashed if it loses, and the vote can
     still be disputed and sent to the committee.
-- `withdraw_fees` before resolution lowers the resolver's reward. It is a share of the fees present at resolution.
+- `withdraw_fees` refuses a market that is not final (`NotFinal`, after settling on use): the voters' reward is a share
+  of the fee pot present at resolution, so the pot cannot leave before it is set aside.
 - On devnet the committee is operator keys (NEAR-PORT N-21). That must be disclosed.
 - The IDL was not regenerated (`--no-idl`). The SDK and indexer need the new instructions, events and accounts from
   it.
@@ -768,3 +775,44 @@ mints `(5, asset, 0)`. The plan carries `parlay` (ticket id, PDA, asset, legs, a
 `outAmount` = the whole note; it spends `(5, marketId, 0)` and mints USDC. `encodeExt` allows a non-zero `recipient`
 only for WITHDRAW, MKT_CREATE and PARLAY_BUY (outcomes 1–4 in bytes `[0, side)`, the rest zero). The SDK README line
 "Actions 12–15 … reject" is stale (outside this brief's files).
+
+# Economics stage
+
+Three rule changes, no account size change (`VenueConfig.creation_fee` was carved in 834274e) and no change to an
+existing instruction's arguments. Two instructions are new: `set_creation_fee(fee)` and `sweep_evidence_pot()`.
+
+## Every correct voter shares the resolver reward
+- `advance::voter_reward(m, stake)`: `left = W − win_claimed` (before this claim is booked); the reward is
+  `resolver_reward` when `stake == left`, else `floor(resolver_reward × stake / left)`, and comes off
+  `m.resolver_reward`. `claim_voter_bond` and `claim_dispute_bond` call it before `winning_share` and
+  `book_winning_claim`. `BondClaimed.reward` carries the share.
+- Order does not matter: each claim gets `floor(R × s / W)` or more, and the claims sum to R exactly (unit tests in
+  `advance.rs`; LiteSVM in `venue_resolution.rs`: three equal bonds in three orders, unequal bonds with a loser, a
+  disputer nobody sided with). A disputer that alone bonded the winner is the whole W, so it keeps the whole reward
+  as before; a disputer that shares the winner with voters shares by stake.
+- A market resolved before the upgrade with `resolver_reward > 0` and no claim yet pays the new rule.
+
+## A creation fee funds each market's resolution
+- MKT_CREATE requires `amount_in ≥ creation_fee + min_liquidity` (`BelowMinLiquidity`), books `creation_fee` into
+  `protocol_fees` and creates the market on `amount_in − creation_fee` (reserves, `market_credits`, LP units).
+  `MarketCreated` appends `creation_fee`; its `liquidity` is net of it. `veiled` is unchanged: the venue reports
+  `minted` = LP units and keeps the vault delta = `amount_in`.
+- On a market nobody trades, `resolver_reward_bps` (5,000 on devnet) of the fee pays the voters and the rest is the
+  Treasury's (`withdraw_fees`). A cancelled market keeps the fee for the Treasury.
+- `set_creation_fee(fee)`: admin only, immediate (it taxes only creation, never an exit), `fee ≤ MAX_CREATION_FEE`
+  (100 mUSDC). `initialize` writes 5 mUSDC. An account from before the upgrade reads 0: no fee until the admin sets
+  one. `require_valid_config` checks the bound too.
+
+## Evidence pots stop locking forfeits
+- `sweep_evidence_pot()`: anyone, on a closed pot of a final market, once `pot.claimed == pot.items` or
+  `EVIDENCE_SWEEP_DELAY` (30 days) has passed since the market became final. It moves `pot.balance` to Treasury USDC
+  (the `to` account is fixed to `TREASURY_USDC`), sets `balance = 0` and `claimed = items`, and emits
+  `EvidencePotSwept { pot, market_id, amount, unclaimed_items }`. A second sweep has nothing to move
+  (`NothingToWithdraw`); an open pot is `EvidencePotOpen`; too early is `EvidenceSweepTooEarly`.
+- "Final since": `resolved_at` for a resolved market. A cancelled market stores no time, so the delay runs from the
+  latest moment the clock could have cancelled it, `max(resolution_deadline, escalated_at + disputed_timeout if
+  escalated) + 1`; an admin cancel is earlier, so its items only get a longer window.
+- The pot has no spare byte for a flag, so the sweep marks itself with `claimed = items`: an unclaimed item cannot
+  coexist with that otherwise. `EVIDENCE_CLAIM` of an item after a sweep fails with `EvidencePotSwept`, before any
+  arithmetic on the emptied balance.
+

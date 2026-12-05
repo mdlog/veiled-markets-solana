@@ -233,7 +233,9 @@ differential vectors that the SDK's TypeScript twin also matches.
 
 - **Private creation.** A creator turns private USDC into creator liquidity with MKT_CREATE and gets an LP note; the
   creator's wallet never appears. The proof binds the metadata hash, the outcome count and both times. The question
-  text is posted to the API; only its hash goes on chain.
+  text is posted to the API; only its hash goes on chain. The venue's creation fee (`creation_fee`, 5 mUSDC by
+  default, admin-set up to 100, 0 = none) goes into the new market's protocol fee pot, so even an untraded market
+  funds its resolvers; the liquidity is the amount less that fee.
 - **Trading and liquidity.** MKT_BUY, MKT_SELL, LP_ADD, LP_WITHDRAW, MKT_REDEEM and MKT_REFUND are all private.
   Devnet fees: 0.5 % protocol and 0.5 % creator on every trade, plus 1 % to LPs on a sell
   ([`venue-init.mts`](scripts/devnet/venue-init.mts)). The creator share goes to the creator's own LP note (the
@@ -249,7 +251,9 @@ Resolution is ported from NEAR and runs in public, wallet-signed instructions.
 - **Disputes.** One dispute per market, with a bond of 3× the total bonded.
 - **Committee.** A dispute, a tie or a dispute timeout goes to a committee. On devnet it has 3 members and a quorum
   of 2, and **the operator holds all three keys** (NEAR-PORT R-9).
-- **Payouts.** Losing bonds go pro rata to the winning side's voters and disputer.
+- **Payouts.** Losing bonds go pro rata to the winning side's voters and disputer. At resolution half the market's
+  protocol fees (`resolver_reward_bps`) are set aside as the resolver reward, and every winning bond shares it by
+  bond: each claim takes `floor(reward_left × bond / winning stake left)`, the last one the rest.
 - **The admin's hand.** The admin can resolve or cancel a market only while no bonded vote exists; otherwise it only
   writes the committee's decision.
 - **Settle on use.** Every resolution instruction, and every venue action 5–10, first applies the stage the clock has
@@ -306,10 +310,11 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
   it fetched). A duplicate verdict names the earlier item's index. Text and receipts are public from the cutoff on.
 - **Payout** is computed by the program at claim time from a rescaled Brier score, `Q = (1 + 2·p_o − Σ p_k²) / 2`, and
   `Δ = Q(after) − Q(refresh)`. Δ > 0 pays the stake plus `stake·Δ`, scaled down if the subsidy cannot cover every
-  gain; Δ < 0 loses `stake·|Δ|`, which stays locked in the pot for good. No move, an unjudged item or a cancelled
-  market returns the stake. Gains come only from the subsidy, so two opposite items net ≤ 0 whoever sends them:
-  hedging is unprofitable without knowing anyone's identity. The funder can take back only the subsidy no item
-  earned; claims never expire.
+  gain; Δ < 0 loses `stake·|Δ|`, which stays in the pot. No move, an unjudged item or a cancelled market returns the
+  stake. Gains come only from the subsidy, so two opposite items net ≤ 0 whoever sends them: hedging is unprofitable
+  without knowing anyone's identity. The funder can take back only the subsidy no item earned. Once the pot is closed,
+  anyone can sweep what it still holds (lost stakes, rounding, unclaimed payouts) to the Treasury, as soon as every
+  item has claimed or 30 days after the market became final; an item not claimed by then cannot claim.
 - **EVIDENCE_CLAIM** (private, relayed) spends the kind-7 note and returns the payout as a USDC note.
 - **The advance.** Before the result, an item judged new information can take a tenth of its stake once, never more
   than it is paid whatever wins (the stake less its worst loss, fixed at the verdict). It is an EVIDENCE_CLAIM of
@@ -530,8 +535,10 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
 - **The twin disagrees in one case.** For a payout above `u64`, the SDK twin reports `MaxPayout` and the program
   reports `Overflow`. The API follows the program (`services/api/VENUE-REPORT.md` W3.7).
 - **A venue market takes at most 255 votes** (`total_voters` is a `u8`).
-- **Fees taken before resolution lower the resolver's reward.**
-- **Fee pots are not refunded on cancel.** Cancelled markets refund traders by collateral and return every bond.
+- **Protocol fees leave a market only once it is final** (`withdraw_fees` refuses an open market), so the voters'
+  share of the fee pot, the creation fee included, cannot be taken before they are paid.
+- **Fee pots are not refunded on cancel.** Cancelled markets refund traders by collateral and return every bond; the
+  creation fee stays in the fee pot for the Treasury.
 - **`PAUSE_TRADING` also stops MKT_SELL.** Holders of a paused market exit by REDEEM or REFUND.
 - **LP economics follow NEAR.** There is no LP fee on a buy, and LP is locked until the market resolves or is
   cancelled.

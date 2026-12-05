@@ -232,6 +232,9 @@ fn claim(
     let mut m = load_pot_market(macc, pot)?;
     require!(item.market_id == pot.market_id, VenueError::EvidenceBadItem);
     require!(!item.claimed, VenueError::EvidenceAlreadyClaimed);
+    // An unclaimed item while every item counts as settled: the pot was swept (`sweep_evidence_pot`), its share gone
+    // to Treasury.
+    require!(pot.claimed < pot.items, VenueError::EvidencePotSwept);
     let ovf = || error!(VenueError::Overflow);
     // What the note still holds: the stake, less the advance if the item took one.
     let rest = item.stake.checked_sub(item.prepaid).ok_or_else(ovf)?;

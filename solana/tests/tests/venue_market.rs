@@ -248,6 +248,9 @@ fn initialize_rejects_bad_params() {
     // Then the good one; after that, the config exists.
     let p = venue_params(auth.pubkey(), env.guardian.pubkey());
     ok(env.send(&[mk(p)], &[&admin]));
+    // A new deployment charges the default creation fee (an upgraded account reads 0 until `set_creation_fee`).
+    assert_eq!(env.venue_config().creation_fee, venue::DEFAULT_CREATION_FEE);
+    assert_eq!(venue::DEFAULT_CREATION_FEE, 5 * USDC);
 }
 
 #[test]
@@ -963,4 +966,112 @@ fn create_survives_a_prefunded_market_address() {
     assert_eq!(a.data.len(), 8 + venue::Market::INIT_SPACE);
     assert_eq!(a.lamports, w.env.svm.minimum_balance_for_rent_exemption(a.data.len()));
     assert_eq!(w.env.venue_market(id).n, 2);
+}
+
+// ------------------------------------------------------------------ the creation fee (economics stage)
+
+/// MKT_CREATE of `amount` (the vault is funded first, as `veiled` does): the creation fee comes out of it.
+fn create_paying(w: &mut W, n: u8, amount: u64, label: &str) -> (Res, u64) {
+    let hash = meta(&format!("fee-{label}-{}", rand::random::<u64>()));
+    fund(w, amount);
+    let r = w.env.venue_create(&w.auth.insecure_clone(), w.auth_usdc, n, amount, hash, 3_600);
+    (r, venue_id(&hash))
+}
+
+/// `set_creation_fee` is the admin's alone, bounded by `MAX_CREATION_FEE`, immediate, and logged.
+#[test]
+fn set_creation_fee_is_the_admins_and_bounded() {
+    let mut w = world();
+    assert_eq!(w.env.venue_config().creation_fee, 0, "the fixture runs the older suites with no fee");
+    let guardian = w.env.guardian.insecure_clone();
+    w.env.svm.airdrop(&guardian.pubkey(), 1_000_000_000).unwrap();
+    assert_code(w.env.venue_set_creation_fee(&guardian, USDC), venue_code_of(VenueError::NotAdmin));
+    let (stranger, _) = w.env.venue_caller(0);
+    assert_code(w.env.venue_set_creation_fee(&stranger, USDC), venue_code_of(VenueError::NotAdmin));
+    let admin = w.env.admin.insecure_clone();
+    assert_code(w.env.venue_set_creation_fee(&admin, venue::MAX_CREATION_FEE + 1), venue_code_of(VenueError::BadConfig));
+    assert_eq!(venue::MAX_CREATION_FEE, 100 * USDC);
+    let s = ok(w.env.venue_set_creation_fee(&admin, venue::MAX_CREATION_FEE));
+    let e = decode_events::<venue::events::CreationFeeSet>(&s.meta.logs);
+    assert_eq!((e.len(), e[0].fee), (1, venue::MAX_CREATION_FEE));
+    assert_eq!(w.env.venue_config().creation_fee, venue::MAX_CREATION_FEE);
+    // No timelock: nothing is pending, the next create pays it.
+    assert_eq!(w.env.venue_config().pending_eta, 0);
+    ok(w.env.venue_set_creation_fee(&admin, 5 * USDC));
+    assert_eq!(w.env.venue_config().creation_fee, 5 * USDC);
+}
+
+/// The fee is taken on top of the liquidity, into the market's protocol fee pot: the reserves, the LP units and the
+/// market's credits are the liquidity alone, and the books still sum to the vault.
+#[test]
+fn the_creation_fee_goes_to_the_fee_pot_and_the_reserves_hold_the_liquidity() {
+    let mut w = world();
+    let admin = w.env.admin.insecure_clone();
+    ok(w.env.venue_set_creation_fee(&admin, 5 * USDC));
+    let vault0 = w.env.vault();
+    let (r, id) = create_paying(&mut w, 2, 105 * USDC, "booked");
+    let s = ok(r);
+    assert_eq!(w.env.vault() - vault0, 105 * USDC, "the vault holds what the creator put in");
+    let m = w.env.venue_market(id);
+    assert_eq!(m.reserves, [50 * USDC, 50 * USDC, 0, 0]);
+    assert_eq!((m.total_lp, m.market_credits, m.protocol_fees), (100 * USDC, 100 * USDC, 5 * USDC));
+    assert_eq!((m.creator_fees, m.lp_fees, m.trader_collateral), (0, 0, 0));
+    assert_eq!(s.meta.return_data.data[..8], (100 * USDC).to_le_bytes(), "the LP note is the liquidity");
+    let e = decode_events::<venue::events::MarketCreated>(&s.meta.logs);
+    assert_eq!((e[0].liquidity, e[0].lp, e[0].creation_fee), (100 * USDC, 100 * USDC, 5 * USDC));
+    w.env.check_venue_solvent(&[id]);
+    // A trade's protocol fee adds to the same pot; the creation fee is never part of the pool's depth or the LPs'.
+    ok(buy(&mut w, id, 1, 10 * USDC));
+    let m = w.env.venue_market(id);
+    assert!(m.protocol_fees > 5 * USDC);
+    w.env.check_venue_solvent(&[id]);
+    // 3 outcomes: 30 USDC of liquidity over 3 outcomes, 5 to the pot.
+    let (r, id3) = create_paying(&mut w, 3, 35 * USDC, "three");
+    ok(r);
+    let m = w.env.venue_market(id3);
+    assert_eq!((m.reserves, m.total_lp, m.protocol_fees), ([10 * USDC, 10 * USDC, 10 * USDC, 0], 30 * USDC, 5 * USDC));
+    w.env.check_venue_solvent(&[id, id3]);
+}
+
+/// A create must bring `creation_fee + min_liquidity`; one micro-USDC less is refused and moves nothing.
+#[test]
+fn a_create_below_the_fee_plus_min_liquidity_is_refused() {
+    let mut w = world();
+    let admin = w.env.admin.insecure_clone();
+    ok(w.env.venue_set_creation_fee(&admin, 5 * USDC));
+    let min = w.env.venue_config().min_liquidity;
+    let hash = meta("fee-too-little");
+    let id = venue_id(&hash);
+    let a = w.auth.insecure_clone();
+    // The fee alone, or the minimum liquidity alone, is not enough.
+    for amount in [5 * USDC, min, 5 * USDC + min - 1] {
+        assert_code(w.env.venue_create(&a, w.auth_usdc, 2, amount, hash, 3_600), venue_code_of(VenueError::BelowMinLiquidity));
+        assert!(!w.env.venue_market_exists(id));
+    }
+    let (r, id) = create_paying(&mut w, 2, 5 * USDC + min, "exact");
+    ok(r);
+    let m = w.env.venue_market(id);
+    assert_eq!((m.market_credits, m.total_lp, m.protocol_fees), (min, min, 5 * USDC));
+    w.env.check_venue_solvent(&[id]);
+}
+
+/// Fee 0 (an upgraded config until the admin sets one, or set back to 0) is the pre-fee create, byte for byte.
+#[test]
+fn a_zero_creation_fee_creates_exactly_as_before() {
+    let mut w = world();
+    let admin = w.env.admin.insecure_clone();
+    ok(w.env.venue_set_creation_fee(&admin, 7 * USDC));
+    ok(w.env.venue_set_creation_fee(&admin, 0));
+    let (r, id) = create_paying(&mut w, 2, 100 * USDC, "zero");
+    let s = ok(r);
+    let m = w.env.venue_market(id);
+    assert_eq!(m.reserves, [50 * USDC, 50 * USDC, 0, 0]);
+    assert_eq!((m.total_lp, m.market_credits, m.protocol_fees), (100 * USDC, 100 * USDC, 0));
+    let e = decode_events::<venue::events::MarketCreated>(&s.meta.logs);
+    assert_eq!((e[0].liquidity, e[0].lp, e[0].creation_fee), (100 * USDC, 100 * USDC, 0));
+    // The minimum is min_liquidity alone again.
+    let min = w.env.venue_config().min_liquidity;
+    let (r, id2) = create_paying(&mut w, 2, min, "zero-min");
+    ok(r);
+    w.env.check_venue_solvent(&[id, id2]);
 }

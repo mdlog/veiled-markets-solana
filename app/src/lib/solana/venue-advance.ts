@@ -274,17 +274,27 @@ export function applyEscalation(market: VenueMarketState, r: VenueRules, now: nu
   return m;
 }
 
-/** What `claim_voter_bond` pays a vote: the bond if cancelled; a winning vote its bond, its K-2 share and the reward if first. */
-export function voterClaim(m: VenueMarketState, vote: { outcome: number; bond: bigint; first: boolean }): bigint {
+/**
+ * A winning bond's part of the resolver reward still owed (advance.rs `voter_reward`): every winning bond shares it by
+ * stake, `floor(resolverReward × stake / (W − winClaimed))`, and the claim that brings winClaimed to W takes the rest,
+ * so the claims pay it exactly in any order.
+ */
+export function voterReward(m: VenueMarketState, stake: bigint): bigint {
+  const left = winLose(m).win - m.winClaimed;
+  return stake >= left ? m.resolverReward : (m.resolverReward * stake) / left;
+}
+
+/** What `claim_voter_bond` pays a vote: the bond if cancelled; a winning vote its bond, its K-2 share and its part of the reward. */
+export function voterClaim(m: VenueMarketState, vote: { outcome: number; bond: bigint; first?: boolean }): bigint {
   if (!isFinal(m)) throw new VenueRuleError('NotFinal', 'Bonds are claimable once the market is resolved or cancelled.');
   if (m.status === VENUE_STATUS.CANCELLED) return vote.bond;
   if (vote.outcome !== m.winner) return 0n;
   const { win, lose } = winLose(m);
   const share = win === 0n ? 0n : (vote.bond * lose) / win;
-  return vote.bond + share + (vote.first ? m.resolverReward : 0n);
+  return vote.bond + share + voterReward(m, vote.bond);
 }
 
-/** What `claim_dispute_bond` pays the disputer: the bond if cancelled; won, the bond, its share and the reward if nobody voted it. */
+/** What `claim_dispute_bond` pays the disputer: the bond if cancelled; won, the bond, its share and its part of the reward. */
 export function disputeClaim(m: VenueMarketState): bigint {
   if (!hasDispute(m)) throw new VenueRuleError('NotDisputer', 'This market has no dispute.');
   if (m.disputeClaimed) throw new VenueRuleError('AlreadyClaimed', 'The dispute bond was already claimed.');
@@ -293,5 +303,5 @@ export function disputeClaim(m: VenueMarketState): bigint {
   if (m.disputeOutcome !== m.winner) throw new VenueRuleError('LosingDispute', 'The dispute lost, so its bond was shared among the winning voters.');
   const { win, lose } = winLose(m);
   const share = win === 0n ? 0n : (m.disputeBond * lose) / win;
-  return m.disputeBond + share + ((m.bonds[m.winner - 1] ?? 0n) === 0n ? m.resolverReward : 0n);
+  return m.disputeBond + share + voterReward(m, m.disputeBond);
 }

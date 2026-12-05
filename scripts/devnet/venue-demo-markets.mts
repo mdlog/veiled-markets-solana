@@ -67,7 +67,7 @@ const MUSDC = new PublicKey(PM_AMM_USDC.devnet);
 const CLUSTER = 1;
 const ARTIFACTS = { wasmUrl: `${REPO}/circuits/build/spend_v2.wasm`, zkeyUrl: `${REPO}/circuits/build/spend_v2_final.zkey` };
 const USDC_CLASS = { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
-const LIQUIDITY = 50_000_000n; // per market: deep enough for 25 % parlay leg caps
+const LIQUIDITY = 50_000_000n; // per market: deep enough for 25 % parlay leg caps (the live creation fee is spent on top)
 const DEPOSIT = 250_000_000n;
 const OUT = EVENTS ? `${DIR}/venue-event-markets.json` : `${DIR}/venue-demo-markets.json`;
 const utc = (iso: string) => BigInt(Date.parse(iso) / 1000);
@@ -477,14 +477,16 @@ async function create(spec: Spec) {
   }));
   const market = new PublicKey(meta.market_pda);
   const marketId = BigInt(meta.market_id);
-  await ensureNote(LIQUIDITY);
-  const { trees, notes } = await sync();
-  const note = usdcNotes(notes).find((n) => n.amount >= LIQUIDITY)!;
   const cfg = await again('config', () => api.config());
+  // The venue books its creation fee into the market's fee pot and pools the rest: spend LIQUIDITY + the fee.
+  const amount = LIQUIDITY + BigInt(cfg.venue?.creation_fee ?? '0');
+  await ensureNote(amount);
+  const { trees, notes } = await sync();
+  const note = usdcNotes(notes).find((n) => n.amount >= amount)!;
   const n = spec.outcomeLabels.length;
-  const q = await again('quote', () => api.quote({ action: 'mkt_create', amount: LIQUIDITY, market: market.toBase58(), side: n, slippageBps: 300 }));
+  const q = await again('quote', () => api.quote({ action: 'mkt_create', amount, market: market.toBase58(), side: n, slippageBps: 300 }));
   const plan = planTransact({
-    keys, tree: trees.get(note.tree), notes: [note], action: ACTION.MKT_CREATE, side: n, market, marketId, outAmount: LIQUIDITY,
+    keys, tree: trees.get(note.tree), notes: [note], action: ACTION.MKT_CREATE, side: n, market, marketId, outAmount: amount,
     fee: BigInt(q.relayer_fee), maxFee: BigInt(cfg.fees.max_fee!), minOutput: 0n, recipient: null, programId: PROGRAM_ID, cluster: CLUSTER,
     feeRecipient: cfg.relayer.fee_account!, validUntil: BigInt(q.valid_until_suggested), now: BigInt(await chainNow()),
     create: { metadataHash: hexToBytes(meta.hash), closeTs: spec.closeTs, resolutionDeadline: spec.resolutionDeadline },
@@ -498,7 +500,7 @@ async function create(spec: Spec) {
   if (signers.some((k) => k.equals(user.publicKey) || k.equals(userUsdc))) throw new Error(`${spec.key}: the user's key or mUSDC account is in the transaction`);
   const leaves = eventsFromTransaction(tx).find((e): e is LeavesEvent => e.name === 'Leaves');
   if (leaves) await waitFor('the indexer', async () => (await api.treeRoot()).next_index >= Number(leaves.index + 2n));
-  console.log(`${spec.key}: market ${marketId} ${market.toBase58()}, ${n} outcomes, ${Number(LIQUIDITY) / 1e6} mUSDC: ${explorer(res.signature)}`);
+  console.log(`${spec.key}: market ${marketId} ${market.toBase58()}, ${n} outcomes, ${Number(amount) / 1e6} mUSDC (creation fee included): ${explorer(res.signature)}`);
   return { key: spec.key, question: spec.question, outcomes: spec.outcomeLabels, market: market.toBase58(), marketId: marketId.toString(), signature: res.signature };
 }
 

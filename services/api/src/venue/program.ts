@@ -332,6 +332,8 @@ export interface VenueConfigInfo {
   lpFeeBps: number;
   minTrade: bigint;
   minLiquidity: bigint;
+  /** What every new market pays into its fee pot out of the create amount (micro-USDC; 0 = none, as before the fee). */
+  creationFee: bigint;
   maxBuyBps: number;
   paused: number;
   voteWindow: number;
@@ -659,6 +661,7 @@ export class VenueProgram {
       lpFeeBps: num(pick(c, 'lp_fee_bps')),
       minTrade: big(pick(c, 'min_trade')),
       minLiquidity: big(pick(c, 'min_liquidity')),
+      creationFee: big(pick(c, 'creation_fee')),
       maxBuyBps: num(pick(c, 'max_buy_bps')),
       paused: num(pick(c, 'paused')),
       voteWindow: num(pick(c, 'vote_window')),

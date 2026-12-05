@@ -383,6 +383,7 @@ describe('/v1/config venue', () => {
       fees: { protocol_bps: 100, creator_bps: 100, lp_bps: 100 },
       min_trade: '1000000',
       min_liquidity: '10000000',
+      creation_fee: '0',
       max_buy_bps: 1_000,
       close_time: {
         min_delay_sec: CREATE_CLOSE_MIN_DELAY,

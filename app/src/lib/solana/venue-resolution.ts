@@ -134,6 +134,8 @@ export function venueParamsOf(v: VenueSettings, c: Pick<ConfigResponse, 'usdc_mi
     lpFeeBps: v.fees.lp_bps,
     minTrade: BigInt(v.min_trade),
     minLiquidity: BigInt(v.min_liquidity),
+    // An API from before the creation fee does not send it: none.
+    creationFee: BigInt(v.creation_fee ?? '0'),
     maxBuyBps: v.max_buy_bps,
     paused: v.paused.bits,
     winnerClaimPriority: r.winner_claim_priority_sec,

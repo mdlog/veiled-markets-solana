@@ -162,6 +162,8 @@ export interface ConfigFields {
   winnerClaimPriority: number;
   /** K-2: the vote bond floor, bps of the market's collateral (0 = the flat vote bond only). */
   bondFloorBps?: number;
+  /** What every new market pays into its fee pot (micro-USDC; 0 = none). */
+  creationFee?: bigint;
 }
 
 export const configFields = (over: Partial<ConfigFields> = {}): ConfigFields => ({
@@ -210,6 +212,7 @@ export async function encodeConfig(c: ConfigFields): Promise<Buffer> {
     winner_claim_priority: bn(c.winnerClaimPriority),
     pending_eta: bn(0),
     bond_floor_bps: c.bondFloorBps ?? 0,
+    creation_fee: bn(c.creationFee ?? 0n),
   }));
 }
 

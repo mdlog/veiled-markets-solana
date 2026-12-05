@@ -200,8 +200,9 @@ pub struct Market {
     /// Bonds this market holds in the vault: the votes' and the dispute's, less what claims paid out. After a
     /// resolution it also holds the losing bonds until the winners claim their share (K-2).
     pub bond_pool: u64,
-    /// The resolver's reward, set aside from `protocol_fees` at resolution and paid with the resolver's claim
-    /// (N-23: pulled, not pushed). It is part of the vault's books, never of `withdraw_fees`.
+    /// The resolver reward still owed: set aside from `protocol_fees` at resolution and paid out pro rata by stake
+    /// with the winning bonds' claims (`advance::voter_reward`; N-23: pulled, not pushed). It is part of the vault's
+    /// books, never of `withdraw_fees`.
     pub resolver_reward: u64,
     /// Winning stake (bonds on the winning side) already claimed: when it reaches the whole winning stake, the
     /// rounding dust left in `bond_pool` goes to the fee pot.
@@ -247,11 +248,12 @@ pub struct Vote {
     pub voter: Pubkey,
     /// 1-based outcome.
     pub outcome: u8,
-    /// The first bond on this outcome: its voter is the market's resolver if the outcome wins (NEAR's first voter).
+    /// The first bond on this outcome (NEAR's first voter). Kept for the layout and the record: since the economics
+    /// stage every winning bond shares the resolver reward pro rata, so it no longer decides who is paid.
     pub first: bool,
     /// Micro-USDC bonded.
     pub bond: u64,
-    /// The resolver reward credited to this vote (at claim time; N-23).
+    /// The resolver reward credited to this vote (its pro-rata share, at claim time; N-23).
     pub reward: u64,
     pub voted_at: i64,
     /// A link to the reasoning behind the vote (e.g. the AI resolver's signed receipt), ≤ 300 bytes.

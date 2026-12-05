@@ -1,15 +1,20 @@
 //! The public evidence instructions (design §4.2): `open_evidence_pot` and `close_evidence_pot` (admin),
-//! `refresh_forecast` and `judge_evidence` (the pot's judge). The private actions are in `execute.rs`.
+//! `refresh_forecast` and `judge_evidence` (the pot's judge), `sweep_evidence_pot` (anyone). The private actions are
+//! in `execute.rs`.
 use anchor_lang::prelude::*;
 
 use super::execute::{load_item, slot_of, store_item, winner_of};
 use super::math;
 use super::state::EvidencePot;
-use crate::constants::{CONFIG_SEED, EVIDENCE_POT_SEED, MARKET_SEED, TOKEN_PROGRAM_ID, VERDICT_IRRELEVANT, VERDICT_NEW};
+use crate::constants::{
+    CONFIG_SEED, EVIDENCE_POT_SEED, EVIDENCE_SWEEP_DELAY, MARKET_SEED, TOKEN_PROGRAM_ID, TREASURY_USDC, VERDICT_IRRELEVANT,
+    VERDICT_NEW,
+};
 use crate::errors::VenueError;
-use crate::events::{EvidenceJudged, EvidencePotClosed, EvidencePotOpened, ForecastRefreshed};
-use crate::instructions::resolution::{pay_from_vault, pull_bond, require_usdc_of, settle};
+use crate::events::{EvidenceJudged, EvidencePotClosed, EvidencePotOpened, EvidencePotSwept, ForecastRefreshed};
+use crate::instructions::resolution::{pay_from_vault, pull_bond, require_usdc_of, settle, vault_balance};
 use crate::state::{Market, VenueConfig};
+use crate::token::{read_token_account, transfer_from_vault};
 
 #[derive(Accounts)]
 pub struct OpenEvidencePot<'info> {
@@ -225,8 +230,8 @@ pub struct CloseEvidencePot<'info> {
 
 /// Admin, once the market is final: pays the funder `subsidy − G`, G = the gains the items can still claim
 /// (`math::gains_owed` for the winner; 0 on a cancelled market, where every stake refunds), and marks the pot
-/// closed. What stays covers every claim; a forfeited part of a stake stays with it (nothing moves it). Claims
-/// keep working after this.
+/// closed. What stays covers every claim; the forfeited parts of stakes and the rounding dust stay too, until
+/// `sweep_evidence_pot` moves them to Treasury. Claims keep working after this.
 pub fn handle_close_evidence_pot(mut ctx: Context<CloseEvidencePot>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let actor = ctx.accounts.admin.key();
@@ -266,5 +271,83 @@ pub fn handle_close_evidence_pot(mut ctx: Context<CloseEvidencePot>) -> Result<(
         funder: pot.funder,
         balance: pot.balance,
     });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct SweepEvidencePot<'info> {
+    /// Anyone: the sweep only moves what no claim can take any more, and only to Treasury.
+    pub caller: Signer<'info>,
+    /// The venue PDA: signs the vault transfer.
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Box<Account<'info, VenueConfig>>,
+    /// Final already: `close_evidence_pot` settled it and wrote the result.
+    #[account(seeds = [MARKET_SEED, market.id.to_le_bytes().as_ref()], bump = market.bump)]
+    pub market: Box<Account<'info, Market>>,
+    #[account(mut, seeds = [EVIDENCE_POT_SEED, market.id.to_le_bytes().as_ref()], bump = pot.bump)]
+    pub pot: Box<Account<'info, EvidencePot>>,
+    /// CHECK: the venue's vault, checked against the config and read as a token account.
+    #[account(mut, address = config.vault @ VenueError::BadVault)]
+    pub vault: UncheckedAccount<'info>,
+    /// CHECK: `veiled`'s Treasury USDC account and nothing else, as for `withdraw_fees` (F-01); mint checked in the
+    /// handler.
+    #[account(mut, address = TREASURY_USDC @ VenueError::BadTokenAccount)]
+    pub to: UncheckedAccount<'info>,
+    /// CHECK: SPL Token.
+    #[account(address = TOKEN_PROGRAM_ID)]
+    pub token_program: UncheckedAccount<'info>,
+}
+
+/// When `m` became final, for the sweep delay. A resolved market records it (`resolved_at`). A cancelled one does
+/// not, so this is the latest time the clock cancels it: one second past `resolution_deadline` (`advance` step 4),
+/// or, for a market the committee held, past `escalated_at + disputed_timeout` (step 3c) when that is later. An admin
+/// cancel comes before the resolution deadline, so this can only lengthen its claim window, never shorten it.
+pub fn final_since(m: &Market, cfg: &VenueConfig) -> i64 {
+    if m.is_resolved() {
+        return m.resolved_at;
+    }
+    let mut t = m.resolution_deadline;
+    if m.escalation_tier != 0 {
+        t = t.max(m.escalated_at.saturating_add(cfg.disputed_timeout));
+    }
+    t.saturating_add(1)
+}
+
+/// Anyone, on a closed pot of a final market, once every item has claimed or `EVIDENCE_SWEEP_DELAY` (30 days) has
+/// passed since the market became final (`final_since`): moves what the pot still holds (the forfeited parts of
+/// stakes, the rounding dust, and what the unclaimed items would have been paid) to `veiled`'s Treasury USDC, the
+/// only place protocol money goes. The pot has no spare byte for a flag, so the sweep counts every item as settled
+/// (`claimed = items`): an unclaimed item then meets `claimed == items`, which no claim can reach otherwise, and
+/// EVIDENCE_CLAIM refuses it with `EvidencePotSwept`.
+pub fn handle_sweep_evidence_pot(ctx: Context<SweepEvidencePot>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let pot_key = ctx.accounts.pot.key();
+    let a = &ctx.accounts;
+    let pot = &a.pot;
+    require!(pot.closed, VenueError::EvidencePotOpen);
+    require!(a.market.is_final(), VenueError::NotFinal);
+    let all_claimed = pot.claimed >= pot.items;
+    let after_delay = now >= final_since(&a.market, &a.config).saturating_add(EVIDENCE_SWEEP_DELAY);
+    require!(all_claimed || after_delay, VenueError::EvidenceSweepTooEarly);
+    let amount = pot.balance;
+    require!(amount > 0, VenueError::NothingToWithdraw);
+    let to = read_token_account(&a.to.to_account_info())?;
+    require!(to.mint == a.config.usdc_mint, VenueError::BadMint);
+    let vault = a.vault.to_account_info();
+    let before = vault_balance(&vault, &a.config)?;
+    transfer_from_vault(
+        &a.token_program.to_account_info(),
+        &vault,
+        &a.to.to_account_info(),
+        &a.config.to_account_info(),
+        amount,
+    )?;
+    let after = vault_balance(&vault, &a.config)?;
+    require!(after == before.checked_sub(amount).ok_or(error!(VenueError::Overflow))?, VenueError::Transfer);
+    let pot = &mut ctx.accounts.pot;
+    let unclaimed_items = pot.items.saturating_sub(pot.claimed);
+    pot.balance = 0;
+    pot.claimed = pot.items;
+    emit!(EvidencePotSwept { pot: pot_key, market_id: pot.market_id, amount, unclaimed_items });
     Ok(())
 }

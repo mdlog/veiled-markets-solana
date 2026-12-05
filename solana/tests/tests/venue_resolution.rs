@@ -558,13 +558,14 @@ fn bonded_vote_lifecycle_redeem_settles_and_claims_pay_k2_shares() {
     books(&w);
     // Already final.
     assert_code(crank(&mut w, id, Crank::Confirm, &ak), code(VenueError::WrongStage));
-    // Claims: W = 2 bonds, L = 1 bond. Each winner gets bond + floor(bond / 2); the first bond also the reward.
+    // Claims: W = 2 bonds, L = 1 bond. Each winner gets bond + floor(bond / 2) and half the reward (the first claim
+    // floor(R / 2), the last what is left), whoever bonded first.
     let share = bond / 2;
     let pa = claimed(&mut w, id, &a);
-    assert_eq!(pa, bond + share + reward);
+    assert_eq!(pa, bond + share + reward / 2);
     let fees_before_last = w.env.venue_market(id).protocol_fees;
     let pb = claimed(&mut w, id, &b);
-    assert_eq!(pb, bond + share);
+    assert_eq!(pb, bond + share + (reward - reward / 2));
     let dust = 3 * bond + reward - pa - pb;
     let m = w.env.venue_market(id);
     assert_eq!((m.bond_pool, m.resolver_reward, m.win_claimed), (0, 0, 2 * bond));
@@ -794,9 +795,10 @@ fn dispute_escalation_and_a_committee_decision_for_the_disputer() {
     // W = C's bond + the dispute bond = 10 bonds; L = A's and B's = 2 bonds.
     let share_c = bond * 2 / 10;
     let share_d = (9 * bond as u128 * 2 * bond as u128 / (10 * bond as u128)) as u64;
-    assert_eq!(claimed(&mut w, id, &c), bond + share_c + reward, "C: the first bond on the winner is the resolver");
+    // The reward is shared by stake too: C is 1 of the 10 winning bonds, the disputer 9 (and claims last: the rest).
+    assert_eq!(claimed(&mut w, id, &c), bond + share_c + reward / 10, "C: a tenth of the reward");
     let pd = claimed_dispute(&mut w, id, &d);
-    assert_eq!(pd, 9 * bond + share_d, "the disputer shares the losing bonds; no reward (a voter bonded the outcome)");
+    assert_eq!(pd, 9 * bond + share_d + (reward - reward / 10), "the disputer shares the losing bonds and the reward");
     assert_eq!(claimed(&mut w, id, &a), 0);
     assert_eq!(claimed(&mut w, id, &b), 0);
     let m = w.env.venue_market(id);
@@ -836,9 +838,11 @@ fn a_committee_decision_for_the_voted_outcome_slashes_the_disputer() {
     let r = decode_events::<ev::Resolved>(&s.meta.logs);
     assert_eq!((r[0].winner, r[0].by, r[0].slashed), (1, venue::BY_COMMITTEE, 10 * bond));
     books(&w);
-    // W = 2 bonds (A, B); L = C's bond + the dispute's 9 = 10 bonds: each winner gets 5 bonds on top of its own.
-    assert_eq!(claimed(&mut w, id, &a), 6 * bond + fees / 2);
-    assert_eq!(claimed(&mut w, id, &b), 6 * bond);
+    // W = 2 bonds (A, B); L = C's bond + the dispute's 9 = 10 bonds: each winner gets 5 bonds on top of its own, and
+    // half the reward R = fees / 2.
+    let reward = fees / 2;
+    assert_eq!(claimed(&mut w, id, &a), 6 * bond + reward / 2);
+    assert_eq!(claimed(&mut w, id, &b), 6 * bond + (reward - reward / 2));
     assert_eq!(claimed(&mut w, id, &c), 0);
     assert_code(claim_dispute(&mut w, id, &d), code(VenueError::LosingDispute));
     assert_eq!(w.env.venue_market(id).bond_pool, 0);
@@ -1070,7 +1074,7 @@ fn set_committee_bounds() {
 // ------------------------------------------------------------------ slashing (K-2) and the resolver reward
 
 /// The winners' shares are floored; the dust left when the last winning bond claims goes to the fee pot, never to
-/// a claimant. The resolver is the first bond on the winner.
+/// a claimant.
 #[test]
 fn slashing_sums_floor_and_sweep_the_dust() {
     let mut w = world();
@@ -1141,7 +1145,7 @@ fn nobody_bonded_the_winner_so_the_bonds_go_to_the_fee_pot() {
 }
 
 /// NEAR `reward bps change`: the live `resolver_reward_bps` at the resolution sets the reward; it is pulled with
-/// the resolver's claim and recorded on the Vote.
+/// the winning claims, each its share by bond, and recorded on the Vote.
 #[test]
 fn the_resolver_reward_follows_the_live_bps_and_is_paid_at_claim() {
     let mut w = world();
@@ -1161,20 +1165,262 @@ fn the_resolver_reward_follows_the_live_bps_and_is_paid_at_claim() {
     assert_eq!(w.env.venue_market(id).resolver_reward, reward);
     // The reward is not in the withdrawable fee pot any more.
     assert_eq!(w.env.venue_market(id).protocol_fees, fees - reward);
-    // B is not the resolver; A is.
-    assert_eq!(claimed(&mut w, id, &b), bond + bond / 2);
+    // A bonded first and B second: each takes half of the reward whatever the order (B claims first here).
+    assert_eq!(claimed(&mut w, id, &b), bond + bond / 2 + reward / 2);
+    let rest = reward - reward / 2;
     let s = {
         let before = w.env.balance(&a.usdc);
         let s = ok(claim_vote(&mut w, id, &a));
-        assert_eq!(w.env.balance(&a.usdc) - before, bond + bond / 2 + reward);
+        assert_eq!(w.env.balance(&a.usdc) - before, bond + bond / 2 + rest);
         s
     };
     let e = decode_events::<ev::BondClaimed>(&s.meta.logs);
-    assert_eq!((e[0].bond, e[0].slash_share, e[0].reward, e[0].paid), (bond, bond / 2, reward, bond + bond / 2 + reward));
+    assert_eq!((e[0].bond, e[0].slash_share, e[0].reward, e[0].paid), (bond, bond / 2, rest, bond + bond / 2 + rest));
     assert_eq!(claimed(&mut w, id, &c), 0);
     let m = w.env.venue_market(id);
     assert_eq!((m.resolver_reward, m.bond_pool), (0, 0));
     books(&w);
+}
+
+/// `withdraw_fees` of `amount` from market `id` to `veiled`'s Treasury USDC, by the admin.
+fn withdraw_fees(w: &mut W, id: u64, amount: u64) -> Res {
+    let a = admin(w);
+    let ix = Instruction {
+        program_id: VENUE,
+        accounts: venue::accounts::WithdrawFees {
+            admin: a.pubkey(),
+            config: VENUE_CONFIG,
+            market: mk(id),
+            vault: VENUE_VAULT,
+            venue: VENUE_CONFIG,
+            to: TREASURY_ADDRESS,
+            token_program: TOKEN_PROGRAM_ID,
+        }
+        .to_account_metas(None),
+        data: venue::instruction::WithdrawFees { market: mk(id), amount }.data(),
+    };
+    send1(w, ix, &a)
+}
+
+/// Claims `v`'s vote and returns its `BondClaimed` (bond, slash share, reward, paid), checking `paid` reached `v`.
+fn claim_event(w: &mut W, id: u64, v: &Who) -> (u64, u64, u64, u64) {
+    let before = w.env.balance(&v.usdc);
+    let s = ok(claim_vote(w, id, v));
+    books(w);
+    let e = decode_events::<ev::BondClaimed>(&s.meta.logs);
+    assert_eq!(e.len(), 1);
+    assert_eq!(w.env.balance(&v.usdc) - before, e[0].paid);
+    (e[0].bond, e[0].slash_share, e[0].reward, e[0].paid)
+}
+
+/// The economics stage: a quorum is 3 voters, and every one who voted the winner shares the resolver reward by bond,
+/// not only the first. Three equal bonds, all on the winner, claimed in three orders: each gets floor(R / 3) or one
+/// micro-USDC more, and the claims pay R exactly.
+#[test]
+fn every_correct_voter_shares_the_reward_in_any_claim_order() {
+    let mut w = world();
+    for order in [[0usize, 1, 2], [2, 1, 0], [1, 2, 0]] {
+        let id = create(&mut w, 2, 100 * USDC);
+        ok(buy(&mut w, id, 1, 20 * USDC));
+        ok(buy(&mut w, id, 2, 10 * USDC));
+        let voters = [who(&mut w), who(&mut w), who(&mut w)];
+        let close_ts = w.env.venue_market(id).close_ts;
+        w.env.set_time(close_ts);
+        let bond = bond_now(&w, id);
+        for v in &voters {
+            ok(vote(&mut w, id, v, 1));
+        }
+        assert_eq!(w.env.venue_vote(id, &voters[1].key()).unwrap().first, false, "only the first bond is `first`");
+        let dd = w.env.venue_market(id).dispute_deadline;
+        w.env.set_time(dd + 1);
+        settle(&mut w, id);
+        let m = w.env.venue_market(id);
+        let r = m.resolver_reward;
+        assert!(r > 0);
+        assert_eq!(m.win_lose().unwrap(), (3 * bond, 0));
+        let mut rewards = [0u64; 3];
+        for &i in &order {
+            let (b, share, reward, paid) = claim_event(&mut w, id, &voters[i]);
+            assert_eq!((b, share, paid), (bond, 0, bond + reward));
+            rewards[i] = reward;
+        }
+        assert_eq!(rewards.iter().sum::<u64>(), r, "the claims pay R exactly");
+        assert!(rewards.iter().all(|&x| x == r / 3 || x == r / 3 + 1), "{rewards:?} of {r}");
+        let m = w.env.venue_market(id);
+        assert_eq!((m.resolver_reward, m.bond_pool, m.win_claimed), (0, 0, 3 * bond));
+    }
+}
+
+/// Unequal bonds (the bond follows the live `vote_bond`) and a losing vote: the losing bond is split by
+/// `winning_share` as before, and the reward by bond, each winner getting at least floor(R × bond / W).
+#[test]
+fn unequal_winning_bonds_share_the_reward_pro_rata_and_the_losers_bond() {
+    let mut w = world();
+    let id = create(&mut w, 2, 100 * USDC);
+    ok(buy(&mut w, id, 1, 20 * USDC));
+    ok(buy(&mut w, id, 2, 20 * USDC));
+    let (a, b, c, d) = (who(&mut w), who(&mut w), who(&mut w), who(&mut w));
+    let close_ts = w.env.venue_market(id).close_ts;
+    w.env.set_time(close_ts);
+    let bond_a = bond_now(&w, id);
+    ok(vote(&mut w, id, &a, 1));
+    ok(reconfigure(&mut w, venue::TimelockedUpdate { vote_bond: Some(3 * USDC), ..Default::default() }));
+    ok(vote(&mut w, id, &b, 1));
+    ok(reconfigure(&mut w, venue::TimelockedUpdate { vote_bond: Some(2 * USDC), ..Default::default() }));
+    ok(vote(&mut w, id, &c, 2));
+    ok(vote(&mut w, id, &d, 1));
+    assert!(bond_a < 2 * USDC);
+    let bonds = [(&b, 3 * USDC), (&d, 2 * USDC), (&a, bond_a)];
+    let dd = w.env.venue_market(id).dispute_deadline;
+    w.env.set_time(dd + 1);
+    settle(&mut w, id);
+    let m = w.env.venue_market(id);
+    let (win, lose) = m.win_lose().unwrap();
+    assert_eq!((win, lose), (5 * USDC + bond_a, 2 * USDC));
+    let r = m.resolver_reward;
+    assert!(r > 0);
+    // B, D, then A (the first bond, which claims last and takes what is left).
+    let (mut r_left, mut w_left, mut sum) = (r, win, 0);
+    for (v, bond) in bonds {
+        let (got_bond, share, reward, paid) = claim_event(&mut w, id, v);
+        let expect = if bond == w_left { r_left } else { (r_left as u128 * bond as u128 / w_left as u128) as u64 };
+        assert_eq!((got_bond, share, reward), (bond, (bond as u128 * lose as u128 / win as u128) as u64, expect));
+        assert_eq!(paid, bond + share + reward);
+        assert!(reward >= (r as u128 * bond as u128 / win as u128) as u64, "never below its pro-rata floor");
+        r_left -= reward;
+        w_left -= bond;
+        sum += reward;
+    }
+    assert_eq!(sum, r);
+    // The losing vote is paid nothing.
+    assert_eq!(claim_event(&mut w, id, &c), (0, 0, 0, 0));
+    let m = w.env.venue_market(id);
+    assert_eq!((m.resolver_reward, m.bond_pool), (0, 0));
+}
+
+/// Unchanged: a disputer whose outcome nobody voted, and which the committee confirms, is the whole winning stake, so
+/// it takes the losing bonds and the whole reward (NEAR's disputer-as-resolver).
+#[test]
+fn a_disputer_nobody_sided_with_takes_the_whole_reward() {
+    let mut w = world();
+    let id = create(&mut w, 2, 100 * USDC);
+    ok(buy(&mut w, id, 1, 20 * USDC));
+    let (m1, m2, _m3) = committee3(&mut w);
+    let (a, b, c) = (who(&mut w), who(&mut w), who(&mut w));
+    let close_ts = w.env.venue_market(id).close_ts;
+    w.env.set_time(close_ts);
+    for v in [&a, &b, &c] {
+        ok(vote(&mut w, id, v, 1));
+    }
+    let bond = w.env.venue_vote(id, &a.key()).unwrap().bond;
+    let vd = w.env.venue_market(id).voting_deadline;
+    w.env.set_time(vd + 1);
+    let d = who(&mut w);
+    ok(dispute(&mut w, id, &d, 2));
+    let k = w.auth.insecure_clone();
+    ok(crank(&mut w, id, Crank::Escalate, &k));
+    ok(cvote(&mut w, id, &m1, 2));
+    ok(cvote(&mut w, id, &m2, 2));
+    ok(finalize(&mut w, id, &[&m1, &m2]));
+    let fees = w.env.venue_market(id).protocol_fees;
+    let s = settle(&mut w, id);
+    let r = decode_events::<ev::Resolved>(&s.meta.logs);
+    assert_eq!((r[0].winner, r[0].by, r[0].resolver_reward), (2, venue::BY_DISPUTE, fees / 2));
+    assert_eq!(w.env.venue_market(id).win_lose().unwrap(), (9 * bond, 3 * bond));
+    for v in [&a, &b, &c] {
+        assert_eq!(claimed(&mut w, id, v), 0);
+    }
+    assert_eq!(claimed_dispute(&mut w, id, &d), 9 * bond + 3 * bond + fees / 2);
+    let m = w.env.venue_market(id);
+    assert_eq!((m.resolver_reward, m.bond_pool), (0, 0));
+    books(&w);
+}
+
+/// The creation fee funds the resolution: on a market nobody traded, the fee is the whole protocol fee pot, so half of
+/// it pays the voters (shared by bond) and `withdraw_fees` sends the other half to Treasury.
+#[test]
+fn the_voters_share_half_the_creation_fee_on_a_market_with_no_trades() {
+    let mut w = world();
+    let a = admin(&w);
+    ok(w.env.venue_set_creation_fee(&a, 5 * USDC));
+    // 105 USDC in: 100 of liquidity, 5 to the fee pot.
+    let id = create(&mut w, 2, 105 * USDC);
+    let m = w.env.venue_market(id);
+    assert_eq!((m.market_credits, m.protocol_fees, m.trades), (100 * USDC, 5 * USDC, 0));
+    books(&w);
+    let (x, y, z) = three_votes_on(&mut w, id, 1);
+    let dd = w.env.venue_market(id).dispute_deadline;
+    w.env.set_time(dd + 1);
+    let s = settle(&mut w, id);
+    assert_eq!(decode_events::<ev::Resolved>(&s.meta.logs)[0].resolver_reward, 2_500_000);
+    let m = w.env.venue_market(id);
+    assert_eq!((m.resolver_reward, m.protocol_fees), (2_500_000, 2_500_000));
+    let bond = w.env.venue_vote(id, &x.key()).unwrap().bond;
+    let got: Vec<u64> = [&x, &y, &z].iter().map(|v| claimed(&mut w, id, v) - bond).collect();
+    assert_eq!(got, vec![833_333, 833_333, 833_334]);
+    assert_eq!(w.env.venue_market(id).resolver_reward, 0);
+    // The rest of the fee is Treasury's.
+    let t0 = w.env.balance(&TREASURY_ADDRESS);
+    assert_failed(withdraw_fees(&mut w, id, 2_500_001));
+    ok(withdraw_fees(&mut w, id, 2_500_000));
+    assert_eq!(w.env.balance(&TREASURY_ADDRESS) - t0, 2_500_000);
+    assert_eq!(w.env.venue_market(id).protocol_fees, 0);
+    books(&w);
+}
+
+/// A cancelled market refunds the traders and the LPs, never the fee pot: the creation fee stays for Treasury, so a
+/// market created only to be cancelled still costs it.
+#[test]
+fn a_cancelled_market_keeps_the_creation_fee_for_treasury() {
+    let mut w = world();
+    let a = admin(&w);
+    ok(w.env.venue_set_creation_fee(&a, 5 * USDC));
+    let id = create(&mut w, 2, 105 * USDC);
+    ok(cancel(&mut w, id, &a));
+    assert!(w.env.venue_market(id).is_cancelled());
+    // The creator's LP units take back the liquidity, not the fee.
+    let lp = w.env.venue_market(id).total_lp;
+    assert_eq!(lp, 100 * USDC);
+    let before = w.env.balance(&w.auth_usdc);
+    ok(exec(&mut w, id, call(ACTION_LP_WITHDRAW, lp, 0)));
+    assert_eq!(w.env.balance(&w.auth_usdc) - before, 100 * USDC);
+    let m = w.env.venue_market(id);
+    assert_eq!((m.market_credits, m.total_lp, m.protocol_fees), (0, 0, 5 * USDC));
+    books(&w);
+    let t0 = w.env.balance(&TREASURY_ADDRESS);
+    ok(withdraw_fees(&mut w, id, 5 * USDC));
+    assert_eq!(w.env.balance(&TREASURY_ADDRESS) - t0, 5 * USDC);
+    books(&w);
+}
+
+/// The fee pot stays in the market until it is final: it is what pays the voters, so the admin cannot take it
+/// while the market trades or waits for its result.
+#[test]
+fn protocol_fees_leave_only_a_final_market() {
+    let mut w = world();
+    let a = admin(&w);
+    ok(w.env.venue_set_creation_fee(&a, 5 * USDC));
+    let id = create(&mut w, 2, 105 * USDC);
+    assert_failed(withdraw_fees(&mut w, id, 1));
+    let close_ts = w.env.venue_market(id).close_ts;
+    w.env.set_time(close_ts + 1);
+    assert_failed(withdraw_fees(&mut w, id, 1));
+    assert_eq!(w.env.venue_market(id).protocol_fees, 5 * USDC);
+    ok(cancel(&mut w, id, &a));
+    ok(withdraw_fees(&mut w, id, 5 * USDC));
+    books(&w);
+}
+
+/// Three voters all on `outcome`, at the close time.
+fn three_votes_on(w: &mut W, id: u64, outcome: u8) -> (Who, Who, Who) {
+    let (a, b, c) = (who(w), who(w), who(w));
+    let close_ts = w.env.venue_market(id).close_ts;
+    w.env.set_time(close_ts);
+    for v in [&a, &b, &c] {
+        ok(vote(w, id, v, outcome));
+    }
+    books(w);
+    (a, b, c)
 }
 
 // ------------------------------------------------------------------ deadlines and cancellation

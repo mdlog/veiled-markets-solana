@@ -95,6 +95,11 @@ export interface VenueSettings {
   /** Smallest trade and smallest initial liquidity, micro-USDC. */
   min_trade: string;
   min_liquidity: string;
+  /**
+   * What every new market pays into its own fee pot out of the create amount, micro-USDC (0 = none): a create spends
+   * liquidity + creation_fee, and half the pot (`resolver_reward_bps`) later pays the voters who resolve it.
+   */
+  creation_fee: string;
   /** Largest buy, bps of the market's reserves. */
   max_buy_bps: number;
   /**
@@ -118,7 +123,7 @@ export interface VenueSettings {
     committee_window_sec: number;
     /** Votes needed for a count. */
     min_voters: number;
-    /** Share of the losing bonds the resolver gets, bps. */
+    /** Share of the market's protocol fees set aside at resolution for the winning bonds, shared by bond, bps. */
     resolver_reward_bps: number;
     /** Seconds after a resolution in which only winners claim (refunds wait). */
     winner_claim_priority_sec: number;
@@ -467,8 +472,9 @@ export interface VenueResolution {
    */
   bond_pool: string;
   /**
-   * The resolver's reward, set aside from the protocol fees at resolution and still owed: 0 before, and again once the
-   * resolver's bond claim paid it (the paid amount is then only in that claim's event).
+   * The resolver reward still owed, set aside from the protocol fees at resolution: 0 before. Every winning bond's claim
+   * takes `floor(resolver_reward × bond / (winning stake − win_claimed))` of it (the last claim takes the rest), so it
+   * reaches 0 when the whole winning stake has claimed; each claim's event carries what it paid.
    */
   resolver_reward: string;
   /** Winning stake already claimed; when it reaches the whole winning stake, the dust in `bond_pool` goes to the fees. */
@@ -539,7 +545,7 @@ export interface VenueVote {
   outcome: number;
   /** Micro-USDC bonded. */
   bond: string;
-  /** The first bond on this outcome (its voter is the resolver if it wins). */
+  /** The first bond on this outcome (a record only: every winning bond shares the resolver reward by bond). */
   first: boolean;
   /** A link to the voter's reasoning (≤ 300 bytes). */
   evidence: string;

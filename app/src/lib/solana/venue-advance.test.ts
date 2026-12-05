@@ -18,6 +18,7 @@ import {
   VENUE_STATUS,
   voteLeader,
   voterClaim,
+  voterReward,
   type VenueMarketState,
   type VenueRules,
 } from './venue-advance';
@@ -107,14 +108,38 @@ describe('vote → count → resolve', () => {
     expect(m.status).toBe(VENUE_STATUS.RESOLVED);
     expect(m.resolvedBy).toBe(RESOLVED_BY.VOTES);
     expect(m.resolvedAt).toBe(T + 306);
-    // Resolver reward: 10% of protocol fees.
+    // Resolver reward: 10% of protocol fees, shared by the two winning bonds by stake (first or not).
     expect(m.resolverReward).toBe(1_000n);
-    expect(voterClaim(m, { outcome: 2, bond: 1_000_000n, first: true })).toBe(1_000_000n + 500_000n + 1_000n);
-    expect(voterClaim(m, { outcome: 2, bond: 1_000_000n, first: false })).toBe(1_500_000n);
+    expect(voterReward(m, 1_000_000n)).toBe(500n);
+    expect(voterClaim(m, { outcome: 2, bond: 1_000_000n, first: true })).toBe(1_000_000n + 500_000n + 500n);
+    expect(voterClaim(m, { outcome: 2, bond: 1_000_000n, first: false })).toBe(1_500_500n);
     expect(voterClaim(m, { outcome: 1, bond: 1_000_000n, first: true })).toBe(0n);
-    const after = bookWinningClaim(bookWinningClaim(m, 1_000_000n, 500_000n), 1_000_000n, 500_000n);
+    const one = bookWinningClaim({ ...m, resolverReward: m.resolverReward - 500n }, 1_000_000n, 500_000n);
+    // The last winning claim takes what is left.
+    expect(voterReward(one, 1_000_000n)).toBe(500n);
+    const after = bookWinningClaim({ ...one, resolverReward: 0n }, 1_000_000n, 500_000n);
     expect(after.winClaimed).toBe(2_000_000n);
     expect(after.bondPool).toBe(0n);
+  });
+
+  it('shares the reward by bond in any claim order, the claims paying it exactly (advance.rs voter_reward)', () => {
+    const resolved = market({ status: VENUE_STATUS.RESOLVED, winner: 1, bonds: [9n, 0n, 0n, 0n], totalBonded: 9n, resolverReward: 1_000_000n });
+    const stakes = [5n, 3n, 1n];
+    for (const order of [[0, 1, 2], [2, 1, 0], [1, 2, 0], [0, 2, 1]]) {
+      let m = resolved;
+      const got = [0n, 0n, 0n];
+      for (const i of order) {
+        const reward = voterReward(m, stakes[i]!);
+        got[i] = reward;
+        m = { ...m, resolverReward: m.resolverReward - reward, winClaimed: m.winClaimed + stakes[i]! };
+      }
+      expect(got.reduce((a, b) => a + b, 0n)).toBe(1_000_000n);
+      expect(m.resolverReward).toBe(0n);
+      stakes.forEach((s, i) => {
+        const floor = (1_000_000n * s) / 9n;
+        expect(got[i]! >= floor && got[i]! <= floor + 1n).toBe(true);
+      });
+    }
   });
 
   it('sends a tie to the committee', () => {
