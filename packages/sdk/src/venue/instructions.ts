@@ -2,23 +2,25 @@
 // market, the bonded vote, the dispute, the committee and the bond claims; and the evidence pot's admin and judge
 // instructions (docs/solana/EVIDENCE-DESIGN.md §4.2). On NEAR these were account calls; on
 // Solana each is one instruction signed by the wallet that acts, so the voter, disputer or member is public (their
-// private positions are not: those live in notes and move only through `veiled`'s relayed `transact`).
+// private positions are not: those live in notes and move only through `veiled`'s relayed `transact`). And the
+// launch's public instructions (docs/solana/LAUNCH-DESIGN.md §2.2): propose, graduate and cancel; its pledge,
+// withdrawal and exit are private (`transact` with turbo's codes 12–13 against the Launch or its Market).
 //
 // Everything comes from the IDL (`program/venue-idl.ts`): the 8-byte discriminators, the account order and the
 // writable/signer flags. The PDAs are the program's seeds (`veiled_venue/src/constants.rs`):
 //   config ["venue"], vault ["vault"], market ["market", id u64 LE], vote ["vote", market, voter],
-//   committee ["committee"], cvote ["cvote", market, member].
+//   committee ["committee"], cvote ["cvote", market, member], launch ["launch", market id u64 LE].
 // The bonds move in USDC between the signer's own token account (by default its associated token account for the
 // venue's mint) and the venue vault.
 import { PublicKey, TransactionInstruction, type AccountMeta } from '@solana/web3.js';
-import { type PublicKeyLike, pubkeyBytes } from '../bytes.js';
+import { type PublicKeyLike, pubkeyBytes, u64ToLeBytes } from '../bytes.js';
 import { VENUE_PROGRAM_ID } from '../constants.js';
 import { Writer } from '../program/borsh.js';
 import { SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../program/constants.js';
 import { associatedTokenAddress } from '../program/pda.js';
 import { VENUE_IDL } from '../program/venue-idl.js';
 import { VERDICT, evidenceItemAddress, evidencePotAddress, isValidForecast } from './evidence.js';
-import { committeePda, committeeVotePda, marketPda, vaultPda, venueConfigPda, votePda } from './ids.js';
+import { assetIdFromHash, committeePda, committeeVotePda, marketPda, vaultPda, venueConfigPda, votePda } from './ids.js';
 
 /** NEAR `MAX_EVIDENCE` (program `constants.rs`): a vote's evidence is at most 300 bytes of UTF-8. */
 export const MAX_EVIDENCE_BYTES = 300;
@@ -46,6 +48,9 @@ export const VENUE_PUBLIC_INSTRUCTIONS = [
   'close_evidence_pot',
   'sweep_evidence_pot',
   'set_creation_fee',
+  'propose_launch',
+  'graduate_launch',
+  'cancel_launch',
 ] as const;
 export type VenuePublicInstruction = (typeof VENUE_PUBLIC_INSTRUCTIONS)[number];
 
@@ -481,4 +486,64 @@ export function setCreationFeeIx(p: { admin: PublicKeyLike; fee: bigint; program
   const programId = p.programId ?? VENUE_PROGRAM_ID;
   if (p.fee < 0n || p.fee > MAX_CREATION_FEE) throw new RangeError(`fee must be 0..${MAX_CREATION_FEE} micro-USDC`);
   return build('set_creation_fee', { admin: p.admin }, new Writer().u64(p.fee).done(), programId);
+}
+
+// ---------------------------------------------------------------- launches
+
+/** The Launch PDA of a market id: `["launch", market id u64 LE]` (program `launch/constants.rs`). */
+function launchPdaOf(marketId: bigint, programId: PublicKeyLike): PublicKey {
+  return PublicKey.findProgramAddressSync([new TextEncoder().encode('launch'), u64ToLeBytes(marketId)], key(programId))[0];
+}
+
+export interface ProposeLaunchParams {
+  /** Signs and pays the Launch's rent; recorded as its proposer (the API's relayer in practice). */
+  payer: PublicKeyLike;
+  /** sha256 of the market's metadata bytes: the market id (low 63 bits) and the Market's `metadata_hash`. */
+  metadataHash: Uint8Array;
+  /** The Market's times (Unix seconds): the close at least an hour after `fundingDeadline`, as MKT_CREATE's bounds. */
+  closeTs: bigint;
+  resolutionDeadline: bigint;
+  /** Pledges and graduation stop here: 1 hour to 14 days from now. */
+  fundingDeadline: bigint;
+  /** Gross micro-USDC the pledges must reach: ≥ 100 USDC and ≥ 20 × the creation fee. */
+  threshold: bigint;
+  programId?: PublicKeyLike;
+}
+
+/**
+ * `propose_launch(LaunchParams)`: anyone, while `PAUSE_CREATE` is off and no Market of the hash exists. Creates the
+ * Launch `["launch", id]` of the hash's market id; the Market PDA of that id is passed read-only (it must be empty).
+ */
+export function proposeLaunchIx(p: ProposeLaunchParams): TransactionInstruction {
+  const programId = p.programId ?? VENUE_PROGRAM_ID;
+  const hash = hash32(p.metadataHash, 'metadataHash');
+  if (hash.every((b) => b === 0)) throw new RangeError('metadataHash must not be zero');
+  const marketId = assetIdFromHash(hash);
+  const args = new Writer().raw(hash).i64(p.closeTs).i64(p.resolutionDeadline).i64(p.fundingDeadline).u64(p.threshold).done();
+  return build(
+    'propose_launch',
+    { payer: p.payer, launch: launchPdaOf(marketId, programId), market: marketPda(marketId, programId) },
+    args,
+    programId,
+  );
+}
+
+/**
+ * `graduate_launch()`: anyone (the payer pays the Market's rent), while the launch is funding, before its deadline,
+ * once the pledges reach the threshold with each side at 5 % or more. Opens the Market at the pledged odds.
+ */
+export function graduateLaunchIx(p: { payer: PublicKeyLike; marketId: bigint; programId?: PublicKeyLike }): TransactionInstruction {
+  const programId = p.programId ?? VENUE_PROGRAM_ID;
+  return build(
+    'graduate_launch',
+    { payer: p.payer, launch: launchPdaOf(p.marketId, programId), market: marketPda(p.marketId, programId) },
+    NO_ARGS,
+    programId,
+  );
+}
+
+/** `cancel_launch()`: the venue admin, while the launch is funding (before or after its deadline); pledgers withdraw. */
+export function cancelLaunchIx(p: { admin: PublicKeyLike; marketId: bigint; programId?: PublicKeyLike }): TransactionInstruction {
+  const programId = p.programId ?? VENUE_PROGRAM_ID;
+  return build('cancel_launch', { admin: p.admin, launch: launchPdaOf(p.marketId, programId) }, NO_ARGS, programId);
 }

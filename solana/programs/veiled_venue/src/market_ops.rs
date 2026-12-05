@@ -123,6 +123,22 @@ pub fn create(
     Ok(liquidity)
 }
 
+/// Opens a market created by `create` (n = 2, liquidity A′, fee the launch fee) at a launch's pledged odds (design
+/// §2.3): the even reserves become `[N′, Y′]`, the pledgers' shares and their refund ledger are booked, and
+/// `launch_lp_rate` records each side's founder LP per pledged micro-USDC. Every founder LP unit is a pledger's,
+/// held inside the launch notes, so the creator fee goes to the pledgers pro rata.
+pub fn seed_launch(m: &mut Market, g: &crate::launch::math::Graduation) -> Result<()> {
+    require!(m.n == 2 && m.market_credits == g.liquidity && m.total_lp == g.liquidity, VenueError::BadConfig);
+    m.reserves = g.reserves;
+    m.snap_reserves = g.reserves;
+    m.outcome_shares = g.shares;
+    m.outcome_collateral = g.collateral;
+    m.trader_collateral = g.refunds_owed;
+    m.refunds_owed = g.refunds_owed;
+    m.launch_lp_rate = g.lp_rate;
+    Ok(())
+}
+
 fn require_outcome(m: &Market, outcome: u8) -> Result<()> {
     require!(outcome >= 1 && outcome <= m.n, VenueError::BadOutcome);
     Ok(())

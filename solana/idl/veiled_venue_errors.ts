@@ -137,7 +137,19 @@ export const VeiledVenueErrorCode = {
   ParlayLegExposure: 6134,
   EvidencePotSwept: 6135,
   EvidencePotOpen: 6136,
-  EvidenceSweepTooEarly: 6137
+  EvidenceSweepTooEarly: 6137,
+  LaunchMismatch: 6138,
+  LaunchExists: 6139,
+  LaunchBadFunding: 6140,
+  LaunchBadThreshold: 6141,
+  LaunchNotFunding: 6142,
+  LaunchExpired: 6143,
+  LaunchMinPledge: 6144,
+  LaunchBelowThreshold: 6145,
+  LaunchSideTooSmall: 6146,
+  LaunchAlreadyGraduated: 6147,
+  LaunchOverWithdraw: 6148,
+  LaunchExitTooEarly: 6149
 };
 
 export type VeiledVenueErrorName = keyof typeof VeiledVenueErrorCode;

@@ -816,3 +816,136 @@ existing instruction's arguments. Two instructions are new: `set_creation_fee(fe
   coexist with that otherwise. `EVIDENCE_CLAIM` of an item after a sweep fails with `EvidencePotSwept`, before any
   arithmetic on the emptied balance.
 
+
+# Launches (the minimal cut of `docs/solana/LAUNCH-DESIGN.md`)
+
+A market can start as a launch: anyone proposes its metadata with a funding deadline and a threshold, note holders
+pledge to Yes or No privately, and once the pledges reach the threshold with each side at 5 % or more anyone
+graduates it into a Market that opens at the pledged odds. Venue-only: `veiled` is unchanged, and the private pledge,
+withdrawal and exit ride on turbo's codes 12 and 13 (design §4 "Alias"). Everything launch-specific is in
+`src/launch/` (`constants.rs`, `state.rs`, `math.rs`, `events.rs`, `instructions.rs`, `execute.rs`). The shared files:
+- `lib.rs`: `pub mod launch`, and `propose_launch`, `graduate_launch`, `cancel_launch` appended to `#[program]`;
+- `instructions/execute.rs`: the 12 | 13 arm asks `launch::execute::alias_of` what the account is; anything that is
+  not a Launch, or for 13 a launched Market, goes to `execute_turbo` exactly as before;
+- `market_ops.rs`: `seed_launch(m, g)` writes the pledged book over the even one `create` made;
+- `state.rs`: `Market.launch_lp_rate: [u32; 2]` carved from the last 8 reserved bytes (offsets 464..472; `Market`
+  stays 472 B, and its next field needs a side account), and `Market::is_launched()` (`launch_lp_rate != [0, 0]`);
+- `errors.rs`: 12 variants appended after `EvidenceSweepTooEarly` (6137): `LaunchMismatch` (6138), `LaunchExists`,
+  `LaunchBadFunding`, `LaunchBadThreshold`, `LaunchNotFunding`, `LaunchExpired`, `LaunchMinPledge`,
+  `LaunchBelowThreshold`, `LaunchSideTooSmall`, `LaunchAlreadyGraduated`, `LaunchOverWithdraw`,
+  `LaunchExitTooEarly` (6149).
+
+## Accounts and rent (devnet: (128 + bytes) × 2,575 lamports)
+
+| Account | Seeds | Bytes | Rent | Payer |
+|---|---|---|---|---|
+| Launch | `["launch", market_id u64 LE]` | 190 | 0.00082 SOL | `propose_launch`'s payer (the relayer through the API) |
+| Market (at graduation) | `["market", id]` | 472 | 0.00155 SOL | `graduate_launch`'s payer |
+
+`Launch`, Borsh in this order: `market_id u64` (byte 8, where `Market.id` sits, so `veiled`'s `market_id_of` reads a
+launch note's asset unchanged), `bump`, `status` (FUNDING 1, GRADUATED 2, CANCELLED 3; expiry is the clock past
+`funding_deadline`, never written), `metadata_hash`, `close_ts`, `resolution_deadline`, `funding_deadline`,
+`threshold`, `pledged [u64; 2]` (Yes, No; frozen at graduation), `pledge_count u32`, `proposer`, `created_at`,
+`graduated_at`, `launch_fee`, 32 reserved bytes. It is loaded through owner, discriminator and the PDA of its stored id
+and bump (`LaunchMismatch`), never a raw cast; its market through owner, discriminator and `["market", id]`
+(`MarketMismatch`).
+
+## Instructions
+
+| Instruction | Who | What |
+|---|---|---|
+| `propose_launch(LaunchParams { metadata_hash, close_ts, resolution_deadline, funding_deadline, threshold })` | any payer | Refused under `PAUSE_CREATE`; for a zero hash (`BadMetadataHash`); when `market` is not `["market", id]` of the hash (`BadMarketId`) or has data (`MarketExists`); when `launch` is not `["launch", id]` (`LaunchMismatch`) or exists (`LaunchExists`); when `funding_deadline − now ∉ [3,600, 14 d]` (`LaunchBadFunding`); when `close_ts < funding_deadline + CREATE_CLOSE_MIN_DELAY` or `close_ts − now > CREATE_CLOSE_MAX_DELAY` (`BadCloseTime`); when `resolution_deadline − close_ts ∉ [2 × vote_window + dispute_window, 90 d]` (`BadResolutionDeadline`); when `threshold < max(100 USDC, creation_fee × 20)` (`LaunchBadThreshold`). Emits `LaunchProposed` |
+| `graduate_launch()` | anyone | FUNDING (`LaunchNotFunding`), `now < funding_deadline` (`LaunchExpired`), not `PAUSE_CREATE`, `Σ pledged ≥ threshold` (`LaunchBelowThreshold`), each side ≥ 5 % of it (`LaunchSideTooSmall`), the Market PDA empty (`MarketExists`: a direct MKT_CREATE of the hash got there first). Creates the Market with `pda::create_pda` (pre-funded lamports cannot block it), books it as below, emits `MarketCreated` (as MKT_CREATE does, `creation_fee` = the launch fee) and `LaunchGraduated` |
+| `cancel_launch()` | admin | FUNDING (before or after its deadline) → CANCELLED (`LaunchNotFunding` otherwise). Emits `LaunchCancelled` |
+| `execute` 12 against a Launch: LAUNCH_PLEDGE | `veiled` | `side ∈ {1, 2}` (`BadOutcome`), `min_output == 0` and no `extra` (`BadExtra`), not `PAUSE_CREATE`, FUNDING, `now < funding_deadline`, `amount_in ≥ 1 USDC` (`LaunchMinPledge`). `pledged[side] += amount_in`; `minted = amount_in`, `usdc_out = 0`. Emits `LaunchPledged` |
+| `execute` 13 against a Launch: LAUNCH_WITHDRAW | `veiled` | Refused once GRADUATED (`LaunchAlreadyGraduated`); FUNDING (before or after the deadline) or CANCELLED. `pledged[side] −= amount_in` (`LaunchOverWithdraw`); pays `amount_in`. Never paused. Emits `LaunchWithdrawn` |
+| `execute` 13 against a launched Market: LAUNCH_EXIT | `veiled` | Settles on use, then a final market (`NotFinal`); on a resolved one `now ≥ resolved_at + winner_claim_priority` (`LaunchExitTooEarly`). Pays the shares part and the LP part below; refused when both are 0 (`BelowMinTrade`). Never paused. Emits `LaunchExited` |
+
+`PAUSE_TURBO` does not stop a pledge (a launch is not a round); `PAUSE_CREATE` stops propose, pledge and graduate.
+
+## Graduation and the exit (u128, floors throughout)
+
+```
+Y, N = pledged          fee_s = veiled_fpmm::fee(S, 500)        Y' = Y − fee_Y, N' = N − fee_N, A' = Y' + N'
+market_ops::create(m, id, bump, 2, A', fee_Y + fee_N, …)        credits = total_lp = founder_lp = A', protocol fees = launch fee
+seed_launch:  reserves = snap_reserves = [N', Y', 0, 0]          (opening Yes price Y'/A')
+              outcome_shares = [Y', N', 0, 0]                    outcome_collateral = [Y'²/A', N'²/A', 0, 0]
+              trader_collateral = refunds_owed = Σ collateral
+              lp_half = [A'/2, A' − A'/2]                        launch_lp_rate[s] = lp_half[s] · 1e8 / S
+exit of u units of side s:
+  shares(u) = u · 9,500 / 10,000                                 lp(u, s) = u · launch_lp_rate[s] / 1e8
+  resolved:  redeem(shares) if s won, else 0                    cancelled: refund(shares), skipped if it would pay 0
+  then the founder LP withdrawal of lp(u, s), skipped if its split pays 0;   pays the sum, minted = usdc_out = it
+```
+
+The worked example (Y 50, N 55) is a LiteSVM fixture: reserves [52.25, 47.5], collateral [22.619047, 27.369047], rates
+[99,750,000, 90,681,818]; A's 40 Yes pays 38 + 20.9 = 58.9 if Yes wins and 19.0 if No wins.
+
+## Through `veiled` (no change there)
+
+| Action | Account | Spends | Mints |
+|---|---|---|---|
+| 12 TURBO_BET = LAUNCH_PLEDGE | the Launch | `(1, 1, 0)` USDC | `(4, market_id, side)`: the amount the venue booked (`out_amount − fee`) |
+| 13 TURBO_CLAIM = LAUNCH_WITHDRAW | the Launch | `(4, market_id, side)` | USDC: the units, less the relayer fee |
+| 13 TURBO_CLAIM = LAUNCH_EXIT | the launched Market | `(4, market_id, side)` | USDC: the payout, less the relayer fee |
+
+`veiled` derives both classes from the action and the id at byte 8 of the venue account, which the Launch and its
+Market share, so the note that pledged is the note that withdraws or exits. A launch note sent against a TurboRound
+(or a stake note against a Launch) proves a class that is not its own and fails (`InvalidProof`). Round asset ids and
+market ids are disjoint 63-bit hashes.
+
+## Solvency
+
+`vault = Σ market books + Σ round holdings + parlay pool and fees + Σ pot balances + Σ pledged of every launch not
+graduated` (funding, expired or cancelled: their pledges stay until withdrawn). At graduation the pledges become the
+market's `market_credits` (A′) and `protocol_fees` (the launch fee) and `reserves[k] + outcome_shares[k] =
+market_credits` for both outcomes. Exits never over-claim: `Σ floor(0.95 u) ≤ Y'` and `Σ lp(u, s) ≤ lp_half[s]`; the
+floors leave the dust in the market.
+
+## Choices where the brief was open
+
+- `propose_launch`'s `launch` is an `UncheckedAccount` created by the handler with `pda::create_pda`, not Anchor
+  `init`: its seed is the id of a hash in the arguments, and lamports sent to the public address must not block it
+  (as tickets, rounds and the graduated Market). The account metas are those `init` would have (writable, not signer).
+- The book identity counts cancelled launches as well as funding ones (their pledges are still owed).
+- `cancel_launch` also takes an expired launch (still FUNDING): it only stops pledges that the clock already stops.
+- An exit on a resolved market waits out `winner_claim_priority` as a whole (`LaunchExitTooEarly`), since its LP part
+  must; a cancelled market has no window.
+- `alias_of` deserializes a Market only for 13; 12 against any Market, and 13 against a Market that did not come from
+  a launch, reach `execute_turbo` and fail there as before (Anchor `AccountDiscriminatorMismatch`, 3002).
+
+## Tests
+
+`bash scripts/build.sh && bash scripts/test.sh`: **263 passed, 0 failed** (19 files and the unit tests, 18 of them new).
+Venue unit tests (`cargo test --lib`): 37 passed. SDK: `tsc` clean (`tsconfig.json`, `tsconfig.core.json`),
+`vitest run` 272 passed.
+
+- `launch.rs`, 15 venue-only tests: the 190 B layout field by field (the id at byte 8) and the Market's last 8 bytes;
+  every `propose_launch` bound at both edges, the accounts, `MarketExists`, `LaunchExists`, pause, any payer, a
+  pre-funded launch address; pledge refusals (sides, minimum, `BadExtra`, the caller's USDC, pause, `PAUSE_TURBO`
+  not pausing it, the deadline, graduated and cancelled) and totals; withdrawal while funding, expired, paused and
+  cancelled, refused once graduated; copies of a Launch or its Market elsewhere; cancel rules; graduation refusals
+  (threshold, 5 % at the edge, accounts, pause, deadline) and a direct MKT_CREATE of the same hash; the §2.3 market
+  field by field with a pre-funded Market PDA, `prices_bps` within 1 bp, `MarketCreated` and `LaunchGraduated`; the
+  worked example's exits resolved Yes, resolved No and cancelled; exit refusals; buys, a sell and an LP_ADD after
+  graduation, then the four notes exiting in all 24 orders, resolved and cancelled, with dust ≤ the exit count; the
+  alias regressions (a real round bets and claims beside a launch; TURBO_BET on a Market and TURBO_CLAIM on one not
+  launched fail as before); and `sdk_vectors`, which writes `packages/sdk/test/vectors/launch.json`
+  (`LAUNCH_VECTORS_OUT=<file>`) and otherwise checks the file is current.
+- `launch_transact.rs`, 3 tests with the prover: pledge, withdraw, graduate, exit (the notes, the relayer fee, a
+  withdrawal after graduation and an exit before final refused, the side bound by the proof); a launch note against a
+  TurboRound and a stake note against a Launch (`InvalidProof`); sides, V1 and V4.
+- `venue_market.rs` `reserved_space_is_zero_and_sizes_are_fixed` and `venue_resolution.rs` (`account_sizes_are_pinned`,
+  the Stage 1 layout test) now check `launch_lp_rate == [0, 0]` where they checked the 8 reserved bytes.
+- Venue unit tests: `launch::math` (the worked example, solvency and no over-claim, eligibility) and the layout.
+
+Through `veiled` (legacy transaction, 1,253 B, so v0 with ALTs as for every venue action): LAUNCH_PLEDGE 210,920 CU,
+LAUNCH_WITHDRAW 209,228 CU, LAUNCH_EXIT 213,661–215,111 CU. The dispatch costs a real round about 95 CU (TURBO_BET via
+`execute` 10,900 → 10,994, TURBO_CLAIM 12,439 → 12,535, `turbo_round.rs` on the economics build and on this one).
+
+## Binaries and upgrade
+
+- `veiled_venue.so`: **1,091,776 bytes** (the evidence and economics build: 1,016,608, so +75,168).
+- `veiled.so`: unchanged, 632,960 bytes, sha256 `647960af…`.
+- The devnet venue ProgramData (1,016,616 B) must be extended by at least 75,205 B (the ELF plus the loader's 45-byte
+  header) before the upgrade: one 65,536 B extend is not enough; 81,920 B is.

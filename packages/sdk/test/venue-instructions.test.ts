@@ -1,4 +1,4 @@
-// veiled_venue's public instructions (resolution and committee): discriminators, account order and flags from the IDL,
+// veiled_venue's public instructions (resolution, committee, evidence pots, launches): discriminators, account order and flags from the IDL,
 // argument bytes, and every PDA re-derived from the program's own seeds (read from constants.rs when the program
 // sources sit next to the SDK, as in this repository) and from the IDL's `pda` declarations.
 import { createHash } from 'node:crypto';
@@ -15,7 +15,7 @@ import {
   closeMarket, committeeVoteResolve, confirmResolution, disputeResolution, finalizeCommitteeVote, finalizeVotes,
   initiateEscalation, marketAddress, settleMarket, venueAccountMetas, venueDiscriminator, voteOutcome,
   openEvidencePotIx, refreshForecastIx, judgeEvidenceIx, closeEvidencePotIx, sweepEvidencePotIx, setCreationFeeIx,
-  MAX_CREATION_FEE, type VenuePublicInstruction,
+  MAX_CREATION_FEE, proposeLaunchIx, graduateLaunchIx, cancelLaunchIx, type VenuePublicInstruction,
 } from '../src/venue/instructions.js';
 
 const program = new PublicKey(VENUE_PROGRAM_ID);
@@ -56,6 +56,14 @@ const member = Keypair.generate().publicKey;
 const config = find([enc(SEEDS.CONFIG as string)]);
 const vault = find([enc(SEEDS.VAULT as string)]);
 const committee = find([enc(SEEDS.COMMITTEE as string)]);
+const launch = find([enc('launch'), u64ToLeBytes(id)]);
+/** A metadata hash whose market id (low 63 bits, big-endian) is `id`. */
+const hashOf = (marketId: bigint) => {
+  const h = new Uint8Array(32);
+  h.set(Uint8Array.from(Buffer.from(marketId.toString(16).padStart(16, '0'), 'hex')), 24);
+  return h;
+};
+const LAUNCH = { metadataHash: hashOf(id), closeTs: 1_900_700_000n, resolutionDeadline: 1_900_800_000n, fundingDeadline: 1_900_086_400n, threshold: 100_000_000n };
 
 describe('the program seeds', () => {
   it('match the seeds the builders use and the IDL declares', () => {
@@ -70,6 +78,10 @@ describe('the program seeds', () => {
     expect(idlSeeds('close_evidence_pot', 'pot')).toEqual(['"evidence_pot"', 'market.id']);
     expect(idlSeeds('sweep_evidence_pot', 'pot')).toEqual(['"evidence_pot"', 'market.id']);
     expect(idlSeeds('judge_evidence', 'item')).toEqual(['"evidence_item"', 'item.item_id']);
+    // The Launch: `propose_launch` derives it in the handler (its id comes from an argument's hash), the others by seeds.
+    expect(idlSeeds('propose_launch', 'launch')).toEqual([]);
+    expect(idlSeeds('graduate_launch', 'launch')).toEqual(['"launch"', 'launch.market_id']);
+    expect(idlSeeds('cancel_launch', 'launch')).toEqual(['"launch"', 'launch.market_id']);
   });
 
   it('give the deployed devnet VenueConfig and vault (as /v1/config reports them)', () => {
@@ -108,6 +120,9 @@ describe('every builder follows the IDL', () => {
     close_evidence_pot: () => closeEvidencePotIx({ admin: voter, marketId: id, usdcMint: MUSDC }),
     sweep_evidence_pot: () => sweepEvidencePotIx({ caller: voter, marketId: id }),
     set_creation_fee: () => setCreationFeeIx({ admin: voter, fee: 5_000_000n }),
+    propose_launch: () => proposeLaunchIx({ payer: voter, ...LAUNCH }),
+    graduate_launch: () => graduateLaunchIx({ payer: voter, marketId: id }),
+    cancel_launch: () => cancelLaunchIx({ admin: voter, marketId: id }),
   };
 
   for (const name of VENUE_PUBLIC_INSTRUCTIONS) {
@@ -134,6 +149,8 @@ describe('every builder follows the IDL', () => {
         if (a.name === 'admin_usdc' || a.name === 'funder_usdc') expect(k.equals(ata(voter))).toBe(true);
         if (a.name === 'pot') expect(k.equals(find([enc('evidence_pot'), u64ToLeBytes(id)]))).toBe(true);
         if (a.name === 'item') expect(k.equals(find([enc('evidence_item'), u64ToLeBytes(7n)]))).toBe(true);
+        if (a.name === 'launch') expect(k.equals(launch)).toBe(true);
+        if (a.name === 'payer' || a.name === 'admin') expect(k.equals(voter)).toBe(true);
       }
     });
   }
@@ -168,6 +185,30 @@ describe('arguments', () => {
     expect(sweep.data.length).toBe(8);
     const to = idlIx('sweep_evidence_pot').accounts.find((a) => a.name === 'to')!;
     expect(sweep.keys.find((k) => k.pubkey.toBase58() === to.address)?.isWritable).toBe(true);
+  });
+
+  it('propose_launch: LaunchParams in field order (hash, close, resolution, funding i64 LE, threshold u64 LE)', () => {
+    const ix = proposeLaunchIx({ payer: voter, ...LAUNCH });
+    const want = Buffer.concat([
+      Buffer.from(LAUNCH.metadataHash), Buffer.from(u64ToLeBytes(LAUNCH.closeTs)), Buffer.from(u64ToLeBytes(LAUNCH.resolutionDeadline)),
+      Buffer.from(u64ToLeBytes(LAUNCH.fundingDeadline)), Buffer.from(u64ToLeBytes(LAUNCH.threshold)),
+    ]);
+    expect(Buffer.from(ix.data.subarray(8)).equals(want)).toBe(true);
+    expect(ix.data.length).toBe(8 + 32 + 8 * 4);
+    // The market id is the hash's (as `veiled_venue::derive_market_id` and `ids.marketIdFromMetadata`).
+    const real = venue.ids.metadataHash('{"question":"launch"}');
+    const id2 = venue.ids.marketIdFromMetadata('{"question":"launch"}');
+    const keys = proposeLaunchIx({ payer: voter, ...LAUNCH, metadataHash: real }).keys.map((k) => k.pubkey.toBase58());
+    expect(keys).toContain(find([enc('launch'), u64ToLeBytes(id2)]).toBase58());
+    expect(keys).toContain(find([enc('market'), u64ToLeBytes(id2)]).toBase58());
+    expect(() => proposeLaunchIx({ payer: voter, ...LAUNCH, metadataHash: new Uint8Array(31) })).toThrow(/32 bytes/);
+    expect(() => proposeLaunchIx({ payer: voter, ...LAUNCH, metadataHash: new Uint8Array(32) })).toThrow(/zero/);
+    expect(() => proposeLaunchIx({ payer: voter, ...LAUNCH, threshold: -1n })).toThrow(/u64/);
+  });
+
+  it('graduate_launch and cancel_launch: no arguments', () => {
+    expect(graduateLaunchIx({ payer: voter, marketId: id }).data.length).toBe(8);
+    expect(cancelLaunchIx({ admin: voter, marketId: id }).data.length).toBe(8);
   });
 
   it('refuses an outcome outside 1..4 and evidence over 300 bytes', () => {

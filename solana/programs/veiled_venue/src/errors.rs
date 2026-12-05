@@ -290,4 +290,29 @@ pub enum VenueError {
     EvidencePotOpen,
     #[msg("Evidence: a sweep waits until every item has claimed or EVIDENCE_SWEEP_DELAY has passed since the market became final")]
     EvidenceSweepTooEarly,
+    // --- launches (src/launch; appended after the evidence sweep, never reordered) ---
+    #[msg("Launch: not the launch PDA of its market id")]
+    LaunchMismatch,
+    #[msg("Launch: the launch already exists")]
+    LaunchExists,
+    #[msg("Launch: the funding deadline must be 1 hour to 14 days from now")]
+    LaunchBadFunding,
+    #[msg("Launch: the threshold must be at least 100 USDC and 20 times the creation fee")]
+    LaunchBadThreshold,
+    #[msg("Launch: the launch is not funding (graduated or cancelled)")]
+    LaunchNotFunding,
+    #[msg("Launch: the funding deadline has passed")]
+    LaunchExpired,
+    #[msg("Launch: a pledge is at least 1 USDC")]
+    LaunchMinPledge,
+    #[msg("Launch: the pledges have not reached the threshold")]
+    LaunchBelowThreshold,
+    #[msg("Launch: each side needs at least 5 % of the pledges")]
+    LaunchSideTooSmall,
+    #[msg("Launch: graduated; a pledge exits through its market once that is final")]
+    LaunchAlreadyGraduated,
+    #[msg("Launch: the withdrawal exceeds the side's pledges")]
+    LaunchOverWithdraw,
+    #[msg("Launch: an exit waits for the winner-claim priority window")]
+    LaunchExitTooEarly,
 }
