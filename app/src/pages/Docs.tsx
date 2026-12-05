@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import {
   AlertTriangle, ArrowLeft, BookOpen, ChevronRight, Code, Coins, Cpu, Database, ExternalLink, FileSearch, FlaskConical,
-  Gavel, Globe, Info, Layers, Lightbulb, ListOrdered, MapPin, Network, Radio, Scale, Send, Server, Shield, Terminal, Wallet,
+  Gavel, Globe, Info, Layers, Lightbulb, ListOrdered, MapPin, Network, Radio, Rocket, Scale, Send, Server, Shield, Terminal, Wallet,
 } from 'lucide-react'
 import { Footer } from '../components/Footer'
 import { FEATURES, PMAMM_PROGRAM, SETUP_LEVEL, USDC_FAUCET_URL, VEILED_PROGRAM } from '@/lib/solana/config'
@@ -529,6 +529,15 @@ export function Docs() {
                   title: 'Turbo rounds',
                   desc: `5-minute UP/DOWN rounds on SOL and BTC in veiled_venue, opened and settled from Pyth price accounts on chain. Winners split the pool; the fee is 0.5% of each bet. ${status(FEATURES.turbo)}`,
                 },
+                ...(FEATURES.launches
+                  ? [
+                      {
+                        icon: Rocket,
+                        title: 'Launching (devnet)',
+                        desc: 'A market can start as a launch that collects private pledges on Yes or No. Once the pledges reach its threshold, with each side at least 5%, it opens at the odds they imply (Yes = Yes pledges ÷ all pledges), and each pledger holds shares and liquidity in it. The dashboard lists the launches still funding. Pledging is script-driven in this version.',
+                      },
+                    ]
+                  : []),
                 {
                   icon: Shield,
                   title: 'Private note pool',

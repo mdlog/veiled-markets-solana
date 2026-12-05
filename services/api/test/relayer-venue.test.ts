@@ -20,7 +20,7 @@ import { PROGRAM_ID } from './helpers/fixtures.js';
 import { program } from './helpers/program.js';
 import { makeEnv, NOW, USDC } from './helpers/relay-env.js';
 import {
-  configFields, KIND, MARKET, MARKET_ID, marketFields, makeVenueEnv, proveVenue, rentFor, venueProgram, type MarketFields, type Proven,
+  configFields, KIND, launchFields, MARKET, MARKET_ID, marketFields, makeVenueEnv, proveVenue, rentFor, venueProgram, type MarketFields, type Proven,
   type VenueEnv,
 } from './helpers/venue-env.js';
 
@@ -408,6 +408,18 @@ describe('relay: venue refusals (stable codes, before any SOL is spent)', () => 
     await rejects(env.relay(bodyOf('mkt_create')), 'metadata_unknown');
     env.metadata.set(META.hashHex, 2);
     await rejects(env.relay(bodyOf('mkt_create')), 'metadata_outcome_mismatch');
+  });
+
+  it('MKT_CREATE of a text a launch already holds: launch_exists (its graduation creates the market; LAUNCH-DESIGN §2.6)', async () => {
+    const env = await ready('mkt_create');
+    const launch = env.setLaunch(launchFields({ marketId: META.marketId, metadataHash: META.hash }));
+    const e = await rejects(env.relay(bodyOf('mkt_create')), 'launch_exists');
+    expect(e.details).toEqual({ launch: launch.toBase58() });
+    // Whatever its state: a cancelled or expired launch still holds the PDA the graduation would need.
+    env.setLaunch(launchFields({ marketId: META.marketId, metadataHash: META.hash, status: 3 }));
+    await rejects(env.relay(bodyOf('mkt_create')), 'launch_exists');
+    env.chain.accounts.delete(launch.toBase58());
+    expect(await env.relay(bodyOf('mkt_create'))).toMatchObject({ status: 'confirmed' });
   });
 
   it('MKT_CREATE with the market standards enforced: refused before anything is signed until its metadata passed, then relayed', async () => {

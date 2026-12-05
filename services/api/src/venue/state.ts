@@ -1,7 +1,8 @@
 // On-chain state of the venue program, read directly (authoritative, independent of the indexer): VenueConfig, single
 // Market accounts and the list of every Market (cached, for /v1/venue/markets); turbo rounds and feeds, the committee,
 // and the Pyth prices the feeds name; the parlay pool, its approved legs and tickets, with the slot they were read at
-// (K-1 prices on that slot); evidence pots and items (actions 16–17).
+// (K-1 prices on that slot); evidence pots and items (actions 16–17); crowd-seeded launches (LAUNCH-DESIGN §5), and
+// what a turbo-coded relay names (a round, a launch, or a launched market: the alias of §4).
 //
 // Every single-account read goes through one AccountCache (wave 4): batched getMultipleAccounts calls, a short-lived
 // cache, and concurrent reads of the same account joined. Each read says how it may be served:
@@ -13,9 +14,11 @@
 import { PublicKey, SystemProgram, type AccountInfo, type Connection } from '@solana/web3.js';
 import { AccountCache, type AccountCacheStats, type CachedInfo } from '../chain/account-cache.js';
 import {
-  assetIdFromHash, base58, decodeEvidenceItem, decodeEvidencePot, EVIDENCE_ITEM_BYTES, EVIDENCE_ITEM_LEGACY_BYTES, evidenceItemAddress, evidencePotAddress,
+  assetIdFromHash, base58, decodeEvidenceItem, decodeEvidencePot, decodeLaunch, EVIDENCE_ITEM_BYTES, EVIDENCE_ITEM_LEGACY_BYTES, evidenceItemAddress,
+  evidencePotAddress, isLaunchAccount, LAUNCH_ACCOUNT_BYTES, launchAccountDiscriminator,
   type EvidenceItem,
   type EvidencePot,
+  type LaunchAccount,
 } from '../sdk.js';
 import { unhex } from '../util/bytes.js';
 import {
@@ -26,6 +29,12 @@ import { parsePriceUpdate, PythParseError, type PythPrice } from './pyth.js';
 
 type Rpc = Pick<Connection, 'getProgramAccounts' | 'getMinimumBalanceForRentExemption' | 'getMultipleAccountsInfoAndContext'>;
 type Info = Pick<AccountInfo<Buffer>, 'owner' | 'data'>;
+
+const u64Le = (v: bigint): Uint8Array => {
+  const b = new Uint8Array(8);
+  new DataView(b.buffer).setBigUint64(0, v, true);
+  return b;
+};
 
 class Cached<T> {
   private value?: { at: number; v: T };
@@ -64,6 +73,24 @@ export type RoundRead =
   | { kind: 'missing' }
   | { kind: 'foreign'; owner: string; reason: string }
   | { kind: 'round'; round: TurboRoundAccount };
+
+/** A Launch account (packages/sdk/src/venue/launch.ts) and where it was read. */
+export interface VenueLaunchAccount extends LaunchAccount {
+  address: string;
+}
+
+/** What a launch address holds (as the venue's `load_launch`: owner, layout, the PDA of its stored id and bump). */
+export type LaunchRead =
+  | { kind: 'missing' }
+  | { kind: 'foreign'; owner: string; reason: string }
+  | { kind: 'launch'; launch: VenueLaunchAccount };
+
+/**
+ * What the venue account of a TURBO_BET / TURBO_CLAIM is to the program's alias (`launch::execute::alias_of`): a Launch
+ * (a pledge or a withdrawal), a Market that came from a launch (an exit), or else whatever `execute_turbo` sees, a
+ * round or not.
+ */
+export type TurboTargetRead = RoundRead | { kind: 'launch'; launch: VenueLaunchAccount } | { kind: 'launched_market'; market: VenueMarket };
 
 /** What the ParlayGlobals address holds: nothing before `init_parlay`, else the pool. */
 export type GlobalsRead = { kind: 'missing' } | { kind: 'foreign'; owner: string; reason: string } | { kind: 'globals'; globals: ParlayGlobalsAccount };
@@ -132,6 +159,8 @@ export interface VenueStateTtl {
   priceMs?: number;
   /** ParlayGlobals (display) and the approved legs list. */
   parlayMs?: number;
+  /** The getProgramAccounts list of every Launch. */
+  launchesMs?: number;
   /** Any other account read for display (markets, rounds, tickets). */
   accountMs?: number;
   /** How long reads wait to go out together. */
@@ -148,6 +177,7 @@ export class VenueState {
   private readonly itemRent: Cached<number>;
   private readonly legacyItemRent: Cached<number>;
   private readonly parlayLegs: Cached<ParlayLegsRead>;
+  private readonly launches: Cached<Map<string, VenueLaunchAccount>>;
   private readonly configMs: number;
   private readonly parlayMs: number;
   private readonly priceTtl: number;
@@ -218,6 +248,22 @@ export class VenueState {
       }
       return { slot: res.context.slot, markets };
     });
+    // Every launch: the discriminator and the account's size, filtered by the RPC node.
+    this.launches = new Cached(ttl.launchesMs ?? 5_000, async () => {
+      const at = Date.now();
+      const res = await this.rpc.getProgramAccounts(this.program.programId, {
+        commitment: 'confirmed',
+        withContext: true,
+        filters: [{ dataSize: LAUNCH_ACCOUNT_BYTES }, { memcmp: { offset: 0, bytes: base58(launchAccountDiscriminator()) } }],
+      });
+      const out = new Map<string, VenueLaunchAccount>();
+      for (const { pubkey, account } of res.value) {
+        this.accounts.put(pubkey, account, res.context.slot, at);
+        const r = this.classifyLaunch(pubkey, account);
+        if (r.kind === 'launch') out.set(pubkey.toBase58(), r.launch);
+      }
+      return out;
+    });
   }
 
   /** Reads `keys` as `mode` says. */
@@ -277,6 +323,53 @@ export class VenueState {
     const info = (await this.read([address], mode)).infos[0] ?? null;
     if (!info) return { kind: 'missing' };
     return this.classifyRound(address, info);
+  }
+
+  /** Every Launch of the venue (cached a few seconds; `force` re-reads). */
+  getLaunches(force = false): Promise<Map<string, VenueLaunchAccount>> {
+    return this.launches.get(force);
+  }
+
+  /** One launch account: read now by default (the relayer); 'view' for display. */
+  async readLaunch(address: PublicKey, mode: ReadMode = 'fresh'): Promise<LaunchRead> {
+    const info = (await this.read([address], mode)).infos[0] ?? null;
+    if (!info) return { kind: 'missing' };
+    return this.classifyLaunch(address, info);
+  }
+
+  /**
+   * The venue account of a turbo-coded relay, read now, as the program's alias tells it apart: a venue-owned Launch,
+   * a venue Market whose `launch_lp_rate` is not zero, and anything else exactly as `readRound` sees it.
+   */
+  async readTurboTarget(address: PublicKey, mode: ReadMode = 'fresh'): Promise<TurboTargetRead> {
+    const info = (await this.read([address], mode)).infos[0] ?? null;
+    if (!info) return { kind: 'missing' };
+    if (info.owner.equals(this.program.programId) && info.data.length >= 8) {
+      const disc = info.data.subarray(0, 8);
+      if (Buffer.from(disc).equals(Buffer.from(launchAccountDiscriminator()))) return this.classifyLaunch(address, info);
+      if (Buffer.from(disc).equals(Buffer.from(this.program.accountDiscriminator('Market')))) {
+        const r = this.classify(address, info);
+        if (r.kind === 'market' && (r.market.launchLpRate[0] !== 0n || r.market.launchLpRate[1] !== 0n)) return { kind: 'launched_market', market: r.market };
+      }
+    }
+    return this.classifyRound(address, info);
+  }
+
+  /** As the venue loads a launch (`load_launch`): owner, layout, and the PDA of its stored market id and bump. */
+  classifyLaunch(address: PublicKey, info: Info): LaunchRead {
+    const owner = info.owner.toBase58();
+    if (!info.owner.equals(this.program.programId)) return { kind: 'foreign', owner, reason: 'not owned by the venue program' };
+    const data = Uint8Array.from(info.data);
+    if (!isLaunchAccount(data)) return { kind: 'foreign', owner, reason: 'not a Launch account' };
+    const launch = decodeLaunch(data);
+    let pda: PublicKey;
+    try {
+      pda = PublicKey.createProgramAddressSync([Buffer.from('launch'), Buffer.from(u64Le(launch.marketId)), Uint8Array.of(launch.bump)], this.program.programId);
+    } catch {
+      return { kind: 'foreign', owner, reason: 'not the PDA of its market id' };
+    }
+    if (!pda.equals(address)) return { kind: 'foreign', owner, reason: 'not the PDA of its market id' };
+    return { kind: 'launch', launch: { address: address.toBase58(), ...launch } };
   }
 
   /** ParlayGlobals for display (up to `parlayMs` old unless `fresh`), with the slot it was read at. */
@@ -498,6 +591,7 @@ export class VenueState {
   invalidateMarkets(): void {
     this.markets.invalidate();
     this.rounds.invalidate();
+    this.launches.invalidate();
     this.parlayLegs.invalidate();
     this.accounts.invalidate();
   }

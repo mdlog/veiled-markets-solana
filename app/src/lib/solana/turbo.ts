@@ -12,6 +12,7 @@ import { createApi, toDataError } from './api';
 import { KIND } from './config';
 import { DataError } from './errors';
 import { getEngine } from './engine';
+import { isLaunchNote } from './launch-notes';
 import { isMockData } from './mode';
 import { cachedView, invalidateViews } from './rpc';
 import { mockTurboFeeds, mockTurboRound, mockTurboRounds } from './mock/turbo';
@@ -232,11 +233,13 @@ export async function betTurbo(p: { round: string; side: TurboSideName; amount: 
   return { txHash: res.signature };
 }
 
-/** The wallet's unspent stake notes (kind 4), optionally of one round (its PDA or asset id). */
+/** The wallet's unspent stake notes (kind 4, launch pledges left out), optionally of one round (its PDA or asset id). */
 export async function turboStakes(round?: TurboRound | null, unlock = false): Promise<Note[]> {
   const notes = await refreshNotes(unlock);
   return notes.filter(
-    (n) => n.kind === KIND.TURBO && n.status === 'unspent' && n.amount > 0n && (!round || n.asset.toString() === round.asset_id || n.market === round.round),
+    (n) =>
+      n.kind === KIND.TURBO && n.status === 'unspent' && n.amount > 0n && !isLaunchNote(n) &&
+      (!round || n.asset.toString() === round.asset_id || n.market === round.round),
   );
 }
 

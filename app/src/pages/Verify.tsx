@@ -17,9 +17,14 @@ import { encodeBase58 } from '@/lib/solana/base58';
 import { formatShares, formatUsdc } from '@/lib/solana/format';
 import { fromHex } from '@/lib/solana/hex';
 import { KIND, LP_CLASS } from '@/lib/solana/config';
+import { isLaunchNote } from '@/lib/solana/launch-notes';
 
-/** A note in words, by its kind (lib/solana/config KIND): its amount, and what it is a position in. */
-function noteLabel(kind: number, amount: bigint, sub: number): string {
+/**
+ * A note in words, by its kind (lib/solana/config KIND): its amount, and what it is a position in. `launch`: a kind-4
+ * note its leaf ties to a Launch (lib/solana/launch-notes), a pledge rather than a turbo stake.
+ */
+function noteLabel(kind: number, amount: bigint, sub: number, launch = false): string {
+  if (launch) return `${formatUsdc(amount)} launch pledge on ${sub === 2 ? 'No' : 'Yes'}`;
   switch (kind) {
     case KIND.BALANCE: return formatUsdc(amount);
     case KIND.SHARE: return `${formatShares(amount)} ${sub === 2 ? 'NO' : 'YES'}`;
@@ -32,8 +37,9 @@ function noteLabel(kind: number, amount: bigint, sub: number): string {
   }
 }
 
-/** What the note's asset id names: a market, a turbo round, a parlay ticket or an evidence item. */
-function assetLabel(kind: number, asset: string | number | bigint): string | null {
+/** What the note's asset id names: a market, a turbo round, a launch, a parlay ticket or an evidence item. */
+function assetLabel(kind: number, asset: string | number | bigint, launch = false): string | null {
+  if (launch) return `launch #${asset}`;
   switch (kind) {
     case KIND.LP: case KIND.VENUE_SHARE: return `market #${asset}`;
     case KIND.TURBO: return `round #${asset}`;
@@ -44,8 +50,8 @@ function assetLabel(kind: number, asset: string | number | bigint): string | nul
 }
 
 type Outcome =
-  | { kind: 'receipt'; ok: boolean; receipt: NoteReceipt; reason?: string }
-  | { kind: 'history'; notes: { tree: number; index: number; kind: number; asset: string; sub: number; amount: bigint }[]; scanned: number }
+  | { kind: 'receipt'; ok: boolean; receipt: NoteReceipt; reason?: string; launch?: boolean }
+  | { kind: 'history'; notes: { tree: number; index: number; kind: number; asset: string; sub: number; amount: bigint; launch: boolean }[]; scanned: number }
   | { kind: 'error'; title: string; next: string };
 
 /** The tree a receipt's leaf is in: receipts gained `tree` when trees started rolling over (F-02); absent means 0. */
@@ -91,10 +97,12 @@ export function Verify() {
           return;
         }
         const ok = sdk.verifyNoteReceipt(doc, BigInt('0x' + leaf.commitment));
-        setOut({ kind: 'receipt', ok, receipt: doc, reason: ok ? undefined : 'The opening does not rebuild the commitment stored at that leaf. The file was changed, or it is for another cluster.' });
+        const launch = ok && doc.kind === KIND.TURBO && isLaunchNote({ kind: doc.kind, asset: BigInt(doc.asset), market: leaf.market });
+        setOut({ kind: 'receipt', ok, receipt: doc, launch, reason: ok ? undefined : 'The opening does not rebuild the commitment stored at that leaf. The file was changed, or it is for another cluster.' });
       } else {
         const vk = sdk.importViewingKey(doc);
         const leaves = await allTreeLeaves();
+        const marketAt = new Map(leaves.map((l) => [`${l.tree ?? 0}:${l.index}`, l.market]));
         const notes = sdk.scanNotes(
           vk,
           leaves.map((l) => ({
@@ -108,7 +116,10 @@ export function Verify() {
         setOut({
           kind: 'history',
           scanned: leaves.length,
-          notes: notes.filter((n) => n.amount > 0n).map((n) => ({ tree: n.tree ?? 0, index: n.index, kind: n.kind, asset: n.asset.toString(), sub: n.sub, amount: n.amount })),
+          notes: notes.filter((n) => n.amount > 0n).map((n) => ({
+            tree: n.tree ?? 0, index: n.index, kind: n.kind, asset: n.asset.toString(), sub: n.sub, amount: n.amount,
+            launch: isLaunchNote({ kind: n.kind, asset: n.asset, market: marketAt.get(`${n.tree ?? 0}:${n.index}`) ?? null }),
+          })),
         });
       }
     } catch (e) {
@@ -197,10 +208,10 @@ export function Verify() {
                     <div>
                       <dt className="text-xs text-surface-400">Note</dt>
                       <dd className="font-display text-2xl text-white">
-                        {noteLabel(out.receipt.kind, BigInt(out.receipt.amount), out.receipt.sub)}
+                        {noteLabel(out.receipt.kind, BigInt(out.receipt.amount), out.receipt.sub, out.launch)}
                       </dd>
                       {out.receipt.kind === 2 && <dd className="text-xs text-surface-400">{marketName(out.receipt.asset) ?? `market #${out.receipt.asset}`} (pm-AMM)</dd>}
-                      {assetLabel(out.receipt.kind, out.receipt.asset) && <dd className="text-xs text-surface-400">{assetLabel(out.receipt.kind, out.receipt.asset)}</dd>}
+                      {assetLabel(out.receipt.kind, out.receipt.asset, out.launch) && <dd className="text-xs text-surface-400">{assetLabel(out.receipt.kind, out.receipt.asset, out.launch)}</dd>}
                     </div>
                     <div>
                       <dt className="text-xs text-surface-400">From wallet</dt>
@@ -223,9 +234,9 @@ export function Verify() {
                       {out.notes.map((n) => (
                         <li key={`${n.tree}:${n.index}`} className="flex justify-between gap-3 py-2">
                           <span className="text-white">
-                            {noteLabel(n.kind, n.amount, n.sub)}
+                            {noteLabel(n.kind, n.amount, n.sub, n.launch)}
                             {n.kind === 2 && <span className="ml-2 font-sans text-xs text-surface-400">{marketName(n.asset) ?? `market #${n.asset}`}</span>}
-                            {assetLabel(n.kind, n.asset) && <span className="ml-2 font-sans text-xs text-surface-400">{assetLabel(n.kind, n.asset)}</span>}
+                            {assetLabel(n.kind, n.asset, n.launch) && <span className="ml-2 font-sans text-xs text-surface-400">{assetLabel(n.kind, n.asset, n.launch)}</span>}
                           </span>
                           <span className="text-surface-400">tree {n.tree} · leaf {n.index}</span>
                         </li>

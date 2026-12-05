@@ -8,6 +8,7 @@
 // (kind 2 shares, asset = pm-AMM market id), read from the indexer.
 import { KIND, TOKEN } from './config';
 import { aleoId } from './ids';
+import { isLaunchNote } from './launch-notes';
 import type { Note } from './private';
 import type { Bet } from '../store';
 
@@ -55,6 +56,8 @@ export function chainPositions(
   const groups = new Map<string, Note[]>();
   for (const n of notes) {
     if ((n.kind !== KIND.SHARE && n.kind !== KIND.VENUE_SHARE && n.kind !== KIND.TURBO) || n.status !== 'unspent' || n.amount === 0n) continue;
+    // A launch pledge shares the turbo stake's kind but is no bet: Portfolio shows it from the notes as a pledge.
+    if (isLaunchNote(n)) continue;
     // Venue shares (kind 6) name their venue market by its decimal id, which is also its UI id. Turbo stakes (kind 4)
     // name their round by the round's asset id; the UI id is the round account, which the note's leaf names.
     const key =

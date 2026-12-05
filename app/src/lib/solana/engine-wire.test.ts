@@ -76,17 +76,17 @@ import { randomField } from '@veiled/sdk/bytes';
 import { KIND, USDC_ASSET } from '@veiled/sdk/constants';
 
 /** One leaf pair of a private action: the change note left, the minted note right (amount from the Leaves event). */
-function actionPair(index: number, action: number, market: string | null, spent: bigint[], change: { kind: number; asset: bigint; amount: bigint }, minted: { kind: number; asset: bigint; amount: bigint }): { leaves: ApiTreeLeaf[]; mintedCommitment: bigint } {
+function actionPair(index: number, action: number, market: string | null, spent: bigint[], change: { kind: number; asset: bigint; amount: bigint; sub?: number }, minted: { kind: number; asset: bigint; amount: bigint; sub?: number }): { leaves: ApiTreeLeaf[]; mintedCommitment: bigint } {
   const cb = randomField();
   const mb = randomField();
-  const cc = noteCommitment({ ...change, sub: 0, ownerBlind: ownerBlindFor(keys.pk, cb, keys.origin) });
-  const mc = noteCommitment({ ...minted, sub: 0, ownerBlind: ownerBlindFor(keys.pk, mb, keys.origin) });
+  const cc = noteCommitment({ ...change, sub: change.sub ?? 0, ownerBlind: ownerBlindFor(keys.pk, cb, keys.origin) });
+  const mc = noteCommitment({ ...minted, sub: minted.sub ?? 0, ownerBlind: ownerBlindFor(keys.pk, mb, keys.origin) });
   const base = { tree: 0, action, market, side: 0, slot: 2, t: 1_700_000_000 + index };
   return {
     mintedCommitment: mc,
     leaves: [
-      { ...base, index, commitment: hex64(cc), memo: toHex(encryptMemo(keys.memoKey, { ...change, sub: 0, blinding: cb })), mintedAmount: 0, nullifiers: spent.map(hex64), signature: `sig${index}` },
-      { ...base, index: index + 1, commitment: hex64(mc), memo: toHex(encryptMemo(keys.memoKey, { ...minted, sub: 0, amount: 0n, blinding: mb })), mintedAmount: Number(minted.amount) },
+      { ...base, index, commitment: hex64(cc), memo: toHex(encryptMemo(keys.memoKey, { ...change, sub: change.sub ?? 0, blinding: cb })), mintedAmount: 0, nullifiers: spent.map(hex64), signature: `sig${index}` },
+      { ...base, index: index + 1, commitment: hex64(mc), memo: toHex(encryptMemo(keys.memoKey, { ...minted, sub: minted.sub ?? 0, amount: 0n, blinding: mb })), mintedAmount: Number(minted.amount) },
     ],
   };
 }
@@ -139,6 +139,51 @@ describe('scanNotes reads evidence notes (kind 7)', () => {
     expect(done.positions.filter((p) => p.kind === KIND.EVIDENCE)).toHaveLength(0);
     expect(done.history.find((e) => e.kind === 'evidence_claim')).toMatchObject({ usdc: 5_240_000n, shares: 4_500_000n });
     expect(done.history.filter((e) => e.kind === 'evidence_advance')).toHaveLength(1);
+  });
+});
+
+// ------------------------------------------------------------------ launch pledges (kind 4 through the turbo alias)
+
+import { launchAddresses } from './launch-notes';
+
+describe('scanNotes tells launch pledges from turbo stakes (both kind 4, actions 12–13)', () => {
+  const ID = 4_009_151_831_334_233_383n;
+  const { launch, market } = launchAddresses(ID);
+  const deposit = depositLeaves(20_000_000n);
+  const depositNf = () => noteNullifier(keys.sk, scanNotes(keys, deposit, new Set()).notes[0]!.commitment);
+  const pledge = () => actionPair(2, 12, launch, [depositNf()], { kind: KIND.USDC, asset: USDC_ASSET, amount: 10_000_000n }, { kind: KIND.TURBO, asset: ID, amount: 10_000_000n, sub: 2 });
+
+  it('a pledge (TURBO_BET on the Launch) is a launch position and a launch entry, never a turbo one', () => {
+    const p = pledge();
+    const snap = scanNotes(keys, [...deposit, ...p.leaves], new Set([hex64(depositNf())]));
+    expect(snap.positions.find((x) => x.kind === KIND.TURBO)).toMatchObject({ marketId: ID.toString(), market: launch, shares: 10_000_000n, outcome: 2, launch: true });
+    const h = snap.history.find((e) => e.kind === 'turbo_bet');
+    expect(h).toMatchObject({ launch: 'pledge', outcome: 2, marketId: ID.toString(), usdc: 10_000_000n, shares: 10_000_000n });
+    expect(h?.turbo).toBeUndefined();
+  });
+
+  it('a withdrawal (TURBO_CLAIM on the Launch) and an exit (TURBO_CLAIM on the Market) are named apart', () => {
+    const p = pledge();
+    const nf = noteNullifier(keys.sk, p.mintedCommitment);
+    const spent = new Set([hex64(depositNf()), hex64(nf)]);
+    const usdcBack = { kind: KIND.USDC, asset: USDC_ASSET, amount: 9_950_000n };
+    const none = { kind: KIND.TURBO, asset: ID, amount: 0n, sub: 2 };
+    const out = scanNotes(keys, [...deposit, ...p.leaves, ...actionPair(4, 13, launch, [nf], none, usdcBack).leaves], spent);
+    expect(out.history.find((e) => e.kind === 'turbo_claim')).toMatchObject({ launch: 'withdraw', usdc: 9_950_000n, shares: 10_000_000n });
+    expect(out.positions.filter((x) => x.kind === KIND.TURBO)).toHaveLength(0);
+    const exit = scanNotes(keys, [...deposit, ...p.leaves, ...actionPair(4, 13, market, [nf], none, usdcBack).leaves], spent);
+    expect(exit.history.find((e) => e.kind === 'turbo_claim')).toMatchObject({ launch: 'exit' });
+  });
+
+  it('a turbo stake on its round stays a turbo position and entry', () => {
+    const ROUND = 'Fg6PaFpoGXkYsidMpWTK6W2BeZ7FEfcYkg476zPFsLnS';
+    const bet = actionPair(2, 12, ROUND, [depositNf()], { kind: KIND.USDC, asset: USDC_ASSET, amount: 10_000_000n }, { kind: KIND.TURBO, asset: 42n, amount: 9_950_000n, sub: 1 });
+    const snap = scanNotes(keys, [...deposit, ...bet.leaves], new Set([hex64(depositNf())]));
+    const pos = snap.positions.find((x) => x.kind === KIND.TURBO);
+    expect(pos).toMatchObject({ market: ROUND, shares: 9_950_000n });
+    expect(pos?.launch).toBeUndefined();
+    expect(snap.history.find((e) => e.kind === 'turbo_bet')).toMatchObject({ turbo: true, outcome: 1 });
+    expect(snap.history.find((e) => e.kind === 'turbo_bet')?.launch).toBeUndefined();
   });
 });
 

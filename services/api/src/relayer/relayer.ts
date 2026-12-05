@@ -47,8 +47,9 @@ import { FixedSolUsd, type SolUsdPrice, type SolUsdReading } from './sol-price.j
 import type { RelayInput } from './request.js';
 import { cuLimitFor, isTransientRpcError, SendFailed, SimulationFailed, TxTooLarge, type TxSender } from './sender.js';
 import {
-  checkEvidenceOpen, checkTurboRound, checkVenueChain, checkVenueMarket, checkVenueShape, evaluateClaim, evaluateEvidenceClaim, evidenceWrongStake,
-  parlayError, QUOTE_ACTION, quoteError, readParlayTicket, readTurboRound, requireGlobals, requireItem, requirePot, requirePotMarket, slipError,
+  checkEvidenceOpen, checkLaunch, checkLaunchExit, checkLaunchMetadata, checkTurboRound, checkVenueChain, checkVenueMarket, checkVenueShape, evaluateClaim,
+  evaluateEvidenceClaim, evidenceWrongStake, parlayError, QUOTE_ACTION, quoteError, readParlayTicket, readTurboTarget, requireGlobals, requireItem, requirePot,
+  requirePotMarket, slipError,
   VENUE_ERRORS, type VenuePlan, type VenueRelayDeps,
 } from './venue.js';
 import { checkSlip, type SlipCheck } from '../venue/parlay.js';
@@ -531,8 +532,18 @@ export class RelayService {
     const maxFee = this.maxFee(cfg);
     const fee = fq.fee > maxFee ? maxFee : fq.fee;
     if (bet && q.amount <= fee) throw badRequest('amount_too_small', `amount must exceed the relayer fee (${fee})`);
-    const round = await readTurboRound(venue.state, new PublicKey(q.market));
-    const t = checkTurboRound(vcfg, round, action, q.side, bet ? q.amount - fee : q.amount, { now, marginSec: this.opts.marketEndMarginSec });
+    // The alias (LAUNCH-DESIGN §4): a Launch takes pledges and withdrawals, a launched Market exits; a round is turbo's.
+    const target = await readTurboTarget(venue.state, new PublicKey(q.market));
+    const marginSec = this.opts.marketEndMarginSec;
+    let t: { out: bigint; fee: bigint };
+    if (target.kind === 'launch') {
+      t = { ...checkLaunch(vcfg, target.launch, action, q.side, bet ? q.amount - fee : q.amount, { now, marginSec, hidden: venue.hidden }), fee: 0n };
+      if (bet) await checkLaunchMetadata(venue, target.launch);
+    } else if (target.kind === 'launched_market') {
+      t = { ...checkLaunchExit(vcfg, target.market, action, q.side, q.amount, { now }), fee: 0n };
+    } else {
+      t = checkTurboRound(vcfg, target.round, action, q.side, bet ? q.amount - fee : q.amount, { now, marginSec });
+    }
     if (!bet && t.out <= fee) {
       throw badRequest('proceeds_below_fee', `this claim pays ${t.out} micro-USDC, not more than the relayer fee (${fee})`, {
         expected_proceeds: t.out.toString(),

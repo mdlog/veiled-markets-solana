@@ -18,7 +18,7 @@ import { DEFAULT_VENUE_PROGRAM_ID } from '../../src/config.js';
 import type { RelayerOptions } from '../../src/relayer/relayer.js';
 import { VenueProgram } from '../../src/venue/program.js';
 import { VenueState } from '../../src/venue/state.js';
-import { assetIdFromHash, parlayAssetId, parlayTicketId, roundId, VENUE_IDL, type RelayRequest } from '../../src/sdk.js';
+import { assetIdFromHash, launchAccountDiscriminator, launchMath, parlayAssetId, parlayTicketId, roundId, VENUE_IDL, type RelayRequest } from '../../src/sdk.js';
 import { turboBettingDeadline } from '../../src/venue/program.js';
 import { fx, PROGRAM_ID, REPO } from './fixtures.js';
 import { program } from './program.js';
@@ -85,6 +85,8 @@ export interface MarketFields {
   trades: bigint;
   /** Raw IDL fields (snake_case, as the coder takes them) over the ones above: the resolution stage's state. */
   raw?: Record<string, unknown>;
+  /** `launch_lp_rate` (Yes, No): written into the account's last 8 bytes, whatever the IDL calls them. */
+  launchLpRate?: [bigint, bigint];
 }
 
 /** An active 3-outcome market with 300 USDC of liquidity, closing a day after the relayer's clock. */
@@ -147,6 +149,98 @@ export async function encodeMarket(f: MarketFields): Promise<Buffer> {
     refunds_owed: bn(f.refundsOwed),
     ...(f.raw ?? {}),
   }));
+}
+
+/** encodeMarket, then `launch_lp_rate` in the last 8 bytes (two u32 LE), as the launch stage lays it out. */
+async function encodeMarketAccount(f: MarketFields): Promise<Buffer> {
+  const data = await encodeMarket(f);
+  if (f.launchLpRate) {
+    data.writeUInt32LE(Number(f.launchLpRate[0]), data.length - 8);
+    data.writeUInt32LE(Number(f.launchLpRate[1]), data.length - 4);
+  }
+  return data;
+}
+
+// ---- launches (LAUNCH-DESIGN §2.1: the 190-byte Launch account, written field by field) ----
+
+export interface LaunchFields {
+  marketId: bigint;
+  status: number;
+  metadataHash: Uint8Array;
+  closeTs: number;
+  resolutionDeadline: number;
+  fundingDeadline: number;
+  threshold: bigint;
+  pledged: [bigint, bigint];
+  pledgeCount: number;
+  proposer: PublicKey;
+  createdAt: number;
+  graduatedAt: number;
+  launchFee: bigint;
+}
+
+export const LAUNCH_ID = 515_151n;
+
+/** A funding launch of 100 USDC with 50 Yes and 55 No pledged (the design's worked example), a day to go. */
+export const launchFields = (over: Partial<LaunchFields> = {}): LaunchFields => ({
+  marketId: LAUNCH_ID,
+  status: 1,
+  metadataHash: new Uint8Array(32).fill(9),
+  closeTs: NOW + 3 * 86_400,
+  resolutionDeadline: NOW + 3 * 86_400 + 8 * 86_400,
+  fundingDeadline: NOW + 86_400,
+  threshold: 100_000_000n,
+  pledged: [50_000_000n, 55_000_000n],
+  pledgeCount: 4,
+  proposer: Keypair.generate().publicKey,
+  createdAt: NOW - 3_600,
+  graduatedAt: 0,
+  launchFee: 0n,
+  ...over,
+});
+
+export function encodeLaunch(f: LaunchFields): Buffer {
+  const [, bump] = PublicKey.findProgramAddressSync([Buffer.from('launch'), Buffer.from(new BN(f.marketId.toString()).toArray('le', 8))], venueProgram.programId);
+  const b = Buffer.alloc(190);
+  Buffer.from(launchAccountDiscriminator()).copy(b, 0);
+  b.writeBigUInt64LE(f.marketId, 8);
+  b.writeUInt8(bump, 16);
+  b.writeUInt8(f.status, 17);
+  Buffer.from(f.metadataHash).copy(b, 18);
+  b.writeBigInt64LE(BigInt(f.closeTs), 50);
+  b.writeBigInt64LE(BigInt(f.resolutionDeadline), 58);
+  b.writeBigInt64LE(BigInt(f.fundingDeadline), 66);
+  b.writeBigUInt64LE(f.threshold, 74);
+  b.writeBigUInt64LE(f.pledged[0], 82);
+  b.writeBigUInt64LE(f.pledged[1], 90);
+  b.writeUInt32LE(f.pledgeCount, 98);
+  Buffer.from(f.proposer.toBytes()).copy(b, 102);
+  b.writeBigInt64LE(BigInt(f.createdAt), 134);
+  b.writeBigInt64LE(BigInt(f.graduatedAt), 142);
+  b.writeBigUInt64LE(f.launchFee, 150);
+  return b;
+}
+
+/**
+ * The Market a launch of `yes`/`no` pledges opens (the SDK twin's graduation: reserves [N′, Y′], the pledgers' shares
+ * and refund ledger, founder LP = total LP = A′, launch_lp_rate), as MarketFields; `over` sets the rest.
+ */
+export function launchedMarketFields(yes: bigint, no: bigint, over: Partial<MarketFields> = {}): MarketFields {
+  const g = launchMath.graduation(yes, no).market;
+  return marketFields({
+    id: LAUNCH_ID,
+    n: 2,
+    reserves: g.reserves.slice(0, 2),
+    totalLp: g.totalLp,
+    outcomeShares: g.outcomeShares.slice(0, 2),
+    outcomeCollateral: g.outcomeCollateral.slice(0, 2),
+    traderCollateral: g.traderCollateral,
+    refundsOwed: g.refundsOwed,
+    marketCredits: g.marketCredits,
+    launchLpRate: g.launchLpRate,
+    ...over,
+    raw: { founder_lp: bn(g.founderLp), protocol_fees: bn(g.protocolFees), snap_reserves: quad(g.snapReserves), ...(over.raw ?? {}) },
+  });
 }
 
 export interface ConfigFields {
@@ -468,6 +562,8 @@ export interface VenueEnv extends Env {
   /** Metadata outcome counts by hash, as the store answers the relayer. */
   metadata: Map<string, number>;
   setMarket(f: MarketFields, address?: PublicKey): Promise<void>;
+  /** Stores a Launch at its PDA and returns that address. */
+  setLaunch(f: LaunchFields): PublicKey;
   setConfig(c: ConfigFields): Promise<void>;
   /** Stores a TurboRound at its PDA and returns that address. */
   setRound(f: RoundFields): Promise<PublicKey>;
@@ -489,14 +585,18 @@ export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<
   const rpc = {
     getAccountInfo: async (k: PublicKey) => info(k),
     getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => ({ context: { slot: chain.slot }, value: keys.map(info) }),
-    // Every memcmp filter VenueState sends (Market's discriminator without one, as the earlier callers expect), and
-    // `withContext` (the slot the parlay legs are priced on).
-    getProgramAccounts: async (owner: PublicKey, cfg?: { withContext?: boolean; filters?: { memcmp: { offset: number; bytes: string } }[] }) => {
-      const filters = cfg?.filters?.length
-        ? cfg.filters.map((f) => ({ offset: f.memcmp.offset, bytes: Buffer.from(bs58.decode(f.memcmp.bytes)) }))
+    // Every memcmp and dataSize filter VenueState sends (Market's discriminator without one, as the earlier callers
+    // expect), and `withContext` (the slot the parlay legs are priced on).
+    getProgramAccounts: async (owner: PublicKey, cfg?: { withContext?: boolean; filters?: ({ memcmp: { offset: number; bytes: string } } | { dataSize: number })[] }) => {
+      const given = cfg?.filters ?? [];
+      const sizes = given.flatMap((f) => ('dataSize' in f ? [f.dataSize] : []));
+      const memcmps = given.flatMap((f) => ('memcmp' in f ? [f.memcmp] : []));
+      const filters = given.length
+        ? memcmps.map((f) => ({ offset: f.offset, bytes: Buffer.from(bs58.decode(f.bytes)) }))
         : [{ offset: 0, bytes: Buffer.from(venueProgram.accountDiscriminator('Market')) }];
       const value = [...chain.accounts.entries()]
-        .filter(([, a]) => a.owner.equals(owner) && filters.every((f) => a.data.subarray(f.offset, f.offset + f.bytes.length).equals(f.bytes)))
+        .filter(([, a]) => a.owner.equals(owner) && sizes.every((n) => a.data.length === n))
+        .filter(([, a]) => filters.every((f) => a.data.subarray(f.offset, f.offset + f.bytes.length).equals(f.bytes)))
         .map(([k, a]) => ({ pubkey: new PublicKey(k), account: { owner: a.owner, data: a.data, lamports: 1, executable: false } }));
       return cfg?.withContext ? { context: { slot: chain.slot }, value } : value;
     },
@@ -516,7 +616,12 @@ export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<
   env.venueRpc = rpc as unknown as VenueRpc;
   env.metadata = metadata;
   env.setMarket = async (f, address = venueProgram.marketPda(f.id)) => {
-    chain.accounts.set(address.toBase58(), { owner: venueProgram.programId, data: await encodeMarket(f) });
+    chain.accounts.set(address.toBase58(), { owner: venueProgram.programId, data: await encodeMarketAccount(f) });
+  };
+  env.setLaunch = (f) => {
+    const address = venueProgram.launchPda(f.marketId);
+    chain.accounts.set(address.toBase58(), { owner: venueProgram.programId, data: encodeLaunch(f) });
+    return address;
   };
   env.setConfig = async (c) => {
     chain.accounts.set(venueProgram.configPda.toBase58(), { owner: venueProgram.programId, data: await encodeConfig(c) });

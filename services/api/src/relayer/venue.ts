@@ -1,11 +1,11 @@
-// Relay checks for the venue actions 5–17 (NEAR-PORT §2.2): the market actions 5–11, turbo 12–13, parlays 14–15 and
-// evidence pots 16–17 (EVIDENCE-DESIGN §3.4). The proof binds action, side, amounts, fee, market and
+// Relay checks for the venue actions 5–17 (NEAR-PORT §2.2): the market actions 5–11, turbo 12–13 (and the crowd-seeded
+// launches that ride on its codes, LAUNCH-DESIGN §4), parlays 14–15 and evidence pots 16–17 (EVIDENCE-DESIGN §3.4). The proof binds action, side, amounts, fee, market and
 // recipient, so the relayer cannot change a request: it refuses early, with a stable code, whatever `veiled`'s precheck
 // (instructions/transact.rs) or `veiled_venue::execute` (execute.rs, market_ops.rs) would refuse, before any SOL is
 // spent. Simulation stays the last line: a rule missed here still costs nothing.
 import { PublicKey, SystemProgram } from '@solana/web3.js';
 import {
-  assetIdFromHash, evidenceAdvanceDue, evidenceClaimPayout, evidenceItemAddress, evidenceItemId, parlayAssetId, parlayTicketId,
+  assetIdFromHash, evidenceAdvanceDue, evidenceClaimPayout, evidenceItemAddress, evidenceItemId, launchMath, LaunchError, parlayAssetId, parlayTicketId,
   transactRemainingAccounts, turboMath, unpackCreateTimes, VERDICT, type EvidenceItem, type EvidencePot,
 } from '../sdk.js';
 import { hex } from '../util/bytes.js';
@@ -18,8 +18,8 @@ import {
 } from '../venue/program.js';
 import { checkClaim, checkSlip, PARLAY_ERRORS, type ParlayErrorName, type SlipCheck } from '../venue/parlay.js';
 import { quoteVenue, VenueQuoteError, withSlippage, type VenueQuote, type VenueQuoteAction } from '../venue/quote.js';
-import { advanceMarket } from '../venue/advance.js';
-import type { GlobalsRead, ItemRead, MarketRead, PotRead, VenueState } from '../venue/state.js';
+import { advanceMarket, advanceMarketAt } from '../venue/advance.js';
+import type { GlobalsRead, ItemRead, MarketRead, PotRead, TurboTargetRead, VenueLaunchAccount, VenueState } from '../venue/state.js';
 import type { RelayInput } from './request.js';
 
 export interface VenueRelayDeps {
@@ -35,6 +35,8 @@ export interface VenueRelayDeps {
    * hash is stored and passed the check (`standards_checked_at`). Absent = not enforced.
    */
   metadataChecked?(hashHex: string): Promise<boolean>;
+  /** VENUE_HIDDEN_MARKETS (decimal market ids): a hidden launch takes no pledge through this relayer. */
+  hidden?: ReadonlySet<string>;
 }
 
 /** MKT_CREATE of a text that is not stored or never passed the market standards (enforced only). */
@@ -361,8 +363,13 @@ async function checkCreate(
   if (liquidity / BigInt(a.side) === 0n) throw badRequest('below_min_liquidity', 'the liquidity does not cover one unit per outcome');
 
   // The PDA must not exist yet (the venue creates it, paid by the relayer: any account there makes create fail).
-  const read = await deps.state.readMarket(pda);
+  const launch = deps.program.launchPda(id);
+  const [read, pending] = await Promise.all([deps.state.readMarket(pda), deps.state.readLaunch(launch)]);
   if (read.kind !== 'missing') throw badRequest('market_exists', 'a market with this metadata already exists (or its address is in use)', { market: pda.toBase58() });
+  // A launch of this text is funding (or was): its graduation creates this market, so this relayer never races it.
+  if (pending.kind !== 'missing') {
+    throw badRequest('launch_exists', 'a launch of this market already exists: pledge to it instead', { launch: launch.toBase58() });
+  }
   const rent = await deps.state.marketRentLamports();
   return {
     action: a.action,
@@ -434,6 +441,17 @@ export function checkTurboRound(cfg: VenueConfigInfo, r: TurboRoundAccount, act:
   return { amountIn, out, fee: 0n };
 }
 
+/**
+ * The venue account of a turbo-coded relay or quote, as the program's alias reads it (a round, a launch, or a launched
+ * market), or the error a client acts on: the same codes as `readTurboRound` for anything that is none of them.
+ */
+export async function readTurboTarget(state: VenueState, address: PublicKey): Promise<Exclude<TurboTargetRead, { kind: 'missing' } | { kind: 'foreign' }>> {
+  const read = await state.readTurboTarget(address);
+  if (read.kind === 'missing') throw badRequest('round_not_found', 'no turbo round at this address (closed rounds are gone from chain)');
+  if (read.kind === 'foreign') throw badRequest('not_a_turbo_round', `this account is not a turbo round (${read.reason})`, { owner: read.owner });
+  return read;
+}
+
 async function checkTurboRelay(
   deps: VenueRelayDeps,
   cfg: VenueConfigInfo,
@@ -441,7 +459,10 @@ async function checkTurboRelay(
   o: { now: number; marginSec: number },
 ): Promise<VenuePlan> {
   const a = input.args;
-  const round = await readTurboRound(deps.state, input.market!);
+  const target = await readTurboTarget(deps.state, input.market!);
+  if (target.kind === 'launch') return checkLaunchRelay(deps, cfg, input, target.launch, o);
+  if (target.kind === 'launched_market') return checkLaunchExitRelay(cfg, input, target.market, o);
+  const round = target.round;
   const bet = a.action === VENUE_ACTION.TURBO_BET;
   // V1, F4: a bet puts `out_amount − fee` of USDC into the venue; a claim spends the full stake note.
   const q = checkTurboRound(cfg, round, a.action, a.side, bet ? a.outAmount - a.fee : a.outAmount, o);
@@ -455,6 +476,166 @@ async function checkTurboRelay(
     kind: bet ? KIND_USDC : KIND_TURBO,
     asset: bet ? USDC_ASSET : round.assetId,
     sub: bet ? 0n : BigInt(a.side),
+    extRecipient: null,
+    marketRentLamports: 0,
+    remaining: [],
+  };
+}
+
+// ---- launches (turbo's codes against a Launch or a launched Market, LAUNCH-DESIGN §2.2, §2.4, §4) ----
+
+/** What a launch action gives now: units minted by a pledge, or the USDC a withdrawal or an exit pays. */
+export interface LaunchQuote {
+  /** Pledge: USDC into the venue. Withdrawal, exit: the launch note's units spent. */
+  amountIn: bigint;
+  /** Pledge: the launch note's units (as many as the USDC). Withdrawal, exit: USDC paid (before the relayer fee). */
+  out: bigint;
+  /** Exit only: the shares part and the founder LP part of `out`. */
+  sharesPaid?: bigint;
+  lpPaid?: bigint;
+}
+
+const LAUNCH_STATUS: Record<number, string> = { [launchMath.LAUNCH_FUNDING]: 'funding', [launchMath.LAUNCH_GRADUATED]: 'graduated', [launchMath.LAUNCH_CANCELLED]: 'cancelled' };
+
+/**
+ * The venue's rules for a pledge (TURBO_BET) or a withdrawal (TURBO_CLAIM) on launch `l` (launch/execute.rs), with the
+ * relayer's own: no pledge to a hidden launch, and a margin before the funding deadline (the transaction lands a few
+ * seconds later). A withdrawal is never paused nor hidden: pledgers always get their USDC back until graduation.
+ * `amountIn`: a pledge's `out_amount − fee`, a withdrawal's `out_amount`.
+ */
+export function checkLaunch(
+  cfg: VenueConfigInfo,
+  l: VenueLaunchAccount,
+  act: number,
+  side: number,
+  amountIn: bigint,
+  o: { now: number; marginSec: number; hidden?: ReadonlySet<string> },
+): LaunchQuote {
+  const status = LAUNCH_STATUS[l.status] ?? `status ${l.status}`;
+  if (act === VENUE_ACTION.TURBO_BET) {
+    if (cfg.paused & VENUE_PAUSE.CREATE) throw badRequest('venue_paused', 'launch pledges are paused on the venue');
+    if (o.hidden?.has(l.marketId.toString())) throw badRequest('launch_hidden', 'this launch is not offered here', { market_id: l.marketId.toString() });
+    if (l.status !== launchMath.LAUNCH_FUNDING) throw badRequest('launch_not_funding', `the launch is ${status}: no more pledges`, { status });
+    if (o.now >= Number(l.fundingDeadline) - o.marginSec) {
+      throw badRequest('launch_funding_closed', 'the launch has reached its funding deadline: no more pledges', { funding_deadline: Number(l.fundingDeadline) });
+    }
+    if (amountIn < launchMath.LAUNCH_MIN_PLEDGE) {
+      throw badRequest('below_min_pledge', `a pledge needs at least ${launchMath.LAUNCH_MIN_PLEDGE} micro-USDC after the relayer fee`, {
+        min_pledge: launchMath.LAUNCH_MIN_PLEDGE.toString(),
+      });
+    }
+    return { amountIn, out: amountIn };
+  }
+  if (l.status === launchMath.LAUNCH_GRADUATED) {
+    throw badRequest('launch_graduated', 'the launch graduated: a pledge exits through its market once that is resolved or cancelled', {
+      market: l.marketId.toString(),
+    });
+  }
+  if (l.status !== launchMath.LAUNCH_FUNDING && l.status !== launchMath.LAUNCH_CANCELLED) {
+    throw badRequest('launch_not_funding', `the launch is ${status}`, { status });
+  }
+  const pledged = l.pledged[side - 1]!;
+  if (amountIn > pledged) throw badRequest('launch_overclaim', 'the withdrawal exceeds this side\'s pledges', { pledged: pledged.toString() });
+  return { amountIn, out: amountIn };
+}
+
+/** LaunchError (the SDK twin's refusals, named as the program's) as the API error a client acts on. */
+function launchError(e: unknown): ApiError {
+  if (!(e instanceof LaunchError)) throw e;
+  // The exit refuses one that pays nothing (BelowMinTrade): these units' shares lost and their LP slice is dust.
+  if (e.code === 'BelowMinTrade') return badRequest('proceeds_below_fee', 'these launch units pay nothing now', { expected_proceeds: '0', error: e.code });
+  const known = VENUE_ERRORS[e.code];
+  return badRequest(known?.[0] ?? 'launch_exit_refused', known?.[1] ?? e.message, { error: e.code });
+}
+
+/**
+ * As MKT_CREATE: this relayer funds only a launch whose text it stores (and, with the standards enforced, that passed
+ * them), and the text is a Yes/No question (the market a launch opens has two outcomes).
+ */
+export async function checkLaunchMetadata(deps: Pick<VenueRelayDeps, 'metadataOutcomes' | 'metadataChecked'>, l: VenueLaunchAccount): Promise<void> {
+  const hash = hex(l.metadataHash);
+  if (deps.metadataChecked && !(await deps.metadataChecked(hash))) throw badRequest('metadata_not_checked', METADATA_NOT_CHECKED, { hash });
+  const outcomes = await deps.metadataOutcomes(hash);
+  if (outcomes === null) {
+    throw badRequest('metadata_unknown', 'this launch\'s metadata is not stored here: it takes no pledge through this relayer', { hash });
+  }
+  if (outcomes !== 2) {
+    throw badRequest('metadata_outcome_mismatch', `a launch opens a Yes/No market but its metadata has ${outcomes} outcome labels`, { outcomes, n: 2 });
+  }
+}
+
+/**
+ * LAUNCH_EXIT (TURBO_CLAIM against a launched Market, §2.4): the market settled on use as the program does, final, the
+ * winners-first window passed on a resolved market, and what `units` of the side's launch note pay now.
+ */
+export function checkLaunchExit(cfg: VenueConfigInfo, m: VenueMarket, act: number, side: number, units: bigint, o: { now: number }): LaunchQuote {
+  // TURBO_BET against a Market is turbo's, which refuses anything but a round.
+  if (act === VENUE_ACTION.TURBO_BET) {
+    throw badRequest('not_a_turbo_round', 'this market came from a launch: TURBO_BET does not apply to it (TURBO_CLAIM exits a launch note)', { market: m.address });
+  }
+  const adv = advanceMarketAt(m, cfg, o.now);
+  if (adv.error) throw badRequest(...VENUE_ERRORS[adv.error]!);
+  if (adv.status !== VENUE_STATUS.RESOLVED && adv.status !== VENUE_STATUS.CANCELLED) {
+    throw badRequest('market_not_final', 'the market is not resolved or cancelled yet: a launch note exits once it is final', {
+      status: VENUE_STATUS_NAMES[adv.status] ?? adv.status,
+    });
+  }
+  if (adv.status === VENUE_STATUS.RESOLVED && o.now < adv.resolvedAt + cfg.winnerClaimPriority) {
+    throw badRequest('launch_exit_too_early', 'winners claim first: a launch note exits after the claim-priority window', {
+      opens_at: adv.resolvedAt + cfg.winnerClaimPriority,
+    });
+  }
+  try {
+    const x = launchMath.exitPayout({ ...m, status: adv.status, winner: adv.winner, resolvedAt: adv.resolvedAt }, side, units, {
+      now: o.now,
+      winnerClaimPriority: cfg.winnerClaimPriority,
+    });
+    return { amountIn: units, out: x.total, sharesPaid: x.sharesPaid, lpPaid: x.lpPaid };
+  } catch (e) {
+    throw launchError(e);
+  }
+}
+
+async function checkLaunchRelay(
+  deps: VenueRelayDeps,
+  cfg: VenueConfigInfo,
+  input: RelayInput,
+  l: VenueLaunchAccount,
+  o: { now: number; marginSec: number },
+): Promise<VenuePlan> {
+  const a = input.args;
+  const pledge = a.action === VENUE_ACTION.TURBO_BET;
+  // V1, F4: a pledge puts `out_amount − fee` of USDC into the venue; a withdrawal spends the launch note's units.
+  const q = checkLaunch(cfg, l, a.action, a.side, pledge ? a.outAmount - a.fee : a.outAmount, { ...o, hidden: deps.hidden });
+  if (pledge) await checkLaunchMetadata(deps, l);
+  else if (q.out <= a.fee) throw proceedsBelowFee(q.out, a.fee);
+  return {
+    action: a.action,
+    market: input.market!,
+    marketId: l.marketId,
+    // A pledge spends a USDC note and mints (4, market id, side); a withdrawal spends that note.
+    kind: pledge ? KIND_USDC : KIND_TURBO,
+    asset: pledge ? USDC_ASSET : l.marketId,
+    sub: pledge ? 0n : BigInt(a.side),
+    extRecipient: null,
+    marketRentLamports: 0,
+    remaining: [],
+  };
+}
+
+function checkLaunchExitRelay(cfg: VenueConfigInfo, input: RelayInput, m: VenueMarket, o: { now: number }): VenuePlan {
+  const a = input.args;
+  const q = checkLaunchExit(cfg, m, a.action, a.side, a.outAmount, o);
+  // `veiled` mints the payout less the fee and refuses one that does not exceed it (AmountTooSmall).
+  if (q.out <= a.fee) throw proceedsBelowFee(q.out, a.fee);
+  return {
+    action: a.action,
+    market: input.market!,
+    marketId: m.id,
+    // The spent note is the launch note (4, market id, side): the Market carries the id at offset 8, as the Launch did.
+    kind: KIND_TURBO,
+    asset: m.id,
+    sub: BigInt(a.side),
     extRecipient: null,
     marketRentLamports: 0,
     remaining: [],
@@ -842,6 +1023,19 @@ export const VENUE_ERRORS: Record<string, [string, string]> = {
   EvidenceWrongAdvance: ['evidence_wrong_advance', 'an advance spends exactly the item\'s advance'],
   NotFinal: ['market_not_final', 'the market is not resolved or cancelled yet'],
   EvidencePotSwept: ['evidence_pot_swept', 'the evidence pot was swept to Treasury: its unclaimed items can no longer claim'],
+  // Launches (launch/*.rs, appended after the evidence errors).
+  LaunchMismatch: ['not_a_launch', 'the account is not the launch PDA of its market id'],
+  LaunchExists: ['launch_exists', 'a launch of this market already exists'],
+  LaunchBadFunding: ['bad_launch_times', 'the funding deadline must be 1 hour to 14 days from now'],
+  LaunchBadThreshold: ['bad_launch_threshold', 'the threshold must be at least 100 USDC and 20 times the creation fee'],
+  LaunchNotFunding: ['launch_not_funding', 'the launch is not funding (graduated or cancelled)'],
+  LaunchExpired: ['launch_funding_closed', 'the launch has reached its funding deadline'],
+  LaunchMinPledge: ['below_min_pledge', 'a pledge is at least 1 USDC'],
+  LaunchBelowThreshold: ['launch_below_threshold', 'the pledges have not reached the threshold'],
+  LaunchSideTooSmall: ['launch_side_too_small', 'each side needs at least 5 % of the pledges'],
+  LaunchAlreadyGraduated: ['launch_graduated', 'the launch graduated: a pledge exits through its market once that is final'],
+  LaunchOverWithdraw: ['launch_overclaim', 'the withdrawal exceeds this side\'s pledges'],
+  LaunchExitTooEarly: ['launch_exit_too_early', 'winners claim first: a launch note exits after the claim-priority window'],
   // Parlays (parlay/execute.rs) and `veiled`'s ParlayTicketMismatch.
   ...Object.fromEntries(Object.entries(PARLAY_ERRORS).filter(([k]) => !['Paused', 'BadOutcome', 'Slippage', 'MarketMismatch', 'BelowMinTrade', 'Overflow'].includes(k))),
 };
