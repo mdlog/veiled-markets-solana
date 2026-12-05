@@ -685,7 +685,7 @@ source, so run `cd packages/sdk && npm ci` before their tests.
 
 | Suite | Command | Tests | Source |
 |---|---|--:|---|
-| App, unit (and the web build) | `cd app && npm ci && npm test` | 415 | CI |
+| App, unit (and the web build) | `cd app && npm ci && npm test` | 412 | CI |
 | App, end to end (Playwright): `npm run e2e` runs the flow and smoke specs; 66 tests exist, 10 of them in the opt-in devnet specs | `cd app && npm run e2e` | 43 | `npx playwright test --list` |
 | SDK (and the npm pack) | `cd packages/sdk && npm ci && npm test` | 259 | CI |
 | Services API (10 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 446 | CI |
@@ -752,7 +752,6 @@ race for the same items.
 | `web/` | The first Solana web app (2 Dec), superseded by `app/` |
 | `spikes/` | Evidence from 2 Dec: [`solana-zk`](spikes/solana-zk/README.md), [`pmamm-cpi`](spikes/pmamm-cpi/README.md) |
 | [`docs/solana/`](docs/solana/) | Rules, research, positioning, PRD, architecture, NEAR-PORT, evidence design, review, devnet record, submission texts |
-| `frontend/`, `backend/`, `near/`, `sdk/`, `docs/near/`, `docs/README-aleo.md` | **Pre-hackathon baseline** (NEAR, with the Aleo app layer). Not changed; `docs/near/README-near.md` is an identical copy of the old root README |
 
 ## Hackathon submission
 
@@ -764,16 +763,19 @@ race for the same items.
 
 ### What's new during the hackathon
 
-Veiled Markets existed before this event as a NEAR app (with an earlier Aleo app layer). Its README is kept, byte for
-byte, at [`docs/near/README-near.md`](docs/near/README-near.md).
+Veiled Markets existed before this event as a NEAR app (with an earlier Aleo app layer). That app, its README
+included, is the tag [`pre-solana-hackathon`](https://github.com/mdlog/veiled-markets-solana/tree/pre-solana-hackathon).
 - **Baseline tag.** **`pre-solana-hackathon`** marks that baseline: commit `7dab99f`, 15 Nov 2026.
+- **Baseline removed from the branch, 5 Dec 2026.** Its folders (`frontend/`, `backend/`, `near/`, `sdk/`, `docs/near/`
+  and `docs/README-aleo.md`) sat unchanged in the tree until then and were removed so the branch holds only the Solana
+  app. A path under those folders named anywhere in this repo means that path at the tag.
 - **First Solana commit.** `98e1e48`, 2 Dec 2026 01:34 UTC, after the event opened on 1 Dec 13:30 UTC.
 
 <!-- git diff --name-status pre-solana-hackathon..solana, 4 Dec 2026 UTC. -->
 
 `git diff --name-status pre-solana-hackathon..solana` on 4 Dec 2026 (UTC) lists 1,040 added files and 2 modified
 files: this README and `.gitignore`. No file in the baseline directories (`frontend/`, `backend/`, `near/`, `sdk/`,
-and the baseline files in `docs/`) was changed.
+and the baseline files in `docs/`) was changed. `git diff pre-solana-hackathon solana` still shows the full change.
 
 <details>
 <summary><b>Ported from NEAR or Aleo, not scored as new</b></summary>

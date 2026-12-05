@@ -36,68 +36,19 @@ yarn-debug.log*
 coverage/
 .nyc_output/
 
-# Aleo dev toolkit
-aleo-dev-toolkit/
-
-# Wave2 submission files
-wave2-submission-id.md
-wave2-submission.md
-wave2-form-content.md
-
-# Wave3 submission files
-wave3-submission.md
-wave3-progress-report.md
-veiled_markets_buy_shares_audit.md
-wave3-judge-feedback.md
-
-# Wave4 submission + analysis files
-wave4-submission.md
-wave4-form-submission.md
-veiled_markets_contract_analysis.md
-veiled_markets_deep_audit.md
-
-# Leo compiler source
-leo/
-
-# SnarkOS
-snarkOS/
-
-# MT4 files
-frontend/mt4setup.exe
-frontend/mt4ubuntu.sh
-
-# Market proposals
-markets-proposals.md
-
-# Supabase
-supabase/
-WAVE_5_SUBMISSION.md
-
-# Backend runtime state
-backend/public/indexer-checkpoint.json
-bot-test/wallets.json
-
-# NEAR turbo oracle runtime files (audit trail, prune cursor)
-backend/turbo-audit.jsonl
-backend/turbo-prune.json
-
-# NEAR demo seeding: LP note secrets of the seeded markets
-backend/.seed-lp-notes.json
-
-# NEAR AI resolver receipts (served by the running service, kept on its volume)
-backend/ai-receipts/
-
-# NEAR relayer: signed 1Click quotes (evidence for disputes; keep ONECLICK_QUOTE_LOG on a volume in production)
-backend/oneclick-quotes.jsonl
+# The pre-hackathon NEAR/Aleo app left the branch on 5 Dec 2026; it stays at tag pre-solana-hackathon. Local copies of
+# its folders, and the files its tools wrote, stay out of git.
+/frontend/
+/backend/
+/near/
+/sdk/
+/bot-test/
+/supabase/
+/WAVE_5_SUBMISSION.md
+/markets-proposals.md
 
 # node_modules symlinked to the external build cache (the node_modules/ rule above does not match a symlink)
 node_modules
-
-# Circuit build output, symlinked to the external build cache
-near/circuits/build
-
-# Machine-specific build paths, sourced by near/env.sh
-near/env.local.sh
 
 # Background-shell tool state
 .bg-shell/

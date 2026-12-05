@@ -17,8 +17,8 @@ docs/solana/         Product, architecture, runbooks, trust model
 spikes/              Evidence from 2 Dec (read-only reference)
 ```
 
-The NEAR/Aleo directories (`frontend/`, `backend/`, `near/`, `contracts-*`, `sdk/`) are the pre-hackathon baseline.
-Do not modify them; copy what you reuse into the new directories (and say so in the PR/commit message).
+The pre-hackathon NEAR/Aleo baseline (`frontend/`, `backend/`, `near/`, `sdk/`) is the tag `pre-solana-hackathon`; its
+folders left the branch on 5 Dec 2026. Code reused from it says so in its first line and in the commit message.
 
 Build caches go on the external drive (`/home` is nearly full): `CARGO_TARGET_DIR` and `node_modules` under
 `/media/mdlog/mdlog/build-cache/veiled-solana/<workstream>/` (symlink `node_modules` if needed, as the NEAR repo did).
