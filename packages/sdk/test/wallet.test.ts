@@ -237,6 +237,18 @@ describe('planTransact', () => {
     expect(() => planTransact({ ...w, fee: -1n })).toThrow(/negative/);
   });
 
+  it('names the side a WITHDRAW takes (0) when given an outcome, and the sides BUY/SELL/REDEEM take', () => {
+    const one = selectNotes(notes, usdc, 5_000_000n)!;
+    const w = {
+      ...base, notes: one, action: ACTION.WITHDRAW, side: 1, market: null, marketId: null,
+      outAmount: 5_000_000n, fee: 100_000n, minOutput: 0n, recipient: fx.wallets.alice.pubkey.base58,
+    };
+    expect(() => planTransact(w)).toThrow('side must be 0 for WITHDRAW (got 1): a withdrawal takes no outcome');
+    expect(() => planTransact({ ...w, side: 2 })).not.toThrow(/YES|NO/);
+    expect(() => planTransact({ ...w, action: ACTION.BUY, side: 0, recipient: null, market: fx.wallets.alice.pubkey.base58, marketId: 1n }))
+      .toThrow('side must be 1 (YES) or 2 (NO) for BUY, SELL and REDEEM (got 0)');
+  });
+
   it('valid_until: defaults to now + 600, at most now + 3600, never in the past (§12 I-07)', () => {
     const one = selectNotes(notes, usdc, 5_000_000n)!;
     const w = {

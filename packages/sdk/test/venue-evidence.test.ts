@@ -459,7 +459,7 @@ describe('private actions 16-17: planTransact, ext and transact accounts', () =>
   it('encodeExt: EVIDENCE_COMMIT binds a non-zero content hash; EVIDENCE_CLAIM a zero recipient', () => {
     const p = commit();
     expect(() => encodeExt({ ...p.ext, recipient: new Uint8Array(32) })).toThrow(/content hash/);
-    expect(() => encodeExt({ ...p.ext, action: ACTION.EVIDENCE_CLAIM })).toThrow(/unless WITHDRAW, MKT_CREATE or PARLAY_BUY/);
+    expect(() => encodeExt({ ...p.ext, action: ACTION.EVIDENCE_CLAIM })).toThrow(/except for WITHDRAW, MKT_CREATE, PARLAY_BUY and EVIDENCE_COMMIT/);
   });
 
   const key = (i: number) => new PublicKey(new Uint8Array(32).fill(i));

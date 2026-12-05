@@ -486,7 +486,7 @@ export function planTransact(req: TransactRequest): TransactPlan {
     if (req.side !== 0 && req.side !== legs.length) throw new Error('side must be the leg count (or 0) for PARLAY_BUY');
   }
   if (withdraw) {
-    if (req.side !== 0) throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
+    if (req.side !== 0) throw new Error(`side must be 0 for WITHDRAW (got ${req.side}): a withdrawal takes no outcome`);
   } else if (action === ACTION.MKT_CREATE) {
     if (!Number.isInteger(req.side) || req.side < 2 || req.side > 4) throw new Error('side must be the number of outcomes (2..4) for MKT_CREATE');
   } else if (action === ACTION.LP_ADD) {
@@ -505,7 +505,7 @@ export function planTransact(req: TransactRequest): TransactPlan {
   } else if (venue) {
     if (!Number.isInteger(req.side) || req.side < 1 || req.side > 4) throw new Error('side must be an outcome (1..4) for this venue action');
   } else if (req.side !== 1 && req.side !== 2) {
-    throw new Error('side must be 1 (YES) or 2 (NO), or 0 for WITHDRAW');
+    throw new Error(`side must be 1 (YES) or 2 (NO) for BUY, SELL and REDEEM (got ${req.side})`);
   }
   if (!withdraw && !parlayBuy && !evidenceCommit && (req.marketId === null || req.marketId < 0n || req.marketId > U64_MAX)) throw new Error('marketId (u64) required');
   // Amount rule (ARCHITECTURE §12). BUY/REDEEM/WITHDRAW: out_amount > fee (same unit). SELL: out_amount > 0 (shares)

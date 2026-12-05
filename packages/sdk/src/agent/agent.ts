@@ -6,8 +6,11 @@
 //
 // Order matters, and the agent keeps it: the content hash is committed on chain first, and the text is posted only
 // after that commit is indexed (the API refuses content for an item that is not on chain). The text and its salt are
-// kept in `<dir>/sent.json` (mode 600) so the agent can re-post them and match items to its claims. The key is read by
-// path and never printed; only public keys, amounts and transaction links are.
+// kept in `<dir>/sent.json` (mode 600) so the agent can re-post them and match items to its claims. The record is a
+// convenience, not a dependency: each kind-7 note's asset is its item id, and the item's account on chain names the
+// market, so `advance` and `claim` work without it and `recover` writes it back (the text and salt return from the API
+// once the pot's cutoff reveals them). The key is read by path and never printed; only public keys, amounts and
+// transaction links are.
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -24,7 +27,9 @@ import { PM_AMM_USDC } from '../pmamm/constants.js';
 import { PROGRAM_ID, associatedTokenAddress, eventsFromTransaction, ix, screeningInstruction, type LeavesEvent } from '../program/index.js';
 import { proveSpend, terminateProver } from '../prover.js';
 import { TreeSet } from '../tree.js';
-import { evidenceContentHash, evidenceItemAddress, evidencePayout, evidencePotAddress } from '../venue/evidence.js';
+import {
+  type EvidenceItem, decodeEvidenceItem, evidenceContentHash, evidenceItemAddress, evidencePayout, evidencePotAddress,
+} from '../venue/evidence.js';
 import { type OwnedNote, type SpendingKeys, planTransact, prepareDeposit, scanNotes, withProof } from '../wallet.js';
 import { type ProverFiles, loadProverFiles } from './artifacts.js';
 
@@ -65,9 +70,10 @@ export const USAGE = `veiled-agent: an evidence agent for Veiled Markets (Solana
   veiled-agent advance [<market id>]                   take the advance of items judged new, before the result
   veiled-agent claim [<market id>]                     claim what judged items earned, once the market is final
   veiled-agent balance                                 private notes and what each stake pays
+  veiled-agent recover                                 rebuild sent.json from the chain (each item's account)
   veiled-agent deposit [mUSDC]                         public deposit into the pool (default 10)
 
-Environment: AGENT_KEYPAIR (a devnet keypair file; send, advance, claim, balance, deposit), VEILED_API
+Environment: AGENT_KEYPAIR (a devnet keypair file; send, advance, claim, balance, deposit, recover), VEILED_API
 (default ${DEFAULT_API}), SOLANA_RPC (default ${DEFAULT_RPC}), AGENT_DIR (default ~/.veiled-agent).`;
 
 /** A parsed command line: the command, its positional arguments and its repeatable flags. */
@@ -108,6 +114,7 @@ export async function runAgent(argv: readonly string[], cfg: AgentConfig): Promi
       case 'pots': return await agent.pots();
       case 'show': return await agent.show(marketIdOf(args[0]));
       case 'balance': return await agent.balance();
+      case 'recover': return await agent.recover();
       case 'deposit': {
         const amount = BigInt(Math.round(Number(args[0] ?? '10') * 1e6));
         if (!(amount >= 1_000_000n)) throw new Error('deposit at least 1 mUSDC');
@@ -183,7 +190,27 @@ async function patientFetch(input: Parameters<typeof fetch>[0], init?: Parameter
   }
 }
 
-interface Sent { marketId: string; itemId: string; item: string; contentHash: string; note: string; links: string[]; salt: string; tx: string; at: string }
+/** One row of sent.json. A recovered row has the chain's fields; its note, links and salt stay empty until revealed. */
+export interface Sent {
+  marketId: string; itemId: string; item: string; contentHash: string; note: string; links: string[]; salt: string; tx: string; at: string;
+  recovered?: boolean;
+}
+
+/**
+ * The sent.json row for an item read back from its account on chain. `revealed` is the content the API publishes at the
+ * cutoff; it is kept only when it hashes to the item's committed content hash, so a wrong or altered text never enters
+ * the record.
+ */
+export function recoveredRow(item: EvidenceItem, address: string, revealed?: { note: string; links: string[]; salt: string } | null, tx?: string | null): Sent {
+  const marketId = item.marketId.toString();
+  const hash = bytesToHex(item.contentHash);
+  const ok = !!revealed && bytesToHex(evidenceContentHash({ market: marketId, note: revealed.note, links: revealed.links, salt: revealed.salt })) === hash;
+  return {
+    marketId, itemId: item.itemId.toString(), item: address, contentHash: hash,
+    note: ok ? revealed!.note : '', links: ok ? [...revealed!.links] : [], salt: ok ? revealed!.salt : '',
+    tx: tx ?? '', at: new Date(Number(item.committedAt) * 1000).toISOString(), recovered: true,
+  };
+}
 
 class EvidenceAgent {
   private readonly api: VeiledApi;
@@ -255,6 +282,12 @@ class EvidenceAgent {
     return EvidenceAgent.unspent(notes, KIND.USDC).filter((n) => n.asset === USDC_ASSET && n.sub === 0);
   }
 
+  /** An item's account on chain (null when there is none at its address). */
+  private async itemOnChain(itemId: bigint): Promise<EvidenceItem | null> {
+    const info = await this.conn.getAccountInfo(evidenceItemAddress(itemId), 'confirmed');
+    return info ? decodeEvidenceItem(info.data) : null;
+  }
+
   private readRecord(): Sent[] {
     return existsSync(this.record) ? (JSON.parse(readFileSync(this.record, 'utf8')) as Sent[]) : [];
   }
@@ -312,7 +345,8 @@ class EvidenceAgent {
   // ---- commands
 
   async pots() {
-    const { markets } = await this.api.venueMarkets({ status: 'active' as never, limit: 100 });
+    // status=active, not phase=trading: a pot takes evidence until its own cutoff, which can fall after trading closes.
+    const { markets } = await this.api.venueMarkets({ status: 'active', limit: 100 });
     const now = Math.floor(Date.now() / 1000);
     let shown = 0;
     for (const m of markets) {
@@ -389,18 +423,52 @@ class EvidenceAgent {
     }
   }
 
-  /** The agent's kind-7 notes with the item each belongs to (from its record), filtered to one market if asked. */
+  /**
+   * The agent's kind-7 notes with the market each belongs to, filtered to one market if asked: from sent.json, else
+   * from the item's account on chain (the note's asset is the item id).
+   */
   private async mine(only: bigint | null) {
     const { trees, notes } = await this.sync();
     const record = this.readRecord();
     const out: { n: OwnedNote; marketId: bigint }[] = [];
     for (const n of EvidenceAgent.unspent(notes, KIND.EVIDENCE)) {
       const sent = record.find((r) => BigInt(r.itemId) === n.asset);
-      if (!sent) { this.log(`evidence note for item ${n.asset}: not in ${this.record}, skipped`); continue; }
-      const marketId = BigInt(sent.marketId);
+      let marketId = sent ? BigInt(sent.marketId) : null;
+      if (marketId === null) {
+        const it = await this.itemOnChain(n.asset);
+        if (!it) { this.log(`evidence note for item ${n.asset}: no item account at ${evidenceItemAddress(n.asset).toBase58()}, skipped`); continue; }
+        marketId = it.marketId;
+        this.log(`item ${n.asset}: market ${marketId} read from its account on chain (not in ${this.record}; veiled-agent recover writes it back)`);
+      }
       if (only === null || marketId === only) out.push({ n, marketId });
     }
     return { trees, items: out };
+  }
+
+  /**
+   * Rebuilds sent.json from the chain, for an agent that lost it or runs on another machine with the same key: every
+   * unspent evidence note names its item, and the item's account names the market, its order and the content hash.
+   * The text and salt come back from the API once the pot's cutoff reveals them, checked against that hash.
+   */
+  async recover() {
+    const { notes } = await this.sync();
+    const record = this.readRecord();
+    let added = 0;
+    for (const n of EvidenceAgent.unspent(notes, KIND.EVIDENCE)) {
+      if (record.some((r) => BigInt(r.itemId) === n.asset)) continue;
+      const address = evidenceItemAddress(n.asset).toBase58();
+      const it = await this.itemOnChain(n.asset);
+      if (!it) { this.log(`item ${n.asset}: no account at ${address}, skipped`); continue; }
+      const row = (await this.potView(it.marketId).catch(() => null))?.items.find((x) => BigInt(x.itemId) === n.asset);
+      const r = recoveredRow(it, address, row?.content ?? null, row?.tx ?? null);
+      record.push(r);
+      added++;
+      const text = r.note ? `text recovered: ${r.note.slice(0, 80)}` : row?.content ? 'the published text does not match the committed hash; left empty' : 'text hidden until the cutoff';
+      this.log(`item ${n.asset}: market ${r.marketId}, #${it.index}, stake ${usdc(it.stake)}; ${text}`);
+    }
+    if (!added) return this.log(`nothing to recover: every evidence note is already in ${this.record}`);
+    this.writeRecord(record);
+    this.log(`${added} item(s) written to ${this.record}`);
   }
 
   /**
@@ -470,7 +538,8 @@ class EvidenceAgent {
     for (const n of EvidenceAgent.usdcNotes(notes)) this.log(`  USDC note ${usdc(n.amount)} (tree ${n.tree})`);
     const record = this.readRecord();
     for (const n of EvidenceAgent.unspent(notes, KIND.EVIDENCE)) {
-      const sent = record.find((r) => BigInt(r.itemId) === n.asset);
+      const sent = record.find((r) => BigInt(r.itemId) === n.asset)
+        ?? await this.itemOnChain(n.asset).then((it) => (it ? { marketId: it.marketId.toString() } : undefined)).catch(() => undefined);
       const v = sent ? await this.potView(BigInt(sent.marketId)).catch(() => null) : null;
       const it = v?.items.find((x) => BigInt(x.itemId) === n.asset);
       const where = sent ? ` (market ${sent.marketId}${it ? `, #${it.index} ${VERDICT[it.verdict] ?? it.verdict}` : ''})` : '';

@@ -102,7 +102,7 @@ export function checkVenueShape(input: RelayInput): void {
   } else if (act === VENUE_ACTION.PARLAY_CLAIM) {
     // The proof binds side 0, min_output 0 and recipient 0 for a claim; the venue refuses anything else (BadExtra).
     if (a.side !== 0) throw badRequest('bad_side', 'side must be 0 for PARLAY_CLAIM');
-    if (!isZero(a.recipient)) throw badRequest('unexpected_recipient', 'only withdrawals, MKT_CREATE and PARLAY_BUY have a recipient');
+    if (!isZero(a.recipient)) throw badRequest('unexpected_recipient', 'only withdrawals, MKT_CREATE, PARLAY_BUY and EVIDENCE_COMMIT have a recipient');
     if (a.minOutput !== 0n) throw badRequest('bad_min_output', 'min_output must be 0 for PARLAY_CLAIM');
     if (!input.market) throw badRequest('market_required', 'market (the Ticket account) is required');
   } else if (isEvidenceAction(act)) {

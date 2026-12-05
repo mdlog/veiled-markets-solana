@@ -371,7 +371,8 @@ const VENUE_MARKETS = `// Lists Veiled's markets open for trading with each outc
 const API = 'https://veiledmarkets.xyz' // or http://127.0.0.1:18790 for a services API of your own
 const get = (path) => fetch(API + path).then((r) => r.json())
 
-const { count, markets } = await get('/v1/venue/markets?status=active&limit=5')
+// phase=trading: open for trading now (status=active also lists markets whose trading closed and no vote came yet)
+const { count, markets } = await get('/v1/venue/markets?phase=trading&limit=5')
 console.log(count + ' markets open for trading')
 for (const m of markets) {
   const labels = m.metadata?.outcomeLabels ?? m.prices.map((_, i) => 'outcome ' + (i + 1))

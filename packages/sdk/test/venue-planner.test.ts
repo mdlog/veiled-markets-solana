@@ -288,8 +288,8 @@ describe('venue planner (actions 5-15)', () => {
     expect(() => encodeExt({ ...p.ext, recipient: r([1, 5]) })).toThrow(/outcomes \(1\.\.4\)/);
     expect(() => encodeExt({ ...p.ext, recipient: r([1]) })).toThrow(/outcomes \(1\.\.4\)/);
     expect(() => encodeExt({ ...p.ext, side: 5 })).toThrow(/leg count/);
-    expect(() => encodeExt({ ...p.ext, action: ACTION.MKT_BUY, side: 1 })).toThrow(/unless WITHDRAW, MKT_CREATE or PARLAY_BUY/);
-    expect(() => encodeExt({ ...p.ext, action: ACTION.PARLAY_CLAIM, side: 0 })).toThrow(/unless WITHDRAW, MKT_CREATE or PARLAY_BUY/);
+    expect(() => encodeExt({ ...p.ext, action: ACTION.MKT_BUY, side: 1 })).toThrow(/except for WITHDRAW, MKT_CREATE, PARLAY_BUY and EVIDENCE_COMMIT/);
+    expect(() => encodeExt({ ...p.ext, action: ACTION.PARLAY_CLAIM, side: 0 })).toThrow(/except for WITHDRAW, MKT_CREATE, PARLAY_BUY and EVIDENCE_COMMIT/);
   });
 
   it('PARLAY_CLAIM spends the whole kind-5 ticket note and mints USDC', () => {

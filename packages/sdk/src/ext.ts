@@ -63,7 +63,7 @@ export function encodeExt(f: ExtFields): Uint8Array {
     }
   }
   if (!withdraw && !create && !parlayBuy && !evidenceCommit && recipient.some((b) => b !== 0)) {
-    throw new Error('recipient must be zero unless WITHDRAW, MKT_CREATE or PARLAY_BUY (or EVIDENCE_COMMIT)');
+    throw new Error('recipient must be zero except for WITHDRAW, MKT_CREATE, PARLAY_BUY and EVIDENCE_COMMIT');
   }
   if (!withdraw && market.every((b) => b === 0)) throw new Error(`action ${f.action} needs a market`);
   for (const [name, m] of [['newMemo', f.newMemo], ['changeMemo', f.changeMemo]] as const) {

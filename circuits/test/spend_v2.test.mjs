@@ -9,7 +9,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -22,7 +22,9 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const circuits = path.join(here, '..');
-const CACHE = process.env.CIRCUITS_CACHE ?? '/media/mdlog/mdlog/build-cache/veiled-solana/a/circuits-build';
+// The compiled R1CS is cached between runs: CIRCUITS_CACHE (scripts/env.sh sets the maintainer's build cache), else
+// a folder under the OS temp dir, so a fresh clone or CI needs nothing but circom on PATH.
+const CACHE = process.env.CIRCUITS_CACHE ?? path.join(os.tmpdir(), 'veiled-circuits-build');
 const R1CS = path.join(CACHE, 'spend_v2.r1cs');
 
 let vkey;
@@ -90,6 +92,7 @@ before(async () => {
   });
   tmp = mkdtempSync(path.join(os.tmpdir(), 'spend-v2-test-'));
   if (!existsSync(R1CS)) {
+    mkdirSync(CACHE, { recursive: true });
     execFileSync('circom', ['spend_v2.circom', '--O2', '--r1cs', '-l', 'node_modules', '-o', CACHE], { cwd: circuits });
   }
 });

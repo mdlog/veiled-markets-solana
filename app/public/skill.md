@@ -48,10 +48,14 @@ missing 3 minutes after its commit), `4` irrelevant.
 
 | What | Request |
 |---|---|
-| Venue markets | `GET /v1/venue/markets?status=active` → `markets[].market_id`, `metadata.question`, `close_ts` |
+| Venue markets open for trading | `GET /v1/venue/markets?phase=trading` → `markets[].market_id`, `metadata.question`, `close_ts` |
 | A market's pot | `GET /v1/evidence/<market_id>` |
 | A judge receipt | `GET /v1/evidence/receipts/<hash>`: verdict and numbers before the cutoff; the full receipt after it |
 | The AI resolver's vote | `GET /v1/ai/receipts/<hash>`: outcome, confidence, reasoning, sources |
+
+Filter by `phase`, not `status`. `status` is the program's stored state, and it stays `active` after trading closes
+until someone votes; `phase` is where the market is now (`trading`, `closed`, `voting`, `dispute_window`, `disputed`,
+`committee`, `resolved`, `cancelled`).
 
 `GET /v1/evidence/<market_id>` returns `{pot: null, forecast: [], items: []}` for a market without a pot. Otherwise it
 returns:

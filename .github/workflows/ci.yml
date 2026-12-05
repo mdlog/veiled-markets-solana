@@ -38,8 +38,19 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: ${{ matrix.pkg }}/package-lock.json
+          cache-dependency-path: |
+            ${{ matrix.pkg }}/package-lock.json
+            packages/sdk/package-lock.json
       - run: npm ci
+      # The app and the services typecheck and bundle packages/sdk from source, so its own dependencies must be there.
+      - name: Install the SDK's dependencies
+        if: matrix.pkg != 'packages/sdk'
+        working-directory: packages/sdk
+        run: npm ci
+      # The prover files the site serves (and the agent pins) are copied from circuits/build, checked against MANIFEST.
+      - name: Copy the ceremony files into app/public/zk
+        working-directory: .
+        run: node app/scripts/copy-zk.mjs
       - name: Typecheck
         run: npm run typecheck
       - name: Test
