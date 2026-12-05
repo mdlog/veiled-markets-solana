@@ -272,7 +272,15 @@ export interface VenueMetadataRow {
   body: string;
   category: number;
   createdAt: number;
+  /** Market standards (migration 10): unix seconds the text passed the check; null = never checked. */
+  standardsCheckedAt: number | null;
+  /** The model that checked it (null = never checked). */
+  standardsModel: string | null;
 }
+
+/** What `putVenueMetadata` takes: the standards fields only when the text was checked before it was stored. */
+export type NewVenueMetadata = Omit<VenueMetadataRow, 'createdAt' | 'standardsCheckedAt' | 'standardsModel'> &
+  Partial<Pick<VenueMetadataRow, 'standardsCheckedAt' | 'standardsModel'>>;
 
 /** A venue market as the indexer saw it created, joined with its posted metadata (null = unlisted). */
 export interface IndexedVenueMarket {
@@ -870,12 +878,27 @@ export class Repository {
   // ---- venue (NEAR-PORT §2.2) ----
 
   /** Stores posted metadata under its hash. Returns false when that hash was already stored (idempotent re-POST). */
-  async putVenueMetadata(row: Omit<VenueMetadataRow, 'createdAt'>): Promise<boolean> {
+  async putVenueMetadata(row: NewVenueMetadata): Promise<boolean> {
     const changed = await this.db.run(
-      'INSERT INTO venue_metadata (hash, market_id, market, body, category, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (hash) DO NOTHING',
-      [row.hash, row.marketId, row.market, row.body, row.category, Date.now()],
+      'INSERT INTO venue_metadata (hash, market_id, market, body, category, created_at, standards_checked_at, standards_model) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (hash) DO NOTHING',
+      [row.hash, row.marketId, row.market, row.body, row.category, Date.now(), row.standardsCheckedAt ?? null, row.standardsModel ?? null],
     );
     return changed > 0;
+  }
+
+  /** Records that a stored text passed the market standards (the backfill); a row checked already is left as it is. */
+  async markVenueMetadataChecked(hash: string, checkedAt: number, model: string): Promise<boolean> {
+    const changed = await this.db.run(
+      'UPDATE venue_metadata SET standards_checked_at = $2, standards_model = $3 WHERE hash = $1 AND standards_checked_at IS NULL',
+      [hash, checkedAt, model],
+    );
+    return changed > 0;
+  }
+
+  /** Every stored text never checked against the market standards, by hash (the backfill's order and cursor). */
+  async uncheckedVenueMetadata(): Promise<VenueMetadataRow[]> {
+    const rows = await this.db.all('SELECT * FROM venue_metadata WHERE standards_checked_at IS NULL ORDER BY hash');
+    return rows.map((r) => this.venueMetadataRow(r));
   }
 
   private venueMetadataRow(r: Record<string, unknown>): VenueMetadataRow {
@@ -886,6 +909,8 @@ export class Repository {
       body: String(r.body),
       category: n(r.category),
       createdAt: n(r.created_at),
+      standardsCheckedAt: nn(r.standards_checked_at),
+      standardsModel: r.standards_model === null || r.standards_model === undefined ? null : String(r.standards_model),
     };
   }
 
@@ -909,7 +934,7 @@ export class Repository {
   /** The indexer's join: every venue market it saw created, with its posted metadata (null = unlisted). */
   async indexedVenueMarkets(): Promise<IndexedVenueMarket[]> {
     const rows = await this.db.all(
-      'SELECT m.*, md.hash AS md_hash, md.market_id AS md_market_id, md.market AS md_market, md.body AS md_body, md.category AS md_category, md.created_at AS md_created_at FROM venue_markets m LEFT JOIN venue_metadata md ON md.hash = m.metadata_hash ORDER BY m.slot DESC',
+      'SELECT m.*, md.hash AS md_hash, md.market_id AS md_market_id, md.market AS md_market, md.body AS md_body, md.category AS md_category, md.created_at AS md_created_at, md.standards_checked_at AS md_standards_checked_at, md.standards_model AS md_standards_model FROM venue_markets m LEFT JOIN venue_metadata md ON md.hash = m.metadata_hash ORDER BY m.slot DESC',
     );
     return rows.map((r) => ({
       market: String(r.market),
@@ -925,7 +950,10 @@ export class Repository {
       metadata:
         r.md_hash === null || r.md_hash === undefined
           ? null
-          : this.venueMetadataRow({ hash: r.md_hash, market_id: r.md_market_id, market: r.md_market, body: r.md_body, category: r.md_category, created_at: r.md_created_at }),
+          : this.venueMetadataRow({
+              hash: r.md_hash, market_id: r.md_market_id, market: r.md_market, body: r.md_body, category: r.md_category, created_at: r.md_created_at,
+              standards_checked_at: r.md_standards_checked_at, standards_model: r.md_standards_model,
+            }),
     }));
   }
 

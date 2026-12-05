@@ -9,8 +9,8 @@ import type {
 import {
   parlayMath,
   type ParlayLeg, type ParlayPoolResponse, type ParlayTicketResponse, type TurboFeed, type TurboPrice, type TurboRound, type VenueMarketChange,
-  type VenueMarketDetailResponse, type VenueMarketSummary, type VenueMetadata, type VenuePricePoint, type VenueQuoteResponse, type VenueResolution,
-  type VenueActivity, type VenueBondState, type VenueSettings, type VenueStatus, type VenueTrade, type VenueVoterMarket, type VenueVoterResponse,
+  type VenueMarketDetailResponse, type VenueMarketStandards, type VenueMarketSummary, type VenueMetadata, type VenuePricePoint, type VenueQuoteResponse,
+  type VenueResolution, type VenueActivity, type VenueBondState, type VenueSettings, type VenueStatus, type VenueTrade, type VenueVoterMarket, type VenueVoterResponse,
 } from '../sdk.js';
 import { badRequest } from '../util/errors.js';
 import { isPubkey, unhex } from '../util/bytes.js';
@@ -320,7 +320,14 @@ export function venueSummary(
     trades: s(m.trades),
     volume: volume ?? '0',
     ...(res ? { resolution: venueResolution(m, res.cfg, res.idx, res.now), phase: venuePhase(m, res.cfg, res.now) } : {}),
+    standards: venueStandards(meta),
   };
+}
+
+/** The market standards check of a market's stored text (docs/solana/MARKET-STANDARDS.md): passed or never checked. */
+export function venueStandards(meta: VenueMetadataRow | null | undefined): VenueMarketStandards {
+  const at = meta?.standardsCheckedAt ?? null;
+  return { status: at === null ? 'unchecked' : 'passed', checked_at: at };
 }
 
 /** True when `q` (lower case) appears in the market's question, description or outcome labels. */

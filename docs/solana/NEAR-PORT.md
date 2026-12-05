@@ -313,7 +313,9 @@ The PDA seeds use these ids, so `init` fails on a collision.
 
 Metadata stays off chain, unlike NEAR's 2,048 B. Only `metadata_hash` is stored, because a 2 KB body does not fit a
 1,232 B transaction. The body goes to `POST /v1/venue/metadata`, and the relayer refuses `MKT_CREATE` with an unknown
-hash. A `MarketMeta` PDA written in chunks is an optional later step (~0.006 SOL).
+hash. With `MARKET_STANDARDS=enforce` the API stores a body only once it passes the market standards, and the relayer
+refuses a create whose body did not pass ([MARKET-STANDARDS.md](MARKET-STANDARDS.md)). A `MarketMeta` PDA written in
+chunks is an optional later step (~0.006 SOL).
 
 Time is unix seconds on chain. The `lib/solana/aleo-rest.ts` shim exposes `height = floor(unix / 4)`, so the NEAR
 pages keep their tick arithmetic unchanged.

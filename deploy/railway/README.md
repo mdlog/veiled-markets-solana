@@ -38,3 +38,22 @@ without `--seed` never touches the volume.
 
 **One of each.** Run one API and one keeper at a time: two APIs would split evidence content between two databases,
 and two AI judges would race for the same items.
+
+**Market standards.** `start.sh` starts the api with `MARKET_STANDARDS=enforce` and
+`AI_RESOLVER_URL=http://resolver.railway.internal:8081` unless the service sets them: a new market's text is checked
+by the resolver before the api stores it, and the relayer creates only markets whose text passed
+([MARKET-STANDARDS.md](../../docs/solana/MARKET-STANDARDS.md)). The check uses `AI_INTERNAL_TOKEN`; without it every
+new text is refused with 503. Each check is one model call from the resolver's internal budget, which the AI judge
+also spends, so the api caps checks at 10 per client IP per hour and 100 per UTC day (`MARKET_STANDARDS_PER_IP_HOUR`,
+`MARKET_STANDARDS_DAILY_CAP`). Texts stored before enforcement show as unchecked, and the relayer creates no new market
+from one until it passes. The backfill route is internal, and `web` does not proxy it, so run it inside
+the api service, where the shell still has `AI_INTERNAL_TOKEN` (10 texts per call; send `{"after":"<next>"}` with the
+returned `next` until `remaining` is 0):
+
+```
+railway ssh -s api -- node -e "fetch('http://127.0.0.1:8080/internal/venue/standards/backfill',{method:'POST',headers:{'content-type':'application/json','x-evidence-token':process.env.AI_INTERNAL_TOKEN},body:'{}'}).then(r=>r.text()).then(console.log)"
+```
+
+The answer lists the texts that break a standard; they stay stored. Hide those markets (`VENUE_HIDDEN_MARKETS`) and
+have the admin cancel each before any bonded vote. Locally, `node scripts/devnet/run.mjs venue-standards backfill`
+does the same.

@@ -240,6 +240,14 @@ differential vectors that the SDK's TypeScript twin also matches.
   text is posted to the API; only its hash goes on chain. The venue's creation fee (`creation_fee`, 5 mUSDC by
   default, admin-set up to 100, 0 = none) goes into the new market's protocol fee pot, so even an untraded market
   funds its resolvers; the liquidity is the amount less that fee.
+- **Market standards.** Seven kinds of market are never listed: the death, injury or health of a named person,
+  violence against people, a crime against a named target, private individuals and minors, an outcome a trader
+  controls, sexual or hateful content, and questions with no public answer
+  ([MARKET-STANDARDS.md](docs/solana/MARKET-STANDARDS.md)). The AI review flags them on the create page, the API
+  refuses to store the text of a market that breaks one (so it is never listed), and the relayer refuses to create a
+  market whose text did not pass. The program does not enforce them: anyone who relays a create themselves gets an
+  unlisted market. One that slips through is hidden and cancelled by the admin before any bonded vote, and every
+  position is refunded.
 - **Trading and liquidity.** MKT_BUY, MKT_SELL, LP_ADD, LP_WITHDRAW, MKT_REDEEM and MKT_REFUND are all private.
   Devnet fees: 0.5 % protocol and 0.5 % creator on every trade, plus 1 % to LPs on a sell
   ([`venue-init.mts`](scripts/devnet/venue-init.mts)). The creator share goes to the creator's own LP note (the

@@ -37,6 +37,9 @@ fi
   ADMIN_TOKEN="$(cat "$DEVNET_DIR/admin-token")"
   export ADMIN_TOKEN
   export EVIDENCE_INTERNAL_TOKEN_FILE="$DEVNET_DIR/ai-internal-token"
+  # Market standards (docs/solana/MARKET-STANDARDS.md): MARKET_STANDARDS=enforce checks each new market text with the
+  # local resolver (run-resolver.sh, same token) before it is stored. Off here unless set; Railway enforces it.
+  export MARKET_STANDARDS="${MARKET_STANDARDS:-off}" AI_RESOLVER_URL="${AI_RESOLVER_URL:-http://127.0.0.1:${RESOLVER_PORT:-18791}}"
   cd "$API"
   setsid nohup node --enable-source-maps --disable-warning=ExperimentalWarning dist/server.js >>"$DEVNET_DIR/api.log" 2>&1 </dev/null &
   echo $! >"$DEVNET_DIR/api.pid"

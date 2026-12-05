@@ -10,7 +10,9 @@
 #   KEEPER_KEYPAIR_JSON      keeper: the turbo keeper's key
 #   AI_JUDGE_KEYPAIR_JSON    keeper: the AI judge and voter's key
 # and, read directly by the services: RPC_URL (api), ADMIN_TOKEN (api), MARKET_AI_API_KEY (resolver).
-# Defaults set here when the variable is absent: api RELAYER_SOL_USD=pyth (relay fees at Pyth's SOL/USD).
+# Defaults set here when the variable is absent: api RELAYER_SOL_USD=pyth (relay fees at Pyth's SOL/USD),
+# MARKET_STANDARDS=enforce and AI_RESOLVER_URL=http://resolver.railway.internal:8081 (new market texts are checked
+# against the market standards by the resolver, with AI_INTERNAL_TOKEN; docs/solana/MARKET-STANDARDS.md).
 set -eu
 svc="${1:?usage: start.sh api|resolver|keeper|web}"
 S="$(mktemp -d /tmp/veiled-secrets.XXXXXX)"
@@ -51,6 +53,10 @@ case "$svc" in
     # Relay fees priced at Pyth's SOL/USD now, as scripts/devnet/run-service.sh does. A RELAYER_SOL_USD variable on the
     # service wins (a number fixes the price, 0 charges only the floors).
     export RELAYER_SOL_USD="${RELAYER_SOL_USD:-pyth}"
+    # Market standards: a new market's text is checked by the resolver before it is stored, and the relayer creates only
+    # markets whose text passed. A variable on the service wins (MARKET_STANDARDS=off turns both off).
+    export MARKET_STANDARDS="${MARKET_STANDARDS:-enforce}"
+    export AI_RESOLVER_URL="${AI_RESOLVER_URL:-http://resolver.railway.internal:8081}"
     export VK_PATH="${VK_PATH:-/app/vk/verification_key.json}"
     cd /app && exec node --enable-source-maps --disable-warning=ExperimentalWarning dist/server.js
     ;;

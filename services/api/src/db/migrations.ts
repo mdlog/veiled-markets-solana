@@ -570,6 +570,18 @@ CREATE TABLE evidence_handles (
 );
 `,
   },
+  {
+    id: 10,
+    name: 'venue_metadata_standards',
+    // Market standards (docs/solana/MARKET-STANDARDS.md): when a market's text passed the resolver's standards check
+    // (unix seconds) and which model said so. Null = never checked: rows stored before MARKET_STANDARDS=enforce, until
+    // the backfill route checks them. The POST never stores a text that breaks a standard; an older one the backfill
+    // finds stays unchecked (the operator hides its market), so there is no "violated" state here.
+    sql: `
+ALTER TABLE venue_metadata ADD COLUMN standards_checked_at BIGINT;
+ALTER TABLE venue_metadata ADD COLUMN standards_model TEXT;
+`,
+  },
 ];
 
 export async function migrate(db: SqlDriver): Promise<number[]> {

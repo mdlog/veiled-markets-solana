@@ -410,6 +410,24 @@ describe('relay: venue refusals (stable codes, before any SOL is spent)', () => 
     await rejects(env.relay(bodyOf('mkt_create')), 'metadata_outcome_mismatch');
   });
 
+  it('MKT_CREATE with the market standards enforced: refused before anything is signed until its metadata passed, then relayed', async () => {
+    const env = await ready('mkt_create');
+    // As wiring.ts answers under MARKET_STANDARDS=enforce: the stored row's standards_checked_at.
+    env.svc.opts.venue!.metadataChecked = async (h) => ((await env.repo.getVenueMetadata(h))?.standardsCheckedAt ?? null) !== null;
+    const row = { hash: META.hashHex, marketId: META.marketId.toString(), market: META.marketPda.toBase58(), body: META.body, category: METADATA.category };
+    // Not stored, and stored but never checked (posted before enforcement): the same refusal.
+    const e = await rejects(env.relay(bodyOf('mkt_create')), 'metadata_not_checked', 400);
+    expect(e.message).toBe("Post this market's metadata to /v1/venue/metadata first; it must pass the market standards.");
+    await env.repo.putVenueMetadata(row);
+    await rejects(env.relay(bodyOf('mkt_create')), 'metadata_not_checked', 400);
+    expect(env.run).not.toHaveBeenCalled();
+    expect(await env.repo.getRelay((env.svc.constructor as typeof RelayService).relayId(proven.get('mkt_create')!.plan.nf1, proven.get('mkt_create')!.plan.nf2))).toBeNull();
+    // Checked (the backfill, or a POST under enforcement): relayed.
+    await env.repo.markVenueMetadataChecked(META.hashHex, NOW, 'claude-test');
+    expect(await env.relay(bodyOf('mkt_create'))).toMatchObject({ status: 'confirmed', idempotent: false });
+    expect(env.run).toHaveBeenCalledTimes(1);
+  });
+
   it('a closed market for buy (status, or close time reached), and trading pauses', async () => {
     const env = await ready('mkt_buy');
     await env.setMarket(marketFields({ status: 2 }));

@@ -30,7 +30,15 @@ export interface VenueRelayDeps {
    * the relayer refuses MKT_CREATE for an unknown hash (NEAR-PORT §2.2, metadata off chain).
    */
   metadataOutcomes(hashHex: string): Promise<number | null>;
+  /**
+   * Market standards (MARKET_STANDARDS=enforce, docs/solana/MARKET-STANDARDS.md): true when the metadata under this
+   * hash is stored and passed the check (`standards_checked_at`). Absent = not enforced.
+   */
+  metadataChecked?(hashHex: string): Promise<boolean>;
 }
+
+/** MKT_CREATE of a text that is not stored or never passed the market standards (enforced only). */
+export const METADATA_NOT_CHECKED = "Post this market's metadata to /v1/venue/metadata first; it must pass the market standards.";
 
 /** Note kinds (I-2): the spent note's class per action (V1, `veiled` handle_transact). */
 const KIND_USDC = 1n;
@@ -310,6 +318,11 @@ async function checkCreate(
     });
   }
   if (cfg.paused & VENUE_PAUSE.CREATE) throw badRequest('venue_paused', 'market creation is paused on the venue');
+  // Market standards: only a text that passed the check is created by this relayer (nothing is signed before). The
+  // program does not enforce it: a creator who relays it themselves gets an unlisted market.
+  if (deps.metadataChecked && !(await deps.metadataChecked(hex(hash)))) {
+    throw badRequest('metadata_not_checked', METADATA_NOT_CHECKED, { hash: hex(hash) });
+  }
   // The body must be on this server first (POST /v1/venue/metadata): a market nobody can read is not created.
   const outcomes = await deps.metadataOutcomes(hex(hash));
   if (outcomes === null) {

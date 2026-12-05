@@ -63,6 +63,10 @@ import type { VenueState } from './venue/state.js';
 import type { LivePrices } from './venue/hermes.js';
 import { parseHash, parseMarketId, type EvidenceService } from './venue/evidence.js';
 import {
+  breaksStandards, StandardsBudget, standardsInput, standardsRateLimited, standardsUnavailable, StandardsUnavailable, type StandardsChecker,
+  type StandardsInput, type StandardsVerdict, type StandardViolation,
+} from './venue/standards.js';
+import {
   marketRef, metadataMatches, parlayLegView, parseActivityCursor, VENUE_PHASES, venueActivityView, venuePhase, venueSettingsView, voterView, parlayPoolView, parlayTicketView, parseSlip, ROUND_STATUS_FILTERS, roundRef, ticketRef,
   turboFeedView, turboRoundView, VENUE_STATUS_FILTERS, venueChange, venueDetail, venuePricePoint, venueQuoteView, venueResolution,
   venueSummary,
@@ -98,6 +102,12 @@ export interface AppDeps {
   evidence?: EvidenceService;
   /** The live Pyth price of each turbo feed (Pyth Hermes, venue/hermes.ts). Absent = the on-chain price only. */
   livePrices?: LivePrices;
+  /**
+   * The resolver's market standards check (venue/standards.ts), built when the internal token is configured. The
+   * metadata POST needs it under MARKET_STANDARDS=enforce (absent = 503 `standards_unavailable`); the backfill route
+   * needs it in either mode.
+   */
+  standards?: StandardsChecker;
   /** Log destination (tests capture logs to check that no IP or wallet address is written). Default stdout. */
   logStream?: { write(line: string): void };
 }
@@ -113,6 +123,24 @@ const VENUE_RELAY_ACTION: Record<VenueQuoteAction, number> = { buy: 5, sell: 6, 
 const REGISTER_PATH = /^\/v1\/markets\/[^/]+\/register\/?$/;
 /** POST /v1/evidence/:marketId/content and POST /v1/evidence/handles: their own per-IP limit per hour. */
 const EVIDENCE_CONTENT_PATH = /^\/v1\/evidence\/(?:[^/]+\/content|handles)\/?$/;
+
+/** POST /internal/venue/standards/backfill (operator tooling: scripts/devnet/venue-standards.mts reads it). */
+export interface StandardsBackfillResponse {
+  /** Texts the resolver checked in this call (passed + violated). */
+  checked: number;
+  /** Recorded as passed (`standards_checked_at` = checked_at, unix seconds). */
+  passed: { hash: string; market_id: string; checked_at: number }[];
+  /** Break a standard: left unchecked and stored, for the operator to hide (VENUE_HIDDEN_MARKETS). */
+  violated: { hash: string; market_id: string; market_pda: string; question: string; violated: StandardViolation[] }[];
+  /** Unchecked texts after `after` whose market is hidden already: not sent to the resolver. */
+  hidden_skipped: number;
+  /** Unchecked, not hidden texts after `next` still to check. */
+  remaining: number;
+  /** The `after` of the next call (null when nothing remains). */
+  next: string | null;
+  /** Set when the batch stopped early because the resolver could not answer. */
+  stopped: 'standards_unavailable' | null;
+}
 
 /** §12 F-02: health turns degraded and the relayer alerts from this fill of the active tree. */
 export const TREE_ALARM_FILL = 0.75;
@@ -139,18 +167,33 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   await app.register(cors, { origin: cfg.corsOrigins === '*' ? true : cfg.corsOrigins, methods: ['GET', 'POST'] });
 
+  const enforceStandards = cfg.marketStandards === 'enforce';
+  if (enforceStandards && !cfg.evidence.internalToken) {
+    // Fails closed: every new market text is refused until the token is configured.
+    app.log.warn('MARKET_STANDARDS=enforce without EVIDENCE_INTERNAL_TOKEN_FILE: POST /v1/venue/metadata answers 503 standards_unavailable for new markets');
+  }
+
   const readLimit = new SlidingWindowLimiter(cfg.rate.readPerMin, 60_000);
   const screenLimit = new SlidingWindowLimiter(cfg.rate.screenPerMin, 60_000);
   const relayLimit = new SlidingWindowLimiter(cfg.rate.relayPerMin, 60_000, cfg.rate.relayGlobalPerMin);
   const registerLimit = new SlidingWindowLimiter(cfg.rate.registerPerMin, 60_000);
   const metadataLimit = new SlidingWindowLimiter(cfg.rate.metadataPerMin, 60_000);
   const evidenceLimit = new SlidingWindowLimiter(cfg.rate.evidencePerHour, 3_600_000);
+  // Metadata POSTs that reach the model (enforce only): its own budget, below the resolver's shared one.
+  const standardsBudget = new StandardsBudget(cfg.rate.standardsPerIpHour, cfg.rate.standardsDailyCap);
   const isRegister = (path: string) => REGISTER_PATH.test(path);
   const ipOf = (req: FastifyRequest) => clientIp(req.headers['x-forwarded-for'], req.socket.remoteAddress, cfg.trustedProxies);
 
   app.addHook('onRequest', async (req) => {
     const ip = ipOf(req);
-    const path = req.url.split('?')[0];
+    // Decoded as the router decodes it: `/v1/venue/%6detadata` reaches the metadata route and must take its limit.
+    const raw = req.url.split('?')[0];
+    let path = raw;
+    try {
+      path = decodeURIComponent(raw);
+    } catch {
+      // Malformed escapes: the router answers 400; the raw path takes the read limit.
+    }
     const limiter =
       path === '/v1/relay'
         ? relayLimit
@@ -1009,16 +1052,47 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
   });
 
+  /** The resolver's standards check, or 503 when this server has no internal token to ask it with. */
+  const standardsChecker = (): StandardsChecker => {
+    if (!cfg.evidence.internalToken || !deps.standards) throw standardsUnavailable('the market standards check is not configured on this server; nothing was stored');
+    return deps.standards;
+  };
+  /** One market text through the resolver's standards check; anything but a verdict is 503 (fails closed). */
+  const checkStandards = async (input: StandardsInput): Promise<StandardsVerdict> => {
+    const checker = standardsChecker();
+    try {
+      return await checker.check(input);
+    } catch (e) {
+      if (!(e instanceof StandardsUnavailable)) throw e;
+      app.log.warn({ err: e.message }, 'market standards check unavailable');
+      throw standardsUnavailable(undefined, e.retryAfterSec);
+    }
+  };
+
   // The body of a market's metadata (only its hash is on chain). Per-IP limited like the other writes.
+  // MARKET_STANDARDS=enforce (docs/solana/MARKET-STANDARDS.md): a new text is checked by the resolver first, a model
+  // call with its own budget (MARKET_STANDARDS_PER_IP_HOUR, MARKET_STANDARDS_DAILY_CAP: 429 standards_rate_limited
+  // before any call). One that breaks a standard is refused (422 breaks_market_standards), and one that cannot be
+  // checked too (503 standards_unavailable): nothing is stored either way, so no market is listed with it. A text
+  // stored already is answered as before, without a call and without using the budget.
   app.post(METADATA_PATH, { bodyLimit: 8 * 1024 }, async (req, reply): Promise<VenueMetadataPostResponse> => {
     const v = venueOf();
     const c = canonicalMetadata(req.body, (id) => v.program.marketPda(id));
+    let verdict: StandardsVerdict | null = null;
+    if (enforceStandards && !(await repo.getVenueMetadata(c.hashHex))) {
+      standardsChecker();
+      const budget = standardsBudget.take(ipOf(req));
+      if (!budget.ok) throw standardsRateLimited(budget);
+      verdict = await checkStandards(standardsInput(c.doc));
+      if (verdict.violated.length) throw breaksStandards(verdict.violated);
+    }
     const created = await repo.putVenueMetadata({
       hash: c.hashHex,
       marketId: c.marketId.toString(),
       market: c.marketPda.toBase58(),
       body: c.body,
       category: c.doc.category,
+      ...(verdict ? { standardsCheckedAt: verdict.checkedAt, standardsModel: verdict.model } : {}),
     });
     reply.status(created ? 201 : 200);
     return { hash: c.hashHex, market_id: c.marketId.toString(), market_pda: c.marketPda.toBase58(), created, bytes: c.bytes };
@@ -1089,6 +1163,58 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const r = await ev.putReceipt(req.body);
     reply.status(r.created ? 201 : 200);
     return r;
+  });
+
+  // Market standards backfill (operator; x-evidence-token): checks up to `limit` (default 10, at most 50) stored texts
+  // never checked, in hash order after `after`, and records the passes. A text that breaks a standard is not deleted: it
+  // is returned so the operator can hide its market (VENUE_HIDDEN_MARKETS) and have the admin cancel it; markets hidden
+  // already are skipped. The batch stops at the first resolver failure; what was checked before it stays recorded, and
+  // `next` resumes after it. Works with MARKET_STANDARDS=off too, so the stored texts can be checked before enforcing.
+  app.post('/internal/venue/standards/backfill', async (req): Promise<StandardsBackfillResponse> => {
+    requireEvidenceToken(req);
+    const body = (req.body ?? {}) as { limit?: unknown; after?: unknown };
+    if (typeof body !== 'object' || Array.isArray(body)) throw badRequest('bad_input', 'body must be {"limit"?: 1..50, "after"?: hash}');
+    const limit = body.limit ?? 10;
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50) throw badRequest('bad_input', 'limit must be an integer from 1 to 50');
+    const after = body.after === undefined || body.after === null ? '' : parseHashHex(body.after, 'after');
+    if (!deps.standards) throw standardsUnavailable('the market standards check is not configured on this server');
+    const unchecked = (await repo.uncheckedVenueMetadata()).filter((r) => r.hash > after);
+    const hidden = unchecked.filter((r) => cfg.venue.hidden.has(r.marketId)).length;
+    const todo = unchecked.filter((r) => !cfg.venue.hidden.has(r.marketId));
+    const passed: StandardsBackfillResponse['passed'] = [];
+    const violated: StandardsBackfillResponse['violated'] = [];
+    let last = after;
+    let failed = false;
+    for (const r of todo.slice(0, limit)) {
+      const doc = JSON.parse(r.body) as VenueMetadataResponse['metadata'];
+      let verdict: StandardsVerdict;
+      try {
+        verdict = await checkStandards(standardsInput(doc));
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== 'standards_unavailable') throw e;
+        failed = true;
+        break;
+      }
+      if (verdict.violated.length) {
+        violated.push({ hash: r.hash, market_id: r.marketId, market_pda: r.market, question: doc.question, violated: verdict.violated });
+      } else {
+        await repo.markVenueMetadataChecked(r.hash, verdict.checkedAt, verdict.model);
+        passed.push({ hash: r.hash, market_id: r.marketId, checked_at: verdict.checkedAt });
+      }
+      last = r.hash;
+    }
+    if (failed && !passed.length && !violated.length) throw standardsUnavailable('the market standards check is unavailable right now; nothing was checked, try again shortly');
+    const remaining = todo.filter((r) => r.hash > last).length;
+    req.log.info({ passed: passed.length, violated: violated.length, remaining }, 'market standards backfill');
+    return {
+      checked: passed.length + violated.length,
+      passed,
+      violated,
+      hidden_skipped: hidden,
+      remaining,
+      next: remaining ? last || null : null,
+      stopped: failed ? 'standards_unavailable' : null,
+    };
   });
 
   // ---- operator ----
