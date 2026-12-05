@@ -295,6 +295,59 @@ const EVENT_SPECS: Spec[] = [
     resolutionDeadline: utc('2026-12-26T18:00:00Z'),
     category: 7,
   },
+
+  // AI & Tech and Culture, 2 to 4 days out (added 5 Dec 2026): the AI-chip sell-off of 4 December into Broadcom's
+  // earnings week, the Golden Globe nominations and the Hot 100's holiday turn.
+  {
+    key: 'nvda-close-dec7-140',
+    question: 'Will Nvidia (NVDA) close at or above $140.00 on Monday 7 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if Nvidia's official Nasdaq closing price (Close/Last) for 7 December 2026 is $140.00 or more, else No. The resolver reads Nasdaq's daily history for NVDA from 7 to 8 December 2026; the row dated 12/07/2026 decides. If Nasdaq shows no row for 7 December 2026 by the resolution deadline (for example, a market closure), the market is cancelled. NVDA closed at $138.81 on 4 December 2026, down 7.8% that day in a broad sell-off of AI chip stocks. Trading closes at 14:00 UTC on 7 December 2026, before the US market opens. ${TOY}`,
+    resolutionSource: 'https://api.nasdaq.com/api/quote/NVDA/historical?assetclass=stocks&fromdate=2026-12-07&todate=2026-12-08&limit=10',
+    closeTs: utc('2026-12-07T14:00:00Z'),
+    resolutionDeadline: utc('2026-12-09T12:00:00Z'),
+    category: 5,
+  },
+  {
+    key: 'amd-close-dec8-460',
+    question: 'Will Advanced Micro Devices (AMD) close at or above $460.00 on Tuesday 8 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if AMD's official Nasdaq closing price (Close/Last) for 8 December 2026 is $460.00 or more, else No. The resolver reads Nasdaq's daily history for AMD from 8 to 9 December 2026; the row dated 12/08/2026 decides. If Nasdaq shows no row for 8 December 2026 by the resolution deadline (for example, a market closure), the market is cancelled. AMD closed at $451.14 on 4 December 2026, down 8.0% that day in a broad sell-off of AI chip stocks. Trading closes at 14:00 UTC on 8 December 2026, before the US market opens. ${TOY}`,
+    resolutionSource: 'https://api.nasdaq.com/api/quote/AMD/historical?assetclass=stocks&fromdate=2026-12-08&todate=2026-12-09&limit=10',
+    closeTs: utc('2026-12-08T14:00:00Z'),
+    resolutionDeadline: utc('2026-12-10T12:00:00Z'),
+    category: 5,
+  },
+  {
+    key: 'avgo-close-dec9-320',
+    question: 'Will Broadcom (AVGO) close at or above $320.00 on Wednesday 9 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if the Close/Last value in the row dated 12/09/2026 of Nasdaq's daily history for AVGO is $320.00 or more, else No. That value is the official close of the regular session (16:00 ET, 21:00 UTC); after-hours prices and later corrections are ignored, and only the row dated 12/09/2026 counts, whatever other rows the response holds. If Nasdaq shows no row dated 12/09/2026 by the resolution deadline (for example, a market closure), no outcome is voted and the market is cancelled. Trading closes at 14:00 UTC on 9 December 2026, before the US market opens at 14:30 UTC, so the whole session that decides is still ahead when trading ends. Background, not part of the rule: AVGO closed at $317.18 on 4 December 2026, down 7.8% in a sell-off of AI chip stocks, and Broadcom reports its fiscal fourth-quarter results after the close on 9 December. ${TOY}`,
+    resolutionSource: 'https://api.nasdaq.com/api/quote/AVGO/historical?assetclass=stocks&fromdate=2026-12-09&todate=2026-12-10&limit=10',
+    closeTs: utc('2026-12-09T14:00:00Z'),
+    resolutionDeadline: utc('2026-12-12T12:00:00Z'),
+    category: 5,
+  },
+  {
+    key: 'globes-84-disclosure-day-drama',
+    question: 'Will Disclosure Day be nominated for Best Motion Picture – Drama at the 84th Golden Globes?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if Steven Spielberg's Disclosure Day is one of the nominees for Best Motion Picture – Drama when the 84th Golden Globe nominations are announced on 7 December 2026 (scheduled for 13:00 UTC), else No; a nomination in any other category, including Best Motion Picture – Musical or Comedy, does not count. The deciding source is the "Best Motion Picture - Drama" list on goldenglobes.com/nominations/, the first category on that page, once the page shows the 2027 (84th) nominations; while it still shows the 2026 nominations it does not count. If the 84th nominations are not on that page by the resolution deadline, or the announcement is moved to before trading closes, no outcome is voted and the market is cancelled. Trading closes at 12:00 UTC on 7 December 2026, an hour before the announcement. ${TOY}`,
+    resolutionSource: 'https://goldenglobes.com/nominations/',
+    closeTs: utc('2026-12-07T12:00:00Z'),
+    resolutionDeadline: utc('2026-12-12T00:00:00Z'),
+    category: 4,
+  },
+  {
+    key: 'hot100-dec12-mariah',
+    question: 'Will Mariah Carey\'s "All I Want for Christmas Is You" be No. 1 on the Billboard Hot 100 dated 12 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if the song at No. 1 on the Billboard Hot 100 chart dated 12 December 2026 is "All I Want for Christmas Is You" by Mariah Carey, else No. The source is billboard.com's current Hot 100 page, which lists the latest chart in plain text under its date label: only a read that shows "Week of December 12, 2026" counts, and entries of any other week do not. Billboard publishes that chart in the week of 7 December and replaces it with the next one about a week later, so the resolver reads it between publication and the resolution deadline; changes after the deadline are ignored. If no read shows the chart dated 12 December 2026 by the resolution deadline, no outcome is voted and the market is cancelled. Trading closes at 23:00 UTC on 6 December 2026, before Billboard reveals that chart's top 10. Background: on the chart dated 5 December 2026 the song rose from No. 4 to No. 2, behind Ella Langley's "Choosin' Texas", No. 1 for a 30th week. ${TOY}`,
+    resolutionSource: 'https://www.billboard.com/charts/hot-100/',
+    closeTs: utc('2026-12-06T23:00:00Z'),
+    resolutionDeadline: utc('2026-12-13T00:00:00Z'),
+    category: 4,
+  },
 ];
 
 /** The latest BTC/USD price from its Pyth PriceUpdateV2 account (the turbo feed's), in whole dollars. */
