@@ -5,8 +5,8 @@ import {
   bettingDeadline, closeTurboRound, turboClaimAmount, turboFee, turboPayout, turboStake, turboWinner,
 } from '../src/venue/turbo.js';
 import {
-  DEFAULT_PARLAY_CONFIG, checkParlayBuy, combineOdds, legDepth, legOddsBps, parlayClaimAmount,
-  parlaySettleStatus, quoteParlay,
+  DEFAULT_PARLAY_CONFIG, checkParlayBuy, combineOdds, exposureRoom, legDepth, legExposureCap, legOddsBps, marginOdds,
+  parlayClaimAmount, parlaySettleStatus, priceLegs, quoteParlay,
   LEG_CANCELLED, LEG_LOST, LEG_PENDING, LEG_WON, PARLAY_CANCELLED, PARLAY_LOST, PARLAY_WON,
 } from '../src/venue/parlay.js';
 
@@ -131,5 +131,53 @@ describe('parlay (NEAR behaviour_tests numbers)', () => {
     expect(parlaySettleStatus([LEG_WON, LEG_PENDING])).toBe(1);
     expect(parlaySettleStatus([LEG_WON, LEG_CANCELLED])).toBe(PARLAY_CANCELLED);
     expect(LEG_WON + LEG_LOST + LEG_PENDING + LEG_CANCELLED).toBe(6);
+  });
+});
+
+// The same numbers as math.rs `the_house_margin_lowers_every_leg_and_refuses_one_at_or_below_1x` and
+// `the_aggregate_cap_bounds_every_open_ticket_on_a_leg`.
+describe('parlay house margin and aggregate cap (math.rs unit vectors)', () => {
+  const pool = 50n * NEAR_UNIT;
+  const reserves = 50n * NEAR_UNIT;
+  const code = (code: string) => expect.objectContaining({ code });
+
+  it('a 3 % margin lowers each leg before combining; 0 is the fair odds exactly', () => {
+    const q = checkParlayBuy({ stake: 200_000n, legs: legs2(reserves), pool, exposure: 0n, config: { legMarginBps: 300n } });
+    expect(q.legs.map((l) => l.oddsBps)).toEqual([19_400n, 19_400n]);
+    expect([q.combinedOddsBps, q.potentialPayout, q.feeIfWon, q.netIfWon, q.maxStake]).toEqual([37_636n, 752_720n, 15_054n, 737_666n, 265_703n]);
+    const fair = checkParlayBuy({ stake: 200_000n, legs: legs2(reserves), pool, exposure: 0n, config: { legMarginBps: 0n } });
+    expect([fair.legs[0]!.oddsBps, fair.potentialPayout]).toEqual([20_000n, 800_000n]);
+    expect([marginOdds(10_102n, 100n), marginOdds(10_103n, 100n), marginOdds(20_000n, 0n)]).toEqual([10_000n, 10_001n, 20_000n]);
+  });
+
+  it('a leg whose margined odds are not above 1x is refused (LegOddsTooLow); the 100x bound is on the fair odds', () => {
+    const likely = { marketId: 3n, outcome: 1, reserves: [3_000_000n, 100_000_000n, 0n, 0n] as [bigint, bigint, bigint, bigint], numOutcomes: 2 };
+    expect(legOddsBps(likely.reserves, 2, 1)).toBe(10_300n);
+    expect(() => priceLegs([legs2(reserves)[0]!, likely], 300n)).toThrowError(code('LegOddsTooLow'));
+    expect(priceLegs([legs2(reserves)[0]!, likely], 0n)[1]!.oddsBps).toBe(10_300n);
+    expect(() => checkParlayBuy({ stake: 100_000n, legs: [legs2(reserves)[0]!, likely], pool, exposure: 0n, config: { legMarginBps: 300n } }))
+      .toThrowError(code('LegOddsTooLow'));
+    const long = { marketId: 4n, outcome: 1, reserves: [100_000_000_000n, 900_000_000n, 0n, 0n] as [bigint, bigint, bigint, bigint], numOutcomes: 2 };
+    expect(() => priceLegs([legs2(reserves)[0]!, long], 300n)).toThrowError(code('LegOdds'));
+  });
+
+  it('the aggregate cap bounds every open ticket on a leg market, and max_stake honours its room', () => {
+    // Leg 1 already pays 1.5 units to open tickets; the cap is 2 % of its 100-unit depth (2 units).
+    const legs = [{ ...legs2(reserves)[0]!, exposure: 1_500_000n }, legs2(reserves)[1]!];
+    const capped = { legExposureCapBps: 200n };
+    const priced = priceLegs(legs);
+    expect([legExposureCap(priced[0]!.depth, 200n), exposureRoom(legs, priced, 200n), exposureRoom(legs, priced, 0n)]).toEqual([2_000_000n, 500_000n, null]);
+    expect(quoteParlay({ stake: 1n, legs, pool, exposure: 0n, config: capped }).maxStake).toBe(125_000n);
+    expect(checkParlayBuy({ stake: 125_000n, legs, pool, exposure: 0n, config: capped }).potentialPayout).toBe(500_000n);
+    expect(() => checkParlayBuy({ stake: 125_001n, legs, pool, exposure: 0n, config: capped })).toThrowError(code('LegExposure'));
+    // No aggregate cap: the per-ticket cap alone; and the per-ticket cap is checked first.
+    expect(quoteParlay({ stake: 1n, legs, pool, exposure: 0n }).maxStake).toBe(250_000n);
+    expect(checkParlayBuy({ stake: 250_000n, legs, pool, exposure: 0n }).potentialPayout).toBe(1_000_000n);
+    expect(() => checkParlayBuy({ stake: 250_001n, legs, pool, exposure: 0n, config: capped })).toThrowError(code('LegLiquidity'));
+    // A market over its cap takes nothing more.
+    const over = [legs[0]!, { ...legs[1]!, exposure: 2_100_000n }];
+    expect(exposureRoom(over, priced, 200n)).toBe(0n);
+    expect(quoteParlay({ stake: 1n, legs: over, pool, exposure: 0n, config: capped }).maxStake).toBe(0n);
+    expect(() => checkParlayBuy({ stake: 100_000n, legs: over, pool, exposure: 0n, config: capped })).toThrowError(code('LegExposure'));
   });
 });

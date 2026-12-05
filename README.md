@@ -277,8 +277,14 @@ ETH is not enabled, because its devnet price account is stale.
 
 - **Pricing.** Legs are priced on reserves snapshotted at the start of the slot, so a leg trade in the same slot
   cannot move the odds (the K-1 fix).
+- **House margin.** Each leg is sold at its fair odds less `leg_margin_bps`, floored
+  (`odds × (10,000 − m) / 10,000`), before the legs are combined; the ticket stores and pays the margined odds. A leg
+  at or below 1× after the margin is refused. Set by `set_parlay_risk` (≤ 20 %; 0 = fair odds, as before).
 - **Limits.** Pool ≥ 110 % of open exposure; leg odds ≤ 100×; combined odds ≤ 1,000×; a payout ≤ the tightest leg's
   depth × its cap; win fee 2 %, fixed at purchase.
+- **Aggregate cap.** Each leg market tracks what its open tickets pay (`parlay_exposure`). A buy is refused unless
+  every leg's open payouts plus this one stay ≤ its depth × `leg_exposure_cap_bps` (0 = no cap); settlement releases
+  the payout.
 - **Binding.** The ticket's address is derived from the legs, the outcomes and the first nullifier, so the relayer
   cannot swap a leg.
 - **Claiming** needs every leg final. Any lost leg makes the ticket lost.
@@ -375,7 +381,7 @@ The services API keeps less than the chain: it stores no turbo bet amounts and n
 | WITHDRAW (with the attestation) | 200,555 | 1,100 |
 | Venue MKT_CREATE / MKT_BUY / MKT_SELL / LP_ADD | 223,887 / 224,582 / 237,761 / 222,844 | 951 |
 | TURBO_BET / TURBO_CLAIM | 212,160 / 214,001 | 951 |
-| PARLAY_BUY / PARLAY_CLAIM, 4 legs | 241,776 / 240,774 | 992 |
+| PARLAY_BUY / PARLAY_CLAIM, 4 legs | 256,187 / 259,126 | 992 |
 
 **Measured on devnet:** deposit 47,399 CU and 877 B; BUY / SELL 679,988 / 633,091 CU, 931 B each; WITHDRAW
 200,864 CU and 1,112 B; a 2-leg PARLAY_BUY 228,957 CU and 1,059 B.
@@ -518,8 +524,9 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
 - **Unclaimed turbo stakes go to the Treasury after 30 days**, when `close_round` sweeps the round. Stakes whose
   payout does not exceed the relayer fee cannot be claimed through the relayer.
 - **An unclaimed winning parlay ticket keeps its payout reserved** in the pool's exposure forever. There is no expiry.
-- **Parlay leg caps are per ticket, not aggregate.** The caps bound one ticket, not the sum of tickets on one leg, so
-  a run of winning tickets can drain the pool down to what the 110 % rule allows.
+- **The parlay aggregate cap is off until set.** `leg_exposure_cap_bps` is 0 until the admin sets it; until then
+  only the per-ticket cap binds, and a run of winning tickets on one leg can drain the pool down to what the 110 %
+  rule allows. Tickets bought before the upgrade are not counted in any leg's total.
 - **The twin disagrees in one case.** For a payout above `u64`, the SDK twin reports `MaxPayout` and the program
   reports `Overflow`. The API follows the program (`services/api/VENUE-REPORT.md` W3.7).
 - **A venue market takes at most 255 votes** (`total_voters` is a `u8`).

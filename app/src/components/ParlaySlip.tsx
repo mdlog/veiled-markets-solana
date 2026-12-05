@@ -69,6 +69,7 @@ export function ParlaySlip() {
     clearSlip,
     setSlipStake,
     setSlipTokenType,
+    setSlipLegOdds,
     closeSlip,
     toggleSlip,
     validationError,
@@ -114,7 +115,10 @@ export function ParlaySlip() {
     let cancelled = false
     getParlayStakeLimits(slipTokenType, slipLegs)
       .then((l) => {
-        if (!cancelled) setLimits(l)
+        if (cancelled) return
+        setLimits(l)
+        // The odds the venue sells each leg at now (less the house margin), not the market page's price.
+        setSlipLegOdds(l.legOddsBps)
       })
       .catch((e: unknown) => {
         if (cancelled) return
@@ -433,6 +437,12 @@ export function ParlaySlip() {
                           ))}
                         </div>
 
+                        {limits && limits.legMarginBps > 0 && (
+                          <div className="flex items-center justify-between gap-3 text-xs">
+                            <span className="text-surface-400">House margin {(limits.legMarginBps / 100).toFixed(limits.legMarginBps % 100 === 0 ? 0 : 2)} % per leg</span>
+                            <span className="text-surface-500">in the odds shown</span>
+                          </div>
+                        )}
                         {limits && (
                           <div className="flex items-center justify-between gap-3 text-xs">
                             <span className="text-surface-400">Max stake for these legs now</span>

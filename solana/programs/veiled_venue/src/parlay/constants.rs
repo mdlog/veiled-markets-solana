@@ -31,6 +31,8 @@ pub const DEFAULT_FEE_BPS: u16 = 200;
 pub const DEFAULT_LEG_CAP_BPS: u16 = 100;
 /// The win fee may never exceed 10 % (S-6: fee caps in code). A ticket keeps the fee it was bought under.
 pub const MAX_FEE_BPS: u16 = 1_000;
+/// The house margin per leg may never exceed 20 % (`set_parlay_risk`).
+pub const MAX_LEG_MARGIN_BPS: u16 = 2_000;
 
 /// Ticket status (the SDK's `PARLAY_*`, NEAR's).
 pub const PARLAY_ACTIVE: u8 = 1;

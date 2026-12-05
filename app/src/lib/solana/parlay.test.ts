@@ -16,7 +16,10 @@ vi.hoisted(() => {
 });
 vi.mock('./mode', async (importOriginal) => ({ ...(await importOriginal<typeof import('./mode')>()), isMockData: () => true }));
 
-import { getParlayPool, invalidateParlays, listParlayLegs, parlayRefusalText, parlayStatusName, quoteParlay, readParlayQuote, rememberTicket, ticketOfNote, PARLAY_STATUS } from './parlay';
+import {
+  getParlayPool, invalidateParlays, listParlayLegs, parlayRefusalText, parlayStatusName, quoteParlay, readParlayPool, readParlayQuote, rememberTicket, ticketOfNote,
+  PARLAY_STATUS,
+} from './parlay';
 import { ContractRefusal, explain } from './relayer';
 import { MOCK_PARLAY, mockParlayBuy, mockParlayClaim, mockParlayTicket } from './mock/parlay';
 import { TOKEN } from './config';
@@ -30,6 +33,8 @@ describe('refusals in plain words', () => {
   it('names each venue refusal, and falls back to its program name', () => {
     expect(parlayRefusalText('ParlayPoolCapacity')).toMatch(/cannot back this payout/);
     expect(parlayRefusalText('ParlayLegNotApproved')).toMatch(/not approved for parlays/);
+    expect(parlayRefusalText('ParlayLegOddsTooLow')).toMatch(/house margin/);
+    expect(parlayRefusalText('ParlayLegExposure')).toMatch(/Open tickets on one of these markets/);
     expect(parlayRefusalText('SomethingNew')).toBe('The venue would refuse this parlay (SomethingNew).');
     expect(parlayRefusalText(null)).toBe('The venue would refuse this parlay now.');
   });
@@ -63,6 +68,29 @@ describe('the demo pool', () => {
     expect(BigInt(q.combined_odds_bps)).toBeGreaterThan(10_000n);
     expect(BigInt(q.potential_payout)).toBeGreaterThan(1_000_000n);
     await expect(quoteParlay(TOKEN.USDCX, 1_000_000n, slip.slice(0, 1))).rejects.toThrow('A parlay has 2 to 4 legs.');
+  });
+
+  it('sells each leg at its fair odds less the house margin, and books a ticket\'s payout on its legs\' markets', async () => {
+    expect((await readParlayPool()).leg_margin_bps).toBe(MOCK_PARLAY.legMarginBps);
+    const [a, b] = await listParlayLegs();
+    for (const o of a.outcomes) {
+      expect(BigInt(o.odds_bps)).toBe((BigInt(o.fair_odds_bps) * BigInt(10_000 - MOCK_PARLAY.legMarginBps)) / 10_000n);
+    }
+    expect(a.exposure).toBe('0');
+    const slip = [
+      { marketId: a.market_id, outcome: 1 },
+      { marketId: b.market_id, outcome: 1 },
+    ];
+    const q = await quoteParlay(TOKEN.USDCX, 1_000_000n, slip);
+    expect(q.leg_margin_bps).toBe(MOCK_PARLAY.legMarginBps);
+    expect(q.leg_odds_bps).toEqual([a.outcomes[0]!.odds_bps, b.outcomes[0]!.odds_bps]);
+    const legs = slip.map((l) => ({ marketId: BigInt(l.marketId), outcome: l.outcome }));
+    const r = await readParlayQuote(slip, 1_000_000n);
+    const payout = mockParlayBuy({ ticket: 'Ticket22222222222222222222222222222222222222', ticketId: 'ef'.repeat(32), assetId: '78', legs, stake: 1_000_000n, minPayout: BigInt(r.min_payout!) });
+    invalidateParlays();
+    const after = await listParlayLegs();
+    expect(after.find((l) => l.market_id === a.market_id)!.exposure).toBe(payout.toString());
+    expect(BigInt(after.find((l) => l.market_id === b.market_id)!.exposure_room!)).toBe(BigInt(b.depth) - payout);
   });
 
   it('buys, reads and claims a ticket: the payout note, then nothing once the account is closed', async () => {

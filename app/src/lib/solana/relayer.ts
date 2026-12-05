@@ -80,6 +80,8 @@ export const VENUE_REFUSAL_TEXT: Record<string, string> = {
   ParlayMaxPayout: 'The payout is above the pool’s largest single payout. Lower the stake.',
   ParlayPoolCapacity: 'The pool cannot back this payout right now (it keeps 110 % of what open tickets could cost). Lower the stake.',
   ParlayLegLiquidity: 'The payout is above what one of the legs’ markets can back. Lower the stake or pick deeper markets.',
+  ParlayLegOddsTooLow: 'A leg is too likely to win: after the house margin its odds are not above 1×. Pick another outcome or market.',
+  ParlayLegExposure: 'Open tickets on one of these markets already use most of what it can back. Lower the stake or pick other markets.',
   ParlayNotFinal: 'A leg is not final yet. Claim once every leg is resolved or cancelled.',
   TicketLost: 'A leg lost, so the ticket pays nothing.',
   ParlayAlreadyClaimed: 'This ticket was already claimed.',

@@ -406,6 +406,8 @@ describe('/v1/config venue', () => {
       paused: { bits: 0, trading: false, create: false, lp_add: false, turbo: false, parlay: false },
       parlay: {
         enabled: true, min_stake: '100000', max_payout: '100000000000', fee_bps: 200, default_leg_cap_bps: 100, max_combined_odds_bps: '10000000', min_legs: 2, max_legs: 4,
+        // set_parlay_risk never called: fair odds, no aggregate cap.
+        leg_margin_bps: 0, leg_exposure_cap_bps: 0,
       },
       turbo_feeds: 1,
     });

@@ -57,6 +57,20 @@ pub fn set_parlay_config(env: &mut Env, params: ParlayParams) -> Res {
     set_parlay_config_by(env, &admin, params)
 }
 
+pub fn set_parlay_risk_by(env: &mut Env, signer: &Keypair, leg_margin_bps: u16, leg_exposure_cap_bps: u16) -> Res {
+    let ix = admin_ix(
+        venue::accounts::SetParlayConfig { admin: signer.pubkey(), config: VENUE_CONFIG, globals: parlay_globals_pda() },
+        venue::instruction::SetParlayRisk { leg_margin_bps, leg_exposure_cap_bps },
+    );
+    env.send(&[ix], &[signer])
+}
+
+/// `set_parlay_risk`: the house margin per leg and the aggregate cap per leg market (bps of depth, 0 = none).
+pub fn set_parlay_risk(env: &mut Env, leg_margin_bps: u16, leg_exposure_cap_bps: u16) -> Res {
+    let admin = env.admin.insecure_clone();
+    set_parlay_risk_by(env, &admin, leg_margin_bps, leg_exposure_cap_bps)
+}
+
 /// The admin's own USDC token account (created on first use with 1,000,000 USDC).
 pub fn admin_usdc(env: &mut Env) -> Pubkey {
     let key = Pubkey::find_program_address(&[b"admin-usdc-for-tests"], &SYSTEM).0;
@@ -198,6 +212,31 @@ pub fn write_reserves(env: &mut Env, id: u64, reserves: [u64; 4]) {
     m.try_serialize(&mut data).unwrap();
     a.data[..data.len()].copy_from_slice(&data);
     env.svm.set_account(key, a).unwrap();
+}
+
+/// Rewrites a market's `parlay_exposure` (test-only: the twin vectors' open tickets on a leg, and an account as the
+/// aggregate cap left it).
+pub fn write_exposure(env: &mut Env, id: u64, exposure: u64) {
+    let key = venue_market_pda(id);
+    let mut a = env.svm.get_account(&key).unwrap();
+    let mut m = VenueMarket::try_deserialize(&mut a.data.as_slice()).unwrap();
+    m.parlay_exposure = exposure;
+    let mut data = vec![];
+    m.try_serialize(&mut data).unwrap();
+    a.data[..data.len()].copy_from_slice(&data);
+    env.svm.set_account(key, a).unwrap();
+}
+
+/// Rewrites a ticket as one bought before the aggregate cap (test-only): `exposure_booked` false, as every Ticket
+/// created by the earlier program reads.
+pub fn unbook_ticket(env: &mut Env, ticket: &Pubkey) {
+    let mut a = env.svm.get_account(ticket).unwrap();
+    let mut t = Ticket::try_deserialize(&mut a.data.as_slice()).unwrap();
+    t.exposure_booked = false;
+    let mut data = vec![];
+    t.try_serialize(&mut data).unwrap();
+    a.data[..data.len()].copy_from_slice(&data);
+    env.svm.set_account(*ticket, a).unwrap();
 }
 
 /// Rewrites the parlay pool and exposure (test-only, for the twin vectors). The vault follows the pool, so the
@@ -345,7 +384,7 @@ impl PW {
         extra.extend(legs.iter().map(|l| l.1));
         let call = VenueCall { action: ACTION_PARLAY_BUY, amount_in: stake, side: legs.len() as u8, min_output: min_payout, extra };
         let ids: Vec<u64> = legs.iter().map(|l| l.0).collect();
-        (parlay_ticket_pda(&tid), call, parlay_remaining(&ids, false))
+        (parlay_ticket_pda(&tid), call, parlay_remaining(&ids, true))
     }
 
     /// Sends a PARLAY_BUY as `veiled` would: the stake into the vault, then `execute` (one transaction, so a refused

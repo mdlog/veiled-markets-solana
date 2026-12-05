@@ -257,7 +257,9 @@ and actions 5–15 on the same `spend_v2` circuit — no circuit change.
   `node scripts/convert-venue-vectors.mjs`).
 - **Turbo and parlay (`venue.turbo`, `venue.parlay`).** NEAR payout/quote math, pure `bigint`:
   pari-mutuel turbo payouts (a tie goes DOWN, no winning stake cancels), and parlay leg/combined odds,
-  payout cap, `max_payout`, the 110%-of-exposure pool check and the per-leg depth cap.
+  payout cap, `max_payout`, the 110%-of-exposure pool check, the per-leg depth cap, the house margin per leg
+  (`marginOdds`, `config.legMarginBps`) and the aggregate cap per leg market (`exposureRoom`, `config.legExposureCapBps`,
+  a leg's `exposure`).
 
 ## Selective disclosure
 

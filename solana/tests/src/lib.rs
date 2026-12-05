@@ -2302,7 +2302,8 @@ pub fn parlay_outcomes(legs: &[(u64, u8)]) -> Pubkey {
     Pubkey::new_from_array(r)
 }
 
-/// The parlay remaining accounts: the globals, then the legs (writable when a claim or settle writes them back).
+/// The parlay remaining accounts: the globals, then the legs (writable for a buy, which books its payout to each
+/// leg's `parlay_exposure`, and for a claim or settle, which writes them back).
 pub fn parlay_remaining(leg_ids: &[u64], legs_writable: bool) -> Vec<AccountMeta> {
     let mut v = vec![AccountMeta::new(parlay_globals_pda(), false)];
     for &id in leg_ids {
@@ -2333,7 +2334,7 @@ impl Env {
         assert_eq!(p.nf1, nf1, "nf1 is P(sk, commitment) of the first input");
         p.out_class = Some((KIND_PARLAY, parlay_asset(&tid), 0));
         let ids: Vec<u64> = legs.iter().map(|l| l.0).collect();
-        p.remaining = parlay_remaining(&ids, false);
+        p.remaining = parlay_remaining(&ids, true);
         p
     }
 

@@ -222,6 +222,11 @@ pub mod veiled_venue {
         parlay::instructions::handle_set_parlay_config(ctx, params)
     }
 
+    /// Admin: the house margin per leg (≤ 2,000 bps) and the aggregate cap per leg market (bps of depth, 0 = none).
+    pub fn set_parlay_risk(ctx: Context<SetParlayConfig>, leg_margin_bps: u16, leg_exposure_cap_bps: u16) -> Result<()> {
+        parlay::instructions::handle_set_parlay_risk(ctx, leg_margin_bps, leg_exposure_cap_bps)
+    }
+
     /// Admin: USDC from the admin's token account into the vault, booked to the parlay pool.
     pub fn fund_parlay_pool(ctx: Context<FundParlayPool>, amount: u64) -> Result<()> {
         parlay::instructions::handle_fund_parlay_pool(ctx, amount)

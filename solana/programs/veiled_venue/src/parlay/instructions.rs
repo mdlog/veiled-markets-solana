@@ -1,10 +1,10 @@
-//! The public parlay instructions: `init_parlay`, `set_parlay_config`, `fund_parlay_pool`, `withdraw_parlay_pool`,
-//! `withdraw_parlay_fees` and `set_parlay_leg` (admin), `settle_ticket` and `close_ticket` (anyone). The private
-//! actions are in `execute.rs`.
+//! The public parlay instructions: `init_parlay`, `set_parlay_config`, `set_parlay_risk`, `fund_parlay_pool`,
+//! `withdraw_parlay_pool`, `withdraw_parlay_fees` and `set_parlay_leg` (admin), `settle_ticket` and `close_ticket`
+//! (anyone). The private actions are in `execute.rs`.
 use anchor_lang::prelude::*;
 
 use super::constants::*;
-use super::events::{ParlayConfigSet, ParlayLegSet, ParlayPoolChanged, TicketClosed};
+use super::events::{ParlayConfigSet, ParlayLegSet, ParlayPoolChanged, ParlayRiskSet, TicketClosed};
 use super::execute::{apply_settlement, settle_legs, settled_event};
 use super::math;
 use super::state::{ParlayGlobals, Ticket};
@@ -99,6 +99,20 @@ pub struct SetParlayConfig<'info> {
 /// Admin: replaces the pool's settings. Open tickets keep their payout and the fee they were bought under.
 pub fn handle_set_parlay_config(ctx: Context<SetParlayConfig>, params: ParlayParams) -> Result<()> {
     apply_params(&mut ctx.accounts.globals, &params)
+}
+
+/// Admin (`set_parlay_config`'s accounts): the house margin per leg, at most `MAX_LEG_MARGIN_BPS` (20 %), and the
+/// aggregate cap per leg market, at most 10,000 bps of its depth (0 = none). Both apply to tickets bought afterwards;
+/// a lower cap only stops new buys on a market already above it. A separate instruction, so `set_parlay_config`'s
+/// arguments stay as old clients send them.
+pub fn handle_set_parlay_risk(ctx: Context<SetParlayConfig>, leg_margin_bps: u16, leg_exposure_cap_bps: u16) -> Result<()> {
+    require!(leg_margin_bps <= MAX_LEG_MARGIN_BPS, VenueError::BadConfig);
+    require!(leg_exposure_cap_bps as u128 <= ODDS_PRECISION, VenueError::BadConfig);
+    let g = &mut ctx.accounts.globals;
+    g.leg_margin_bps = leg_margin_bps;
+    g.leg_exposure_cap_bps = leg_exposure_cap_bps;
+    emit!(ParlayRiskSet { leg_margin_bps, leg_exposure_cap_bps });
+    Ok(())
 }
 
 #[derive(Accounts)]
@@ -253,8 +267,9 @@ pub struct SettleTicket<'info> {
 }
 
 /// Anyone: settles an ACTIVE ticket from its legs (each advanced on use) and releases what the pool no longer owes
-/// it (NEAR `settle_parlay`). A lost leg settles it at once; otherwise every leg must be final. Returns nothing to
-/// the holder: a won or cancelled ticket is still paid by PARLAY_CLAIM.
+/// it (NEAR `settle_parlay`), and its payout from its legs' aggregate exposure. A lost leg settles it at once;
+/// otherwise every leg must be final. Returns nothing to the holder: a won or cancelled ticket is still paid by
+/// PARLAY_CLAIM.
 pub fn handle_settle_ticket(mut ctx: Context<SettleTicket>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let actor = ctx.accounts.signer.key();
@@ -267,7 +282,7 @@ pub fn handle_settle_ticket(mut ctx: Context<SettleTicket>) -> Result<()> {
     require!(status != PARLAY_ACTIVE, VenueError::ParlayNotFinal);
     let key = a.ticket.key();
     let (g, t) = (&mut a.globals, &mut a.ticket);
-    apply_settlement(g, t, status, now)?;
+    apply_settlement(g, t, status, now, legs)?;
     emit!(settled_event(key, t, g, &states[..n], 0, 0));
     Ok(())
 }

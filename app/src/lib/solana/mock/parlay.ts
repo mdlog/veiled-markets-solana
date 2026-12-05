@@ -1,8 +1,9 @@
 // The demo parlay pool (?source=mock): the house pool, the approved legs, quotes and tickets, simulated in this browser
 // so the parlay pages run offline. It answers what /v1/venue/parlay, /legs, /quote and /tickets/:address answer on
 // devnet, in the same shapes, and applies the program's checks in the program's order with the SDK's twin of its
-// maths (packages/sdk/src/venue/parlay.ts): minimum stake, leg approval and status, leg and combined odds, slippage,
-// the largest payout, 110 % pool backing, and each leg's cap of its depth.
+// maths (packages/sdk/src/venue/parlay.ts): minimum stake, leg approval and status, leg odds less the house margin,
+// combined odds, slippage, the largest payout, 110 % pool backing, each leg's cap of its depth, and the aggregate cap
+// on what a market's open tickets pay together.
 //
 // The legs are the demo venue's seeded markets (mock/venue.ts), approved as legs while they trade. A ticket settles
 // from its legs' markets on read, as PARLAY_CLAIM settles it on use: any lost leg loses, any open leg keeps it active,
@@ -19,7 +20,10 @@ const BPS = 10_000n;
 /** Legs close to the market's close are refused (the relayer's RELAYER_MARKET_END_MARGIN_SEC on devnet). */
 const END_MARGIN = 60;
 
-/** The demo pool's limits: the program defaults, with a leg cap a demo stake fits under. */
+/**
+ * The demo pool's limits: the program defaults, with a leg cap a demo stake fits under, the 3 % house margin mainnet
+ * uses, and open tickets on one market paying at most its whole depth together.
+ */
 export const MOCK_PARLAY = {
   funding: 300_000_000n,
   minStake: 100_000n,
@@ -29,6 +33,8 @@ export const MOCK_PARLAY = {
   maxCombinedOddsBps: 10_000_000n,
   minLegs: 2,
   maxLegs: 4,
+  legMarginBps: 300,
+  legExposureCapBps: 10_000,
 } as const;
 
 interface StoredTicket {
@@ -77,9 +83,16 @@ const SEEDED_QUESTIONS = new Set([
 const reservesOf = (m: VenueMarketSummary) => [0, 1, 2, 3].map((k) => BigInt(m.reserves[k] ?? '0')) as [bigint, bigint, bigint, bigint];
 const open = (m: VenueMarketSummary, at = now()) => m.status === 'active' && at < m.close_ts - END_MARGIN;
 
+/** What a room under the aggregate cap reads as: `depth × cap` less the market's open payouts, 0 when at or over it. */
+function roomOf(depth: bigint, exposure: bigint): bigint {
+  const cap = venueParlay.legExposureCap(depth, BigInt(MOCK_PARLAY.legExposureCapBps));
+  return cap > exposure ? cap - exposure : 0n;
+}
+
 function legOf(m: VenueMarketSummary): ParlayLeg {
   const reserves = reservesOf(m);
   const depth = venueParlay.legDepth(reserves, m.n);
+  const exposure = marketExposure(mockParlay(), m.market_id);
   return {
     market_id: m.market_id,
     market: m.market,
@@ -89,9 +102,13 @@ function legOf(m: VenueMarketSummary): ParlayLeg {
     own_cap: false,
     depth: depth.toString(),
     max_payout: ((depth * BigInt(MOCK_PARLAY.defaultLegCapBps)) / BPS).toString(),
+    exposure: exposure.toString(),
+    exposure_room: roomOf(depth, exposure).toString(),
     outcomes: Array.from({ length: m.n }, (_, i) => {
-      const odds = venueParlay.legOddsBps(reserves, m.n, i + 1);
-      return { outcome: i + 1, odds_bps: odds.toString(), eligible: odds > venueParlay.ODDS_PRECISION && odds <= venueParlay.MAX_LEG_ODDS };
+      const fair = venueParlay.legOddsBps(reserves, m.n, i + 1);
+      const odds = venueParlay.marginOdds(fair, BigInt(MOCK_PARLAY.legMarginBps));
+      const eligible = fair > venueParlay.ODDS_PRECISION && fair <= venueParlay.MAX_LEG_ODDS && odds > venueParlay.ODDS_PRECISION;
+      return { outcome: i + 1, odds_bps: odds.toString(), fair_odds_bps: fair.toString(), eligible };
     }),
     reserves: m.reserves,
     metadata: m.metadata,
@@ -110,6 +127,13 @@ export function mockParlayLegs(): ParlayLeg[] {
 function exposure(p: MockParlayState): bigint {
   return Object.values(p.tickets)
     .filter((t) => !t.claimed && settle(t).status !== 'lost')
+    .reduce((s, t) => s + BigInt(t.payout), 0n);
+}
+
+/** `Market.parlay_exposure`: the payouts of the open (unsettled) tickets with this market as a leg. */
+function marketExposure(p: MockParlayState, marketId: string): bigint {
+  return Object.values(p.tickets)
+    .filter((t) => !t.claimed && settle(t).status === 'active' && t.legs.some((l) => l.marketId === marketId))
     .reduce((s, t) => s + BigInt(t.payout), 0n);
 }
 
@@ -140,6 +164,8 @@ export function mockParlayPool(): ParlayPoolResponse {
     max_combined_odds_bps: MOCK_PARLAY.maxCombinedOddsBps.toString(),
     min_legs: MOCK_PARLAY.minLegs,
     max_legs: MOCK_PARLAY.maxLegs,
+    leg_margin_bps: MOCK_PARLAY.legMarginBps,
+    leg_exposure_cap_bps: MOCK_PARLAY.legExposureCapBps,
     tickets: String(tickets.length),
     active_tickets: String(tickets.filter((t) => settle(t).status === 'active').length),
     slot: mockChain.get().slot,
@@ -153,7 +179,7 @@ export function mockParlayPool(): ParlayPoolResponse {
 const PROGRAM_NAME: Record<string, string> = {
   LegCount: 'ParlayLegCount', DuplicateLeg: 'ParlayDuplicateLeg', LegOdds: 'ParlayLegOdds', CombinedOdds: 'ParlayCombinedOdds',
   MaxPayout: 'ParlayMaxPayout', PoolCapacity: 'ParlayPoolCapacity', LegLiquidity: 'ParlayLegLiquidity', MinStake: 'ParlayMinStake',
-  BadOutcome: 'BadOutcome', Slippage: 'Slippage',
+  BadOutcome: 'BadOutcome', Slippage: 'Slippage', LegOddsTooLow: 'ParlayLegOddsTooLow', LegExposure: 'ParlayLegExposure',
 };
 
 type Slip = readonly { marketId: bigint | string; outcome: number }[];
@@ -170,6 +196,7 @@ export function mockParlayQuote(q: { legs: Slip; stake: bigint; minPayout?: bigi
   const base = {
     stake: q.stake.toString(),
     fee_bps: MOCK_PARLAY.feeBps,
+    leg_margin_bps: MOCK_PARLAY.legMarginBps,
     slippage_bps: slippage,
     pool: pool.toString(),
     exposure: exp.toString(),
@@ -186,6 +213,8 @@ export function mockParlayQuote(q: { legs: Slip; stake: bigint; minPayout?: bigi
       depth: priced?.[i]?.depth.toString() ?? null,
       cap_bps: priced ? MOCK_PARLAY.defaultLegCapBps : null,
       max_payout: priced ? (((priced[i]?.depth ?? 0n) * BigInt(MOCK_PARLAY.defaultLegCapBps)) / BPS).toString() : null,
+      exposure: priced ? marketExposure(p, l.id).toString() : null,
+      exposure_room: priced ? roomOf(priced[i]?.depth ?? 0n, marketExposure(p, l.id)).toString() : null,
     }));
   const refuse = (refusal: string, leg: number | null, priced?: { oddsBps: bigint; depth: bigint }[], numbers: Partial<ParlayQuoteResponse> = {}): ParlayQuoteResponse => ({
     ok: false, refusal, refusal_code: refusal, refusal_leg: leg, ...base, ...empty, ...numbers, legs: legsOut(priced),
@@ -201,10 +230,15 @@ export function mockParlayQuote(q: { legs: Slip; stake: bigint; minPayout?: bigi
   }
   const input = {
     stake: q.stake,
-    legs: slip.map((l) => ({ marketId: BigInt(l.id), outcome: l.outcome, reserves: reservesOf(l.m!), numOutcomes: l.m!.n })),
+    legs: slip.map((l) => ({
+      marketId: BigInt(l.id), outcome: l.outcome, reserves: reservesOf(l.m!), numOutcomes: l.m!.n, exposure: marketExposure(p, l.id),
+    })),
     pool,
     exposure: exp,
-    config: { minStake: MOCK_PARLAY.minStake, maxPayout: MOCK_PARLAY.maxPayout, feeBps: BigInt(MOCK_PARLAY.feeBps), maxCombinedOddsBps: MOCK_PARLAY.maxCombinedOddsBps, legPayoutBps: BigInt(MOCK_PARLAY.defaultLegCapBps) },
+    config: {
+      minStake: MOCK_PARLAY.minStake, maxPayout: MOCK_PARLAY.maxPayout, feeBps: BigInt(MOCK_PARLAY.feeBps), maxCombinedOddsBps: MOCK_PARLAY.maxCombinedOddsBps,
+      legPayoutBps: BigInt(MOCK_PARLAY.defaultLegCapBps), legMarginBps: BigInt(MOCK_PARLAY.legMarginBps), legExposureCapBps: BigInt(MOCK_PARLAY.legExposureCapBps),
+    },
   };
   let quote: ReturnType<typeof venueParlay.quoteParlay>;
   try {

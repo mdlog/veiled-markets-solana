@@ -50,6 +50,13 @@ pub struct ParlayConfigSet {
     pub default_leg_cap_bps: u16,
 }
 
+/// `set_parlay_risk`: the house margin per leg and the aggregate cap per leg market (bps of its depth, 0 = none).
+#[event]
+pub struct ParlayRiskSet {
+    pub leg_margin_bps: u16,
+    pub leg_exposure_cap_bps: u16,
+}
+
 /// The pool was funded (`POOL_FUNDED`), withdrawn from (`POOL_WITHDRAWN`) or its fees swept (`FEES_WITHDRAWN`).
 #[event]
 pub struct ParlayPoolChanged {

@@ -48,6 +48,8 @@ impl ParlayGlobals {
             max_payout: self.max_payout,
             fee_bps: self.fee_bps,
             max_combined_odds_bps: self.max_combined_odds_bps,
+            leg_margin_bps: self.leg_margin_bps,
+            leg_exposure_cap_bps: self.leg_exposure_cap_bps,
         }
     }
 
@@ -58,7 +60,8 @@ impl ParlayGlobals {
     }
 }
 
-/// One leg of a ticket: the market, the outcome backed and the odds it was priced at.
+/// One leg of a ticket: the market, the outcome backed and the odds it was priced at (after the house margin: what
+/// the ticket pays).
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq, InitSpace)]
 pub struct TicketLeg {
     pub market_id: u64,
