@@ -128,12 +128,25 @@ const Env = z.object({
   RATE_REGISTER_PER_MIN: int(5, 1),
   // POST /v1/venue/metadata, per client IP.
   RATE_METADATA_PER_MIN: int(10, 1),
+  // MARKET_STANDARDS=enforce: metadata POSTs that reach the model (a new text; a stored one is free), per client IP per
+  // hour and for all clients per UTC day. The resolver's internal budget is shared with the keeper's AI judge.
+  MARKET_STANDARDS_PER_IP_HOUR: int(10, 1),
+  MARKET_STANDARDS_DAILY_CAP: int(100, 1),
   // POST /v1/evidence/:marketId/content, per client IP per hour (EVIDENCE-DESIGN §5).
   RATE_EVIDENCE_PER_HOUR: int(20, 1),
 
   // Evidence pots (EVIDENCE-DESIGN §5): a file holding the token of the internal routes the AI judge and voter use
   // (GET /internal/evidence/…, POST /internal/receipts, header x-evidence-token). Unset = those routes answer 503.
   EVIDENCE_INTERNAL_TOKEN_FILE: optStr,
+
+  // Market standards (docs/solana/MARKET-STANDARDS.md): `enforce` = POST /v1/venue/metadata asks the resolver's
+  // POST /internal/standards (with the token above) before it stores a new market, and the relayer creates only markets
+  // whose metadata passed. `off` = neither.
+  MARKET_STANDARDS: z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() || undefined : v), z.enum(['off', 'enforce']).default('off')),
+  AI_RESOLVER_URL: z.preprocess(
+    (v) => (typeof v === 'string' ? v.trim() || undefined : v),
+    z.string().default('http://127.0.0.1:18791').refine((u) => URL.canParse(u) && /^https?:$/.test(new URL(u).protocol), 'must be an http:// or https:// URL'),
+  ),
 });
 
 export interface Config {
@@ -162,6 +175,10 @@ export interface Config {
   pyth: { hermesUrl: string; apiKey?: string };
   /** Evidence pots: the token of the internal routes (read from EVIDENCE_INTERNAL_TOKEN_FILE; never logged). */
   evidence: { internalToken?: string };
+  /** Market standards: `enforce` checks new metadata with the resolver and refuses unchecked creates; `off` does not. */
+  marketStandards: 'off' | 'enforce';
+  /** The resolver (services/resolver), for POST /internal/standards with `evidence.internalToken`. */
+  aiResolverUrl: string;
   markets: { refreshSec: number; historyMaxTx: number; radarCacheSec: number };
   screening: {
     secretKey?: Uint8Array;
@@ -204,6 +221,9 @@ export interface Config {
     registerPerMin: number;
     metadataPerMin: number;
     evidencePerHour: number;
+    /** Metadata POSTs checked against the market standards (model calls): per client IP per hour, all per UTC day. */
+    standardsPerIpHour: number;
+    standardsDailyCap: number;
   };
 }
 
@@ -288,6 +308,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     adminToken: e.ADMIN_TOKEN,
     pyth: { hermesUrl: e.PYTH_HERMES_URL, apiKey: e.PYTH_API_KEY },
     evidence: { internalToken },
+    marketStandards: e.MARKET_STANDARDS,
+    aiResolverUrl: e.AI_RESOLVER_URL.replace(/\/+$/, ''),
     markets: { refreshSec: e.MARKETS_REFRESH_SEC, historyMaxTx: e.MARKET_HISTORY_MAX_TX, radarCacheSec: e.RADAR_CACHE_SEC },
     screening: {
       secretKey: screeningKey,
@@ -334,6 +356,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       registerPerMin: e.RATE_REGISTER_PER_MIN,
       metadataPerMin: e.RATE_METADATA_PER_MIN,
       evidencePerHour: e.RATE_EVIDENCE_PER_HOUR,
+      standardsPerIpHour: e.MARKET_STANDARDS_PER_IP_HOUR,
+      standardsDailyCap: e.MARKET_STANDARDS_DAILY_CAP,
     },
   };
 }
@@ -374,5 +398,6 @@ export function describeConfig(c: Config): Record<string, unknown> {
     relayer: c.relayer.enabled ? { paused: c.relayer.paused, feePayer: c.relayer.keypair?.publicKey.toBase58(), solUsd: c.relayer.solUsd } : false,
     pythHermes: c.pyth.apiKey ? host(c.pyth.hermesUrl) : false,
     screening: { signer: !!c.screening.secretKey, provider: c.screening.range ? 'range' : 'denylist', denylist: c.screening.denylist.size },
+    marketStandards: c.marketStandards === 'enforce' ? { resolver: host(c.aiResolverUrl), token: !!c.evidence.internalToken } : 'off',
   };
 }

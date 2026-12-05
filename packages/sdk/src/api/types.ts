@@ -461,6 +461,19 @@ export interface VenueMarketSummary {
   resolution?: VenueResolution;
   /** Where the market is now (the stored status moved with the clock). Sent by this server version. */
   phase?: VenuePhase;
+  /** Whether its text passed the market standards check (docs/solana/MARKET-STANDARDS.md). Sent by this server version. */
+  standards?: VenueMarketStandards;
+}
+
+/**
+ * The market standards check of a venue market's text. `passed`: the resolver found no standard broken when the text
+ * was posted (or when the operator's backfill checked it). `unchecked`: never checked (posted before the check was on,
+ * or no text posted). The API never stores a new text that breaks a standard.
+ */
+export interface VenueMarketStandards {
+  status: 'passed' | 'unchecked';
+  /** Unix seconds of the check; null when unchecked. */
+  checked_at: number | null;
 }
 
 /**

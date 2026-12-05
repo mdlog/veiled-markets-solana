@@ -356,10 +356,13 @@ export class VeiledApi {
 
   /**
    * Stores a market's metadata before MKT_CREATE (the relayer refuses a create whose hash it does not know). The
-   * returned `hash` equals the SDK's `metadataHash(metadata)`. Idempotent.
+   * returned `hash` equals the SDK's `metadataHash(metadata)`. Idempotent. Where the server enforces the market
+   * standards (docs/solana/MARKET-STANDARDS.md), a new text is checked by a model first: 422
+   * `breaks_market_standards` (details.violated: `{id, title, why}[]`) or 503 `standards_unavailable`, nothing stored
+   * either way; hence the longer default timeout.
    */
-  postVenueMetadata(metadata: VenueMetadata): Promise<VenueMetadataPostResponse> {
-    return this.request('POST', '/v1/venue/metadata', undefined, metadata);
+  postVenueMetadata(metadata: VenueMetadata, timeoutMs = 60_000): Promise<VenueMetadataPostResponse> {
+    return this.request('POST', '/v1/venue/metadata', undefined, metadata, timeoutMs);
   }
 
   venueMetadata(hash: string): Promise<VenueMetadataResponse> {

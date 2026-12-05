@@ -27,6 +27,7 @@ import { VENUE_STATUS, VenueProgram } from './venue/program.js';
 import { VenueState } from './venue/state.js';
 import { HermesStream } from './venue/hermes.js';
 import { EvidenceService, EvidenceState } from './venue/evidence.js';
+import { HttpStandardsChecker } from './venue/standards.js';
 
 export const VERSION = '0.1.0';
 const DEFAULT_VK = fileURLToPath(new URL('../../../circuits/build/verification_key.json', import.meta.url));
@@ -144,6 +145,9 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
               const row = await repo.getVenueMetadata(hash);
               return row ? (JSON.parse(row.body) as { outcomeLabels: unknown[] }).outcomeLabels.length : null;
             },
+            ...(cfg.marketStandards === 'enforce'
+              ? { metadataChecked: async (hash: string) => ((await repo.getVenueMetadata(hash))?.standardsCheckedAt ?? null) !== null }
+              : {}),
           }
         : undefined,
       log: proxyLog,
@@ -245,6 +249,9 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
     venueIndexer,
     evidence,
     livePrices,
+    // The resolver's standards check, with the shared internal token: the metadata POST uses it under
+    // MARKET_STANDARDS=enforce, the backfill route in either mode (backfill first, then enforce).
+    standards: cfg.evidence.internalToken ? new HttpStandardsChecker(cfg.aiResolverUrl, cfg.evidence.internalToken) : undefined,
     rpcStatus: () => rpcStatus(conn),
     // The cluster's USDC (mUSDC on devnet): the Veiled Config's mint once deployed equals cfg.usdcMint.
     balances: new WalletBalances(conn, new PublicKey(cfg.usdcMint), { ttlMs: 10_000 }),
@@ -279,6 +286,7 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
           venue: venueProgram?.programId.toBase58() ?? null,
           livePrice: livePrices ? 'pyth hermes' : 'off',
           relayerSolUsd: relayer ? cfg.relayer.solUsd : null,
+          marketStandards: cfg.marketStandards,
           clusters: Object.keys(clusters),
         },
         'service started',
