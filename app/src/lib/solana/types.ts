@@ -167,6 +167,7 @@ export interface TreeLeaf {
   market: string | null;
   side: number;
   slot: number;
+  /** Unix seconds (not ms) of the block the leaf's transaction landed in; absent when unknown. */
   t?: number;
   nullifiers?: string[];
   signature?: string;

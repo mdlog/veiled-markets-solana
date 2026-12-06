@@ -134,10 +134,12 @@ describe('SDK conversions (api/convert.ts)', () => {
     }
   });
 
-  it('toWalletLeaves: hex to bigint, empty memo, minted amount', () => {
-    const [l] = toWalletLeaves([
+  it('toWalletLeaves: hex to bigint, empty memo, minted amount, block time as `t` (unix seconds, null when unknown)', () => {
+    const [l, dated] = toWalletLeaves([
       { tree: 2, index: 3, commitment: 'ff'.padStart(64, '0'), memo: '', minted_amount: '42', action: 1, market: null, side: 1, slot: 1, signature: 's', finalized: true },
+      { tree: 2, index: 4, commitment: 'ff'.padStart(64, '0'), memo: '', minted_amount: null, action: 1, market: null, side: 1, slot: 2, signature: 't', block_time: 1_796_256_391, finalized: true },
     ]);
-    expect(l).toEqual({ tree: 2, index: 3, commitment: 255n, memo: new Uint8Array(0), mintedAmount: 42n });
+    expect(l).toEqual({ tree: 2, index: 3, commitment: 255n, memo: new Uint8Array(0), mintedAmount: 42n, t: null });
+    expect(dated).toMatchObject({ index: 4, mintedAmount: null, t: 1_796_256_391 });
   });
 });

@@ -70,6 +70,8 @@ for (const [name, url] of targets) {
       const all = await repo.leaves(0, 100);
       expect(all.map((l) => l.index)).toEqual([0, 1, 2, 3, 4, 5]);
       expect(all[1]).toMatchObject({ commitment: hex(2000), memo: 'bb', mintedAmount: '42', market: 'M', side: 1, signature: 's1', finalized: false });
+      // Each leaf carries its transaction's block time (unix seconds, a number on both drivers).
+      expect(all.map((l) => l.blockTime)).toEqual([1_800_000_010, 1_800_000_010, 1_800_000_011, 1_800_000_011, 1_800_000_012, 1_800_000_012]);
       expect(await repo.contiguousLeafCount()).toBe(6);
       expect((await repo.leaves(4, 1)).map((l) => l.index)).toEqual([4]);
       expect(await repo.latestRoot()).toMatchObject({ root: hex(9004), leafCount: 6, slot: 12 });
@@ -116,7 +118,7 @@ for (const [name, url] of targets) {
       } finally {
         MIGRATIONS.splice(0, MIGRATIONS.length, ...all);
       }
-      expect((await fresh.leaves(0, 10, 0)).map((l) => [l.tree, l.index, l.commitment])).toEqual([[0, 0, 'c0'], [0, 1, 'c1']]);
+      expect((await fresh.leaves(0, 10, 0)).map((l) => [l.tree, l.index, l.commitment, l.blockTime])).toEqual([[0, 0, 'c0', null], [0, 1, 'c1', null]]);
       expect(await fresh.latestRoot(0)).toMatchObject({ root: 'r2', leafCount: 2 });
       // The new key allows the same index in another tree.
       await fresh.applyTx(tx('new', 6, 0, [], false, 1));

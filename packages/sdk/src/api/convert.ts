@@ -46,7 +46,10 @@ export function toRelayRequest(
   };
 }
 
-/** GET /v1/tree leaves as wallet.scanNotes / IncrementalTree.fromLeaves take them. */
+/**
+ * GET /v1/tree leaves as wallet.scanNotes / IncrementalTree.fromLeaves take them. `t` is the leaf's block time in unix
+ * seconds, null when the API gave none (an older API, or a transaction the RPC gave no time for).
+ */
 export function toWalletLeaves(leaves: readonly TreeLeaf[]): WalletLeaf[] {
   return leaves.map((l) => ({
     tree: l.tree ?? 0,
@@ -54,5 +57,12 @@ export function toWalletLeaves(leaves: readonly TreeLeaf[]): WalletLeaf[] {
     commitment: BigInt('0x' + (l.commitment || '0')),
     memo: l.memo ? hexToBytes(l.memo) : new Uint8Array(0),
     mintedAmount: l.minted_amount === null ? null : BigInt(l.minted_amount),
+    t: leafTime(l),
   }));
+}
+
+/** A /v1/tree leaf's block time in unix seconds, or null when unknown (absent, null, or not a positive number). */
+export function leafTime(l: Pick<TreeLeaf, 'block_time'>): number | null {
+  const t = l.block_time;
+  return typeof t === 'number' && Number.isFinite(t) && t > 0 ? t : null;
 }

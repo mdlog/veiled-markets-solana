@@ -113,7 +113,7 @@ beforeAll(async () => {
     roots: [{ tree: 0, leafCount: 2, root: 'cc'.repeat(32) }],
   });
   await env.repo.applyTx({
-    signature: 'S1', slot: 10, blockTime: null, finalized: false, nullifiers: ['n1', 'n2'], events: [], registered: [],
+    signature: 'S1', slot: 10, blockTime: 1_796_256_391, finalized: false, nullifiers: ['n1', 'n2'], events: [], registered: [],
     leaves: [
       { tree: 0, index: 2, commitment: 'bb'.repeat(32), memo: 'm2', mintedAmount: null, action: 1, market: LIVE.address, side: 1 },
       { tree: 0, index: 3, commitment: 'dd'.repeat(32), memo: 'm3', mintedAmount: '123', action: 1, market: LIVE.address, side: 1 },
@@ -286,6 +286,19 @@ describe('tree, root, nullifiers', () => {
     const missing = await get('/v1/tree?tree=1');
     expect(missing.statusCode).toBe(404);
     expect(missing.json().error.code).toBe('unknown_tree');
+  });
+
+  it('GET /v1/tree gives each leaf its transaction\'s block time (unix seconds), null when the RPC gave none', async () => {
+    const t = (await get('/v1/tree?from=0')).json();
+    // Both leaves of a pair come from one transaction: S0 (no block time), then S1.
+    expect(t.leaves.map((l: { index: number; signature: string; block_time: number | null }) => [l.index, l.signature, l.block_time])).toEqual([
+      [0, 'S0', null], [1, 'S0', null], [2, 'S1', 1_796_256_391], [3, 'S1', 1_796_256_391],
+    ]);
+    // Only a field was added: every field clients already read is still there.
+    expect(Object.keys(t.leaves[2]).sort()).toEqual(
+      ['action', 'block_time', 'commitment', 'finalized', 'index', 'market', 'memo', 'minted_amount', 'side', 'signature', 'slot', 'tree'],
+    );
+    expect(t.leaves[2]).toMatchObject({ slot: 10, signature: 'S1', finalized: false, minted_amount: null });
   });
 
   it('GET /v1/tree/root and /v1/nullifiers', async () => {

@@ -526,6 +526,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // ---- tree + nullifiers (indexer) ----
 
   // §12 F-02: one tree per id; `?tree=` picks it (default: the active tree). Leaf indexes restart at 0 per tree.
+  // `block_time` (unix seconds, null when the RPC gave none) is the block time of the leaf's transaction, so a wallet
+  // can show when each of its notes was made. It changes nothing for privacy: every leaf already names its slot and
+  // signature, and anyone can read a slot's time from the chain; the leaf stays as unlinkable to a wallet as before.
   app.get('/v1/tree', async (req): Promise<TreeResponse> => {
     const from = intParam(q(req).from, 'from', 0, 0, Number.MAX_SAFE_INTEGER);
     const limit = intParam(q(req).limit, 'limit', 1000, 1, 5000);
@@ -547,6 +550,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         side: l.side,
         slot: l.slot,
         signature: l.signature,
+        block_time: l.blockTime,
         finalized: l.finalized,
       })),
       next,

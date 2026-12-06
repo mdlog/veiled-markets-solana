@@ -27,7 +27,7 @@ import { proof256To128, type SpendCircuitInputs } from '@veiled/sdk/spend';
 import { scanNotes as sdkScanNotes, type OwnedNote as SdkOwnedNote } from '@veiled/sdk/wallet';
 import type { Transaction } from '@solana/web3.js';
 import type { QuoteResponse, RelayRequest as WireRelayRequest } from '@veiled/sdk/api/types';
-import { readConfig, quote as readQuote, readScreen, createApi, toDataError, type ApiConfig, type ApiTreeLeaf } from './api';
+import { adaptLeaf, readConfig, quote as readQuote, readScreen, createApi, toDataError, type ApiConfig, type ApiTreeLeaf } from './api';
 import { RPC_URL, USDC_MINT, VEILED_PROGRAM } from './config';
 import { DataError } from './errors';
 import { proveSpend, type Prover } from './prover';
@@ -37,6 +37,7 @@ import { sendWalletTransaction } from './wallet-store';
 import type { NoteKeys } from './private';
 import { fromHex } from './hex';
 import { isLaunchNote, launchActionOf } from './launch-notes';
+import { positionTimes, type PositionTimes } from './position-times';
 
 export type { Part, Selection };
 
@@ -59,6 +60,7 @@ export interface OwnedNote extends SdkOwnedNote {
   action: number;
   /** pm-AMM market account, for shares notes */
   market: string | null;
+  /** Unix seconds (not ms) of the block its transaction landed in (/v1/tree `block_time`); 0 when unknown. */
   t: number;
 }
 
@@ -77,6 +79,8 @@ export interface PositionView {
   outcome?: number;
   /** A launch pledge: a kind-4 note minted with a Launch as the venue account (lib/solana/launch-notes), not a turbo stake. */
   launch?: boolean;
+  /** When the holding was opened and last added to (lib/solana/position-times), from every note of its class. */
+  times?: PositionTimes;
 }
 
 export type HistoryKind =
@@ -85,6 +89,7 @@ export type HistoryKind =
 
 export interface HistoryEntry {
   id: string;
+  /** Unix seconds (not ms) of the block the transaction landed in; 0 when unknown. */
   t: number;
   kind: HistoryKind;
   usdc: bigint;
@@ -405,6 +410,18 @@ export function scanNotes(
     p.notes.push(n);
     posMap.set(key, p);
   }
+  // When each position was opened and last added to: from every note of its class, spent ones included.
+  const byClass = new Map<string, OwnedNote[]>();
+  for (const n of notes) {
+    const key = `${n.kind}:${n.asset}:${n.sub}`;
+    const list = byClass.get(key) ?? [];
+    list.push(n);
+    byClass.set(key, list);
+  }
+  for (const [key, p] of posMap) {
+    const times = positionTimes(byClass.get(key) ?? p.notes, p.notes);
+    if (times) p.times = times;
+  }
 
   // History: one entry per transaction (leaf pair) that touched this wallet's notes, in every tree.
   const byNullifier = new Map(notes.filter((n) => n.nullifier !== null).map((n) => [hex32(n.nullifier as bigint), n]));
@@ -680,20 +697,13 @@ export class SdkEngine {
     return scanNotes(keys, leaves, spent);
   }
 
-  /** Every leaf of every tree, oldest tree first (a note in a closed tree stays spendable, F-02). */
+  /**
+   * Every leaf of every tree, oldest tree first (a note in a closed tree stays spendable, F-02), each with its block
+   * time and signature (the notes' and history's times, the history's explorer links). Read whole on every sync:
+   * nothing keeps leaves between syncs, so leaves synced before the API served `block_time` get it on the next one.
+   */
   private async allLeaves(): Promise<ApiTreeLeaf[]> {
-    const every = await this.api.allTrees();
-    return every.map((l) => ({
-      tree: l.tree ?? 0,
-      index: l.index,
-      commitment: l.commitment,
-      memo: l.memo ?? '',
-      mintedAmount: Number(l.minted_amount ?? 0),
-      action: l.action,
-      market: l.market,
-      side: l.side ?? 0,
-      slot: l.slot,
-    }));
+    return (await this.api.allTrees()).map((l) => adaptLeaf(l));
   }
 
   private async spentNullifiers(): Promise<Set<string>> {

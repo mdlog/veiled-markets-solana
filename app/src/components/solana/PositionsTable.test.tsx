@@ -17,7 +17,9 @@ vi.mock('@/lib/solana/mode', async (importOriginal) => ({
   usePrivateMode: () => 'sdk',
 }));
 
-import { PositionsTable, type VenueName } from './PrivateAccount';
+import { History, PositionsTable, type VenueName } from './PrivateAccount';
+import type { HistoryEntry } from '@/lib/solana/engine';
+import { formatExactTime } from '@/lib/solana/exact-time';
 
 const pos = (o: Partial<PositionView>): PositionView => ({ marketId: '1', market: null, side: 'yes', shares: 5_000_000n, notes: [], ...o });
 
@@ -101,5 +103,89 @@ describe('PositionsTable type filter', () => {
   it('the caption names the filter for screen readers', () => {
     expect(table('all')).toContain('<caption class="sr-only">Your private positions</caption>');
     expect(table('evidence')).toContain('<caption class="sr-only">Your private positions: evidence only</caption>');
+  });
+});
+
+/** 6 Dec 2026, 01:39:04 UTC and a day later, in unix seconds (as the notes' `t`). */
+const OPENED = Date.UTC(2026, 11, 6, 1, 39, 4) / 1000;
+const ADDED = OPENED + 86_400 + 61;
+/** The local date and time to the second with the zone, as the visitor's browser shows it (here: this machine's). */
+const LOCAL = /\d{1,2} [A-Z][a-z]{2} \d{4},<\/span> <span class="whitespace-nowrap">\d{2}:\d{2}:\d{2} [A-Z]/;
+/** Each row's time line, as text. */
+const timeLines = (html: string) => [...html.matchAll(/<p[^>]*data-testid="position-times"[^>]*>(.*?)<\/p>/g)].map(([, inner]) => inner!.replace(/<[^>]+>/g, ''));
+
+describe('PositionsTable times', () => {
+  const dated = POSITIONS.map((p, i) => ({ ...p, times: { opened: OPENED, lastAdded: i === 0 ? ADDED : null } }));
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <PositionsTable positions={dated} byId={BY_ID} venues={VENUES} view="all" type="all" report={() => undefined} />
+    </MemoryRouter>,
+  );
+
+  it('every kind of row says when it was opened, to the second, with the zone; the UTC time in its tooltip', () => {
+    const lines = timeLines(html);
+    expect(lines).toHaveLength(POSITIONS.length);
+    for (const l of lines) expect(l.startsWith(`Opened ${formatExactTime(OPENED)}`)).toBe(true);
+    expect(html).toContain('<time dateTime="2026-12-06T01:39:04Z" title="2026-12-06T01:39:04Z (UTC)">');
+    expect(html).toMatch(LOCAL);
+  });
+
+  it('a position added to later also says when it was last added', () => {
+    expect(timeLines(html)[0]).toBe(`Opened ${formatExactTime(OPENED)} · last added ${formatExactTime(ADDED)}`);
+    expect(html).toContain('dateTime="2026-12-07T01:40:05Z"');
+    expect(timeLines(html).slice(1).every((l) => !l.includes('last added'))).toBe(true);
+  });
+
+  it('says "time unknown" when the chain gave no time, never 1970', () => {
+    const unknown = renderToStaticMarkup(
+      <MemoryRouter>
+        <PositionsTable positions={[pos({ marketId: '11', times: { opened: 0, lastAdded: 0 } })]} byId={BY_ID} venues={VENUES} view="all" report={() => undefined} />
+      </MemoryRouter>,
+    );
+    expect(timeLines(unknown)).toEqual(['Opened: time unknown · last added: time unknown']);
+    expect(unknown).not.toMatch(/1970/);
+  });
+
+  it('the filter and the Claimable view still hide rows, time lines and all', () => {
+    const claimable = renderToStaticMarkup(
+      <MemoryRouter>
+        <PositionsTable positions={dated} byId={BY_ID} venues={VENUES} view="claimable" type="markets" report={() => undefined} />
+      </MemoryRouter>,
+    );
+    expect(shown(claimable)).toEqual(['pmamm-position:11', 'venue-position:21']);
+    expect(rows(claimable)).toHaveLength(POSITIONS.length);
+  });
+});
+
+describe('History times', () => {
+  const entry = (o: Partial<HistoryEntry>): HistoryEntry => ({ id: `0:${o.leafIndex ?? 0}`, t: 0, kind: 'deposit', usdc: 10_000_000n, shares: 0n, leafIndex: 0, tree: 0, ...o });
+  const SIG = '5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW';
+  const render = (history: HistoryEntry[]) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <History history={history} byId={BY_ID} multiTree={false} venues={VENUES} />
+      </MemoryRouter>,
+    );
+
+  it('each entry shows how long ago and the exact local time to the second, the UTC time in its tooltip', () => {
+    const html = render([entry({ t: OPENED, leafIndex: 6, signature: SIG })]);
+    expect(html).toContain('<time dateTime="2026-12-06T01:39:04Z" title="2026-12-06T01:39:04Z (UTC)">');
+    expect(html).toMatch(/ago ·<\/span> <span class="whitespace-nowrap">\d{1,2} [A-Z][a-z]{2} 2026,<\/span> <span class="whitespace-nowrap">\d{2}:\d{2}:04 /);
+    expect(html.replace(/<[^>]+>/g, '')).toContain(formatExactTime(OPENED));
+    expect(html).not.toContain('leaf 6');
+  });
+
+  it('links the transaction to the explorer', () => {
+    const html = render([entry({ t: OPENED, signature: SIG })]);
+    expect(html).toContain(`href="https://explorer.solana.com/tx/${SIG}?cluster=devnet"`);
+    expect(html).toContain('data-testid="history-tx"');
+  });
+
+  it('says "time unknown" (not the leaf, not 1970) when the chain gave no time', () => {
+    const html = render([entry({ t: 0, leafIndex: 6 })]);
+    expect(html.replace(/<[^>]+>/g, '')).toContain('time unknown');
+    expect(html).not.toContain('leaf 6');
+    expect(html).not.toMatch(/1970/);
+    expect(html).not.toContain('history-tx');
   });
 });

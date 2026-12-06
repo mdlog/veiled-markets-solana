@@ -5,6 +5,7 @@
 // JSON-RPC views instead; on Solana the record is served by services/api (docs/solana/ARCHITECTURE.md §8).
 // The SDK's API client and wire types (ARCHITECTURE §8). Type-only imports vanish at build time; the client is a value.
 import { ApiClientError, VeiledApi } from '@veiled/sdk/api/client';
+import { leafTime } from '@veiled/sdk/api/convert';
 import type {
   ActionName,
   ConfigResponse,
@@ -16,6 +17,7 @@ import type {
   RelayerFeesResponse,
   RadarWalletResponse,
   ScreenResponse,
+  TreeLeaf as WireTreeLeaf,
   TreeResponse,
 } from '@veiled/sdk/api/types';
 import { API_URL, USDC_MINT, VEILED_PROGRAM } from './config';
@@ -162,6 +164,7 @@ export interface ApiTreeLeaf {
   market: string | null;
   side: number;
   slot: number;
+  /** Unix seconds (not ms) of the block the leaf's transaction landed in (/v1/tree `block_time`); absent when unknown. */
   t?: number;
   nullifiers?: string[];
   signature?: string;
@@ -487,9 +490,15 @@ export function adaptHealth(h: HealthResponse): ApiHealth {
   };
 }
 
-export function adaptTree(r: TreeResponse): ApiTreeLeaf[] {
-  return r.leaves.map((l) => ({
-    tree: l.tree ?? r.tree ?? 0,
+/**
+ * One /v1/tree leaf as the app reads it (the wallet scan, Verify): commitment and memo in hex as served, its block time
+ * as `t` in unix seconds (left out when the API gives none: an older API, or no time from the RPC), and its signature.
+ * `tree` is the tree asked for, for a leaf that does not name one.
+ */
+export function adaptLeaf(l: WireTreeLeaf, tree = 0): ApiTreeLeaf {
+  const t = leafTime(l);
+  return {
+    tree: l.tree ?? tree,
     index: l.index,
     commitment: l.commitment,
     memo: l.memo ?? '',
@@ -498,8 +507,13 @@ export function adaptTree(r: TreeResponse): ApiTreeLeaf[] {
     market: l.market,
     side: l.side ?? 0,
     slot: l.slot,
+    ...(t !== null ? { t } : {}),
     ...(l.signature ? { signature: l.signature } : {}),
-  }));
+  };
+}
+
+export function adaptTree(r: TreeResponse): ApiTreeLeaf[] {
+  return r.leaves.map((l) => adaptLeaf(l, r.tree ?? 0));
 }
 
 export function adaptScreen(s: ScreenResponse): ApiScreenAttestation {

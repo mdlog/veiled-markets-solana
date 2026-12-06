@@ -16,6 +16,11 @@ export interface LeafRow {
   side: number | null;
   slot: number;
   signature: string;
+  /**
+   * Unix seconds of the block the leaf's transaction landed in (txs.block_time, as getTransaction gave it); null
+   * when the RPC did not give one.
+   */
+  blockTime: number | null;
   finalized: boolean;
 }
 
@@ -24,7 +29,7 @@ export interface IndexedTx {
   slot: number;
   blockTime: number | null;
   finalized: boolean;
-  leaves: Omit<LeafRow, 'slot' | 'signature' | 'finalized'>[];
+  leaves: Omit<LeafRow, 'slot' | 'signature' | 'blockTime' | 'finalized'>[];
   /** Root after each inserted pair; leafCount = the tree's next_index after it. */
   roots: { tree: number; leafCount: number; root: string }[];
   nullifiers: string[];
@@ -779,11 +784,11 @@ export class Repository {
 
   /**
    * Leaves of `tree` from `from`, in order, stopping at the first gap (a backfill still in progress) so no client
-   * skips one.
+   * skips one. Each carries its transaction's finalized flag and block time (the same join on txs).
    */
   async leaves(from: number, limit: number, tree = 0): Promise<LeafRow[]> {
     const rows = await this.db.all(
-      'SELECT l.*, t.finalized FROM leaves l JOIN txs t ON t.signature = l.signature WHERE l.tree = $1 AND l.idx >= $2 ORDER BY l.idx LIMIT $3',
+      'SELECT l.*, t.finalized, t.block_time FROM leaves l JOIN txs t ON t.signature = l.signature WHERE l.tree = $1 AND l.idx >= $2 ORDER BY l.idx LIMIT $3',
       [tree, from, limit],
     );
     const out: LeafRow[] = [];
@@ -803,6 +808,7 @@ export class Repository {
         side: nn(r.side),
         slot: n(r.slot),
         signature: String(r.signature),
+        blockTime: nn(r.block_time),
         finalized: n(r.finalized) === 1,
       });
     }

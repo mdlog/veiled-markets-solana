@@ -206,7 +206,7 @@ Chain data via an RPC URL from env (Helius devnet). Secrets only from env, never
 | `GET /v1/screen?address=` | attestation (A1/A3) or 403 with reason |
 | `POST /v1/relay` | body `{ nf1, nf2, args (hex/base64 fields), market? }` → validates (root known, nullifiers unused, valid_until, market live, fee ≥ quote), simulates, sends v0 tx with the ALTs, returns `{ signature }`; idempotent on (nf1, nf2) |
 | `GET /v1/quote?market=&action=&amount=&side=` | expected output + fee (uses pm-AMM math) |
-| `GET /v1/tree?from=` | leaves `[ {index, commitment, memo, minted_amount, action, market, side, slot} ]` in order |
+| `GET /v1/tree?from=` | leaves `[ {index, commitment, memo, minted_amount, action, market, side, slot, block_time} ]` in order |
 | `GET /v1/tree/root` | current root + next index |
 | `GET /v1/markets` | all pm-AMM binary markets on the cluster with price, liquidity, end_ts, resolved, curated, registered |
 | `GET /v1/markets/:market` | detail + price history (from indexed swaps) |

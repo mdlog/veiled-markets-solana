@@ -1156,6 +1156,11 @@ export interface TreeLeaf {
   side: number | null;
   slot: number;
   signature: string;
+  /**
+   * Unix seconds of the block the leaf's transaction landed in; null when the RPC gave none. Absent from APIs older
+   * than this field (treat it as unknown). Public chain data: anyone can read a slot's time.
+   */
+  block_time?: number | null;
   finalized: boolean;
 }
 

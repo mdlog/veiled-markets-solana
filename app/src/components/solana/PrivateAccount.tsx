@@ -39,7 +39,10 @@ import {
 import { claimSig, type PortfolioClaim } from '@/lib/solana/portfolio-claims'
 import { positionType, type PositionFilter } from '@/lib/solana/position-type'
 import { useBetsStore } from '@/lib/store'
+import { isKnownTime } from '@/lib/solana/exact-time'
+import type { PositionTimes } from '@/lib/solana/position-times'
 import { Dialog } from './Dialog'
+import { ExactTime } from './ExactTime'
 import { SideText } from './market-bits'
 import { FILTER_LABEL } from './PositionTypeFilter'
 import { Skeleton } from './primitives'
@@ -134,9 +137,26 @@ const stepOf = (id: string): PrivateStep =>
 
 const TONE = { win: 'text-yes-400', refund: 'text-orange-300', muted: 'text-surface-500', loss: 'text-surface-500' } as const
 
+/**
+ * When the position was opened (its first note's block time), and last added to when notes were added later: the
+ * visitor's local time to the second with the zone, the UTC time in each tooltip (components/solana/ExactTime).
+ */
+function HeldSince({ times }: { times: PositionTimes }) {
+  return (
+    <p className="mt-0.5 text-xs text-surface-500" data-testid="position-times">
+      Opened{isKnownTime(times.opened) ? ' ' : ': '}<ExactTime t={times.opened} />
+      {times.lastAdded !== null && (
+        <>
+          {' '}<span className="whitespace-nowrap">· last added{isKnownTime(times.lastAdded) ? '' : ':'}</span>{' '}<ExactTime t={times.lastAdded} />
+        </>
+      )}
+    </p>
+  )
+}
+
 /** One position: the market and its state in words, the side, size, price and value, and its one action. */
 function PositionRow({
-  hidden, attrs, name, detail, tone = 'muted', side, size, price, value, action, footer,
+  hidden, attrs, name, detail, tone = 'muted', side, size, price, value, action, footer, times,
 }: {
   hidden: boolean
   attrs?: Record<string, string>
@@ -149,6 +169,8 @@ function PositionRow({
   value: string
   action?: React.ReactNode
   footer?: React.ReactNode
+  /** When it was opened and last added to (PositionView.times); no line without it. */
+  times?: PositionTimes
 }) {
   return (
     <tr className="border-b border-white/[0.04] align-middle last:border-0" hidden={hidden} {...attrs}>
@@ -157,6 +179,7 @@ function PositionRow({
         {/* Narrow screens: the side and size under the name, instead of their own columns. */}
         <p className="mt-0.5 text-xs text-surface-300 sm:hidden">{side}, {size}</p>
         {detail && <p className={cn('mt-0.5 text-xs', TONE[tone])}>{detail}</p>}
+        {times && <HeldSince times={times} />}
         {footer}
       </th>
       <td className="hidden py-3.5 pr-4 text-sm text-surface-200 sm:table-cell">{side}</td>
@@ -291,6 +314,7 @@ function VenueRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | un
   return (
     <PositionRow
       hidden={hidden(state)}
+      times={p.times}
       attrs={{ 'data-testid': 'venue-position', 'data-market': p.marketId, 'data-state': state }}
       name={<Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{v?.name ?? `Venue market #${p.marketId}`}</Link>}
       detail={detail}
@@ -318,6 +342,7 @@ function LpRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | undef
   return (
     <PositionRow
       hidden={hidden('open')}
+      times={p.times}
       attrs={{ 'data-testid': 'lp-position', 'data-market': p.marketId, ...(founder ? { 'data-lp-class': 'creator' } : {}) }}
       name={<Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{v?.name ?? `Venue market #${p.marketId}`}</Link>}
       detail={founder ? `${CREATOR_LP_NOTE} Withdraw it from the market's Liquidity tab.` : "Liquidity: withdraw it from the market's Liquidity tab."}
@@ -355,6 +380,7 @@ function PmAmmRow({ p, m, hidden, report }: { p: PositionView; m: Market | undef
   return (
     <PositionRow
       hidden={hidden(state)}
+      times={p.times}
       attrs={{ 'data-testid': 'pmamm-position', 'data-market': p.marketId, 'data-state': state }}
       name={m ? <Link to={`/market/${m.address}`} className="hover:text-brand-300">{m.name}</Link> : <span className="font-mono text-xs text-surface-400">market #{p.marketId}</span>}
       detail={state === 'claimed' ? 'Claimed: the USDC is in your private balance.' : state === 'claim' ? 'Won: each share pays 1 USDC.' : state === 'lost' ? 'Settled at 0.' : 'pm-AMM market'}
@@ -378,6 +404,7 @@ function ParlayRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowStat
   return (
     <PositionRow
       hidden={hidden('open')}
+      times={p.times}
       attrs={{ 'data-testid': 'parlay-position' }}
       name={<Link to="/my-parlays" className="hover:text-brand-300">Parlay ticket {(p.market ?? '').slice(0, 6)}…</Link>}
       detail="Claimed from My Parlays once every leg is final."
@@ -446,6 +473,7 @@ function TurboRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowState
   return (
     <PositionRow
       hidden={hidden(state)}
+      times={p.times}
       attrs={{ 'data-testid': 'turbo-position', 'data-round': round, 'data-state': c.claimed ? 'claimed' : due.state }}
       name={
         <Link to={`/verify/turbo/${round}`} className="hover:text-brand-300">
@@ -528,6 +556,7 @@ function LaunchRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | u
   return (
     <PositionRow
       hidden={hidden(state)}
+      times={p.times}
       attrs={{ 'data-testid': 'launch-position', 'data-market': p.marketId, 'data-state': l?.status ?? 'unknown', 'data-due': c.claimed ? 'claimed' : due.state }}
       name={
         opened
@@ -642,6 +671,7 @@ function EvidenceRow({ p, venues, hidden, report }: { p: PositionView; venues: M
   return (
     <PositionRow
       hidden={hidden(state)}
+      times={p.times}
       attrs={{ 'data-testid': 'evidence-position', 'data-item': itemId, 'data-state': c.claimed ? 'claimed' : (due?.state ?? 'unknown') }}
       name={marketId
         ? <Link to={`/market/${marketId}`} className="hover:text-brand-300">{v?.name ?? `Venue market #${marketId}`}</Link>
@@ -791,9 +821,22 @@ export function History({ history, byId, multiTree, venues }: { history: History
                 <p className="text-sm tabular-nums text-surface-200">{PAID_IN.includes(h.kind) ? '−' : '+'}{formatUsdc(h.usdc)}</p>
               )}
               <p className="text-xs text-surface-500">
-                {h.t ? relativeTime(h.t) : `leaf ${h.leafIndex}`}
+                <ExactTime t={h.t} relative />
                 {multiTree && <span className="ml-1.5 font-mono text-surface-600">tree #{h.tree}</span>}
               </p>
+              {h.signature && (
+                <a
+                  href={explorerTx(h.signature)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="View the transaction on Solana Explorer"
+                  aria-label={`View transaction ${h.signature.slice(0, 8)} on Solana Explorer`}
+                  className="text-xs text-surface-500 hover:text-brand-300"
+                  data-testid="history-tx"
+                >
+                  tx <span className="font-mono">{h.signature.slice(0, 8)}…</span>
+                </a>
+              )}
             </div>
           </li>
         )

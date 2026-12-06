@@ -207,3 +207,64 @@ describe('the relay request of an evidence action', () => {
     }
   });
 });
+
+// ------------------------------------------------------------------ times (GET /v1/tree block_time)
+
+import { adaptLeaf, adaptTree } from './api';
+import type { TreeLeaf as WireTreeLeaf, TreeResponse } from '@veiled/sdk/api/types';
+
+describe('leaf times: /v1/tree block_time becomes `t` in unix seconds', () => {
+  const wireLeaf = (o: Partial<WireTreeLeaf> = {}): WireTreeLeaf => ({
+    tree: 0, index: 2, commitment: 'ab'.repeat(32), memo: '0102', minted_amount: '42', action: 1, market: null, side: 1, slot: 9,
+    signature: 'Sig2', finalized: true, ...o,
+  });
+
+  it('adaptLeaf keeps the block time (seconds, as relativeTime and the formatters read it) and the signature', () => {
+    expect(adaptLeaf(wireLeaf({ block_time: 1_796_256_391 }))).toMatchObject({ index: 2, t: 1_796_256_391, signature: 'Sig2', mintedAmount: 42 });
+  });
+
+  it('leaves `t` out when the time is unknown: null, or an API from before the field', () => {
+    expect(adaptLeaf(wireLeaf({ block_time: null }))).not.toHaveProperty('t');
+    expect(adaptLeaf(wireLeaf())).not.toHaveProperty('t');
+  });
+
+  it('adaptTree reads every leaf of a page the same way', () => {
+    const page = { tree: 1, from: 0, next: 2, complete: true, leaves: [wireLeaf({ tree: 1, index: 0, block_time: 1_700_000_000 }), wireLeaf({ tree: 1, index: 1, block_time: null })] } as TreeResponse;
+    expect(adaptTree(page).map((l) => [l.tree, l.index, l.t])).toEqual([[1, 0, 1_700_000_000], [1, 1, undefined]]);
+  });
+});
+
+describe('scanNotes dates notes, history and positions from their leaves', () => {
+  const ITEM_ID = 4698460035404779765n;
+  const ITEM_PDA = 'Fg6PaFpoGXkYsidMpWTK6W2BeZ7FEfcYkg476zPFsLnS';
+  const deposit = depositLeaves(20_000_000n); // no time: as an older API serves it
+  const depositNf = () => noteNullifier(keys.sk, scanNotes(keys, deposit, new Set()).notes[0]!.commitment);
+  const stake = (index: number, amount: bigint, spent: bigint[], change: bigint) =>
+    actionPair(index, 16, ITEM_PDA, spent, { kind: KIND.USDC, asset: USDC_ASSET, amount: change }, { kind: KIND.EVIDENCE, asset: ITEM_ID, amount });
+
+  it('a history entry has its transaction\'s time and signature; one without a time keeps 0 (shown as "time unknown")', () => {
+    const commit = stake(2, 5_000_000n, [depositNf()], 14_950_000n);
+    const snap = scanNotes(keys, [...deposit, ...commit.leaves], new Set([hex64(depositNf())]));
+    expect(snap.history.find((e) => e.kind === 'evidence_commit')).toMatchObject({ t: 1_700_000_002, signature: 'sig2' });
+    expect(snap.history.find((e) => e.kind === 'deposit')?.t).toBe(0);
+    // Newest first.
+    expect(snap.history.map((e) => e.kind)).toEqual(['evidence_commit', 'deposit']);
+  });
+
+  it('a position is dated by its first note, and last added by a later one', () => {
+    const commit = stake(2, 5_000_000n, [depositNf()], 14_950_000n);
+    const usdcNf = noteNullifier(keys.sk, scanNotes(keys, [...deposit, ...commit.leaves], new Set()).notes.find((n) => n.kind === KIND.USDC && n.index === 2)!.commitment);
+    const more = stake(4, 2_000_000n, [usdcNf], 12_900_000n);
+    const snap = scanNotes(keys, [...deposit, ...commit.leaves, ...more.leaves], new Set([hex64(depositNf()), hex64(usdcNf)]));
+    const pos = snap.positions.find((p) => p.kind === KIND.EVIDENCE);
+    expect(pos).toMatchObject({ shares: 7_000_000n, times: { opened: 1_700_000_002, lastAdded: 1_700_000_004 } });
+  });
+
+  it('what is left after an advance (a new change note) still dates from the commit', () => {
+    const commit = stake(2, 5_000_000n, [depositNf()], 14_950_000n);
+    const evNf = noteNullifier(keys.sk, commit.mintedCommitment);
+    const advance = actionPair(4, 17, ITEM_PDA, [evNf], { kind: KIND.EVIDENCE, asset: ITEM_ID, amount: 4_500_000n }, { kind: KIND.USDC, asset: USDC_ASSET, amount: 440_000n });
+    const snap = scanNotes(keys, [...deposit, ...commit.leaves, ...advance.leaves], new Set([hex64(depositNf()), hex64(evNf)]));
+    expect(snap.positions.find((p) => p.kind === KIND.EVIDENCE)).toMatchObject({ shares: 4_500_000n, times: { opened: 1_700_000_002, lastAdded: null } });
+  });
+});

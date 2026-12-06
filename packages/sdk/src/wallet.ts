@@ -39,6 +39,11 @@ export interface TreeLeaf {
   memo: Uint8Array;
   /** For the right leaf of a transact pair: the amount the program minted (from the Leaves event). */
   mintedAmount?: bigint | null;
+  /**
+   * Unix seconds (not milliseconds) of the block the leaf's transaction landed in (GET /v1/tree `block_time`); null or
+   * absent when unknown. Not used by the scan; for showing when a note was made.
+   */
+  t?: number | null;
 }
 
 export type NoteStatus = 'unspent' | 'spent' | 'unknown';

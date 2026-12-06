@@ -1,8 +1,8 @@
 // toRelayRequest: the POST /v1/relay body every client sends. Evidence pots (16–17) name the venue market of the pot
 // in `evidence_market_id` (a decimal string): the relayer cannot derive it from the item address.
 import { describe, expect, it } from 'vitest';
-import { toRelayRequest } from '../src/api/convert.js';
-import type { ActionName, RelayRequest } from '../src/api/types.js';
+import { leafTime, toRelayRequest, toWalletLeaves } from '../src/api/convert.js';
+import type { ActionName, RelayRequest, TreeLeaf } from '../src/api/types.js';
 import { ACTION } from '../src/constants.js';
 import { evidenceItemAddress } from '../src/venue/evidence.js';
 import type { TransactArgs } from '../src/wallet.js';
@@ -37,5 +37,26 @@ describe('toRelayRequest', () => {
   it('quotes the evidence actions by name', () => {
     const names: ActionName[] = ['evidence_commit', 'evidence_claim'];
     expect(names).toHaveLength(2);
+  });
+});
+
+describe('toWalletLeaves', () => {
+  const leaf = (o: Partial<TreeLeaf> = {}): TreeLeaf => ({
+    tree: 1, index: 4, commitment: 'ab'.repeat(32), memo: '0102', minted_amount: '42', action: 1, market: null, side: 1, slot: 9,
+    signature: 'Sig1', finalized: true, ...o,
+  });
+
+  it('gives each leaf its block time as `t`, in unix seconds as the API serves it', () => {
+    const [w] = toWalletLeaves([leaf({ block_time: 1_796_256_391 })]);
+    expect(w).toMatchObject({ tree: 1, index: 4, commitment: BigInt('0x' + 'ab'.repeat(32)), mintedAmount: 42n, t: 1_796_256_391 });
+    expect(Array.from(w!.memo)).toEqual([1, 2]);
+  });
+
+  it('t is null when the time is unknown: null, absent (an older API), or not a positive number', () => {
+    const { block_time: _drop, ...older } = leaf();
+    const out = toWalletLeaves([leaf({ block_time: null }), older as TreeLeaf, leaf({ block_time: 0 }), leaf({ block_time: Number.NaN })]);
+    expect(out.map((w) => w.t)).toEqual([null, null, null, null]);
+    expect(leafTime({ block_time: 1_700_000_000 })).toBe(1_700_000_000);
+    expect(leafTime({})).toBeNull();
   });
 });
