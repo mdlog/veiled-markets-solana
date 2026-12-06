@@ -601,7 +601,7 @@ export function DashboardHero({
         ) : null}
       </div>
 
-      <div className="glass-card flex flex-col rounded-2xl border border-white/[0.05] p-3.5 lg:p-4">
+      <div className="glass-card flex min-w-0 flex-col rounded-2xl border border-white/[0.05] p-3.5 lg:p-4">
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-surface-500">
