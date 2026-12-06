@@ -10,8 +10,8 @@
 // only: an api image without a seed leaves the volume alone.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
@@ -76,9 +76,34 @@ if (ONLY.has('web')) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   cpSync(WEB, join(dir, 'dist'), { recursive: true, dereference: true });
+  // A tab opened before this deploy still asks for its build's lazily loaded files: keep the last few releases' assets
+  // (hashed names, so nothing collides) next to this one's, so an open tab keeps working until it reloads.
+  const kept = keepOlderAssets(join(dir, 'dist', 'assets'), 3);
+  if (kept) console.log(`web: kept ${kept} asset file(s) of earlier releases`);
   copyFileSync(join(REPO, 'scripts/deploy/serve-web.mjs'), join(dir, 'serve-web.mjs'));
   copyFileSync(join(REPO, 'deploy/railway/start.sh'), join(dir, 'start.sh'));
   writeFileSync(join(dir, 'Dockerfile'), `${[node22, 'COPY dist ./dist', 'COPY serve-web.mjs ./', 'COPY start.sh /start.sh', 'ENV WEB_DIST=/app/dist', 'CMD ["sh", "/start.sh", "web"]'].join('\n')}\n`);
   done.push('web');
 }
 console.log(`staged in ${OUT}: ${done.join(', ')}`);
+
+/** Copies the assets of the `n` newest releases beside WEB's (by mtime, not WEB's own) into `assets`, never overwriting. */
+function keepOlderAssets(assets, n) {
+  const cur = realpathSync(WEB);
+  const root = dirname(cur);
+  const older = readdirSync(root)
+    .map((d) => join(root, d))
+    .filter((d) => d !== cur && existsSync(join(d, 'index.html')) && existsSync(join(d, 'assets')))
+    .sort((a, b) => statSync(join(b, 'index.html')).mtimeMs - statSync(join(a, 'index.html')).mtimeMs)
+    .slice(0, n);
+  let count = 0;
+  for (const d of older) {
+    for (const f of readdirSync(join(d, 'assets'))) {
+      if (!/\.(js|css)$/.test(f) || existsSync(join(assets, f))) continue;
+      copyFileSync(join(d, 'assets', f), join(assets, f));
+      count++;
+    }
+  }
+  return count;
+}
+

@@ -11,6 +11,7 @@ import { WalletBridge } from './components/WalletBridge'
 import './styles/globals.css'
 import { applyTheme, useThemeStore } from './lib/theme'
 import { initializeMarketIds } from './lib/solana/market-registry-client'
+import { reloadForStaleBuild } from './components/ErrorBoundary'
 
 // Keep walletName in localStorage so autoConnect can reconnect on refresh
 
@@ -20,6 +21,11 @@ initializeMarketIds()
 
 // The saved theme (light unless the visitor chose dark); public/theme-init.js already set it before first paint.
 applyTheme(useThemeStore.getState().theme)
+
+// A lazily loaded file of an older build is gone once the site is updated under an open tab: reload once into the new build.
+window.addEventListener('vite:preloadError', (event) => {
+  if (reloadForStaleBuild()) event.preventDefault()
+})
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

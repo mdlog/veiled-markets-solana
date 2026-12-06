@@ -84,6 +84,8 @@ function ScrollToTop() {
 }
 
 function App() {
+  // Leaving a page that failed (a link, Back, Forward) renders the app again instead of keeping the error screen.
+  const { pathname } = useLocation();
   // Initialize market IDs from indexer on app startup
   useEffect(() => {
     initializeMarketIds().catch(console.error);
@@ -92,7 +94,7 @@ function App() {
   }, []);
 
   return (
-    <ErrorBoundary>
+    <ErrorBoundary resetKey={pathname}>
       <VaultProvider>
       <ScrollToTop />
       <Routes>
