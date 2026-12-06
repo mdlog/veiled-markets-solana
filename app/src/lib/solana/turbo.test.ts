@@ -18,7 +18,7 @@ const mode = vi.hoisted(() => ({ mock: true }));
 vi.mock('./mode', async (importOriginal) => ({ ...(await importOriginal<typeof import('./mode')>()), isMockData: () => mode.mock }));
 
 import type { TurboFeed } from '@veiled/sdk/api/types';
-import { chainedOf, currentTurboRound, invalidateTurbo, listTurboRounds, pythNumber, readTurboPrice, roundOracle, turboDisplayPrice, readTurboRound, sideName, sideNumber, turboClaimable, turboDue, turboNetStake, turboOdds, turboSymbols } from './turbo';
+import { chainedOf, currentTurboRound, invalidateTurbo, listTurboRounds, pythNumber, readTurboPrice, roundOracle, turboDisplayPrice, readTurboRound, sideName, sideNumber, turboClaimable, turboDue, turboNetStake, turboOdds, turboResult, turboSymbols } from './turbo';
 import { mockCancelTurboRound, mockTurboBet, mockTurboClaim, MOCK_TURBO_DURATION } from './mock/turbo';
 
 const price = (value: string, publish_time = 1_800_000_000) => ({ price: '0', conf: '0', expo: -8, value, publish_time });
@@ -110,6 +110,19 @@ describe('payouts (the program rules)', () => {
       state: 'refund',
       amount: 985_050n,
     });
+  });
+
+  it('says how a side ended, as History shows it: win, lose, refund or open', () => {
+    expect(turboResult(null, 1, 1_000_000n)).toBeNull();
+    expect(turboResult(round(), 1, 1_000_000n)).toEqual({ result: 'open', payout: null });
+    const down = round({ status: 'resolved', winner: 'down' });
+    expect(turboResult(down, 2, 1_000_000n)).toEqual({ result: 'win', payout: 4_000_000n });
+    expect(turboResult(down, 1, 1_000_000n)).toEqual({ result: 'lose', payout: null });
+    // A tie settles DOWN: the UP side lost.
+    expect(turboResult(round({ status: 'resolved', winner: 'down' }), 1, 0n)).toEqual({ result: 'lose', payout: null });
+    // A claim entry may carry no stake: still a win, read from the side against the winner.
+    expect(turboResult(round({ status: 'resolved', winner: 'up' }), 1, 0n)).toEqual({ result: 'win', payout: null });
+    expect(turboResult(round({ status: 'cancelled' }), 2, 985_050n)).toEqual({ result: 'refund', payout: 985_050n });
   });
 
   it('quotes what a side pays per unit if the round closed now', () => {

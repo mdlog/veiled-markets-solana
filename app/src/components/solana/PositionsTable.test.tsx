@@ -189,3 +189,38 @@ describe('History times', () => {
     expect(html).not.toContain('history-tx');
   });
 });
+
+describe('History turbo results', () => {
+  const ROUND = (status: 'active' | 'resolved' | 'cancelled', winner: 'up' | 'down' | null) =>
+    ({ status, winner, pools: { up: '3000000', down: '1000000' } }) as unknown as import('@veiled/sdk/api/types').TurboRound;
+  const bet = (market: string, outcome: number, leafIndex: number, kind: HistoryEntry['kind'] = 'turbo_bet'): HistoryEntry => ({
+    id: `0:${leafIndex}`, t: OPENED, kind, usdc: 1_000_000n, shares: kind === 'turbo_bet' ? 985_050n : 0n,
+    turbo: true, market, marketId: '42', outcome, leafIndex, tree: 0,
+  });
+  const rounds = new Map([
+    ['WonRound', ROUND('resolved', 'up')],
+    ['LostRound', ROUND('resolved', 'down')],
+    ['CancelRound', ROUND('cancelled', null)],
+    ['OpenRound', ROUND('active', null)],
+  ]);
+  const results = (history: HistoryEntry[], given: ReadonlyMap<string, import('@veiled/sdk/api/types').TurboRound | null>) =>
+    [...renderToStaticMarkup(
+      <MemoryRouter>
+        <History history={history} byId={BY_ID} multiTree={false} venues={VENUES} rounds={given} />
+      </MemoryRouter>,
+    ).matchAll(/data-result="(\w+)"[^>]*>(\w+)</g)].map(([, r, label]) => `${r}:${label}`);
+
+  it('each turbo bet says Win, Lose, Refund or Open from its round', () => {
+    const history = [bet('WonRound', 1, 1), bet('LostRound', 1, 2), bet('CancelRound', 2, 3), bet('OpenRound', 2, 4)];
+    expect(results(history, rounds)).toEqual(['win:Win', 'lose:Lose', 'refund:Refund', 'open:Open']);
+  });
+
+  it('a DOWN bet wins a round settled DOWN; a claim says its round result too', () => {
+    expect(results([bet('LostRound', 2, 5), bet('WonRound', 1, 6, 'turbo_claim')], rounds)).toEqual(['win:Win', 'win:Win']);
+  });
+
+  it('says nothing while the round is unread or unknown, and nothing on other entries', () => {
+    const history = [bet('Unread', 1, 7), bet('Missing', 1, 8), { id: '0:9', t: OPENED, kind: 'deposit', usdc: 5_000_000n, shares: 0n, leafIndex: 9, tree: 0 } as HistoryEntry];
+    expect(results(history, new Map([['Missing', null]]))).toEqual([]);
+  });
+});

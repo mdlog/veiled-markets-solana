@@ -7,7 +7,7 @@
 // notes themselves, so they are the same in any browser the wallet unlocks. Every claim happens in its row here:
 // turbo (TURBO_CLAIM), evidence (EVIDENCE_CLAIM), venue shares (MKT_REDEEM, MKT_REFUND) and pm-AMM shares (REDEEM).
 import { Download, FileKey2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 import { formatCents, formatShares, formatUsdc, formatUsdcChange, relativeTime } from '@/lib/solana/format'
@@ -19,7 +19,8 @@ import { useVault } from '@/lib/solana/vault'
 import { FEATURES, KIND } from '@/lib/solana/config'
 import { CREATOR_LP_NOTE } from '@/lib/solana/lp-records'
 import { listVenueMarkets, venueDisplay } from '@/lib/solana/venue'
-import { claimTurbo, readTurboRound, sideName, turboDue, type TurboDue } from '@/lib/solana/turbo'
+import { claimTurbo, readTurboRound, sideName, turboDue, turboResult, type TurboDue, type TurboResult } from '@/lib/solana/turbo'
+import type { TurboRound } from '@veiled/sdk/api/types'
 import {
   claimEvidence, evidenceDue, evidenceMarketOf, findEvidenceItem, readEvidenceClaim, takeEvidenceAdvance, VERDICT_LABEL, type EvidenceDue, type EvidenceItem,
   type EvidencePot,
@@ -775,7 +776,88 @@ const PAID_IN: readonly HistoryEntry['kind'][] = ['buy', 'lp_add', 'create', 'tu
 /** Launch entries go through the turbo action codes (TURBO_BET pledges, TURBO_CLAIM withdraws or exits): their own words. */
 const LAUNCH_LABEL: Record<NonNullable<HistoryEntry['launch']>, string> = { pledge: 'Launch pledge', withdraw: 'Launch withdrawal', exit: 'Launch exit' }
 
-export function History({ history, byId, multiTree, venues }: { history: HistoryEntry[]; byId: Map<string, Market>; multiTree: boolean; venues: Map<string, VenueName> }) {
+/** History's turbo entries: a bet or a claim on a round (never a launch, which goes through the same action codes). */
+const isTurboEntry = (h: HistoryEntry) => !!h.turbo && !!h.market && (h.kind === 'turbo_bet' || h.kind === 'turbo_claim')
+
+/** How often History reads again a round that was still open (it settles a few minutes after its close). */
+const OPEN_ROUND_POLL_MS = 20_000
+
+/**
+ * The rounds of History's turbo entries, each read once when settled (again every 20 s while open and the page is
+ * visible), four at a time; null when the API has none or could not be read.
+ */
+function useHistoryRounds(history: readonly HistoryEntry[]): ReadonlyMap<string, TurboRound | null> {
+  const key = [...new Set(history.filter(isTurboEntry).map((h) => h.market as string))].join(',')
+  const [rounds, setRounds] = useState<ReadonlyMap<string, TurboRound | null>>(new Map())
+  const [tick, setTick] = useState(0)
+  const seen = useRef(rounds)
+  seen.current = rounds
+  useEffect(() => {
+    if (!key) return
+    let live = true
+    const todo = key.split(',').filter((id) => {
+      const r = seen.current.get(id)
+      return r === undefined || r?.status === 'active'
+    })
+    void (async () => {
+      for (let i = 0; i < todo.length && live; i += 4) {
+        await Promise.all(todo.slice(i, i + 4).map((id) =>
+          readTurboRound(id)
+            .then((r) => { if (live) setRounds((m) => new Map(m).set(id, r)) })
+            .catch(() => { if (live) setRounds((m) => (m.has(id) ? m : new Map(m).set(id, null))) }),
+        ))
+      }
+    })()
+    return () => { live = false }
+  }, [key, tick])
+  const open = [...rounds.values()].some((r) => r?.status === 'active')
+  useEffect(() => {
+    if (!open) return
+    const t = setInterval(() => { if (!document.hidden) setTick((x) => x + 1) }, OPEN_ROUND_POLL_MS)
+    return () => clearInterval(t)
+  }, [open])
+  return rounds
+}
+
+const RESULT_LABEL: Record<TurboResult, string> = { win: 'Win', lose: 'Lose', refund: 'Refund', open: 'Open' }
+const RESULT_STYLE: Record<TurboResult, string> = {
+  win: 'bg-yes-500/10 text-yes-400 ring-yes-500/25',
+  lose: 'bg-no-500/10 text-no-400 ring-no-500/25',
+  refund: 'bg-orange-500/10 text-orange-300 ring-orange-500/25',
+  open: 'bg-surface-700/30 text-surface-400 ring-surface-600/30',
+}
+
+/** Win, Lose, Refund or Open on a turbo entry: how its side of the round ended (nothing while the round is unread). */
+function TurboResultBadge({ h, round }: { h: HistoryEntry; round: TurboRound | null | undefined }) {
+  const res = turboResult(round, h.outcome === 2 ? 2 : 1, h.kind === 'turbo_bet' ? h.shares : 0n)
+  if (!res) return null
+  const title =
+    res.result === 'win' ? `This side won${res.payout !== null ? `: the round pays ${formatUsdc(res.payout)}` : ''}.`
+      : res.result === 'lose' ? 'This side lost: the stake is not paid back.'
+        : res.result === 'refund' ? 'The round was cancelled: the stake is paid back.'
+          : 'The round has not settled yet.'
+  return (
+    <span
+      className={cn('ml-2 inline-flex items-center rounded-md px-1.5 py-0.5 align-middle text-[11px] font-semibold ring-1', RESULT_STYLE[res.result])}
+      title={title}
+      data-testid="turbo-result"
+      data-result={res.result}
+    >
+      {RESULT_LABEL[res.result]}
+    </span>
+  )
+}
+
+export function History({ history, byId, multiTree, venues, rounds: given }: {
+  history: HistoryEntry[]
+  byId: Map<string, Market>
+  multiTree: boolean
+  venues: Map<string, VenueName>
+  /** The turbo entries' rounds, by PDA (tests); read here when absent. */
+  rounds?: ReadonlyMap<string, TurboRound | null>
+}) {
+  const read = useHistoryRounds(given ? [] : history)
+  const rounds = given ?? read
   if (history.length === 0) return <p className="text-sm text-surface-400">Nothing yet. Your deposits and trades will be listed here, read from your own notes.</p>
   return (
     <ol className="divide-y divide-white/[0.04]">
@@ -800,6 +882,7 @@ export function History({ history, byId, multiTree, venues }: { history: History
                 {h.parlay && h.kind === 'parlay_buy' && h.shares > 0n && <>paying {formatUsdc(h.shares)} if every leg wins</>}
                 {h.evidence && h.kind === 'evidence_commit' && h.shares > 0n && <>with a stake of {formatUsdc(h.shares)}</>}
                 {(h.kind === 'deposit' || h.kind === 'withdraw') && formatUsdc(h.usdc)}
+                {isTurboEntry(h) && <TurboResultBadge h={h} round={rounds.get(h.market as string)} />}
               </p>
               {m && <p className="truncate text-xs text-surface-500">{m.name}</p>}
               {h.venue && <p className="truncate text-xs text-surface-500">{venueMarketName(v, String(h.marketId))}</p>}

@@ -227,6 +227,24 @@ export function turboDue(r: TurboRound | null, side: number, stake: bigint): Tur
   return amount === null ? { state: 'lost', amount: null } : { state: 'won', amount };
 }
 
+/** A turbo entry's result, as Portfolio's History says it. */
+export type TurboResult = 'win' | 'lose' | 'refund' | 'open';
+
+/**
+ * How `side` (1 UP, 2 DOWN) of round `r` ended: win or lose once the round is settled (a tie is DOWN's), refund once
+ * it was cancelled (no stake on the winning side, or not settled in its window), open before; null while unread. Read
+ * from the side against the winner, so it holds for a claim entry too; `payout` is what `stake` takes back (null
+ * when it takes nothing or the stake is unknown).
+ */
+export function turboResult(r: TurboRound | null | undefined, side: number, stake: bigint): { result: TurboResult; payout: bigint | null } | null {
+  if (!r) return null;
+  if (r.status === 'active') return { result: 'open', payout: null };
+  const payout = stake > 0n ? turboClaimable(r, side, stake) : null;
+  if (r.status === 'cancelled') return { result: 'refund', payout };
+  const won = (r.winner === 'up' ? 1 : 2) === side;
+  return { result: won ? 'win' : 'lose', payout: won ? payout : null };
+}
+
 /** What a winning side pays per unit of stake if the round closed now with these pools (before any new bet). */
 export function turboOdds(r: Pick<TurboRound, 'pools'>, side: number, extra = 0n): number {
   const up = BigInt(r.pools.up) + (side === 1 ? extra : 0n);
