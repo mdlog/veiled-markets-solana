@@ -220,14 +220,21 @@ export class VeiledApi {
     return out;
   }
 
-  /** Every spent nullifier from sequence `from` (hex), paging through /v1/nullifiers. */
-  async allNullifiers(from = 0, pageSize = 20_000): Promise<{ nullifiers: string[]; next: number }> {
+  /**
+   * Every spent nullifier from sequence `from` (hex), paging through /v1/nullifiers; `spentBy` pairs each with the
+   * signature of the transaction that spent it (a wallet's history reads what each of its transactions spent).
+   */
+  async allNullifiers(from = 0, pageSize = 20_000): Promise<{ nullifiers: string[]; next: number; spentBy: { nullifier: string; signature: string }[] }> {
     const out: string[] = [];
+    const spentBy: { nullifier: string; signature: string }[] = [];
     let next = from;
     for (;;) {
       const page = await this.nullifiers(next, pageSize);
-      out.push(...page.nullifiers.map((n) => n.nullifier));
-      if (page.nullifiers.length < pageSize) return { nullifiers: out, next: page.next };
+      for (const n of page.nullifiers) {
+        out.push(n.nullifier);
+        spentBy.push({ nullifier: n.nullifier, signature: n.signature });
+      }
+      if (page.nullifiers.length < pageSize) return { nullifiers: out, next: page.next, spentBy };
       next = page.next;
     }
   }

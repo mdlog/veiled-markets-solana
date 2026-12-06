@@ -357,6 +357,32 @@ const MINTS_POSITION: readonly HistoryKind[] = ['buy', 'lp_add', 'create', 'turb
 
 // ------------------------------------------------------------------ scanning
 
+const normHex = (h: string) => h.replace(/^0x/, '').toLowerCase();
+
+/**
+ * The leaves with the nullifiers their transaction spent. /v1/tree serves no nullifiers; /v1/nullifiers serves each
+ * with its transaction's signature, as the leaves have theirs. Without them the history finds no spent note: a claim
+ * or a sale is not named by the position it closed, and what a bet or a buy cost is not known. A leaf that has its
+ * nullifiers, or no signature, is kept as it is.
+ */
+export function withLeafNullifiers(
+  leaves: readonly ApiTreeLeaf[],
+  spentBy: readonly { nullifier: string; signature: string }[],
+): ApiTreeLeaf[] {
+  const bySig = new Map<string, string[]>();
+  for (const { nullifier, signature } of spentBy) {
+    if (!signature) continue;
+    const list = bySig.get(signature) ?? [];
+    list.push(normHex(nullifier));
+    bySig.set(signature, list);
+  }
+  return leaves.map((l) => {
+    if (l.nullifiers?.length || !l.signature) return l;
+    const nfs = bySig.get(l.signature);
+    return nfs ? { ...l, nullifiers: nfs } : l;
+  });
+}
+
 /** Find this wallet's notes among the tree's leaves (SDK scanNotes), then derive balance, positions and history. */
 export function scanNotes(
   keys: NoteKeys,
@@ -693,8 +719,9 @@ export class SdkEngine {
 
   /** Read the pool: every tree's leaves, the spent nullifiers, and the market list that names share notes. */
   async sync(keys: NoteKeys, _wallet: string): Promise<PrivateSnapshot> {
-    const [leaves, spent] = await Promise.all([this.allLeaves(), this.spentNullifiers()]);
-    return scanNotes(keys, leaves, spent);
+    const [leaves, r] = await Promise.all([this.allLeaves(), this.api.allNullifiers(0)]);
+    const spent = new Set(r.nullifiers.map(normHex));
+    return scanNotes(keys, withLeafNullifiers(leaves, r.spentBy ?? []), spent);
   }
 
   /**
@@ -704,11 +731,6 @@ export class SdkEngine {
    */
   private async allLeaves(): Promise<ApiTreeLeaf[]> {
     return (await this.api.allTrees()).map((l) => adaptLeaf(l));
-  }
-
-  private async spentNullifiers(): Promise<Set<string>> {
-    const r = await this.api.allNullifiers(0);
-    return new Set(r.nullifiers.map((n) => n.replace(/^0x/, '').toLowerCase()));
   }
 
   private async latestTree(id: number): Promise<IncrementalTree> {

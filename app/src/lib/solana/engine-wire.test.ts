@@ -268,3 +268,40 @@ describe('scanNotes dates notes, history and positions from their leaves', () =>
     expect(snap.positions.find((p) => p.kind === KIND.EVIDENCE)).toMatchObject({ shares: 4_500_000n, times: { opened: 1_700_000_002, lastAdded: null } });
   });
 });
+
+// ------------------------------------------------------------------ the nullifiers each transaction spent
+
+import { withLeafNullifiers } from './engine';
+
+describe('withLeafNullifiers joins /v1/nullifiers to the leaves of their transaction', () => {
+  it('gives each leaf the nullifiers its signature spent, in lowercase hex without 0x', () => {
+    const leaf = (index: number, signature?: string, nullifiers?: string[]): ApiTreeLeaf =>
+      ({ tree: 0, index, commitment: '0'.repeat(64), memo: '', mintedAmount: 0, action: 13, market: null, side: 1, slot: 1, ...(signature ? { signature } : {}), ...(nullifiers ? { nullifiers } : {}) });
+    const out = withLeafNullifiers(
+      [leaf(0, 'sigA'), leaf(1, 'sigA'), leaf(2, 'sigB', ['kept']), leaf(3), leaf(4, 'sigC')],
+      [{ nullifier: '0xAB', signature: 'sigA' }, { nullifier: 'cd', signature: 'sigA' }, { nullifier: 'ef', signature: 'sigB' }],
+    );
+    expect(out.map((l) => l.nullifiers)).toEqual([['ab', 'cd'], ['ab', 'cd'], ['kept'], undefined, undefined]);
+  });
+
+  it('a turbo claim, served without nullifiers, is named by the stake it spent once joined', () => {
+    const ROUND = '7gVPoDNbx1mLSt2JXo1pLwMh9X8yE3Wdc7GZh1xH6S3e';
+    const deposit = depositLeaves(20_000_000n);
+    const depositNf = noteNullifier(keys.sk, scanNotes(keys, deposit, new Set()).notes[0]!.commitment);
+    const bet = actionPair(2, 12, ROUND, [depositNf], { kind: KIND.USDC, asset: USDC_ASSET, amount: 19_000_000n }, { kind: KIND.TURBO, asset: 42n, amount: 985_050n, sub: 1 });
+    const stakeNf = noteNullifier(keys.sk, bet.mintedCommitment);
+    const claim = actionPair(4, 13, ROUND, [stakeNf], { kind: KIND.TURBO, asset: 42n, amount: 0n, sub: 1 }, { kind: KIND.USDC, asset: USDC_ASSET, amount: 1_900_000n });
+    // As /v1/tree serves them: no nullifiers on any leaf.
+    const served = [...deposit, ...bet.leaves, ...claim.leaves].map(({ nullifiers: _n, ...l }) => l);
+    const spent = new Set([hex64(depositNf), hex64(stakeNf)]);
+    const bare = scanNotes(keys, served, spent).history.find((e) => e.kind === 'turbo_claim');
+    expect(bare?.turbo).toBeUndefined();
+    const joined = scanNotes(keys, withLeafNullifiers(served, [
+      { nullifier: hex64(depositNf), signature: 'sig2' },
+      { nullifier: '0x' + hex64(stakeNf).toUpperCase(), signature: 'sig4' },
+    ]), spent);
+    expect(joined.history.find((e) => e.kind === 'turbo_claim')).toMatchObject({ turbo: true, market: ROUND, outcome: 1, usdc: 1_900_000n, shares: 985_050n });
+    // What the bet cost is known too: the deposit less the change.
+    expect(joined.history.find((e) => e.kind === 'turbo_bet')).toMatchObject({ turbo: true, usdc: 1_000_000n, shares: 985_050n });
+  });
+});
