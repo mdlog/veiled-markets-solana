@@ -134,6 +134,7 @@ describe('the AI agent (AI_AGENT=1)', () => {
     const c = loadConfig(env({ ...base, AI_AGENT: '1', AI_JUDGE_KEYPAIR: '/keys/devnet-ai-judge.json', AI_INTERNAL_TOKEN_FILE: '/run/token' }));
     expect(c.ai).toEqual({
       enabled: true, judgeKeypairPath: '/keys/devnet-ai-judge.json', tokenFile: '/run/token', apiUrl: 'http://127.0.0.1:8787', resolverUrl: 'http://127.0.0.1:18791',
+      teamVoterKeypairPaths: [],
     });
     const urls = loadConfig(env({
       ...base, AI_AGENT: '1', AI_JUDGE_KEYPAIR: '/j.json', AI_INTERNAL_TOKEN_FILE: '/t', VEILED_API_URL: 'https://api.example/', AI_RESOLVER_URL: 'http://127.0.0.1:9000',
@@ -143,6 +144,12 @@ describe('the AI agent (AI_AGENT=1)', () => {
     expect(() => loadConfig(env({ ...base, AI_AGENT: '1', AI_JUDGE_KEYPAIR: '/j.json' }))).toThrow(/AI_INTERNAL_TOKEN_FILE is required/);
     expect(() => loadConfig(env({ ...base, AI_AGENT: '1', AI_JUDGE_KEYPAIR: '/j.json', AI_INTERNAL_TOKEN_FILE: '/t', VEILED_API_URL: 'ftp://x' }))).toThrow(/VEILED_API_URL/);
     expect(() => loadConfig(env({ ...base, AI_AGENT: 'maybe' }))).toThrow(/AI_AGENT/);
+    // The team voters' key files: comma-separated, at most three, each once.
+    const ai = { ...base, AI_AGENT: '1', AI_JUDGE_KEYPAIR: '/j.json', AI_INTERNAL_TOKEN_FILE: '/t' };
+    const team = loadConfig(env({ ...ai, TEAM_VOTER_KEYPAIRS: ' /s/v1.json, /s/v2.json,,/s/v3.json ' })).ai;
+    expect(team.enabled && team.teamVoterKeypairPaths).toEqual(['/s/v1.json', '/s/v2.json', '/s/v3.json']);
+    expect(() => loadConfig(env({ ...ai, TEAM_VOTER_KEYPAIRS: '/a,/b,/c,/d' }))).toThrow(/at most 3/);
+    expect(() => loadConfig(env({ ...ai, TEAM_VOTER_KEYPAIRS: '/a,/a' }))).toThrow(/twice/);
   });
 
   test('readKeypair names the variable it was given; readTokenFile never echoes the token', () => {

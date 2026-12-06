@@ -3,9 +3,10 @@
 # value reaches a command line, a log or the terminal. Run it yourself (the operator); it prints only names.
 #
 #   bash deploy/railway/secrets.sh <railway project id>
+#   bash deploy/railway/secrets.sh <railway project id> team-voters   # only the team voters' keys (keeper)
 #
 # Reads (never prints): $DEVNET_KEYS/{helius.env,devnet-relayer.json,devnet-screening.json,devnet-keeper.json,
-# devnet-ai-judge.json,market-ai.key,market-ai.env}, $DEVNET_DIR/{admin-token,ai-internal-token}, and the PYTH_API_KEY
+# devnet-ai-judge.json,devnet-voter-{1,2,3}.json,market-ai.key,market-ai.env}, $DEVNET_DIR/{admin-token,ai-internal-token}, and the PYTH_API_KEY
 # line of $PYTH_ENV_FILE (default: $DEVNET_KEYS/pyth.env, else the NEAR backend's .env).
 # Sets nothing it cannot read; reruns overwrite. Variables are set with --skip-deploys: deploy afterwards.
 set -euo pipefail
@@ -24,6 +25,9 @@ set_value() { # set_value SERVICE NAME (value on stdin)
   echo "set $2 on $1"
 }
 
+# keeper: the team voters' keys (team-voter.ts). With "team-voters" only these are set.
+for i in 1 2 3; do set_from keeper "TEAM_VOTER_${i}_KEYPAIR_JSON" "$DEVNET_KEYS/devnet-voter-$i.json"; done
+if [ "${2:-}" = "team-voters" ]; then echo "done: deploy the keeper to use them"; exit 0; fi
 # api: Helius RPC (the URL carries the key), relayer and screening keys, admin token, AI internal token.
 if [ -s "$DEVNET_KEYS/helius.env" ]; then
   (. "$DEVNET_KEYS/helius.env" && printf 'https://devnet.helius-rpc.com/?api-key=%s' "$HELIUS_API_KEY") | set_value api RPC_URL

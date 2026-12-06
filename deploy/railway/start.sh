@@ -9,6 +9,7 @@
 #   SCREENING_KEYPAIR_JSON   api: the screening attestation key
 #   KEEPER_KEYPAIR_JSON      keeper: the turbo keeper's key
 #   AI_JUDGE_KEYPAIR_JSON    keeper: the AI judge and voter's key
+#   TEAM_VOTER_{1,2,3}_KEYPAIR_JSON  keeper: the team voters' keys (team-voter.ts; absent = no team voting)
 # and, read directly by the services: RPC_URL (api), ADMIN_TOKEN (api), MARKET_AI_API_KEY (resolver).
 # Defaults set here when the variable is absent: api RELAYER_SOL_USD=pyth (relay fees at Pyth's SOL/USD),
 # MARKET_STANDARDS=enforce and AI_RESOLVER_URL=http://resolver.railway.internal:8081 (new market texts are checked
@@ -72,6 +73,12 @@ case "$svc" in
     [ -s "$S/ai-internal-token" ] && export AI_INTERNAL_TOKEN_FILE="$S/ai-internal-token"
     [ -s "$S/keeper.json" ] && export KEEPER_KEYPAIR_PATH="$S/keeper.json"
     [ -s "$S/ai-judge.json" ] && export AI_JUDGE_KEYPAIR="$S/ai-judge.json"
+    team=''
+    for i in 1 2 3; do
+      put "TEAM_VOTER_${i}_KEYPAIR_JSON" "team-voter-$i.json"
+      [ -s "$S/team-voter-$i.json" ] && team="${team:+$team,}$S/team-voter-$i.json"
+    done
+    [ -n "$team" ] && export TEAM_VOTER_KEYPAIRS="$team"
     cd /app && exec node --enable-source-maps --disable-warning=ExperimentalWarning dist/main.js
     ;;
   web)

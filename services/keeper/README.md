@@ -131,7 +131,20 @@ and a fee; the scan costs one `getProgramAccounts` every 15 s.
 | `AI_JUDGE_KEYPAIR` | (required with `AI_AGENT=1`) | Path to the AI key: the judge the pots name and the voter (bonds in mUSDC). Read by path, never printed |
 | `AI_INTERNAL_TOKEN_FILE` | (required with `AI_AGENT=1`) | File holding the token sent as `x-evidence-token` to the API and `x-internal-token` to the resolver |
 | `VEILED_API_URL` | `http://127.0.0.1:8787` | The API: item content, receipts (stored before each judge or vote transaction), market metadata |
-| `AI_RESOLVER_URL` | `http://127.0.0.1:18791` | The resolver: `POST /internal/judge`, `POST /internal/vote-decision` |
+| `AI_RESOLVER_URL` | `http://127.0.0.1:18791` | The resolver: `POST /internal/judge`, `POST /internal/vote-decision`, `POST /internal/team-vote-decision` |
+| `TEAM_VOTER_KEYPAIRS` | (none: off) | With `AI_AGENT=1`: up to three comma-separated key files of the team voters (`src/team-voter.ts`, every 2 minutes). Read by path, never printed; each must differ from the AI and keeper keys |
+
+### Team voters (devnet)
+
+Devnet keeps `min_voters = 3`, so a market the AI alone voted on is cancelled at its resolution deadline. The team
+voters bring the markets of the AI's pots to the quorum. On each market past close with the AI's vote present and fewer
+than three voters, they ask the resolver for a separate reading (`POST /internal/team-vote-decision`: the rules and the
+resolution source only; not the evidence, not the AI's vote) and vote only when it settles the market at confidence
+≥ 0.9 **and** names the outcome the AI voted. A disagreement casts nothing; it is logged and listed under `team` in
+`/health`. Only as many team keys vote as the quorum still needs; the evidence is the link to the reading's receipt
+(`"voter": "team"`). They also send `finalize_votes` once the window has closed with the quorum, and claim their bonds
+once the market is final. The reading uses the resolver's model (the AI's): it is a second reading, not an independent
+judge. Until 6 Dec 2026 a person cast these votes by hand (`scripts/devnet/run.mjs venue-vote`).
 
 Every value is validated at start; a bad one exits with code 2 and a message naming the variable.
 
@@ -227,5 +240,9 @@ account list and discriminator, so a drift fails the tests.
   scan or just before the send; refused at simulation; failed on chain; unconfirmed) logged once, never retried; a direct
   `MarketExists`; backoff of other failures; the pause, a low balance and an RPC outage in `/health`; missed
   launches; dry run; `KEEPER_GRADUATE=0`; the turbo keeper unchanged alongside.
+- `test/team-voter.test.ts` (10): the reading gets no evidence and no AI vote; votes only after the AI's and on its
+  outcome at ≥ 0.9, just the votes the quorum needs (other voters counted, a team key that voted passed over), also
+  after the window closed below the quorum; a disagreement or an unsure reading casts nothing and waits out the
+  cool-down; finalize once the window closed with the quorum; bond claims once final, once; a failed send retried.
 - `test/config.test.ts` (23), `test/ai-voter.test.ts` (13), `test/evidence-judge.test.ts` (14),
   `test/evidence-agent.test.ts` (4), `test/sender.test.ts` (8), `test/rpc.test.ts` (7), `test/health.test.ts` (2).

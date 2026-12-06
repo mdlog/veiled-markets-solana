@@ -16,6 +16,8 @@ shapes as the pre-hackathon NEAR AI resolver (`backend/src/`), so the app's `mar
 Internal routes (header `x-internal-token`, one shared limiter; 503 without a token file or a key):
 
 - `POST /internal/judge`, `POST /internal/vote-decision` — the keeper's AI judge and voter (`src/evidence-ai.ts`)
+- `POST /internal/team-vote-decision` — the keeper's team voters: `{ market, now }` (evidence, if sent, is dropped),
+  read with a prompt of its own that answers 0 while the result can still change before the times the rules name
 - `POST /internal/standards` — the API's market standards check, `{ question, rules, source, outcomes }` →
   `{ ok, violated: [{ id, title, why }], model, checked_at }` (`src/standards-ai.ts`, docs/solana/MARKET-STANDARDS.md)
 

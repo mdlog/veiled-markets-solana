@@ -91,7 +91,7 @@ interface Retry {
 
 interface RoundState {
   view: TurboRoundView;
-  retry: Record<Exclude<Action, 'open' | 'judge' | 'vote' | 'claim_bond' | 'graduate'>, Retry>;
+  retry: Record<Extract<Action, 'settle' | 'cancel' | 'close'>, Retry>;
   gaveUp: Set<Action>;
   dryRunDone: Set<Action>;
   /** publish_time of the last update logged as not qualifying (to log each once). */

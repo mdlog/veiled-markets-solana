@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'vitest';
 import {
-  judgeEvidence, normalizeForecast, openingForecast, parseForecastRequest, parseJudgeRequest, parseVoteRequest, voteDecision, VOTE_MIN_CONFIDENCE,
+  judgeEvidence, normalizeForecast, openingForecast, parseForecastRequest, parseJudgeRequest, parseVoteRequest, teamVoteDecision, voteDecision, VOTE_MIN_CONFIDENCE,
   type JudgeInput, type ReadSource, type VoteInput,
 } from '../src/evidence-ai.js';
 import { ModelFailure, type ModelCall, type ModelRequest } from '../src/market-ai.js';
@@ -188,6 +188,24 @@ describe('voteDecision', () => {
   });
 });
 
+describe('teamVoteDecision', () => {
+  test('reads the source and the rules only: no evidence, no other vote, and a prompt of its own that waits for the times the rules name', async () => {
+    const model = fakeModel([{ outcome: 1, confidence: 0.96, reasoning: 'The press release states a 25 bp cut.' }]);
+    const d = await teamVoteDecision({ market: MARKET, now: NOW }, { model, read, modelName: 'm' });
+    const call = model.calls[0]!;
+    assert.ok(call.user.includes('lower the deposit facility rate by 25 basis points'));
+    assert.ok(!call.user.includes('evidence'));
+    assert.ok(call.system.includes('team voter'));
+    assert.ok(call.system.includes('has not passed'));
+    assert.deepEqual({ outcome: d.outcome, confidence: d.confidence }, { outcome: 1, confidence: 0.96 });
+    assert.deepEqual(d.sources, [{ url: MARKET.source, sha256: 'ab'.repeat(32), fetchedAt: NOW }]);
+    // Its prompt hash is not the AI resolver's.
+    const ai = fakeModel([{ outcome: 1, confidence: 0.96, reasoning: 'r' }]);
+    const v = await voteDecision({ market: MARKET, evidence: [], now: NOW }, { model: ai, read, modelName: 'm' });
+    assert.notEqual(v.promptSha256[0], d.promptSha256[0]);
+  });
+});
+
 describe('request parsing', () => {
   test('judge and vote bodies are checked before any model call', () => {
     assert.doesNotThrow(() => parseJudgeRequest(judgeInput()));
@@ -273,6 +291,9 @@ describe('POST /internal/judge and /internal/vote-decision', () => {
       assert.equal(JSON.parse(v.body).outcome, 1);
       // A model failure is a 502 (the judge retries later).
       assert.equal((await on.request('/internal/vote-decision', { market: MARKET, evidence: [], now: NOW }, { 'x-internal-token': TOKEN })).status, 502);
+      // The team voter's route: the same token, the same answer shape.
+      assert.equal((await on.request('/internal/team-vote-decision', { market: MARKET, now: NOW })).status, 401);
+      assert.equal((await on.request('/internal/team-vote-decision', { market: MARKET, now: NOW }, { 'x-internal-token': TOKEN })).status, 502);
     } finally {
       await on.close();
     }

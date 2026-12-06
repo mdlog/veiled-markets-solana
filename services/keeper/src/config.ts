@@ -28,7 +28,11 @@ export const DEFAULT_GRADUATE_EVERY_S = 15;
  */
 export type AiAgentConfig =
   | { enabled: false }
-  | { enabled: true; judgeKeypairPath: string; tokenFile: string; apiUrl: string; resolverUrl: string };
+  | {
+    enabled: true; judgeKeypairPath: string; tokenFile: string; apiUrl: string; resolverUrl: string;
+    /** TEAM_VOTER_KEYPAIRS: the team voters' key files (team-voter.ts), comma-separated, at most 3; empty = off. */
+    teamVoterKeypairPaths: string[];
+  };
 
 export interface KeeperConfig {
   rpcUrl: string;
@@ -113,6 +117,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     ai = {
       enabled: true,
       judgeKeypairPath,
+      teamVoterKeypairPaths: teamVoterPaths(env),
       tokenFile,
       apiUrl: url(env, 'VEILED_API_URL', ['https:', 'http:']) ?? DEFAULT_API_URL,
       resolverUrl: url(env, 'AI_RESOLVER_URL', ['https:', 'http:']) ?? DEFAULT_RESOLVER_URL,
@@ -155,6 +160,13 @@ export function readTokenFile(path: string, name: string): string {
  * Reads a Solana CLI keypair file (a JSON array of 64 bytes). Errors name the variable (`name`), never the content.
  * `warn` receives a note when the file is readable by group or others.
  */
+function teamVoterPaths(env: NodeJS.ProcessEnv): string[] {
+  const paths = (env.TEAM_VOTER_KEYPAIRS ?? '').split(',').map((p) => p.trim()).filter(Boolean);
+  if (paths.length > 3) throw new ConfigError('TEAM_VOTER_KEYPAIRS names at most 3 key files');
+  if (new Set(paths).size !== paths.length) throw new ConfigError('TEAM_VOTER_KEYPAIRS names a key file twice');
+  return paths;
+}
+
 export function readKeypair(path: string, warn: (msg: string) => void = () => {}, name = 'KEEPER_KEYPAIR_PATH'): Keypair {
   let st;
   try {

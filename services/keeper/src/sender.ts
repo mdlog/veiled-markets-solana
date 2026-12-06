@@ -14,7 +14,8 @@ import type { Fields, Logger } from './log.js';
  * 'judge' and 'vote' are the AI agent's (evidence-judge.ts, ai-voter.ts), sent with the AI key; 'graduate' is the
  * launch crank's (launches.ts), sent with the keeper key.
  */
-export type Action = 'open' | 'settle' | 'cancel' | 'close' | 'judge' | 'vote' | 'claim_bond' | 'graduate';
+export type Action =
+  | 'open' | 'settle' | 'cancel' | 'close' | 'judge' | 'vote' | 'claim_bond' | 'graduate' | 'team_vote' | 'finalize_votes' | 'team_claim_bond';
 
 export interface SendRequest {
   action: Action;

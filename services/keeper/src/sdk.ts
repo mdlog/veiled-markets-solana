@@ -5,7 +5,7 @@
 export {
   assetIdFromHash, marketPda, roundId, turboFeedPda, turboRoundPda, vaultPda, venueConfigPda, votePda,
 } from '../../../packages/sdk/src/venue/ids.js';
-export { MAX_EVIDENCE_BYTES, claimVoterBond, voteOutcome } from '../../../packages/sdk/src/venue/instructions.js';
+export { MAX_EVIDENCE_BYTES, claimVoterBond, finalizeVotes, voteOutcome } from '../../../packages/sdk/src/venue/instructions.js';
 export {
   TURBO_ACTIVE, TURBO_CANCELLED, TURBO_DOWN, TURBO_RESOLVED, TURBO_UP, bettingDeadline,
 } from '../../../packages/sdk/src/venue/turbo.js';

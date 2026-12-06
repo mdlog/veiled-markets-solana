@@ -91,13 +91,17 @@ export async function voteDue(d: VoterDeps): Promise<number> {
 
 /** The venue market ids of the pots this key judges (filtered by the node, and checked again here), ascending. */
 async function ownPotMarkets(d: VoterDeps): Promise<bigint[]> {
-  const voter = d.sender.payer;
+  return potMarketsJudgedBy(d.chain, d.venue.programId, d.sender.payer);
+}
+
+/** The venue market ids of the pots `judge` judges, ascending (the team voters use the AI key's). */
+export async function potMarketsJudgedBy(chain: EvidenceChain, programId: PublicKey, judge: PublicKey): Promise<bigint[]> {
   const ids = new Set<bigint>();
-  const filters = [{ offset: 0, bytes: POT_DISCRIMINATOR }, { offset: POT_JUDGE_OFFSET, bytes: voter.toBytes() }];
-  for (const { account } of await d.chain.findAccounts(d.venue.programId, filters)) {
+  const filters = [{ offset: 0, bytes: POT_DISCRIMINATOR }, { offset: POT_JUDGE_OFFSET, bytes: judge.toBytes() }];
+  for (const { account } of await chain.findAccounts(programId, filters)) {
     try {
       const pot = decodeEvidencePot(account.data);
-      if (pot.judge.equals(voter)) ids.add(pot.marketId);
+      if (pot.judge.equals(judge)) ids.add(pot.marketId);
     } catch {
       // Not this layout.
     }

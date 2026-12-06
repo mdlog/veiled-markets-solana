@@ -4,6 +4,8 @@
 // With AI_AGENT=1 it also runs the AI judge (evidence-judge.ts, every 20 s) and the AI voter (ai-voter.ts, every
 // minute), signed by the AI key (AI_JUDGE_KEYPAIR), asking the resolver (AI_RESOLVER_URL) and storing receipts in the
 // API (VEILED_API_URL), both with the token in AI_INTERNAL_TOKEN_FILE.
+// With TEAM_VOTER_KEYPAIRS (and AI_AGENT=1) it also runs the team voters (team-voter.ts, every 2 minutes): the team's
+// voter keys bring closed real-event markets to the quorum when their own reading agrees with the AI vote.
 // Unless KEEPER_GRADUATE=0 it also runs the launch graduation crank (launches.ts, every KEEPER_GRADUATE_EVERY_S),
 // signed and paid by the keeper key.
 import http from 'node:http';
@@ -19,6 +21,7 @@ import { createGraduator, withGraduation } from './launches.js';
 import { jsonLogger, parseLevel } from './log.js';
 import { RequestBudget, createConnection } from './rpc.js';
 import { RpcSender, errorNames } from './sender.js';
+import { TeamState, teamRound } from './team-voter.js';
 import { VENUE_IDL, Venue } from './venue.js';
 
 const TICK_MS = 2_000;
@@ -26,6 +29,7 @@ const DISCOVERY_MS = 60_000;
 const SHUTDOWN_GRACE_MS = 15_000;
 const JUDGE_MS = 20_000;
 const VOTER_MS = 60_000;
+const TEAM_MS = 120_000;
 /** Items judged back to back in one judge round (each is two model calls and a transaction). */
 const JUDGE_PER_ROUND = 3;
 
@@ -35,12 +39,16 @@ async function main(): Promise<void> {
   let payer: Keypair;
   let aiKey: Keypair | undefined;
   let aiToken: string | undefined;
+  let teamKeys: Keypair[] = [];
   try {
     cfg = loadConfig();
     payer = cfg.keypairPath ? readKeypair(cfg.keypairPath, (m) => boot.warn(m)) : Keypair.generate();
     if (cfg.ai.enabled) {
       aiKey = readKeypair(cfg.ai.judgeKeypairPath, (m) => boot.warn(m), 'AI_JUDGE_KEYPAIR');
       aiToken = readTokenFile(cfg.ai.tokenFile, 'AI_INTERNAL_TOKEN_FILE');
+      teamKeys = cfg.ai.teamVoterKeypairPaths.map((p) => readKeypair(p, (m) => boot.warn(m), 'TEAM_VOTER_KEYPAIRS'));
+      const all = [aiKey, payer, ...teamKeys].map((k) => k.publicKey.toBase58());
+      if (new Set(all).size !== all.length) throw new ConfigError('a team voter key is the AI key, the keeper key or another team key');
     }
   } catch (e) {
     boot.error('keeper cannot start', { error: e instanceof ConfigError ? e.message : `unexpected: ${(e as Error).message}` });
@@ -83,6 +91,8 @@ async function main(): Promise<void> {
   };
   let judgeRound: (() => Promise<void>) | undefined;
   let voterRound: (() => Promise<void>) | undefined;
+  let teamTurn: (() => Promise<void>) | undefined;
+  const teamState = new TeamState();
   if (cfg.ai.enabled && aiKey && aiToken) {
     const aiSender = new RpcSender(conn, aiKey, {
       priorityFeeMicroLamports: cfg.priorityFeeMicroLamports,
@@ -106,6 +116,25 @@ async function main(): Promise<void> {
         judging = false;
       }
     };
+    if (teamKeys.length) {
+      const teamSenders = teamKeys.map((k) => new RpcSender(conn, k, {
+        priorityFeeMicroLamports: cfg.priorityFeeMicroLamports,
+        dryRun: cfg.dryRun,
+        log,
+        errorNames: errorNames(VENUE_IDL as { errors?: Array<{ code: number; name: string }> }),
+      }));
+      const aiVoter = aiKey.publicKey;
+      let teaming = false;
+      teamTurn = async () => {
+        if (teaming) return;
+        teaming = true;
+        try {
+          await teamRound({ chain, venue, api, ai, log, state: teamState, voters: teamSenders, aiVoter });
+        } finally {
+          teaming = false;
+        }
+      };
+    }
     voterRound = async () => {
       if (voting) return;
       voting = true;
@@ -126,12 +155,16 @@ async function main(): Promise<void> {
     priorityFeeMicroLamports: cfg.priorityFeeMicroLamports, rpcRequestsPer10s: cfg.rpcRequestsPer10s, port: cfg.port,
     graduate: graduator ? { everySec: cfg.graduate.everySec } : false,
     aiAgent: aiKey ? { key: aiKey.publicKey, api: new URL(cfg.ai.enabled ? cfg.ai.apiUrl : 'http://x').host, resolver: new URL(cfg.ai.enabled ? cfg.ai.resolverUrl : 'http://x').host } : false,
+    teamVoters: teamTurn ? teamKeys.map((k) => k.publicKey) : false,
   });
 
   const server = http.createServer(healthHandler(() => ({
     ...withGraduation(keeper.health(), graduator?.health() ?? null),
     rpc: { host: rpcHost, requestsLast10s: budget.used(), budgetPer10s: budget.max, rateLimited },
     ai: aiKey ? { key: aiKey.publicKey.toBase58(), judge: judgeState.counts, voter: voterState.counts } : { enabled: false },
+    team: teamTurn
+      ? { voters: teamKeys.map((k) => k.publicKey.toBase58()), counts: teamState.counts, disagreements: teamState.disagreements }
+      : { enabled: false },
   })));
   server.on('error', (e) => {
     log.error('health server failed', { error: e.message, port: cfg.port });
@@ -156,6 +189,12 @@ async function main(): Promise<void> {
     judgeTick();
     voterTick();
     timers.push(setInterval(judgeTick, JUDGE_MS), setInterval(voterTick, VOTER_MS));
+  }
+  if (teamTurn) {
+    const runTeam = teamTurn;
+    const teamTick = () => track(runTeam().catch((e: unknown) => log.error('team voter round failed', { error: (e as Error).message })));
+    teamTick();
+    timers.push(setInterval(teamTick, TEAM_MS));
   }
   if (graduator) {
     const graduateTick = () => track(graduator.round().catch((e: unknown) => log.error('launch round failed', { error: (e as Error).message })));

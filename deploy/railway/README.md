@@ -8,7 +8,7 @@ project, `veiled-markets`, with four services in the `production` environment:
 | `web` | the built app and `scripts/deploy/serve-web.mjs`, which proxies `/v1` to `api` and `/ai` to `resolver`, and sets the link card of market, launch and turbo pages from `api` | public: the custom domains | none |
 | `api` | `services/api`: indexer, relayer, venue and evidence reads | private (`api.railway.internal:8080`) | volume `/data` (SQLite `api.db`) |
 | `resolver` | `services/resolver`: AI drafting, review, source check, and the AI judge's model calls | private (`resolver.railway.internal:8081`) | none |
-| `keeper` | `services/keeper`: turbo rounds, launch graduation (`KEEPER_GRADUATE`, on by default), the AI judge and the AI voter (`AI_AGENT=1`) | none | none (rereads the chain) |
+| `keeper` | `services/keeper`: turbo rounds, launch graduation (`KEEPER_GRADUATE`, on by default), the AI judge and the AI voter (`AI_AGENT=1`), the team voters (`TEAM_VOTER_{1,2,3}_KEYPAIR_JSON`) | none | none (rereads the chain) |
 
 Each service is built from a small folder that `stage.mjs` writes, not from the repository, so an image holds only the
 bundle, its lockfile, `start.sh` and a Dockerfile:
@@ -19,7 +19,8 @@ railway up <stage>/api --path-as-root -p <project> -e production -s api -d
 ```
 
 **Secrets.** Keys and tokens reach the containers as Railway variables, never through an image or the repository.
-The operator sets them with `bash deploy/railway/secrets.sh <project id>`, which pipes each value from this machine's
+The operator sets them with `bash deploy/railway/secrets.sh <project id>` (`… <project id> team-voters` sets only the
+team voters' three keys on the keeper), which pipes each value from this machine's
 files into `railway variables --set-from-stdin` and prints only names. `start.sh` writes the keypairs and the AI token
 to a private temporary directory (mode 600) at start and removes the variables from the environment before the
 service runs.

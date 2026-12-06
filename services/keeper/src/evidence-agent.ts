@@ -268,4 +268,9 @@ export class HttpEvidenceAi implements EvidenceAi {
   voteDecision(input: VoteInput): Promise<VoteDecision> {
     return this.post('/internal/vote-decision', input);
   }
+
+  /** The team voters' reading (team-voter.ts): the market and its source only. */
+  teamVoteDecision(input: { market: AiMarket; now: string }): Promise<VoteDecision> {
+    return this.post('/internal/team-vote-decision', input);
+  }
 }

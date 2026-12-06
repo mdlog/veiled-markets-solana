@@ -12,7 +12,7 @@ import type {
   VoteDecision, VoteInput,
 } from '../../src/evidence-agent.js';
 import type { SendRequest, SendResult, Sender } from '../../src/sender.js';
-import { evidenceContentHash, evidenceItemAddress, evidencePotAddress, marketPda, venueConfigPda } from '../../src/sdk.js';
+import { evidenceContentHash, evidenceItemAddress, evidencePotAddress, marketPda, venueConfigPda, votePda } from '../../src/sdk.js';
 import { Venue } from '../../src/venue.js';
 
 const { BN } = anchor as unknown as { BN: new (v: string | number) => unknown };
@@ -89,6 +89,7 @@ function zeroStruct(idl: Idl, name: string): Record<string, unknown> {
 
 export interface MarketFields {
   id: bigint; n: number; status: number; closeTs: number; resolutionDeadline: number; votingDeadline?: number; disputeDeadline?: number; metadataHash: Uint8Array;
+  totalVoters?: number;
 }
 export const STATUS = { ACTIVE: 1, CLOSED: 2, RESOLVED: 3, CANCELLED: 4, PENDING_RESOLUTION: 5, PENDING_FINALIZATION: 6, DISPUTED: 7 } as const;
 
@@ -142,10 +143,36 @@ export class FakeEvidenceChain implements EvidenceChain, Sender {
     Object.assign(raw, {
       id: new BN(f.id.toString()), n: f.n, status: f.status, close_ts: new BN(f.closeTs), resolution_deadline: new BN(f.resolutionDeadline),
       voting_deadline: new BN(f.votingDeadline ?? 0), dispute_deadline: new BN(f.disputeDeadline ?? 0), metadata_hash: [...f.metadataHash],
+      total_voters: f.totalVoters ?? 0,
     });
     const key = marketPda(f.id, PROGRAM);
     this.accounts.set(key.toBase58(), { owner: PROGRAM, data: Uint8Array.from(await venue.coder.accounts.encode('Market', raw)), lamports: 1 });
     return key;
+  }
+
+  /** A Vote account of `voter` on market `id` for `outcome` (the market's total_voters is not changed). */
+  async setVote(id: bigint, voter: PublicKey, outcome: number): Promise<void> {
+    const market = marketPda(id, PROGRAM);
+    const raw = zeroStruct(venue.idl, 'Vote');
+    Object.assign(raw, { market, voter, outcome });
+    this.accounts.set(votePda(market, voter, PROGRAM).toBase58(), { owner: PROGRAM, data: Uint8Array.from(await venue.coder.accounts.encode('Vote', raw)), lamports: 1 });
+  }
+
+  /** Edits fields of the Market account (IDL names). */
+  async patchMarket(id: bigint, fields: Record<string, unknown>): Promise<void> {
+    const key = marketPda(id, PROGRAM).toBase58();
+    const raw = venue.coder.accounts.decode<Record<string, unknown>>('Market', Buffer.from(this.accounts.get(key)!.data));
+    Object.assign(raw, fields);
+    this.accounts.set(key, { owner: PROGRAM, data: Uint8Array.from(await venue.coder.accounts.encode('Market', raw)), lamports: 1 });
+  }
+
+  market(id: bigint): Record<string, unknown> {
+    return venue.coder.accounts.decode<Record<string, unknown>>('Market', Buffer.from(this.accounts.get(marketPda(id, PROGRAM).toBase58())!.data));
+  }
+
+  /** A Sender on this chain whose payer is `payer` (the team voters each sign with their own key). */
+  as(payer: PublicKey): Sender {
+    return { payer, send: (req) => this.send(req) };
   }
 
   async setConfig(usdcMint: PublicKey = USDC_MINT): Promise<void> {
@@ -191,14 +218,33 @@ export class FakeEvidenceChain implements EvidenceChain, Sender {
       this.items.set(req.ix.keys[3]!.pubkey.toBase58(), updated);
       this.put(req.ix.keys[3]!.pubkey, encodeItem(updated));
     } else if (d.subarray(0, 8).equals(disc('global', 'vote_outcome'))) {
-      // vote_outcome accounts: voter, config, market, vote, ...
-      this.put(req.ix.keys[3]!.pubkey, Buffer.from(disc('account', 'Vote')));
+      // vote_outcome accounts: voter, config, market, vote, ...; a second vote by the same key is refused.
+      const voteKey = req.ix.keys[3]!.pubkey;
+      if (this.accounts.has(voteKey.toBase58())) return this.record(req, { ok: false, stage: 'simulate', error: 'already in use', code: null, signature: null });
+      const raw = zeroStruct(venue.idl, 'Vote');
+      Object.assign(raw, { market: req.ix.keys[2]!.pubkey, voter: req.ix.keys[0]!.pubkey, outcome: d.readUInt8(8) });
+      this.accounts.set(voteKey.toBase58(), { owner: PROGRAM, data: Uint8Array.from(await venue.coder.accounts.encode('Vote', raw)), lamports: 1 });
+      const marketKey = req.ix.keys[2]!.pubkey.toBase58();
+      const acc = this.accounts.get(marketKey);
+      if (acc) {
+        const m = venue.coder.accounts.decode<Record<string, unknown>>('Market', Buffer.from(acc.data));
+        m.total_voters = Number(m.total_voters) + 1;
+        this.accounts.set(marketKey, { owner: PROGRAM, data: Uint8Array.from(await venue.coder.accounts.encode('Market', m)), lamports: 1 });
+      }
+    } else if (d.subarray(0, 8).equals(disc('global', 'finalize_votes'))) {
+      // finalize_votes accounts: caller, config, market. The votes are counted: the dispute window opens.
+      const marketKey = req.ix.keys[2]!.pubkey.toBase58();
+      const m = venue.coder.accounts.decode<Record<string, unknown>>('Market', Buffer.from(this.accounts.get(marketKey)!.data));
+      m.status = STATUS.PENDING_FINALIZATION;
+      m.tally_finalized = true;
+      m.dispute_deadline = new BN(Number(m.voting_deadline) + 1_800);
+      this.accounts.set(marketKey, { owner: PROGRAM, data: Uint8Array.from(await venue.coder.accounts.encode('Market', m)), lamports: 1 });
     } else if (d.subarray(0, 8).equals(disc('global', 'claim_voter_bond'))) {
       // The claim closes the voter's Vote account.
       const vote = req.ix.keys.find((k) => Buffer.from(this.accounts.get(k.pubkey.toBase58())?.data ?? []).subarray(0, 8).equals(disc('account', 'Vote')));
       if (vote) this.accounts.delete(vote.pubkey.toBase58());
     } else {
-      throw new Error('the fake chain applies judge_evidence, vote_outcome and claim_voter_bond only');
+      throw new Error('the fake chain applies judge_evidence, vote_outcome, finalize_votes and claim_voter_bond only');
     }
     if (fail?.landed) return this.record(req, { ok: false, stage: fail.stage, error: fail.error, code: null, signature: null });
     return this.record(req, { ok: true, dryRun: false, signature: `sig${this.sent.length}`, computeUnitLimit: 10_000 });
