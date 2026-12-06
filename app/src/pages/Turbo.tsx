@@ -18,6 +18,8 @@ import { TurboMarketPanel, type TurboSymbol } from '@/components/TurboMarketPane
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { listTurboRounds, pythNumber } from '@/lib/solana/turbo'
 import { useTurboPriceSource } from '@/hooks/useTurboPriceSource'
+import { PAGE_CONTAINER } from '@/lib/layout'
+import { cn } from '@/lib/utils'
 
 interface TurboMarketRow {
   market_id: string
@@ -76,7 +78,7 @@ export function Turbo() {
       <>
       <DashboardHeader />
       <div className="h-20" aria-hidden />
-      <div className="max-w-3xl mx-auto py-20 flex items-center justify-center text-surface-400 gap-2">
+      <div className={cn(PAGE_CONTAINER, 'py-20 flex items-center justify-center text-surface-400 gap-2')}>
         <Loader2 className="w-4 h-4 animate-spin" /> Loading open turbo rounds…
       </div>
       </>
@@ -88,7 +90,8 @@ export function Turbo() {
     {/* The app's nav, as on the other pages (the NEAR page was a bare test surface without it). */}
     <DashboardHeader />
     <div className="h-20" aria-hidden />
-    <div className="max-w-5xl mx-auto py-8 px-4 space-y-6">
+    {/* The header's width (PAGE_CONTAINER), as on the dashboard and the turbo detail page. */}
+    <div className={cn(PAGE_CONTAINER, 'py-8 space-y-6')}>
       <Header subtitle={error ? `Error: ${error}` : `${markets?.length || 0} open`} />
 
       {markets && markets.length === 0 && (
@@ -98,9 +101,10 @@ export function Turbo() {
         </div>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2">
+      {/* Two rounds (SOL and BTC) side by side; a lone round takes the whole row instead of half of it. */}
+      <div className="grid gap-4 lg:grid-cols-2">
         {markets?.map((m) => (
-          <div key={m.market_id} className="space-y-1.5">
+          <div key={m.market_id} className={cn('space-y-1.5', markets.length === 1 && 'lg:col-span-2')}>
             <TurboMarketPanel
               marketId={m.market_id}
               symbol={m.symbol}
