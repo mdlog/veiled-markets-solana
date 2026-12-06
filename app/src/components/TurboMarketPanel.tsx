@@ -56,6 +56,7 @@ import { formatUsdc } from '@/lib/solana/format'
 import { minSpend, pricedAt, quickAmountsFrom, relayFeeFor, spendError, useRelayerFees } from '@/lib/solana/relayer-fees'
 import { venueTurbo } from '@/lib/solana/venue-sdk'
 import { useVault } from '@/lib/solana/vault'
+import { formatTurboDelta, formatTurboPrice, turboDeltaFloor } from '@/lib/turbo-price'
 
 /** The least a turbo bet must stake once the relayer fee is off (TURBO_MIN_TRADE, micro-USDC). */
 const TURBO_MIN_BET = Number(venueTurbo.TURBO_MIN_TRADE)
@@ -996,10 +997,7 @@ export function TurboMarketPanel({
             Price to Beat
           </div>
           <div className="text-xl font-bold text-white tabular-nums">
-            ${baselinePrice.toLocaleString(undefined, {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })}
+            {formatTurboPrice(symbol, baselinePrice)}
           </div>
         </div>
         {/* Separator between "Price To Beat" and "Current Price".
@@ -1017,10 +1015,10 @@ export function TurboMarketPanel({
           const showPill =
             !frozen &&
             currentPrice != null &&
-            Math.abs(currentPrice - baselinePrice) >= 0.005
+            Math.abs(currentPrice - baselinePrice) >= turboDeltaFloor(symbol, baselinePrice)
           const delta = currentPrice != null ? currentPrice - baselinePrice : 0
-          const abs = Math.abs(delta)
           const isUp = delta > 0
+          const deltaText = formatTurboDelta(symbol, delta, baselinePrice)
 
           const pill = (
             <div
@@ -1030,10 +1028,10 @@ export function TurboMarketPanel({
                   ? 'bg-emerald-500/10 text-emerald-400 ring-1 ring-emerald-500/20'
                   : 'bg-rose-500/10 text-rose-400 ring-1 ring-rose-500/20',
               )}
-              aria-label={`Delta from baseline: ${isUp ? '+' : '-'}$${abs.toFixed(2)}`}
+              aria-label={`Delta from baseline: ${isUp ? '+' : '-'}${deltaText}`}
             >
               <span>{isUp ? '↑' : '↓'}</span>
-              <span>{isUp ? '+' : '-'}${abs.toFixed(2)}</span>
+              <span>{isUp ? '+' : '-'}{deltaText}</span>
             </div>
           )
 
@@ -1073,8 +1071,8 @@ export function TurboMarketPanel({
               const displayPrice = ticks.length > 0 ? ticks[ticks.length - 1].price : currentPrice
               const prevPrice = ticks.length > 1 ? ticks[ticks.length - 2].price : displayPrice
               if (displayPrice == null) return '—'
-              const formatted = `$${displayPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-              const prevFormatted = `$${(prevPrice ?? displayPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+              const formatted = formatTurboPrice(symbol, displayPrice)
+              const prevFormatted = formatTurboPrice(symbol, prevPrice ?? displayPrice)
               return <PriceFlip value={formatted} prevValue={prevFormatted} />
             })()}
           </div>
@@ -1616,11 +1614,11 @@ export function TurboMarketPanel({
           <div className="bg-surface-900/60 rounded-lg p-3 text-xs space-y-1">
             <div className="flex justify-between">
               <span className="text-surface-400">Baseline:</span>
-              <span className="text-white tabular-nums">${baselinePrice.toFixed(2)}</span>
+              <span className="text-white tabular-nums">{formatTurboPrice(symbol, baselinePrice)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-surface-400">Closing:</span>
-              <span className="text-white tabular-nums">${closingPrice!.toFixed(2)}</span>
+              <span className="text-white tabular-nums">{formatTurboPrice(symbol, closingPrice!)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-surface-400">Move:</span>

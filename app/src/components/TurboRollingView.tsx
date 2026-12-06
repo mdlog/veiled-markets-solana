@@ -23,6 +23,7 @@ import { useNavigate } from 'react-router-dom'
 import { TurboMarketPanel, type TurboSymbol } from './TurboMarketPanel'
 import { cn } from '@/lib/utils'
 import { currentTurboRound } from '@/lib/solana/turbo'
+import { formatTurboPrice } from '@/lib/turbo-price'
 import { TrendingUp, TrendingDown, Loader2, Radio } from 'lucide-react'
 
 const RESULT_DISPLAY_MS = 2000 // show result screen briefly before rotating to next round
@@ -222,9 +223,9 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
           {isUp ? '↑ UP' : '↓ DOWN'}
         </div>
         <div className="text-sm text-surface-400 tabular-nums">
-          ${prevResult.baseline.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+          {formatTurboPrice(symbol, prevResult.baseline)}
           {' → '}
-          ${prevResult.closing.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+          {formatTurboPrice(symbol, prevResult.closing)}
           <span className={cn('ml-2 font-bold', isUp ? 'text-emerald-400' : 'text-rose-400')}>
             ({isUp ? '+' : ''}{pctChange.toFixed(3)}%)
           </span>

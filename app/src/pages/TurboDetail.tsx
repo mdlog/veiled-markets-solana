@@ -41,6 +41,7 @@ import { oracleName, type TurboOracle } from '@/lib/solana/turbo-oracle'
 /** Explorer link for an account (the round, the price account) on this cluster. */
 const getTransactionUrl = (address: string) => explorerAddress(address)
 import { useTurboPriceSource } from '@/hooks/useTurboPriceSource'
+import { formatTurboPrice } from '@/lib/turbo-price'
 
 interface ResolvedEntry {
   market_id: string
@@ -564,7 +565,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                                   className="text-xs text-surface-300 tabular-nums"
                                   title="Baseline price (at market creation)"
                                 >
-                                  ${h.baseline_price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  {formatTurboPrice(symbol, h.baseline_price)}
                                 </span>
                                 {createTx ? (
                                   <a
@@ -595,7 +596,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                                   )}
                                   title="Final price (at market resolve)"
                                 >
-                                  ${h.closing_price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  {formatTurboPrice(symbol, h.closing_price)}
                                 </span>
                                 {resolveTx ? (
                                   <a
@@ -777,7 +778,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                       <span className="text-xs text-surface-500">Baseline Price</span>
                       <span className="text-xs font-medium text-white tabular-nums">
                         {currentMarket?.baseline_price != null
-                          ? `$${currentMarket.baseline_price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                          ? formatTurboPrice(symbol, currentMarket.baseline_price)
                           : '—'}
                       </span>
                     </div>
