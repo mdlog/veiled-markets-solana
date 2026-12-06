@@ -174,7 +174,7 @@ function PositionRow({
 }) {
   return (
     <tr className="border-b border-white/[0.04] align-middle last:border-0" hidden={hidden} {...attrs}>
-      <th scope="row" className="py-3.5 pr-4 font-normal">
+      <th scope="row" className="py-3.5 pr-6 font-normal align-top sm:align-middle">
         <div className="max-w-[46ch] text-sm text-white">{name}</div>
         {/* Narrow screens: the side and size under the name, instead of their own columns. */}
         <p className="mt-0.5 text-xs text-surface-300 sm:hidden">{side}, {size}</p>
@@ -182,11 +182,11 @@ function PositionRow({
         {times && <HeldSince times={times} />}
         {footer}
       </th>
-      <td className="hidden py-3.5 pr-4 text-sm text-surface-200 sm:table-cell">{side}</td>
-      <td className="hidden py-3.5 pr-4 text-right text-sm tabular-nums text-surface-200 sm:table-cell">{size}</td>
-      <td className="hidden py-3.5 pr-4 text-right text-sm tabular-nums text-surface-300 sm:table-cell">{price}</td>
-      <td className="whitespace-nowrap py-3.5 pr-4 text-right text-sm tabular-nums text-white">{value}</td>
-      <td className="py-3.5 text-right">{action}</td>
+      <td className="hidden break-words py-3.5 px-4 text-sm text-surface-200 sm:table-cell">{side}</td>
+      <td className="hidden whitespace-nowrap py-3.5 px-4 text-right text-sm tabular-nums text-surface-200 sm:table-cell">{size}</td>
+      <td className="hidden whitespace-nowrap py-3.5 px-4 text-right text-sm tabular-nums text-surface-300 sm:table-cell">{price}</td>
+      <td className="whitespace-nowrap py-3.5 px-4 text-right text-sm tabular-nums text-white">{value}</td>
+      <td className="whitespace-nowrap py-3.5 pl-4 text-right">{action}</td>
     </tr>
   )
 }
@@ -723,16 +723,18 @@ export function PositionsTable({ positions, byId, venues, view, type = 'all', re
   const byView = view === 'claimable' ? (s: RowState) => !isClaimable(s) : NEVER
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-left sm:min-w-[720px]">
+      {/* Column widths with room between them: the market name wraps in its own column, and the side, size, price and
+          value keep padding on both sides so they never run into one another (narrow screens scroll sideways instead). */}
+      <table className="w-full text-left sm:min-w-[880px]">
         <caption className="sr-only">{type === 'all' ? 'Your private positions' : `Your private positions: ${FILTER_LABEL[type].toLowerCase()} only`}</caption>
         <thead>
           <tr className="border-b border-white/[0.06] text-xs text-surface-500">
-            <th scope="col" className="py-2.5 pr-4 font-medium">Market</th>
-            <th scope="col" className="hidden py-2.5 pr-4 font-medium sm:table-cell">Side</th>
-            <th scope="col" className="hidden py-2.5 pr-4 text-right font-medium sm:table-cell">Size</th>
-            <th scope="col" className="hidden py-2.5 pr-4 text-right font-medium sm:table-cell">Price</th>
-            <th scope="col" className="py-2.5 pr-4 text-right font-medium">Value</th>
-            <th scope="col" className="py-2.5 text-right font-medium"><span className="sr-only">Action</span></th>
+            <th scope="col" className="py-2.5 pr-6 font-medium sm:w-[40%]">Market</th>
+            <th scope="col" className="hidden py-2.5 px-4 font-medium sm:table-cell sm:w-[13%]">Side</th>
+            <th scope="col" className="hidden py-2.5 px-4 text-right font-medium sm:table-cell sm:w-[11%]">Size</th>
+            <th scope="col" className="hidden py-2.5 px-4 text-right font-medium sm:table-cell sm:w-[10%]">Price</th>
+            <th scope="col" className="py-2.5 px-4 text-right font-medium sm:w-[12%]">Value</th>
+            <th scope="col" className="py-2.5 pl-4 text-right font-medium sm:w-[14%]"><span className="sr-only">Action</span></th>
           </tr>
         </thead>
         <tbody>
