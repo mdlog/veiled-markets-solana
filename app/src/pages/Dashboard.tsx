@@ -2,7 +2,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
     Search, TrendingUp, Clock, Flame, Activity, Bitcoin,
     DollarSign, Cpu, Vote, Loader2, Gavel, LayoutGrid, List, Film, FlaskConical,
-    Bookmark, ChevronRight, Bell, X, Trophy, SlidersHorizontal, Globe, Ticket,
+    Bookmark, ChevronRight, Trophy, SlidersHorizontal, Globe, Ticket,
 } from 'lucide-react'
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -31,15 +31,7 @@ const BOOKMARKS_KEY = 'veiled_bookmarks'
 function getBookmarks(): string[] {
     try { return JSON.parse(localStorage.getItem(BOOKMARKS_KEY) || '[]') } catch { return [] }
 }
-function dismissedKey(address: string) { return `veiled_dismissed_notifs_${address.slice(-8)}` }
-function getDismissedNotifs(address: string): Set<string> {
-    try { return new Set(JSON.parse(localStorage.getItem(dismissedKey(address)) || '[]')) } catch { return new Set() }
-}
-function saveDismissedNotifs(address: string, ids: Set<string>) {
-    try { localStorage.setItem(dismissedKey(address), JSON.stringify([...ids])) } catch {}
-}
 
-interface Notification { id: string; type: 'expiring' | 'won' | 'lost' | 'resolved'; message: string; marketId?: string; time: number }
 interface ActivityItem { id: string; message: string; time: number; marketId: string }
 
 const categories = [
@@ -85,8 +77,6 @@ export function Dashboard() {
     const [marketTypeFilter, setMarketTypeFilter] = useState<'all' | 'binary' | 'multi' | 'scalar' | 'conditional'>('all')
     const [visibleCount, setVisibleCount] = useState(12)
     const [expandPositions, setExpandPositions] = useState(false)
-    const [notifications, setNotifications] = useState<Notification[]>([])
-    const [showNotifications, setShowNotifications] = useState(false)
     const [activityFeed, setActivityFeed] = useState<ActivityItem[]>([])
     const [showFilters, setShowFilters] = useState(() => new URLSearchParams(window.location.search).has('token'))
     const [parlayMode, setParlayMode] = useState(false)
@@ -172,26 +162,6 @@ export function Dashboard() {
         const syncInterval = setInterval(syncBetStatuses, 60_000)
         return () => { clearInterval(pendingInterval); clearInterval(refreshInterval); clearInterval(syncInterval) }
     }, [fetchMarkets, fetchUserBets, addMarket, syncBetStatuses])
-
-    useEffect(() => {
-        if (!wallet.address) return
-        const dismissed = getDismissedNotifs(wallet.address)
-        const notifs: Notification[] = []
-        for (const m of markets) {
-            if (m.status === 1 && m.deadlineTimestamp) {
-                const hoursLeft = (m.deadlineTimestamp - Date.now()) / 3_600_000
-                if (hoursLeft > 0 && hoursLeft <= 1) {
-                    const id = `exp-${m.id}`
-                    if (!dismissed.has(id)) notifs.push({ id, type: 'expiring', message: `"${m.question.slice(0, 40)}..." expires in < 1 hour`, marketId: m.id, time: Date.now() })
-                }
-            }
-        }
-        for (const b of userBets) {
-            if (b.status === 'won') { const id = `won-${b.id}`; if (!dismissed.has(id)) notifs.push({ id, type: 'won', message: `You won on "${(b.marketQuestion || 'a market').slice(0, 35)}..."`, marketId: b.marketId, time: b.placedAt }) }
-            else if (b.status === 'lost') { const id = `lost-${b.id}`; if (!dismissed.has(id)) notifs.push({ id, type: 'lost', message: `You lost on "${(b.marketQuestion || 'a market').slice(0, 35)}..."`, marketId: b.marketId, time: b.placedAt }) }
-        }
-        setNotifications(notifs.slice(0, 10))
-    }, [markets, userBets, wallet.address])
 
     useEffect(() => {
         const feed: ActivityItem[] = []
@@ -664,42 +634,6 @@ export function Dashboard() {
                     )}
 
 
-                    {/* Notification Panel */}
-                    <AnimatePresence>
-                        {showNotifications && (
-                            <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}
-                                className="fixed top-20 right-4 z-50 w-80 rounded-2xl p-4 shadow-2xl"
-                                style={{ background: 'linear-gradient(135deg, rgb(var(--panel-hi) / 0.98) 0%, rgb(var(--panel) / 0.99) 100%)', border: '1px solid rgb(var(--ov) / calc(0.06 * var(--ov-gain)))', backdropFilter: 'blur(20px)' }}>
-                                <div className="flex items-center justify-between mb-3">
-                                    <div className="flex items-center gap-2"><Bell className="w-4 h-4 text-brand-400" /><h3 className="text-sm font-semibold text-white">Notifications</h3></div>
-                                    <div className="flex items-center gap-2">
-                                        {notifications.length > 0 && (
-                                            <button onClick={() => { if (!wallet.address) return; const d = getDismissedNotifs(wallet.address); notifications.forEach(n => d.add(n.id)); saveDismissedNotifs(wallet.address, d); setNotifications([]) }}
-                                                className="text-xs text-surface-500 hover:text-white font-medium">Clear all</button>
-                                        )}
-                                        <button onClick={() => setShowNotifications(false)} className="text-surface-500 hover:text-white"><X className="w-4 h-4" /></button>
-                                    </div>
-                                </div>
-                                {notifications.length === 0 ? (
-                                    <p className="text-xs text-surface-500 text-center py-4">No new notifications</p>
-                                ) : (
-                                    <div className="space-y-2 max-h-64 overflow-y-auto">
-                                        {notifications.map(n => (
-                                            <div key={n.id} className={cn('p-2.5 rounded-xl flex items-start gap-2 transition-colors text-xs',
-                                                n.type === 'won' ? 'bg-yes-400/[0.06] hover:bg-yes-400/[0.1]' : n.type === 'lost' ? 'bg-no-400/[0.06] hover:bg-no-400/[0.1]' : n.type === 'expiring' ? 'bg-brand-400/[0.06] hover:bg-brand-400/[0.1]' : 'bg-white/[0.02] hover:bg-white/[0.04]')}>
-                                                <span className={cn('flex-1 cursor-pointer', n.type === 'won' ? 'text-yes-400' : n.type === 'lost' ? 'text-no-400' : n.type === 'expiring' ? 'text-brand-400' : 'text-surface-300')}
-                                                    onClick={() => { if (n.marketId) { const m = markets.find(mk => mk.id === n.marketId); if (m) handleMarketClick(m) } setShowNotifications(false) }}>
-                                                    {n.type === 'won' ? '🏆 ' : n.type === 'lost' ? '❌ ' : n.type === 'expiring' ? '⏰ ' : '📊 '}{n.message}
-                                                </span>
-                                                <button onClick={(e) => { e.stopPropagation(); if (!wallet.address) return; const d = getDismissedNotifs(wallet.address); d.add(n.id); saveDismissedNotifs(wallet.address, d); setNotifications(prev => prev.filter(x => x.id !== n.id)) }}
-                                                    className="text-surface-600 hover:text-surface-300 mt-0.5 flex-shrink-0"><X className="w-3 h-3" /></button>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </motion.div>
-                        )}
-                    </AnimatePresence>
                 </div>
             </main>
 

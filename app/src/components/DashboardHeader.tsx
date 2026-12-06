@@ -16,7 +16,6 @@ import {
   Menu,
   X,
   Vote,
-  Bell,
   Activity,
   ShieldCheck,
   Eye,
@@ -29,6 +28,7 @@ import { FEATURES } from '@/lib/solana/config'
 import { useVault } from '@/lib/solana/vault'
 import { cn, shortenAddress, formatCredits } from '@/lib/utils'
 import { AccountAvatar } from './AccountAvatar'
+import { NotificationBell } from './NotificationBell'
 import { ThemeToggle } from './ThemeToggle'
 
 // The nav entries, each with the feature flag that shows it (NEAR-PORT §4.3: a flagged feature's entry does not
@@ -217,10 +217,8 @@ export function DashboardHeader() {
               {/* Theme */}
               <ThemeToggle />
 
-              {/* Notifications */}
-              <button className="relative p-2.5 rounded-xl text-surface-400 hover:text-white hover:bg-white/[0.04] transition-all duration-200">
-                <Bell className="w-[18px] h-[18px]" />
-              </button>
+              {/* Notifications: worked out in this browser from the wallet's own notes and public venue state */}
+              <NotificationBell />
 
               {/* Mobile Menu Toggle */}
               <button

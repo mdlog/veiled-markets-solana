@@ -1938,11 +1938,18 @@ export const useBetsStore = create<BetsStore>((set, get) => ({
 
 interface UIStore {
   sidebarOpen: boolean
+  /** NEAR-origin, read by nothing: it defaults to true and is already stored as true, so it cannot be an opt-in. */
   notificationsEnabled: boolean
+  /**
+   * Browser (system) notifications for the header bell's new items while the site is open. Off until the visitor turns
+   * it on in the bell's panel, which is when the browser asks for permission (components/NotificationBell.tsx).
+   */
+  systemNotifications: boolean
 
   // Actions
   toggleSidebar: () => void
   setNotificationsEnabled: (enabled: boolean) => void
+  setSystemNotifications: (enabled: boolean) => void
 }
 
 export const useUIStore = create<UIStore>()(
@@ -1950,9 +1957,11 @@ export const useUIStore = create<UIStore>()(
     (set: (partial: Partial<UIStore>) => void, get: () => UIStore) => ({
       sidebarOpen: true,
       notificationsEnabled: true,
+      systemNotifications: false,
 
       toggleSidebar: () => set({ sidebarOpen: !get().sidebarOpen }),
       setNotificationsEnabled: (enabled: boolean) => set({ notificationsEnabled: enabled }),
+      setSystemNotifications: (enabled: boolean) => set({ systemNotifications: enabled }),
     }),
     {
       name: 'veiled-markets-ui',
