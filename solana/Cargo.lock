@@ -2019,6 +2019,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "veiled-chainlink"
+version = "0.1.0"
+
+[[package]]
 name = "veiled-fpmm"
 version = "0.1.0"
 
@@ -2032,6 +2036,7 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "solana-sha256-hasher",
+ "veiled-chainlink",
  "veiled-fpmm",
  "veiled-pyth",
 ]

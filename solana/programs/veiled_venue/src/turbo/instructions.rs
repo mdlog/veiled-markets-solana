@@ -5,7 +5,7 @@ use anchor_lang::system_program;
 
 use super::constants::*;
 use super::events::{RoundCancelled, RoundClosed, RoundOpened, RoundSettled, TurboFeedSet};
-use super::pyth;
+use super::oracle;
 use super::state::{TurboFeed, TurboRound};
 use crate::constants::{CONFIG_SEED, PAUSE_TURBO, TOKEN_PROGRAM_ID, TREASURY_USDC, VENUE_ADDRESS};
 use crate::errors::VenueError;
@@ -20,12 +20,15 @@ const _: () = assert!(MIN_DURATION >= OPEN_TOLERANCE);
 /// `set_turbo_feed` settings.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug, PartialEq, Eq)]
 pub struct TurboFeedParams {
-    /// The Pyth `PriceUpdateV2` account rounds read (owned by the Pyth receiver; checked on every use).
+    /// The oracle account rounds read: a Pyth `PriceUpdateV2` (owned by the Pyth receiver) or a Chainlink
+    /// `Transmissions` account (owned by the Chainlink store); owner and identity are checked on every use.
     pub price_account: Pubkey,
+    /// The Pyth feed id the account must carry; for a Chainlink feed, the 32 bytes of `price_account` itself.
     pub feed_id: [u8; 32],
     /// Round length in seconds (60–3,600); 0 selects the 5-minute default.
     pub duration: i64,
-    /// Seconds after `close_ts` that the close price may be published and settled (60–300; BTC/USD ≥ 150).
+    /// Seconds after `close_ts` that the close price may be published and settled (60–300; Pyth BTC/USD ≥ 150; a
+    /// Chainlink feed, `feed_id == price_account`, ≥ 20).
     pub close_window: i64,
     pub enabled: bool,
 }
@@ -48,7 +51,13 @@ pub fn handle_set_turbo_feed(ctx: Context<SetTurboFeed>, symbol: String, p: Turb
     require!(valid_symbol(s), VenueError::TurboBadSymbol);
     let duration = if p.duration == 0 { DEFAULT_DURATION } else { p.duration };
     require!((MIN_DURATION..=MAX_DURATION).contains(&duration), VenueError::TurboBadFeed);
-    let min_window = if p.feed_id == BTC_USD_FEED_ID { BTC_MIN_CLOSE_WINDOW } else { MIN_CLOSE_WINDOW };
+    let min_window = if p.feed_id == p.price_account.to_bytes() {
+        CHAINLINK_MIN_CLOSE_WINDOW
+    } else if p.feed_id == BTC_USD_FEED_ID {
+        BTC_MIN_CLOSE_WINDOW
+    } else {
+        MIN_CLOSE_WINDOW
+    };
     require!((min_window..=MAX_CLOSE_WINDOW).contains(&p.close_window), VenueError::TurboBadFeed);
     require!(p.feed_id != [0u8; 32] && p.price_account != Pubkey::default(), VenueError::TurboBadFeed);
     let mut sym = [0u8; MAX_SYMBOL_LEN];
@@ -84,8 +93,8 @@ pub struct OpenRound<'info> {
     pub config: Box<Account<'info, VenueConfig>>,
     #[account(seeds = [FEED_SEED, symbol.as_bytes()], bump = feed.bump)]
     pub feed: Box<Account<'info, TurboFeed>>,
-    /// CHECK: the feed's `PriceUpdateV2`: key, owner (Pyth receiver), layout, feed id, verification and age are
-    /// checked by `pyth::read_price`.
+    /// CHECK: the feed's oracle account: key, owner (Pyth receiver or Chainlink store), layout, feed id,
+    /// verification and age are checked by `oracle::read_price`.
     pub price_update: UncheckedAccount<'info>,
     /// CHECK: the new round, `["round", sha256(symbol ‖ open_ts)]`: derived and created by the handler.
     #[account(mut)]
@@ -93,8 +102,8 @@ pub struct OpenRound<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// Anyone: opens `symbol`'s round starting at `open_ts`, with the baseline read on chain from the feed's Pyth account
-/// (fully verified, at most 60 s old, conf ≤ price/200). No price is ever an argument.
+/// Anyone: opens `symbol`'s round starting at `open_ts`, with the baseline read on chain from the feed's oracle account
+/// (Pyth: fully verified; either oracle: at most 60 s old, conf ≤ price/200). No price is ever an argument.
 pub fn handle_open_round(ctx: Context<OpenRound>, symbol: String, open_ts: i64) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let a = &ctx.accounts;
@@ -106,8 +115,8 @@ pub fn handle_open_round(ctx: Context<OpenRound>, symbol: String, open_ts: i64) 
     require!(feed.duration >= MIN_DURATION && open_ts > 0 && open_ts % feed.duration == 0, VenueError::TurboBadOpenTime);
     let skew = now.checked_sub(open_ts).ok_or(error!(VenueError::TurboBadOpenTime))?;
     require!(skew.unsigned_abs() <= OPEN_TOLERANCE as u64, VenueError::TurboBadOpenTime);
-    let base = pyth::read_price(&a.price_update.to_account_info(), &feed.price_account, &feed.feed_id, now, BASELINE_MAX_AGE)?;
-    pyth::check_price(&base)?;
+    let base = oracle::read_price(&a.price_update.to_account_info(), &feed.price_account, &feed.feed_id, now, BASELINE_MAX_AGE)?;
+    oracle::check_price(&base)?;
 
     let rid = round_id(s, open_ts);
     let (key, bump) = round_address(&rid);
@@ -183,13 +192,14 @@ pub fn handle_open_round(ctx: Context<OpenRound>, symbol: String, open_ts: i64) 
 pub struct SettleRound<'info> {
     #[account(mut, seeds = [ROUND_SEED, round.round_id.as_ref()], bump = round.bump)]
     pub round: Box<Account<'info, TurboRound>>,
-    /// CHECK: must be the round's own price account (copied from the feed at open); checked by `pyth::read_price`.
+    /// CHECK: must be the round's own price account (copied from the feed at open); checked by `oracle::read_price`.
     pub price_update: UncheckedAccount<'info>,
 }
 
-/// Anyone, from `close_ts` until `close_ts + close_window` (Clock): settles on the price in the round's Pyth account,
-/// which must be fully verified and published inside `[close_ts, close_ts + close_window]`. `close > baseline` is UP;
-/// otherwise (a tie too) DOWN. No stake on the winning side cancels the round (every stake refunds).
+/// Anyone, from `close_ts` until `close_ts + close_window` (Clock): settles on the price in the round's own oracle
+/// account (the one it opened on, Pyth or Chainlink), which must be published inside `[close_ts, close_ts +
+/// close_window]` (and, for Pyth, fully verified). `close > baseline` is UP; otherwise (a tie too) DOWN. No stake on
+/// the winning side cancels the round (every stake refunds).
 pub fn handle_settle_round(ctx: Context<SettleRound>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let pu = ctx.accounts.price_update.to_account_info();
@@ -199,12 +209,12 @@ pub fn handle_settle_round(ctx: Context<SettleRound>) -> Result<()> {
     let window_end = r.close_ts.checked_add(r.close_window).ok_or(error!(VenueError::Overflow))?;
     require!(now <= window_end, VenueError::TurboWindowClosed);
     // The age bound is the window below, not `now`: read without one, then bound publish_time on both sides.
-    let close = pyth::read_price(&pu, &r.price_account, &r.feed_id, now, i64::MAX)?;
+    let close = oracle::read_price(&pu, &r.price_account, &r.feed_id, now, i64::MAX)?;
     require!(close.publish_time >= r.close_ts, VenueError::TurboPriceTooEarly);
     require!(close.publish_time <= window_end, VenueError::TurboPriceTooLate);
-    pyth::check_price(&close)?;
+    oracle::check_price(&close)?;
     require!(close.exponent == r.baseline_expo, VenueError::TurboExpoMismatch);
-    pyth::check_move(r.baseline_price, close.price)?;
+    oracle::check_move(r.baseline_price, close.price)?;
 
     let winner = if close.price > r.baseline_price { UP } else { DOWN };
     let winning = r.pool(winner);

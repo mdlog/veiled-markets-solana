@@ -4,8 +4,9 @@ use anchor_lang::prelude::*;
 use super::constants::*;
 use crate::errors::VenueError;
 
-/// One symbol's Pyth source and round settings. A round copies the price account, feed id and close window when it
-/// opens, so a later `set_turbo_feed` never changes how an open round settles.
+/// One symbol's oracle source (Pyth or Chainlink) and round settings. A round copies the price account, feed id and
+/// close window when it opens, so a later `set_turbo_feed` never changes how an open round settles (nor which oracle
+/// it settles on).
 #[account]
 #[derive(InitSpace)]
 pub struct TurboFeed {
@@ -13,9 +14,10 @@ pub struct TurboFeed {
     pub symbol_len: u8,
     /// The symbol's bytes, zero-padded.
     pub symbol: [u8; MAX_SYMBOL_LEN],
-    /// The Pyth `PriceUpdateV2` account (owned by the Pyth receiver), e.g. the sponsored SOL/USD account.
+    /// The oracle account: a Pyth `PriceUpdateV2` (owned by the Pyth receiver), e.g. the sponsored SOL/USD account, or
+    /// a Chainlink `Transmissions` feed account (owned by the Chainlink store), e.g. devnet SOL/USD.
     pub price_account: Pubkey,
-    /// The Pyth feed id the account must carry.
+    /// The Pyth feed id the account must carry; for a Chainlink feed, the 32 bytes of `price_account` itself.
     pub feed_id: [u8; 32],
     /// Seconds a round runs (60–3,600). `open_ts` is a multiple of it.
     pub duration: i64,
@@ -49,7 +51,7 @@ pub struct TurboRound {
     pub price_account: Pubkey,
     pub feed_id: [u8; 32],
     pub close_window: i64,
-    // --- baseline, read on chain from Pyth at open ---
+    // --- baseline, read on chain from the oracle at open ---
     pub baseline_price: i64,
     pub baseline_conf: u64,
     pub baseline_expo: i32,
@@ -67,7 +69,7 @@ pub struct TurboRound {
     pub fee_pot: u64,
     pub bets_up: u32,
     pub bets_down: u32,
-    // --- close, read on chain from Pyth at settle ---
+    // --- close, read on chain from the oracle at settle ---
     pub close_price: i64,
     pub close_conf: u64,
     pub close_publish_time: i64,

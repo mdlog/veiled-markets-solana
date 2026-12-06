@@ -2229,7 +2229,7 @@ export type VeiledVenue = {
     {
       "name": "openRound",
       "docs": [
-        "Anyone: open `symbol`'s round at `open_ts`, the baseline read from the feed's Pyth account on chain."
+        "Anyone: open `symbol`'s round at `open_ts`, the baseline read from the feed's oracle account (Pyth or Chainlink)."
       ],
       "discriminator": [
         66,
@@ -2290,7 +2290,7 @@ export type VeiledVenue = {
         {
           "name": "priceUpdate",
           "docs": [
-            "checked by `pyth::read_price`."
+            "verification and age are checked by `oracle::read_price`."
           ]
         },
         {
@@ -3221,7 +3221,7 @@ export type VeiledVenue = {
     {
       "name": "setTurboFeed",
       "docs": [
-        "Admin: create or replace a symbol's turbo feed (Pyth account, feed id, duration, close window, enabled)."
+        "Admin: create or replace a symbol's turbo feed (oracle account, feed id, duration, close window, enabled)."
       ],
       "discriminator": [
         144,
@@ -3370,7 +3370,7 @@ export type VeiledVenue = {
     {
       "name": "settleRound",
       "docs": [
-        "Anyone, inside the close window: settle a round on its Pyth account's price."
+        "Anyone, inside the close window: settle a round on its own oracle account's price."
       ],
       "discriminator": [
         40,
@@ -8655,8 +8655,9 @@ export type VeiledVenue = {
     {
       "name": "turboFeed",
       "docs": [
-        "One symbol's Pyth source and round settings. A round copies the price account, feed id and close window when it",
-        "opens, so a later `set_turbo_feed` never changes how an open round settles."
+        "One symbol's oracle source (Pyth or Chainlink) and round settings. A round copies the price account, feed id and",
+        "close window when it opens, so a later `set_turbo_feed` never changes how an open round settles (nor which oracle",
+        "it settles on)."
       ],
       "type": {
         "kind": "struct",
@@ -8684,14 +8685,15 @@ export type VeiledVenue = {
           {
             "name": "priceAccount",
             "docs": [
-              "The Pyth `PriceUpdateV2` account (owned by the Pyth receiver), e.g. the sponsored SOL/USD account."
+              "The oracle account: a Pyth `PriceUpdateV2` (owned by the Pyth receiver), e.g. the sponsored SOL/USD account, or",
+              "a Chainlink `Transmissions` feed account (owned by the Chainlink store), e.g. devnet SOL/USD."
             ],
             "type": "pubkey"
           },
           {
             "name": "feedId",
             "docs": [
-              "The Pyth feed id the account must carry."
+              "The Pyth feed id the account must carry; for a Chainlink feed, the 32 bytes of `price_account` itself."
             ],
             "type": {
               "array": [
@@ -8747,12 +8749,16 @@ export type VeiledVenue = {
           {
             "name": "priceAccount",
             "docs": [
-              "The Pyth `PriceUpdateV2` account rounds read (owned by the Pyth receiver; checked on every use)."
+              "The oracle account rounds read: a Pyth `PriceUpdateV2` (owned by the Pyth receiver) or a Chainlink",
+              "`Transmissions` account (owned by the Chainlink store); owner and identity are checked on every use."
             ],
             "type": "pubkey"
           },
           {
             "name": "feedId",
+            "docs": [
+              "The Pyth feed id the account must carry; for a Chainlink feed, the 32 bytes of `price_account` itself."
+            ],
             "type": {
               "array": [
                 "u8",
@@ -8770,7 +8776,8 @@ export type VeiledVenue = {
           {
             "name": "closeWindow",
             "docs": [
-              "Seconds after `close_ts` that the close price may be published and settled (60–300; BTC/USD ≥ 150)."
+              "Seconds after `close_ts` that the close price may be published and settled (60–300; Pyth BTC/USD ≥ 150; a",
+              "Chainlink feed, `feed_id == price_account`, ≥ 20)."
             ],
             "type": "i64"
           },

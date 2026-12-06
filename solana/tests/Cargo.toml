@@ -14,6 +14,7 @@ veiled = { path = "../programs/veiled", features = ["no-entrypoint"] }
 veiled-venue = { path = "../programs/veiled_venue", features = ["no-entrypoint"] }
 veiled-fpmm = { path = "../crates/veiled-fpmm" }
 veiled-pyth = { path = "../crates/veiled-pyth" }
+veiled-chainlink = { path = "../crates/veiled-chainlink" }
 anchor-lang = "=1.2.2"
 litesvm = { version = "=0.18.3", features = ["precompiles"] }
 solana-account = "4.3"

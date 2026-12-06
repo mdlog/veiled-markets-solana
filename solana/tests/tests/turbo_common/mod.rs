@@ -1,6 +1,7 @@
-//! Shared helpers of the turbo tests (`turbo_round.rs`, `turbo_transact.rs`): the Pyth `PriceUpdateV2` writer (the
-//! captured devnet bytes from `crates/veiled-pyth/fixtures/`, patched per test), the turbo instructions, and the
-//! venue's solvency rule with rounds: `vault = Σ market books + Σ round.held()`.
+//! Shared helpers of the turbo tests (`turbo_round.rs`, `turbo_transact.rs`, `turbo_chainlink.rs`): the Pyth
+//! `PriceUpdateV2` writer (the captured devnet bytes from `crates/veiled-pyth/fixtures/`, patched per test), the
+//! Chainlink `Transmissions` writer (likewise from `crates/veiled-chainlink/fixtures/`), the turbo instructions, and
+//! the venue's solvency rule with rounds: `vault = Σ market books + Σ round.held()`.
 #![allow(dead_code)]
 
 pub use anchor_lang::AccountSerialize;
@@ -100,6 +101,64 @@ pub fn write_price(env: &mut Env, key: Pubkey, stem: &str, px: Px) {
 /// The SOL/USD account at `px`.
 pub fn sol_price(env: &mut Env, px: Px) {
     write_price(env, SOL_PRICE_ACCOUNT, "sol-usd", px);
+}
+
+// ------------------------------------------------------------------ Chainlink Data Feeds
+
+pub const CHAINLINK_STORE: Pubkey = venue::turbo::CHAINLINK_STORE;
+/// The devnet Chainlink `Transmissions` feed accounts (`docs/solana/research/chainlink-devnet.md`).
+pub const CL_SOL_ACCOUNT: Pubkey = Pubkey::from_str_const("99B2bTijsU6f1GCT73HmdR7HCFFjGMBcPZY6jZ96ynrR");
+pub const CL_BTC_ACCOUNT: Pubkey = Pubkey::from_str_const("6PxBx93S8x3tno1TsFZwT5VqP8drrRCbCXygEXYNkFJe");
+pub const CL_ETH_ACCOUNT: Pubkey = Pubkey::from_str_const("669U43LNHx7LsVj95uYksnhXUfWKDsdzVqev3V4Jpw3P");
+pub const CL_LINK_ACCOUNT: Pubkey = Pubkey::from_str_const("HXoZZBWv25N4fm2vfSKnHXTeDJ31qaAcWZe3ZKeM6dQv");
+/// Where the single live entry of a captured account starts (header 200 B; live_length 1, live_cursor 0).
+pub const CL_LIVE0: usize = veiled_chainlink::HEADER_LEN;
+
+/// A Chainlink feed's `feed_id`: the feed account's own address.
+pub fn cl_feed_id(account: Pubkey) -> [u8; 32] {
+    account.to_bytes()
+}
+
+/// The fixture metadata of a captured Chainlink account (`sol-usd`, `btc-usd`, `eth-usd`, `link-usd`).
+pub fn cl_meta(stem: &str) -> serde_json::Value {
+    let p = repo_root().join(format!("solana/crates/veiled-chainlink/fixtures/{stem}.json"));
+    serde_json::from_str(&std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))).unwrap()
+}
+
+/// The raw captured account: 248 bytes (one live entry), owned by the store, latest round as in its JSON.
+pub fn cl_fixture_bytes(stem: &str) -> Vec<u8> {
+    let p = repo_root().join(format!("solana/crates/veiled-chainlink/fixtures/{stem}.base64"));
+    let b64 = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let raw = base64::engine::general_purpose::STANDARD.decode(b64.trim()).unwrap();
+    assert_eq!(raw.len(), 248, "{stem}: the devnet Transmissions accounts are 248 bytes");
+    let meta = cl_meta(stem);
+    assert_eq!(meta["owner"].as_str().unwrap(), veiled_chainlink::STORE_PROGRAM_ID);
+    let f = veiled_chainlink::parse(&raw).expect("fixture parses");
+    assert_eq!((f.live_length, f.live_cursor), (1, 0), "{stem}: one live entry, at index 0");
+    assert_eq!(f.latest.answer.to_string(), meta["latest"]["answer"].as_str().unwrap());
+    raw
+}
+
+/// The captured bytes of `stem` with its latest round's answer and timestamp replaced (slot, header, description and
+/// decimals kept). Checked by parsing it back with `veiled-chainlink`.
+pub fn cl_patched(stem: &str, answer: i128, timestamp: u32) -> Vec<u8> {
+    let mut raw = cl_fixture_bytes(stem);
+    raw[CL_LIVE0 + 8..CL_LIVE0 + 12].copy_from_slice(&timestamp.to_le_bytes());
+    raw[CL_LIVE0 + 16..CL_LIVE0 + 32].copy_from_slice(&answer.to_le_bytes());
+    let back = veiled_chainlink::parse(&raw).expect("patched feed parses");
+    assert_eq!((back.latest.answer, back.latest.timestamp), (answer, timestamp));
+    raw
+}
+
+/// Writes the patched Chainlink fixture `stem` at `key`, owned by the Chainlink store.
+pub fn write_chainlink(env: &mut Env, key: Pubkey, stem: &str, answer: i128, timestamp: u32) {
+    let data = cl_patched(stem, answer, timestamp);
+    env.put(key, data, CHAINLINK_STORE);
+}
+
+/// The Chainlink SOL/USD account holding `answer` (8 decimals) stamped `timestamp`.
+pub fn cl_sol_price(env: &mut Env, answer: i64, timestamp: i64) {
+    write_chainlink(env, CL_SOL_ACCOUNT, "sol-usd", answer as i128, u32::try_from(timestamp).unwrap());
 }
 
 // ------------------------------------------------------------------ feeds and rounds

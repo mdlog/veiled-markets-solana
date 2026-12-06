@@ -114,17 +114,17 @@ pub mod veiled_venue {
 
     // --- turbo rounds (src/turbo) ---
 
-    /// Admin: create or replace a symbol's turbo feed (Pyth account, feed id, duration, close window, enabled).
+    /// Admin: create or replace a symbol's turbo feed (oracle account, feed id, duration, close window, enabled).
     pub fn set_turbo_feed(ctx: Context<SetTurboFeed>, symbol: String, params: TurboFeedParams) -> Result<()> {
         turbo::instructions::handle_set_turbo_feed(ctx, symbol, params)
     }
 
-    /// Anyone: open `symbol`'s round at `open_ts`, the baseline read from the feed's Pyth account on chain.
+    /// Anyone: open `symbol`'s round at `open_ts`, the baseline read from the feed's oracle account (Pyth or Chainlink).
     pub fn open_round(ctx: Context<OpenRound>, symbol: String, open_ts: i64) -> Result<()> {
         turbo::instructions::handle_open_round(ctx, symbol, open_ts)
     }
 
-    /// Anyone, inside the close window: settle a round on its Pyth account's price.
+    /// Anyone, inside the close window: settle a round on its own oracle account's price.
     pub fn settle_round(ctx: Context<SettleRound>) -> Result<()> {
         turbo::instructions::handle_settle_round(ctx)
     }

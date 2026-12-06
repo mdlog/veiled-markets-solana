@@ -1,0 +1,20 @@
+{
+  "address": "669U43LNHx7LsVj95uYksnhXUfWKDsdzVqev3V4Jpw3P",
+  "owner": "HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny",
+  "lamports": 2616961,
+  "data_len": 248,
+  "read_slot": 530023700,
+  "read_at": 1796541037,
+  "version": 2,
+  "state": 1,
+  "description": "ETH / USD",
+  "decimals": 8,
+  "latest_round_id": 42294797,
+  "live_length": 1,
+  "live_cursor": 0,
+  "latest": {
+    "slot": 530023689,
+    "timestamp": 1796541033,
+    "answer": "138352183196"
+  }
+}

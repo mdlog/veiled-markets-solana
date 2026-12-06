@@ -1,0 +1,20 @@
+{
+  "address": "6PxBx93S8x3tno1TsFZwT5VqP8drrRCbCXygEXYNkFJe",
+  "owner": "HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny",
+  "lamports": 2616961,
+  "data_len": 248,
+  "read_slot": 530023700,
+  "read_at": 1796541037,
+  "version": 2,
+  "state": 1,
+  "description": "BTC / USD",
+  "decimals": 8,
+  "latest_round_id": 42286194,
+  "live_length": 1,
+  "live_cursor": 0,
+  "latest": {
+    "slot": 530023700,
+    "timestamp": 1796541036,
+    "answer": "4339649988590"
+  }
+}

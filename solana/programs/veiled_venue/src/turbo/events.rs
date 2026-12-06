@@ -1,5 +1,7 @@
-//! Turbo events (log events, `emit!`). `RoundOpened` and `RoundSettled` carry the Pyth account, price, conf, expo and
-//! publish_time they read: the on-chain audit log of N-32 (anyone can re-read the same `PriceUpdateV2` history).
+//! Turbo events (log events, `emit!`). `RoundOpened` and `RoundSettled` carry the oracle account (Pyth or Chainlink),
+//! price, conf, expo and publish_time they read: the on-chain audit log of N-32 (anyone can re-read the same
+//! `PriceUpdateV2` or `Transmissions` history). For Chainlink, conf is 0, expo is −decimals and publish_time is the
+//! round's timestamp.
 use anchor_lang::prelude::*;
 
 #[event]

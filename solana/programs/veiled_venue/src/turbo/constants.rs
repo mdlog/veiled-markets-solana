@@ -31,20 +31,27 @@ pub const MIN_TRADE: u64 = 1_000;
 
 /// `open_round`: `|now − open_ts|` at most this (seconds).
 pub const OPEN_TOLERANCE: i64 = 60;
-/// `open_round`: the baseline's `publish_time` is at most this old (NEAR `BASELINE_MAX_AGE_SECS`).
+/// `open_round`: the baseline's `publish_time` (Pyth) or `timestamp` (Chainlink) is at most this old (NEAR
+/// `BASELINE_MAX_AGE_SECS`).
 pub const BASELINE_MAX_AGE: i64 = 60;
-/// Close window bounds (seconds). The floor is 60 s, not NEAR's 10 s: devnet's sponsored accounts update about
-/// every 32 s (SOL) and 62–89 s (BTC), see `docs/solana/research/pyth-devnet.md` §2.
+/// Close window bounds (seconds) for a Pyth feed. The floor is 60 s, not NEAR's 10 s: devnet's sponsored accounts
+/// update about every 32 s (SOL) and 62–89 s (BTC), see `docs/solana/research/pyth-devnet.md` §2.
 pub const MIN_CLOSE_WINDOW: i64 = 60;
 pub const MAX_CLOSE_WINDOW: i64 = 300;
-/// BTC/USD's worst measured gap is 89 s, so its window is at least 150 s (research §2, §4).
+/// Pyth BTC/USD's worst measured gap is 89 s, so its window is at least 150 s (research §2, §4).
 pub const BTC_MIN_CLOSE_WINDOW: i64 = 150;
+/// The floor for a Chainlink feed (one whose `feed_id` is its `price_account`'s bytes): devnet's Data Feeds update
+/// about every 3 s (SOL, BTC, ETH, LINK), see `docs/solana/research/chainlink-devnet.md`. Configured at 30 s.
+pub const CHAINLINK_MIN_CLOSE_WINDOW: i64 = 20;
+/// The largest Chainlink `decimals` a round accepts (the price's exponent is `−decimals`).
+pub const CHAINLINK_MAX_DECIMALS: u8 = 18;
 /// The Pyth BTC/USD feed id.
 pub const BTC_USD_FEED_ID: [u8; 32] = [
     0xe6, 0x2d, 0xf6, 0xc8, 0xb4, 0xa8, 0x5f, 0xe1, 0xa6, 0x7d, 0xb4, 0x4d, 0xc1, 0x2d, 0xe5, 0xdb, 0x33, 0x0f, 0x7a,
     0xc6, 0x6b, 0x72, 0xdc, 0x65, 0x8a, 0xfe, 0xdf, 0x0f, 0x4a, 0x41, 0x5b, 0x43,
 ];
-/// Price rails (NEAR `CONF_DENOMINATOR_FRAC`, `MAX_MOVE_FRAC`): conf ≤ price/200, |close − baseline| ≤ baseline/2.
+/// Price rails (NEAR `CONF_DENOMINATOR_FRAC`, `MAX_MOVE_FRAC`): conf ≤ price/200, |close − baseline| ≤ baseline/2,
+/// on either oracle's price (a Chainlink price has conf 0).
 pub const CONF_DIVISOR: u64 = 200;
 pub const MAX_MOVE_DIVISOR: u64 = 2;
 /// After this long past settlement (or cancellation) anyone may close a round even with stakes unclaimed; the
@@ -55,6 +62,8 @@ pub const MAX_SYMBOL_LEN: usize = 16;
 
 /// The Pyth push-oracle receiver: owner of every `PriceUpdateV2` account (`veiled_pyth::RECEIVER_PROGRAM_ID`).
 pub const PYTH_RECEIVER: Pubkey = pubkey!("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");
+/// The Chainlink Data Feeds store: owner of every `Transmissions` feed account (`veiled_chainlink::STORE_PROGRAM_ID`).
+pub const CHAINLINK_STORE: Pubkey = pubkey!("HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny");
 
 /// A symbol is 1–16 printable ASCII bytes (no spaces).
 pub fn valid_symbol(symbol: &[u8]) -> bool {

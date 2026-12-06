@@ -1,0 +1,20 @@
+{
+  "address": "HXoZZBWv25N4fm2vfSKnHXTeDJ31qaAcWZe3ZKeM6dQv",
+  "owner": "HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny",
+  "lamports": 42618261,
+  "data_len": 248,
+  "read_slot": 530023700,
+  "read_at": 1796541037,
+  "version": 2,
+  "state": 1,
+  "description": "LINK / USD",
+  "decimals": 8,
+  "latest_round_id": 42306256,
+  "live_length": 1,
+  "live_cursor": 0,
+  "latest": {
+    "slot": 530023695,
+    "timestamp": 1796541034,
+    "answer": "732903650"
+  }
+}
