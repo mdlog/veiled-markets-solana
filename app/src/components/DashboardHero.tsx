@@ -16,7 +16,7 @@ import { useLiveCountdown } from '@/hooks/useGlobalTicker'
 import { getMarketThumbnail, isContainThumbnail } from '@/lib/market-thumbnails'
 import { getMarketOutcomeSummaries } from '@/lib/market-outcomes'
 import { TurboRollingView } from './TurboRollingView'
-import { relativeTime } from '@/lib/solana/format'
+import { shortAgo } from '@/lib/solana/activity'
 import { SYMBOL_LOGOS, SYMBOL_NAMES, type TurboSymbol } from './TurboMarketPanel'
 
 const CATEGORY_GRADIENTS: Record<number, string> = {
@@ -430,7 +430,7 @@ export function DashboardHero({
     [recentActivity]
   )
 
-  const activityItemHeight = 32
+  const activityItemHeight = 44
   const activityTotalHeight = recentActivity.length * activityItemHeight
   const activityVisibleHeight = Math.min(activityItemHeight * 3, activityTotalHeight)
 
@@ -694,12 +694,13 @@ export function DashboardHero({
                     style={{ height: activityItemHeight }}
                   >
                     <div className="h-1 w-1 shrink-0 rounded-full bg-brand-400" />
-                    <p className="flex-1 truncate text-[11px] text-surface-400" title={item.message}>
-                      {item.message}
-                    </p>
-                    {item.time > 0 && (
-                      <span className="shrink-0 text-[10px] tabular-nums text-surface-500">{relativeTime(item.time / 1000)}</span>
-                    )}
+                    <div className="min-w-0 flex-1" title={`${item.title}\n${item.detail}`}>
+                      <p className="truncate text-[11px] text-surface-300">{item.title}</p>
+                      <p className="truncate text-[10px] text-surface-500">
+                        {item.detail}
+                        {item.time > 0 && <span className="tabular-nums"> · {shortAgo(item.time)}</span>}
+                      </p>
+                    </div>
                     <ChevronRight className="h-3 w-3 shrink-0 text-surface-600" />
                   </button>
                 ))}

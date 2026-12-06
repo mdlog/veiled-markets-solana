@@ -9,7 +9,10 @@ const api = createApi()
 
 export interface ActivityItem {
   id: string
-  message: string
+  /** The first line: the market's question, or the turbo round's name. */
+  title: string
+  /** The second line: what happened ("Bought No · 4.70 USDC"). */
+  detail: string
   /** Unix ms; 0 when the chain gave no time. */
   time: number
   /** The market it opens (a listed market's decimal id). */
@@ -55,10 +58,19 @@ export interface ActivityTurboBet {
 /** Micro-USDC as "4.70 USDC". */
 export const activityUsdc = (micro: string | bigint) => `${(Number(micro) / 1e6).toFixed(2)} USDC`
 
+/** "now", "12m", "4h", "2d": how long ago, short enough for the feed's narrow column. */
+export function shortAgo(ms: number, nowMs = Date.now()): string {
+  const s = Math.max(0, Math.round((nowMs - ms) / 1000))
+  if (s < 60) return 'now'
+  if (s < 3600) return `${Math.floor(s / 60)}m`
+  if (s < 86_400) return `${Math.floor(s / 3600)}h`
+  return `${Math.floor(s / 86_400)}d`
+}
+
 /**
- * The feed, newest first, at most `limit` items: each public trade on a listed market ("Bought No · 4.70 USDC ·
- * <question>"; a trade on a market the list does not show is left out), and each of this browser's turbo bets
- * ("Your bet · 1.00 USDC on Solana ↑ UP", linking to its round).
+ * The feed, newest first, at most `limit` items: each public trade on a listed market (its question, then "Bought No
+ * · 4.70 USDC"; a trade on a market the list does not show is left out), and each of this browser's turbo bets
+ * ("Your turbo bet · Solana Up or Down", then "1.00 USDC on ↑ UP", linking to its round).
  */
 export function activityItems(
   trades: readonly VenueRecentTrade[],
@@ -73,7 +85,8 @@ export function activityItems(
     const label = m.outcomeLabels?.[t.outcome - 1] ?? `Outcome ${t.outcome}`
     items.push({
       id: `trade-${t.signature}-${t.slot}-${t.outcome}-${t.kind}`,
-      message: `${t.kind === 'sell' ? 'Sold' : 'Bought'} ${label} · ${activityUsdc(t.usdc)} · ${m.question}`,
+      title: m.question,
+      detail: `${t.kind === 'sell' ? 'Sold' : 'Bought'} ${label} · ${activityUsdc(t.usdc)}`,
       time: (t.block_time ?? 0) * 1000,
       marketId: m.id,
     })
@@ -83,7 +96,8 @@ export function activityItems(
     const name = b.marketQuestion?.match(/^(.+?)\s+Up or Down/)?.[1] ?? 'Turbo'
     items.push({
       id: `turbo-${b.id}`,
-      message: `Your bet · ${activityUsdc(b.amount)} on ${name} ${b.outcome === 'up' ? '↑ UP' : '↓ DOWN'}`,
+      title: `Your turbo bet · ${name} Up or Down`,
+      detail: `${activityUsdc(b.amount)} on ${b.outcome === 'up' ? '↑ UP' : '↓ DOWN'}`,
       time: b.placedAt,
       href: `/verify/turbo/${b.marketId}`,
     })

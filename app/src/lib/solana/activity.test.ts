@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { VenueRecentTrade } from '@veiled/sdk/api/types'
-import { activityItems, activityUsdc } from './activity'
+import { activityItems, activityUsdc, shortAgo } from './activity'
 
 const NOW = 1_796_550_000
 const trade = (o: Partial<VenueRecentTrade>): VenueRecentTrade => ({
@@ -19,9 +19,9 @@ describe('Recent Activity', () => {
       MARKETS,
       [],
     )
-    expect(items.map((i) => i.message)).toEqual([
-      'Sold Hexed · 1.25 USDC · Which film will be No. 1 at the box office?',
-      'Bought No · 4.70 USDC · Will the Senate pass full-year fiscal 2027 funding?',
+    expect(items.map((i) => [i.title, i.detail])).toEqual([
+      ['Which film will be No. 1 at the box office?', 'Sold Hexed · 1.25 USDC'],
+      ['Will the Senate pass full-year fiscal 2027 funding?', 'Bought No · 4.70 USDC'],
     ])
     // A trade with no market id is matched by its PDA; each opens its market.
     expect(items.map((i) => i.marketId)).toEqual(['4261845406805031778', '7060815467330854122'])
@@ -32,8 +32,8 @@ describe('Recent Activity', () => {
     const [item] = activityItems([], MARKETS, [
       { id: 'b1', marketId: 'RoundPda1', amount: 1_000_000n, outcome: 'up', placedAt: NOW * 1000, marketQuestion: 'Solana Up or Down' },
     ])
-    expect(item).toMatchObject({ message: 'Your bet · 1.00 USDC on Solana ↑ UP', href: '/verify/turbo/RoundPda1' })
-    expect(item!.message).not.toMatch(/NEAR/)
+    expect(item).toMatchObject({ title: 'Your turbo bet · Solana Up or Down', detail: '1.00 USDC on ↑ UP', href: '/verify/turbo/RoundPda1' })
+    expect(`${item!.title} ${item!.detail}`).not.toMatch(/NEAR/)
   })
 
   it('leaves out trades on markets the list does not show, and non-turbo bets; keeps the newest five', () => {
@@ -43,6 +43,11 @@ describe('Recent Activity', () => {
     ])
     expect(items).toHaveLength(5)
     expect(items.every((i) => i.marketId === '7060815467330854122')).toBe(true)
+  })
+
+  it('says how long ago in a few characters', () => {
+    const now = NOW * 1000
+    expect([shortAgo(now - 5_000, now), shortAgo(now - 12 * 60_000, now), shortAgo(now - 4 * 3_600_000, now), shortAgo(now - 2 * 86_400_000, now)]).toEqual(['now', '12m', '4h', '2d'])
   })
 
   it('formats micro-USDC with two decimals', () => {
