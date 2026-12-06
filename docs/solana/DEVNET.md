@@ -261,6 +261,35 @@ from the repository:
 - The market page shows "0.50 USDC of it paid early as an advance" under the item. When Slovenia's result is known,
   the claim spends the 4.50 note and pays the payout less 0.50.
 
+## Crowd-seeded launches, live (6 Dec 2026, UTC)
+
+`veiled_venue` was upgraded with the launch minimal cut ([LAUNCH-DESIGN §7](LAUNCH-DESIGN.md#7-effort-minimal-cut-upgrade-risks)):
+[upgrade `kLyMuG…VePd`](https://explorer.solana.com/tx/kLyMuGZpNsZXdDYKgZo8brFKbzdqH5DQhPTLn89DMa5adfEEmtzYKQwhbz22JjN3F7gYVYBkzHoFP7cKEkLVePd?cluster=devnet)
+at 00:19 UTC, after extending its ProgramData by 81,920 B (the ELF grew from 1,016,608 to 1,091,776 B; sha256
+`4c926391…`). The pool program did not change. Create was paused from 00:03 to 00:19 UTC; turbo, trading and exits were
+not. Before the upgrade every live `Market` was read: the 8 bytes that became `launch_lp_rate` were zero on all 28.
+Afterwards the live turbo e2e (`turbo-devnet.spec.ts` against https://veiledmarkets.xyz) bet, settled and claimed a
+round privately, so the alias leaves turbo as it was.
+
+The first launch, `node scripts/devnet/run.mjs venue-launch demo` (record: `$DEVNET_DIR/venue-launch.json`), for market
+`5434802403434267666` ("Will ETH-USD close at or above $1,350 on Coinbase on Monday 7 December 2026 (UTC)?"):
+- The text passed the market standards when posted, then the team key `DVss8N…` proposed it:
+  [`propose_launch`](https://explorer.solana.com/tx/upG9Fj7rq4rpUEp5L3KpBFdS5AHkFsTYhdxkRJjPSjnfMVTsv7sLQiXkugmz2wpYzVC5jt1kUa9fXHu3bp4M52D?cluster=devnet).
+- Three team wallets deposited (public by design) and pledged privately, four times, each relayed and signed by the
+  relayer (`WryP7s…`); no pledger's key or mUSDC account appears in any of them:
+  [40 Yes](https://explorer.solana.com/tx/3t2HL66aZghg24GEBvJZJ2ddnYV7aRVjVaEY3Kw3mdXvJeBVqaoyYzoHJuFGnGSK69MyHAxqoMdisu9GabFamLWN?cluster=devnet),
+  [25 No](https://explorer.solana.com/tx/4DF4FpCXGpS6kLFpXXgmZZLFuoFugAcuqJp8DUf9peJnq1GuK22tB7eQcXCXCU4qkjH5eQgnCkxF6AuSvnUi6oW8?cluster=devnet),
+  and a 10 Yes + 30 No split from one wallet:
+  [10 Yes](https://explorer.solana.com/tx/5cQUpX8p3Aq8PuE4WuQ5MUrbieEM75BsmdxREGHZzSqjcdDrVJTAz8DXMvkEcwtq336Hc9x2YU27THDeLNiziSmz?cluster=devnet),
+  [30 No](https://explorer.solana.com/tx/4Kt8t5DNJVNdFxyS6pyKpnQzRm48sAXvzPp6AMfV1MztpQtm2p1TRN371AgcrFHLyJBx7wxnLaKzUiRtrRd9qrU7?cluster=devnet).
+  About 210k CU and 960 B each, the same as a turbo bet.
+- [`graduate_launch`](https://explorer.solana.com/tx/4JxwV96468ovJCHzj6vQnVpGL4vh7HHMtxf5eUvsgPZ82TfGAbqwDNBRcaU7SbJKzbtCF1Kp1E3PbjFGRVbnbuQf?cluster=devnet):
+  Yes 50, No 55 of a 100 mUSDC threshold; launch fee 5.25; reserves [52.25, 47.5]; the market opened at 47.62 % Yes,
+  equal to Y/A to the basis point and to the SDK twin; `launch_lp_rate` [99,750,000, 90,681,818].
+- With no trading after the launch the twin values the positions at: 40 Yes → 58.9 if Yes, 19.0 if No; 25 No → 11.87
+  / 34.55; the split → 28.97 / 46.20. The exits run after the market resolves (its candle is final at 00:00 UTC on
+  8 December).
+
 ## SBPFv3: devnet refuses v0/v1/v2 deploys since 2 Dec
 
 Devnet activated `disable_sbpf_v0_v1_v2_deployment` (feature `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`, slot
