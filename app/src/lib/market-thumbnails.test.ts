@@ -49,3 +49,19 @@ describe('getMarketThumbnail', () => {
     expect(getMarketThumbnail('Will Advanced Micro Devices (AMD) close at or above $460.00 on Tuesday 8 December 2026?', 5)).toBe(nvidia);
   });
 });
+
+describe('getMarketThumbnail keywords as whole words', () => {
+  const coin = (q: string) => getMarketThumbnail(q, 3)
+  it('names the coin a ticker pair is about', () => {
+    expect(coin('Will SOL-USD close at or above $60 on Coinbase on Saturday 12 December 2026 (UTC)?')).toContain('/4128/')
+    expect(coin('Will ETH-USD close at or above $1,350 on Coinbase on Monday 7 December 2026 (UTC)?')).toContain('/279/')
+    expect(coin('Will BTC-USD close at or above $55,000 on Coinbase?')).toContain('/1/small/bitcoin')
+    expect(coin('Will bitcoins be legal tender?')).toContain('bitcoin')
+  })
+  it('does not read a coin inside another word', () => {
+    expect(getMarketThumbnail('Will Canada win the most gold medals?', 2)).not.toContain('cardano')
+    expect(getMarketThumbnail('Will the United States unemployment rate rise?', 6)).not.toContain('uni.jpg')
+    expect(getMarketThumbnail('Will scientists solve the protein folding benchmark?', 7)).not.toContain('solana')
+    expect(getMarketThumbnail('Will they get together before the summit?', 4)).not.toContain('ethereum')
+  })
+})

@@ -19,7 +19,8 @@ import { Footer } from '@/components/Footer'
 import { EmptyState } from '@/components/EmptyState'
 import { DashboardHero, type TurboHeroMarket } from '@/components/DashboardHero'
 import { LaunchingSection } from '@/components/LaunchingSection'
-import { cn, formatCredits, getCategoryEmoji, getTokenSymbol } from '@/lib/utils'
+import { cn, formatCredits, getTokenSymbol } from '@/lib/utils'
+import { getMarketThumbnail, isContainThumbnail, thumbnailFallback } from '@/lib/market-thumbnails'
 import { getLeadingOutcome, getMarketOutcomeLabels } from '@/lib/market-outcomes'
 import { resolvePendingMarkets, hasPendingMarkets, getPendingMarketsInfo, clearPendingMarkets, type PendingMarketInfo } from '@/lib/solana/pending-markets'
 import { devWarn } from '../lib/logger'
@@ -365,7 +366,17 @@ export function Dashboard() {
                                     return (
                                         <div key={bet.id} onClick={() => market && handleMarketClick(market)}
                                             className="flex items-center gap-3 p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.04] cursor-pointer transition-colors border border-white/[0.02]">
-                                            <span className="text-lg">{market ? getCategoryEmoji(market.category) : '🎯'}</span>
+                                            {(() => {
+                                                // The market's own logo (SOL, ETH, BTC…) or its category image, as the market cards show it.
+                                                const category = market?.category ?? 99
+                                                const url = getMarketThumbnail(bet.marketQuestion || market?.question || '', category, market?.thumbnailUrl)
+                                                const contain = isContainThumbnail(url)
+                                                return (
+                                                    <span className={cn('w-8 h-8 rounded-lg overflow-hidden shrink-0 bg-surface-800', contain && 'p-1 flex items-center justify-center')}>
+                                                        <img src={url} alt="" className={cn('w-full h-full', contain ? 'object-contain' : 'object-cover')} loading="lazy" onError={thumbnailFallback(category)} />
+                                                    </span>
+                                                )
+                                            })()}
                                             <div className="flex-1 min-w-0">
                                                 <p className="text-xs text-white font-medium truncate">{bet.marketQuestion || market?.question || 'Unknown Market'}</p>
                                                 <div className="flex items-center gap-2 mt-0.5">

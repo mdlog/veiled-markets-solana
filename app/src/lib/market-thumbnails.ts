@@ -109,6 +109,15 @@ const CATEGORY_THUMBS: Record<number, string> = {
 
 const NEAR_LOGO = 'https://assets.coingecko.com/coins/images/10365/small/near.jpg'
 
+/**
+ * A keyword as a whole word (a plural "s" allowed): "SOL-USD" names Solana, but "solve" does not, nor "Canada"
+ * Cardano, "united" Uniswap or "together" Ethereum. Multi-word keywords match as written.
+ */
+function wordMatch(q: string, kw: string): boolean {
+  const esc = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(^|[^a-z0-9])${esc}s?($|[^a-z0-9])`).test(q)
+}
+
 // ── Simple in-memory cache ──
 const cache = new Map<string, string>()
 
@@ -133,7 +142,7 @@ export function getMarketThumbnail(question: string, category: number, customUrl
   const q = question.toLowerCase()
 
   for (const [keywords, imageUrl] of KEYWORD_IMAGES) {
-    if (keywords.some(kw => q.includes(kw))) {
+    if (keywords.some(kw => wordMatch(q, kw))) {
       cache.set(cacheKey, imageUrl)
       return imageUrl
     }
