@@ -63,7 +63,7 @@ const TURBO_MIN_BET = Number(venueTurbo.TURBO_MIN_TRADE)
 // chain, cached a few seconds), the same account the round is settled from, so
 // every user sees the price the program will read.
 
-const SYMBOL_LOGOS: Record<string, string> = {
+export const SYMBOL_LOGOS: Record<string, string> = {
   BTC: 'https://assets.coingecko.com/coins/images/1/small/bitcoin.png',
   ETH: 'https://assets.coingecko.com/coins/images/279/small/ethereum.png',
   SOL: 'https://assets.coingecko.com/coins/images/4128/small/solana.png',
@@ -76,7 +76,7 @@ const SYMBOL_LOGOS: Record<string, string> = {
   DOT: 'https://assets.coingecko.com/coins/images/12171/small/polkadot.png',
 }
 
-const SYMBOL_NAMES: Record<string, string> = {
+export const SYMBOL_NAMES: Record<string, string> = {
   BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana', DOGE: 'Dogecoin',
   XRP: 'XRP', BNB: 'BNB', ADA: 'Cardano', AVAX: 'Avalanche',
   LINK: 'Chainlink', DOT: 'Polkadot',
