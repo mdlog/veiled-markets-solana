@@ -87,7 +87,7 @@ test('live devnet turbo: a private bet on a keeper round, the stake in Portfolio
   // The board reads /v1/venue/rounds: one live round per feed.
   await goInApp(page, '/turbo')
   await expect(page.getByRole('heading', { name: 'Veiled Turbo' })).toBeVisible()
-  await expect(page.getByText(/[1-9]\d* active/)).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText(/[1-9]\d* (?:active|open)\b/)).toBeVisible({ timeout: 60_000 })
   await shot(page, 'board')
 
   // TURBO_BET: proven here, signed by the relayer.
