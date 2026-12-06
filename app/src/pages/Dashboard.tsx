@@ -26,6 +26,7 @@ import { resolvePendingMarkets, hasPendingMarkets, getPendingMarketsInfo, clearP
 import { devWarn } from '../lib/logger'
 import { ENABLED_TOKEN_KEYS, FEATURES, tokenLabel } from '@/lib/solana/config'
 import { currentTurboRound } from '@/lib/solana/turbo'
+import { useLoadMoreOnScroll } from '@/hooks/useLoadMoreOnScroll'
 
 // ── localStorage helpers ──
 const BOOKMARKS_KEY = 'veiled_bookmarks'
@@ -251,6 +252,8 @@ export function Dashboard() {
     const venuePage = paginatedMarkets.filter(m => m.venue)
     const ammPage = paginatedMarkets.filter(m => !m.venue)
     const hasMore = filteredMarkets.length > visibleCount
+    const loadMore = useCallback(() => setVisibleCount(prev => prev + 12), [])
+    const loadMoreRef = useLoadMoreOnScroll(loadMore, hasMore, visibleCount)
 
     if (!wallet.connected) return null
 
@@ -634,10 +637,10 @@ export function Dashboard() {
                         </section>
                     ))}
 
-                    {/* Load More */}
+                    {/* More markets: they load as the list's end scrolls into view; the button stays for keyboards and old browsers. */}
                     {hasMore && (
-                        <div className="text-center pt-6">
-                            <button onClick={() => setVisibleCount(prev => prev + 12)}
+                        <div ref={loadMoreRef} className="text-center pt-6" data-testid="load-more">
+                            <button onClick={loadMore}
                                 className="px-6 py-3 rounded-xl bg-white/[0.04] border border-white/[0.06] text-surface-400 hover:text-white hover:border-brand-400/20 transition-all text-sm font-medium">
                                 Load more ({filteredMarkets.length - visibleCount} remaining)
                             </button>
