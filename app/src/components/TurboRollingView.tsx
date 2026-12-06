@@ -64,7 +64,7 @@ export interface TurboRollingViewProps {
   hideBetUI?: boolean
   /** Pass-through to TurboMarketPanel — false leaves the grid lines out of the chart (dashboard hero). */
   showGrid?: boolean
-  /** Pass-through to TurboMarketPanel — the faint logo behind the chart (dashboard hero). */
+  /** Pass-through to TurboMarketPanel — the faint logo behind the chart (on by default). */
   watermark?: boolean
 }
 

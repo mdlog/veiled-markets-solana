@@ -113,7 +113,7 @@ export interface TurboMarketPanelProps {
   hideBetUI?: boolean
   /** Draw faint grid lines across the chart at each price label (default true). The dashboard hero turns them off. */
   showGrid?: boolean
-  /** The Veiled Markets logo, faint, behind the price line (the dashboard hero turns it on). */
+  /** The Veiled Markets logo, faint, behind the price line (default true: every turbo chart carries it). */
   watermark?: boolean
 }
 
@@ -226,7 +226,7 @@ export function TurboMarketPanel({
   hideChart = false,
   hideBetUI = false,
   showGrid = true,
-  watermark = false,
+  watermark = true,
 }: TurboMarketPanelProps) {
   const vault = useVault()
   const privateCfg = usePrivateConfig()
