@@ -1,7 +1,8 @@
 // The privacy rule of the header's notifications: no request depends on what the wallet holds. The source reads whole
 // lists (and the books of every final launch market, not only the wallet's), and the wallet's positions are matched
 // to them in the browser. So the requests with a wallet full of positions are exactly those with an empty one, none
-// names a held market, round or launch, every one is a GET, and working the items out reads nothing at all.
+// names a held market, round or launch, every one is a GET, and working the items out reads nothing at all. The
+// claims Portfolio's rows publish (lib/solana/portfolio-claims) add items without adding a request.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const flags = vi.hoisted(() => ({ on: new Set(['venueMarkets', 'launches', 'turbo']) }));
@@ -14,6 +15,8 @@ import type { PositionView } from './engine';
 import { invalidateReads } from './chain';
 import { deriveNotifications } from './notifications';
 import { readNotificationSources, TURBO_ROUNDS_READ } from './notifications-source';
+import { claimsFor, clearPortfolioClaims, usePortfolioClaims, type PortfolioClaim } from './portfolio-claims';
+import { positionKey } from './position-state';
 import { invalidateViews } from './rpc';
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -87,8 +90,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-/** Reads the sources, then works the items out for `positions`: the requests made and the items. */
-async function run(positions: PositionView[] | null) {
+/** Reads the sources, then works the items out for `positions` (and Portfolio's claims): the requests made and the items. */
+async function run(positions: PositionView[] | null, portfolio?: readonly PortfolioClaim[]) {
   invalidateViews();
   invalidateReads();
   const before = calls.length;
@@ -96,7 +99,7 @@ async function run(positions: PositionView[] | null) {
   const read = calls.slice(before);
   const items = deriveNotifications({
     now: NOW, positions, venues: s.venues ?? [], launches: s.launches ?? [], opened: s.opened ?? new Map(), rounds: s.rounds ?? [], pmamm: s.pmamm ?? [],
-    watchlist: [], newLaunches: true,
+    watchlist: [], newLaunches: true, portfolio,
   });
   // Working the items out reads nothing.
   expect(calls.length).toBe(before + read.length);
@@ -134,6 +137,39 @@ describe('notifications: no request depends on what the wallet holds', () => {
     const paths = [...new Set(read.map((c) => new URL(c.url, 'http://x').pathname))].sort();
     expect(paths).toEqual(['/v1/venue/launches', '/v1/venue/markets']);
     expect(items.map((n) => n.id)).toEqual(['launch-new:31']);
+  });
+
+  it('Portfolio’s claims (a round older than those read, a market the list leaves out) add items, not requests', async () => {
+    const WALLET = 'Wa11et1111111111111111111111111111111111111';
+    const OLD_ROUND = 'RoundOLD1111111111111111111111111111111111';
+    const OLD_ASSET = '7700000000000000001';
+    const UNLISTED = '9100000000000000002';
+    const old: PositionView = { marketId: OLD_ASSET, market: OLD_ROUND, side: 'yes', shares: 10n * U, notes: [], kind: 4, outcome: 1 };
+    const unlisted: PositionView = { marketId: UNLISTED, market: null, side: 'yes', shares: 3n * U, notes: [], kind: 6, outcome: 2 };
+    const claims: PortfolioClaim[] = [
+      { type: 'turbo', key: positionKey(old), shares: old.shares, round: OLD_ROUND, side: 1, state: 'claim', symbol: 'SOL', amount: 18n * U, time: NOW - 3 * 86_400 },
+      { type: 'venue', key: positionKey(unlisted), shares: unlisted.shares, marketId: UNLISTED, outcome: 2, state: 'claim', question: 'Unlisted', time: null },
+    ];
+    // Publishing is memory only: no request.
+    clearPortfolioClaims();
+    const before = calls.length;
+    usePortfolioClaims.getState().publish(WALLET, claims.map((c) => ({ key: c.key, state: 'claim', claim: c })));
+    expect(calls.length).toBe(before);
+    const portfolio = claimsFor(usePortfolioClaims.getState(), WALLET);
+    expect(portfolio).toEqual(claims);
+
+    const holdings = [...HOLDINGS, old, unlisted];
+    const merged = await run(holdings, portfolio);
+    const plain = await run(holdings);
+    const empty = await run([]);
+    // The same requests as without the claims, and as an empty wallet's; none names what Portfolio found.
+    expect(merged.urls).toEqual(plain.urls);
+    expect(merged.urls).toEqual(empty.urls);
+    for (const c of merged.read) for (const held of [OLD_ROUND, OLD_ASSET, UNLISTED]) expect(c.url).not.toContain(held);
+    // The lists' items, plus Portfolio's two.
+    const personal = (x: typeof merged) => x.items.filter((n) => n.scope === 'personal').map((n) => n.id).sort();
+    expect(personal(merged)).toEqual([...personal(plain), `claim:venue:${UNLISTED}:2`, `turbo:${OLD_ROUND}:1`].sort());
+    clearPortfolioClaims();
   });
 
   it('a list that fails comes back as null (the bell keeps what it had), not as an empty list', async () => {

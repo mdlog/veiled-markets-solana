@@ -34,8 +34,9 @@ import { claimLaunch, readLaunch, readOpenedMarket, type VenueLaunch } from '@/l
 import { pledgeAction, pledgeDue, pledgeDueText, type OpenedMarket } from '@/lib/solana/launch'
 import type { PrivateStep } from '@/lib/solana/private'
 import {
-  isClaimable, launchPledgeState, pmAmmShareState, turboStakeState, TURBO_ASSET, venueShareState, type RowState,
+  isClaimable, launchPledgeState, pmAmmShareState, positionKey, turboStakeState, TURBO_ASSET, venueShareState, type RowState,
 } from '@/lib/solana/position-state'
+import { claimSig, type PortfolioClaim } from '@/lib/solana/portfolio-claims'
 import { useBetsStore } from '@/lib/store'
 import { Dialog } from './Dialog'
 import { SideText } from './market-bits'
@@ -74,6 +75,8 @@ export interface VenueName {
   prices: number[]
   status: VenueStatus | null
   winner: number | null
+  /** Unix seconds it resolved or was cancelled, when it is final. */
+  resolvedAt: number | null
 }
 
 /** The venue markets by decimal id (empty while the venue flag is off); read again whenever `version` changes. */
@@ -87,7 +90,7 @@ export function useVenueNames(version?: unknown): Map<string, VenueName> {
         if (!live) return
         setNames(new Map(list.map((m) => {
           const d = venueDisplay(m)
-          return [m.market_id, { id: m.market_id, name: d.question, labels: d.labels, prices: m.prices, status: m.status, winner: m.winner }]
+          return [m.market_id, { id: m.market_id, name: d.question, labels: d.labels, prices: m.prices, status: m.status, winner: m.winner, resolvedAt: m.resolved_at }]
         })))
       })
       .catch(() => undefined)
@@ -102,17 +105,19 @@ const venueSide = (v: VenueName | undefined, outcome: number | undefined) =>
 
 // ------------------------------------------------------------------ positions
 
-// Where a position stands (lib/solana/position-state): the rows and the header's notifications share it.
-export { isClaimable, type RowState }
+// Where a position stands (lib/solana/position-state): the rows and the header's notifications share it, and a
+// position's key (the table's row key, and the key its row reports under).
+export { isClaimable, positionKey, type RowState }
 
-/** A position's key: the table's row key, and the key its row reports under. */
-export const positionKey = (p: PositionView) => `${p.kind ?? 2}:${p.marketId}:${p.outcome ?? p.side}`
-
-/** What a row tells the page: its state, what it is worth now and what a claim pays (micro-USDC, when known). */
+/**
+ * What a row tells the page: its state, what it is worth now and what a claim pays (micro-USDC, when known), and,
+ * while it is claimable, the claim as the page publishes it for the header's notifications (lib/solana/portfolio-claims).
+ */
 export interface RowReport {
   state: RowState
   value: number | null
   claim: number | null
+  notice?: PortfolioClaim | null
 }
 type Report = (key: string, r: RowReport) => void
 
@@ -227,11 +232,12 @@ function useClaim(run: (onStep: (s: PrivateStep) => void) => Promise<string>, af
   return { step, claimed, error, claim }
 }
 
-/** Reports a row's numbers to the page whenever they change. */
+/** Reports a row's numbers (and its claim) to the page whenever they change. */
 function useReport(report: Report, key: string, r: RowReport) {
+  const notice = claimSig(r.notice)
   useEffect(() => {
     report(key, r)
-  }, [report, key, r.state, r.value, r.claim]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [report, key, r.state, r.value, r.claim, notice]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /**
@@ -262,7 +268,15 @@ function VenueRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | un
   const refundMicro = typeof refund === 'bigint' ? Number(refund) : null
   const price = v ? (resolved ? (v.winner === outcome ? 1 : 0) : (v.prices[outcome - 1] ?? null)) : null
   const value = state === 'claimed' || state === 'lost' ? 0 : state === 'refund' ? refundMicro : price === null ? null : Number(p.shares) * price
-  useReport(report, positionKey(p), { state, value, claim: state === 'claim' ? Number(p.shares) : state === 'refund' ? refundMicro : null })
+  const key = positionKey(p)
+  useReport(report, key, {
+    state,
+    value,
+    claim: state === 'claim' ? Number(p.shares) : state === 'refund' ? refundMicro : null,
+    notice: isClaimable(state) && v
+      ? { type: 'venue', key, shares: p.shares, marketId: p.marketId, outcome, state, question: v.name, time: v.resolvedAt }
+      : null,
+  })
   const detail =
     state === 'claimed' ? 'Claimed: the USDC is in your private balance.'
       : state === 'claim' ? 'Won: each share pays 1 USDC.'
@@ -329,7 +343,13 @@ function PmAmmRow({ p, m, hidden, report }: { p: PositionView; m: Market | undef
   const state: RowState = c.claimed ? 'claimed' : state0
   const price = settled ? (won ? 1 : 0) : priceOf(m, p.side)
   const value = state === 'claimed' || state === 'lost' ? 0 : price === null ? null : Number(p.shares) * price
-  useReport(report, positionKey(p), { state, value, claim: state === 'claim' ? Number(p.shares) : null })
+  const key = positionKey(p)
+  useReport(report, key, {
+    state,
+    value,
+    claim: state === 'claim' ? Number(p.shares) : null,
+    notice: state === 'claim' && m ? { type: 'pmamm', key, shares: p.shares, marketId: p.marketId, side: p.side, name: m.name } : null,
+  })
   return (
     <PositionRow
       hidden={hidden(state)}
@@ -412,10 +432,14 @@ function TurboRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowState
   )
   const state: RowState = c.claimed ? 'claimed' : turboStakeState(due)
   const amount = due.amount === null ? null : Number(due.amount)
-  useReport(report, positionKey(p), {
+  const key = positionKey(p)
+  useReport(report, key, {
     state,
     value: state === 'claimed' || state === 'lost' ? 0 : amount ?? Number(p.shares),
     claim: isClaimable(state) ? amount : null,
+    notice: isClaimable(state) && r && due.amount !== null
+      ? { type: 'turbo', key, shares: p.shares, round: r.round, side, state, symbol: r.symbol, amount: due.amount, time: r.close_ts }
+      : null,
   })
   return (
     <PositionRow
@@ -484,10 +508,20 @@ function LaunchRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | u
   const opened = l?.status === 'graduated' && FEATURES.venueMarkets
   const state: RowState = c.claimed ? 'claimed' : launchPledgeState(due, l !== undefined)
   const amount = act?.amount ?? null
-  useReport(report, positionKey(p), {
+  const key = positionKey(p)
+  // The exit is a claim; a withdrawal after the deadline or a cancel is a refund (one while it funds is not owed).
+  const owedAs: 'exit' | 'expired' | 'cancelled' | null =
+    due.state === 'exit' ? 'exit' : due.state === 'withdraw' && due.why !== 'funding' ? due.why : null
+  useReport(report, key, {
     state,
     value: state === 'claimed' || state === 'lost' ? 0 : amount === null ? null : Number(amount),
     claim: isClaimable(state) && amount !== null ? Number(amount) : null,
+    notice: isClaimable(state) && l && owedAs && amount !== null
+      ? {
+          type: 'launch', key, shares: p.shares, marketId: p.marketId, due: owedAs, amount, question,
+          time: owedAs === 'exit' ? (m && m.resolvedAt > 0 ? m.resolvedAt + m.winnerClaimPriority : null) : owedAs === 'expired' ? l.funding_deadline : null,
+        }
+      : null,
   })
   return (
     <PositionRow
@@ -590,10 +624,18 @@ function EvidenceRow({ p, venues, hidden, report }: { p: PositionView; venues: M
   const claimable = !c.claimed && (due?.state === 'claim' || due?.state === 'refund')
   const receive = due && 'receive' in due ? (quoted?.receive ?? due.receive) : null
   const state: RowState = c.claimed || due?.state === 'claimed' ? 'claimed' : due?.state === 'claim' ? 'claim' : due?.state === 'refund' ? 'refund' : due?.state === 'lost' ? 'lost' : due ? 'open' : 'unknown'
-  useReport(report, positionKey(p), {
+  const key = positionKey(p)
+  useReport(report, key, {
     state,
     value: state === 'claimed' || state === 'lost' ? 0 : due && 'pay' in due ? Number(due.pay) : Number(p.shares),
     claim: claimable && receive !== null ? Number(receive) : null,
+    notice: isClaimable(state)
+      ? {
+          type: 'evidence', key, shares: p.shares, itemId, state, amount: receive,
+          question: v?.name ?? (marketId ? `Venue market #${marketId}` : `Evidence item ${itemId.slice(0, 8)}…`),
+          time: v?.resolvedAt ?? null,
+        }
+      : null,
   })
   return (
     <PositionRow

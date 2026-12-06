@@ -14,7 +14,10 @@ import { listTurboRounds, type TurboRound } from './turbo';
 import type { Market } from './types';
 import { listVenueMarkets } from './venue';
 
-/** How many of the newest turbo rounds are read (one page; the keeper opens a SOL and a BTC round every 5 minutes). */
+/**
+ * How many of the newest turbo rounds are read (one page; the keeper opens a SOL and a BTC round every 5 minutes). An
+ * older round of the wallet's is listed once Portfolio has read it by id (lib/solana/portfolio-claims): no request here.
+ */
 export const TURBO_ROUNDS_READ = 200;
 
 /** What one read returned; null where a read failed (the caller keeps what it had). */

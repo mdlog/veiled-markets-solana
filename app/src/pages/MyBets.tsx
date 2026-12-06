@@ -3,6 +3,10 @@
 //   summary   what the portfolio is worth, the private cash (Deposit, Withdraw) and what can be claimed
 //   tabs      Positions (every position, one action a row), Claimable (the rows owed something), History, Privacy
 //
+// The claimable rows are also published, in memory, to the header's notifications (lib/solana/portfolio-claims): each
+// row reads its own round, launch or item, where the bell reads whole lists only, so a claim found here is listed
+// there too.
+//
 // NEAR-origin: the NEAR app's MyBets page. Redesigned on 3 Dec 2026 at the user's request: the NEAR page's four stat
 // cards, performance chart and five bet-record tabs (Open Positions, Unredeemed, Resolved, History, Watchlist) read
 // records kept in browser storage, beside a second list read from the notes, so a claim showed up twice. Now there is
@@ -22,6 +26,7 @@ import {
 import { cn } from '@/lib/utils'
 import { FEATURES } from '@/lib/solana/config'
 import { useMarkets } from '@/lib/solana/market-hooks'
+import { claimSig, usePortfolioClaims } from '@/lib/solana/portfolio-claims'
 import { useVault } from '@/lib/solana/vault'
 
 type Tab = 'positions' | 'claimable' | 'history' | 'privacy'
@@ -53,7 +58,7 @@ export function MyBets() {
   const report = useCallback((key: string, r: RowReport) => {
     setReports((prev) => {
       const o = prev.get(key)
-      if (o && o.state === r.state && o.value === r.value && o.claim === r.claim) return prev
+      if (o && o.state === r.state && o.value === r.value && o.claim === r.claim && claimSig(o.notice) === claimSig(r.notice)) return prev
       return new Map(prev).set(key, r)
     })
   }, [])
@@ -76,6 +81,19 @@ export function MyBets() {
     }
     return { positions: value, claimCount, claimAmount }
   }, [positions, reports])
+
+  // What the rows found owed, for the header's notifications: one entry per position (a row not read yet keeps what it
+  // published before, a claimed one drops out). The vault clears it on lock, disconnect and wallet change.
+  const publishClaims = usePortfolioClaims((s) => s.publish)
+  const owner = vault.wallet
+  useEffect(() => {
+    if (!unlocked || !owner) return
+    publishClaims(owner, positions.map((p) => {
+      const key = positionKey(p)
+      const r = reports.get(key)
+      return { key, state: r?.state ?? 'unknown', claim: r?.notice ?? null }
+    }))
+  }, [unlocked, owner, positions, reports, publishClaims])
 
   const refresh = async () => {
     setRefreshing(true)

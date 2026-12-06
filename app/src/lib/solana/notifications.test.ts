@@ -1,13 +1,15 @@
 // The header's notifications, worked out from fake positions and public venue state: one case per kind, what the
-// data cannot back (no item), what a locked balance shows (public items only), the order, and stable ids. What a
-// position is owed comes from position-state, the same reading Portfolio's rows use; its cases are at the end.
+// data cannot back (no item), what a locked balance shows (public items only), the order, and stable ids. Then the
+// claims Portfolio's rows published (lib/solana/portfolio-claims): merged in once each, under the bell's own ids. What
+// a position is owed comes from position-state, the same reading Portfolio's rows use; its cases are at the end.
 import { describe, expect, it } from 'vitest';
 import type { VenueMarketSummary } from '@veiled/sdk/api/types';
 import type { PositionView } from './engine';
 import type { OpenedMarket } from './launch';
 import type { VenueLaunch } from './launches';
 import { CLAIMABLE_HREF, CLOSING_SOON_SEC, deriveNotifications, RECENT_SEC, type NotificationInput } from './notifications';
-import { launchPledgeState, pmAmmShareState, turboStakeState, venueShareState } from './position-state';
+import type { PortfolioClaim } from './portfolio-claims';
+import { launchPledgeState, pmAmmShareState, positionKey, turboStakeState, venueShareState } from './position-state';
 import { turboClaimable, turboDue, type TurboRound } from './turbo';
 import type { Market } from './types';
 import { VENUE_STATUS } from './venue-advance';
@@ -307,6 +309,119 @@ describe('deriveNotifications: public items and the locked balance', () => {
     expect(at(NOW)).toEqual(at(NOW + 300));
     // Once the market closes, its "closes soon" item goes away by itself.
     expect(at(NOW + 901)).toEqual(['watch-resolved:22']);
+  });
+});
+
+describe('deriveNotifications: the claims Portfolio’s rows found, merged in', () => {
+  const DAYS3 = 3 * 86_400;
+  /** A turbo stake and what Portfolio published for it, from the round its row read by id. */
+  const turboHeld = (r: TurboRound, side: 1 | 2, shares: bigint) => {
+    const p = pos({ kind: 4, marketId: r.asset_id, market: r.round, outcome: side, shares });
+    const due = turboDue(r, side, shares);
+    const claim: PortfolioClaim = {
+      type: 'turbo', key: positionKey(p), shares, round: r.round, side, state: due.state === 'won' ? 'claim' : 'refund', symbol: r.symbol, amount: due.amount!, time: r.close_ts,
+    };
+    return { p, claim };
+  };
+  const old = round({ round: 'RoundOld11111111111111111111111111111111111', asset_id: '501', symbol: 'SOL', close_ts: NOW - DAYS3, pools: { up: String(10n * U), down: String(8n * U) } });
+  const oldCancelled = round({ round: 'RoundOld22222222222222222222222222222222222', asset_id: '502', status: 'cancelled', winner: null, close_ts: NOW - DAYS3 - 300 });
+
+  it('claims the lists do not cover (turbo rounds past the newest, a market or launch the lists leave out, evidence): one item each', () => {
+    const won = turboHeld(old, 1, 10n * U);
+    const refunded = turboHeld(oldCancelled, 2, 3n * U);
+    const hidden = share('900', 2, 7n * U);
+    const cancelled = share('901', 1, 2n * U);
+    const pm = pos({ marketId: '77', side: 'no', shares: 4n * U });
+    const evidence = pos({ kind: 7, marketId: '12345', market: 'ItemPda1111111111111111111111111111111111111', shares: 2n * U });
+    const portfolio: PortfolioClaim[] = [
+      won.claim,
+      refunded.claim,
+      { type: 'venue', key: positionKey(hidden), shares: 7n * U, marketId: '900', outcome: 2, state: 'claim', question: 'Hidden market 900', time: NOW - 7_200 },
+      { type: 'venue', key: positionKey(cancelled), shares: 2n * U, marketId: '901', outcome: 1, state: 'refund', question: 'Hidden market 901', time: null },
+      { type: 'pmamm', key: positionKey(pm), shares: 4n * U, marketId: '77', side: 'no', name: 'pm-AMM 77' },
+      { type: 'evidence', key: positionKey(evidence), shares: 2n * U, itemId: '12345', state: 'claim', amount: 2_500_000n, question: 'Will SOL close above $60?', time: NOW - 100 },
+    ];
+    // The bell's lists have none of them: no rounds, no venue markets, no pm-AMM markets.
+    const items = deriveNotifications(input({ positions: [won.p, refunded.p, hidden, cancelled, pm, evidence], portfolio }));
+    expect(items).toEqual([
+      { id: 'claim:pmamm:77:no', kind: 'position-claim', scope: 'personal', time: null, message: 'You won on “pm-AMM 77”. Claim 4.00 USDC in Portfolio.', href: CLAIMABLE_HREF },
+      { id: 'refund:venue:901:1', kind: 'position-refund', scope: 'personal', time: null, message: '“Hidden market 901” is cancelled. Claim your refund in Portfolio.', href: CLAIMABLE_HREF },
+      {
+        id: 'claim:evidence:12345', kind: 'position-claim', scope: 'personal', time: NOW - 100,
+        message: 'Your evidence on “Will SOL close above $60?” pays out. Claim 2.50 USDC in Portfolio.', href: CLAIMABLE_HREF,
+      },
+      { id: 'claim:venue:900:2', kind: 'position-claim', scope: 'personal', time: NOW - 7_200, message: 'You won on “Hidden market 900”. Claim 7.00 USDC in Portfolio.', href: CLAIMABLE_HREF },
+      {
+        id: `turbo:${old.round}:1`, kind: 'turbo-claim', scope: 'personal', time: NOW - DAYS3,
+        message: 'You won your Solana Up or Down round. Claim 18.00 USDC in Portfolio.', href: CLAIMABLE_HREF,
+      },
+      {
+        id: `turbo:${oldCancelled.round}:2`, kind: 'turbo-refund', scope: 'personal', time: NOW - DAYS3 - 300,
+        message: 'Your Bitcoin Up or Down round is cancelled. Claim your stake back in Portfolio.', href: CLAIMABLE_HREF,
+      },
+    ]);
+  });
+
+  it('a claim the bell finds itself gets the same item from Portfolio (same id: its read mark carries over)', () => {
+    const r = round();
+    const held = turboHeld(r, 1, 10n * U);
+    const own = deriveNotifications(input({ positions: [held.p], rounds: [r] }));
+    expect(own.map((n) => n.id)).toEqual([`turbo:${r.round}:1`]);
+    // The round aged out of the newest rounds read: Portfolio's claim says the same thing, under the same id.
+    expect(deriveNotifications(input({ positions: [held.p], rounds: [], portfolio: [held.claim] }))).toEqual(own);
+  });
+
+  it('a claim found both ways shows once: the bell’s own, even where the two disagree', () => {
+    const r = round();
+    const held = turboHeld(r, 1, 10n * U);
+    const own = deriveNotifications(input({ positions: [held.p], rounds: [r] }));
+    expect(deriveNotifications(input({ positions: [held.p], rounds: [r], portfolio: [held.claim] }))).toEqual(own);
+    expect(deriveNotifications(input({ positions: [held.p], rounds: [r], portfolio: [{ ...held.claim, state: 'refund' }] }))).toEqual(own);
+
+    // A venue claim (id claim:…) and a refund for the same position (id refund:…): still one item.
+    const p = share('1', 1);
+    const v = venue({ market_id: '1', status: 'resolved', winner: 1, resolved_at: NOW - 60 });
+    const refund: PortfolioClaim = { type: 'venue', key: positionKey(p), shares: p.shares, marketId: '1', outcome: 1, state: 'refund', question: 'Q', time: null };
+    expect(deriveNotifications(input({ positions: [p], venues: [v], portfolio: [refund] })).map((n) => n.id)).toEqual(['claim:venue:1:1']);
+  });
+
+  it('only while the wallet holds the position at that size; nothing while locked; none published is today’s list', () => {
+    const held = turboHeld(old, 1, 10n * U);
+    expect(deriveNotifications(input({ positions: [], portfolio: [held.claim] }))).toEqual([]);
+    expect(deriveNotifications(input({ positions: [{ ...held.p, shares: 11n * U }], portfolio: [held.claim] }))).toEqual([]);
+    expect(deriveNotifications(input({ positions: null, portfolio: [held.claim] }))).toEqual([]);
+    const r = round();
+    const live = turboHeld(r, 1, 10n * U);
+    expect(deriveNotifications(input({ positions: [live.p], rounds: [r], portfolio: [] }))).toEqual(deriveNotifications(input({ positions: [live.p], rounds: [r] })));
+  });
+
+  it('launch pledges: one item per launch, a withdrawal on any side says it, else the sides’ exits add up; once with the bell’s own', () => {
+    const yes = pledge('600', 1, 40n * U);
+    const no = pledge('600', 2, 25n * U);
+    const exit = (p: PositionView, amount: bigint): PortfolioClaim => ({
+      type: 'launch', key: positionKey(p), shares: p.shares, marketId: '600', due: 'exit', amount, question: 'Unlisted launch', time: NOW - 100,
+    });
+    expect(deriveNotifications(input({ positions: [yes, no], portfolio: [exit(yes, 30n * U), exit(no, 5n * U)] }))).toEqual([
+      {
+        id: 'launch-exit:600', kind: 'launch-exit', scope: 'personal', time: NOW - 100,
+        message: 'Your pledge on “Unlisted launch” can exit for 35.00 USDC. Exit in Portfolio.', href: CLAIMABLE_HREF,
+      },
+    ]);
+
+    const a = pledge('601', 1, 5n * U);
+    const b = pledge('601', 2, 5n * U);
+    const expired: PortfolioClaim = { type: 'launch', key: positionKey(b), shares: b.shares, marketId: '601', due: 'expired', amount: 5n * U, question: 'Old launch', time: NOW - 500 };
+    expect(deriveNotifications(input({ positions: [a, b], portfolio: [expired] }))).toEqual([
+      {
+        id: 'launch-expired:601', kind: 'launch-expired', scope: 'personal', time: NOW - 500,
+        message: '“Old launch” closed without opening its market. Withdraw your pledge in full in Portfolio.', href: CLAIMABLE_HREF,
+      },
+    ]);
+
+    // The bell's list has the launch: its own item, once (even with Portfolio saying "cancelled").
+    const listed = launch({ market_id: '601', status: 'expired', funding_deadline: NOW - 500 });
+    const items = deriveNotifications(input({ positions: [a, b], launches: [listed], portfolio: [expired, { ...expired, key: positionKey(a), due: 'cancelled' }] }));
+    expect(items.map((n) => n.id)).toEqual(['launch-expired:601']);
   });
 });
 

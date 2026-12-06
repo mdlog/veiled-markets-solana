@@ -1,5 +1,6 @@
 // The vault: the unlocked private session. Keys come from one wallet signature, live in a ref (memory only, never in
-// React state, storage or the network) and are wiped on lock, disconnect or account change.
+// React state, storage or the network) and are wiped on lock, disconnect or account change, with what Portfolio's rows
+// published for the header's notifications (lib/solana/portfolio-claims).
 //
 // NEAR-origin: web/src/private/vault.tsx, with this app's wallet store and engine. The methods are the same, plus the
 // pm-AMM market shape the trade panel passes.
@@ -11,6 +12,7 @@ import { getEngine, type ActionResult, type OnStep, type OwnedNote, type Private
 import { cachedKeys, lockKeys, unlockKeys, type NoteKeys } from './private';
 import { mockChain } from './mock/chain';
 import { notifyNotesChanged } from './notes-store';
+import { clearPortfolioClaims } from './portfolio-claims';
 
 export type VaultStatus = 'no-wallet' | 'locked' | 'unlocking' | 'syncing' | 'ready' | 'error';
 
@@ -53,6 +55,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const lock = useCallback(() => {
     keys.current = null;
     lockKeys();
+    clearPortfolioClaims();
     setSnapshot(null);
     setKeyId(null);
     setError(null);

@@ -1,6 +1,7 @@
 // The header bell's notifications as a React hook: the public lists read about every 30 s while the tab is visible
 // (lib/solana/notifications-source.ts, the same requests for every visitor), the wallet's own positions from the
-// unlocked vault (memory only), the watchlist from this browser, worked out by lib/solana/notifications.ts. The read
+// unlocked vault (memory only), the claims Portfolio's rows found this session (lib/solana/portfolio-claims, memory
+// only, no request of their own), the watchlist from this browser, worked out by lib/solana/notifications.ts. The read
 // marks and first-seen times are kept per wallet in localStorage (lib/solana/notifications-store.ts).
 //
 // Browser notifications are opt-in (useUIStore systemNotifications, off by default): once on and permitted, each item
@@ -15,6 +16,7 @@ import {
   BOOKMARKS_KEY, loadReadState, readWatchlist, saveReadState, storageKey, storedId, unreadOf, withRead, withSeen,
   type ReadState,
 } from './notifications-store';
+import { claimsFor, usePortfolioClaims } from './portfolio-claims';
 import { useVault } from './vault';
 
 /** How often the public lists are read again. */
@@ -93,6 +95,8 @@ export function useNotifications(open: (href: string | null) => void): Notificat
   const unlocked = vault.status === 'ready' && !!vault.snapshot;
   const positions = unlocked ? vault.snapshot!.positions : null;
   const key = storageKey(vault.wallet);
+  // Portfolio's claims for this wallet: empty until Portfolio is opened in this tab.
+  const portfolio = usePortfolioClaims((s) => claimsFor(s, vault.wallet));
   const systemOn = useUIStore((s) => s.systemNotifications);
   const setSystemOn = useUIStore((s) => s.setSystemNotifications);
   const [permission, setPermission] = useState<SystemPermission>(systemPermission);
@@ -155,8 +159,8 @@ export function useNotifications(open: (href: string | null) => void): Notificat
   }, [unlocked, key]);
 
   const derived = useMemo(
-    () => deriveNotifications({ now, positions, ...sources, watchlist, newLaunches: FEATURES.launches }),
-    [now, positions, sources, watchlist],
+    () => deriveNotifications({ now, positions, ...sources, watchlist, newLaunches: FEATURES.launches, portfolio }),
+    [now, positions, sources, watchlist, portfolio],
   );
   const ids = useMemo(() => derived.map((n) => storedId(key, n.id)), [derived, key]);
 

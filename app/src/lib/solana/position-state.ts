@@ -2,13 +2,22 @@
 // Pure: Portfolio's position rows (components/solana/PrivateAccount.tsx) and the header's notifications
 // (lib/solana/notifications.ts) read the same market data through these, so the two never disagree on what is owed.
 import type { VenueStatus } from '@veiled/sdk/api/types';
+import type { PositionView } from './engine';
 import { pledgeAction, type PledgeDue } from './launch';
 import type { TurboDue } from './turbo';
 import type { Market } from './types';
 
 /** Where a position stands: open, owed (a claim or a refund), lost, or already claimed in this tab. */
 export type RowState = 'open' | 'claim' | 'refund' | 'lost' | 'claimed' | 'unknown';
-export const isClaimable = (s: RowState) => s === 'claim' || s === 'refund';
+/** The states that owe the wallet something: a claim or a refund. */
+export type Owed = Extract<RowState, 'claim' | 'refund'>;
+export const isClaimable = (s: RowState): s is Owed => s === 'claim' || s === 'refund';
+
+/**
+ * A position's key: Portfolio's row key, the key its row reports under, and what the header's notifications match
+ * Portfolio's claims to the wallet's positions by (lib/solana/portfolio-claims).
+ */
+export const positionKey = (p: Pick<PositionView, 'kind' | 'marketId' | 'outcome' | 'side'>) => `${p.kind ?? 2}:${p.marketId}:${p.outcome ?? p.side}`;
 
 /** The turbo feeds' assets by symbol, as the turbo pages name them. */
 export const TURBO_ASSET: Record<string, string> = { BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana' };

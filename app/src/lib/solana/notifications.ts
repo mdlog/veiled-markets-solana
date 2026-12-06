@@ -7,6 +7,11 @@
 // a market closed). What a position is owed comes from lib/solana/position-state, the same reading Portfolio's rows
 // use.
 //
+// Portfolio reads each held turbo round, launch and evidence item by id, where the bell reads whole lists (the newest
+// turbo rounds only). Once Portfolio has been opened in this tab, its claimable rows are merged in too
+// (lib/solana/portfolio-claims, in memory): one item per claim the bell's own lists do not already give, under the id
+// the bell gives the same claim, and only while the wallet still holds that position at that size.
+//
 //   personal  a position to claim or refund; a turbo round of yours that settled; a launch you pledged on that opened
 //             its market, closed without opening, was cancelled, or whose exit is ready; a market you hold that
 //             closes within the hour
@@ -18,7 +23,10 @@ import { KIND } from './config';
 import { formatUsdc } from './format';
 import { pledgeDue, type LaunchSide, type OpenedMarket } from './launch';
 import { fundingLaunches, type VenueLaunch } from './launches';
-import { isClaimable, launchPledgeState, pmAmmShareState, turboStakeState, TURBO_ASSET, venueShareState } from './position-state';
+import type { PortfolioClaim } from './portfolio-claims';
+import {
+  isClaimable, launchPledgeState, pmAmmShareState, positionKey, turboStakeState, TURBO_ASSET, venueShareState, type Owed,
+} from './position-state';
 import { turboDue, type TurboRound } from './turbo';
 import type { Market } from './types';
 import { venueDisplay } from './venue';
@@ -77,6 +85,11 @@ export interface NotificationInput {
   watchlist: readonly string[];
   /** Whether to list launches still collecting pledges (FEATURES.launches). */
   newLaunches?: boolean;
+  /**
+   * What Portfolio's rows found owed this session, for this wallet (lib/solana/portfolio-claims); none until Portfolio
+   * is opened. Each is listed only while `positions` holds its position at the same size.
+   */
+  portfolio?: readonly PortfolioClaim[];
   /** A time of day, as the messages say it (defaults to the browser's hh:mm). */
   clock?: (unixSec: number) => string;
 }
@@ -86,6 +99,65 @@ export const clockTime = (unixSec: number): string =>
   new Date(unixSec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 const quoted = (q: string) => `“${q}”`;
+
+// ---- the owed items, worded once: the bell's own lists and Portfolio's claims make them the same way, same ids
+
+const venueItem = (marketId: string, outcome: number, state: Owed, question: string, shares: bigint, time: number | null): AppNotification =>
+  state === 'claim'
+    ? {
+        id: `claim:venue:${marketId}:${outcome}`, kind: 'position-claim', scope: 'personal', time,
+        message: `You won on ${quoted(question)}. Claim ${formatUsdc(shares)} in Portfolio.`, href: CLAIMABLE_HREF,
+      }
+    : {
+        id: `refund:venue:${marketId}:${outcome}`, kind: 'position-refund', scope: 'personal', time,
+        message: `${quoted(question)} is cancelled. Claim your refund in Portfolio.`, href: CLAIMABLE_HREF,
+      };
+
+const pmAmmItem = (marketId: string, side: 'yes' | 'no', name: string, shares: bigint): AppNotification => ({
+  id: `claim:pmamm:${marketId}:${side}`, kind: 'position-claim', scope: 'personal', time: null,
+  message: `You won on ${quoted(name)}. Claim ${formatUsdc(shares)} in Portfolio.`, href: CLAIMABLE_HREF,
+});
+
+const turboItem = (round: string, side: 1 | 2, state: Owed, symbol: string, amount: bigint, time: number | null): AppNotification => {
+  const name = `${TURBO_ASSET[symbol] ?? symbol} Up or Down round`;
+  return state === 'claim'
+    ? {
+        id: `turbo:${round}:${side}`, kind: 'turbo-claim', scope: 'personal', time,
+        message: `You won your ${name}. Claim ${formatUsdc(amount)} in Portfolio.`, href: CLAIMABLE_HREF,
+      }
+    : {
+        id: `turbo:${round}:${side}`, kind: 'turbo-refund', scope: 'personal', time,
+        message: `Your ${name} is cancelled. Claim your stake back in Portfolio.`, href: CLAIMABLE_HREF,
+      };
+};
+
+const launchWithdrawItem = (id: string, why: 'expired' | 'cancelled', question: string, time: number | null): AppNotification =>
+  why === 'cancelled'
+    ? {
+        id: `launch-cancelled:${id}`, kind: 'launch-cancelled', scope: 'personal', time,
+        message: `${quoted(question)} is cancelled. Withdraw your pledge in full in Portfolio.`, href: CLAIMABLE_HREF,
+      }
+    : {
+        id: `launch-expired:${id}`, kind: 'launch-expired', scope: 'personal', time,
+        message: `${quoted(question)} closed without opening its market. Withdraw your pledge in full in Portfolio.`, href: CLAIMABLE_HREF,
+      };
+
+const launchExitItem = (id: string, question: string, amount: bigint, time: number | null): AppNotification => ({
+  id: `launch-exit:${id}`, kind: 'launch-exit', scope: 'personal', time,
+  message: `Your pledge on ${quoted(question)} can exit for ${formatUsdc(amount)}. Exit in Portfolio.`, href: CLAIMABLE_HREF,
+});
+
+/** An evidence stake's claim (only Portfolio reads evidence items, so only its claims make these). */
+const evidenceItem = (itemId: string, state: Owed, question: string, amount: bigint | null, time: number | null): AppNotification =>
+  state === 'claim'
+    ? {
+        id: `claim:evidence:${itemId}`, kind: 'position-claim', scope: 'personal', time,
+        message: `Your evidence on ${quoted(question)} pays out. Claim ${amount === null ? 'it' : formatUsdc(amount)} in Portfolio.`, href: CLAIMABLE_HREF,
+      }
+    : {
+        id: `refund:evidence:${itemId}`, kind: 'position-refund', scope: 'personal', time,
+        message: `${quoted(question)} is cancelled. Claim your evidence stake back in Portfolio.`, href: CLAIMABLE_HREF,
+      };
 
 /** Whether a venue market still trades now (its phase when the API sends one, else its stored status). */
 const trading = (s: VenueMarketSummary) => (s.phase ? s.phase === 'trading' : s.status === 'active');
@@ -120,13 +192,15 @@ export function deriveNotifications(input: NotificationInput): AppNotification[]
   // ---- personal: only from the unlocked wallet's own positions
   const held = new Set<string>();
   if (positions) {
+    // The positions an owed item was listed for from the lists: Portfolio's claim for one of them adds nothing.
+    const listed = new Set<string>();
     const pmamm = new Map(input.pmamm.map((m) => [m.marketId, m]));
     const roundBy = new Map<string, TurboRound>();
     for (const r of input.rounds) {
       roundBy.set(r.round, r);
       roundBy.set(r.asset_id, r);
     }
-    const pledges = new Map<string, { side: LaunchSide; units: bigint }[]>();
+    const pledges = new Map<string, { side: LaunchSide; units: bigint; key: string }[]>();
 
     for (const p of positions) {
       if (isVenueHolding(p)) held.add(p.marketId);
@@ -134,25 +208,13 @@ export function deriveNotifications(input: NotificationInput): AppNotification[]
         const s = venues.get(p.marketId);
         const state = venueShareState(s, p.outcome!);
         if (!s || !isClaimable(state)) continue;
-        const question = quoted(venueDisplay(s).question);
-        push(
-          state === 'claim'
-            ? {
-                id: `claim:venue:${p.marketId}:${p.outcome}`, kind: 'position-claim', scope: 'personal', time: s.resolved_at,
-                message: `You won on ${question}. Claim ${formatUsdc(p.shares)} in Portfolio.`, href: CLAIMABLE_HREF,
-              }
-            : {
-                id: `refund:venue:${p.marketId}:${p.outcome}`, kind: 'position-refund', scope: 'personal', time: s.resolved_at,
-                message: `${question} is cancelled. Claim your refund in Portfolio.`, href: CLAIMABLE_HREF,
-              },
-        );
+        listed.add(positionKey(p));
+        push(venueItem(p.marketId, p.outcome!, state, venueDisplay(s).question, p.shares, s.resolved_at));
       } else if (isPmAmm(p)) {
         const m = pmamm.get(p.marketId);
         if (!m || pmAmmShareState(m, p.side) !== 'claim') continue;
-        push({
-          id: `claim:pmamm:${p.marketId}:${p.side}`, kind: 'position-claim', scope: 'personal', time: null,
-          message: `You won on ${quoted(m.name)}. Claim ${formatUsdc(p.shares)} in Portfolio.`, href: CLAIMABLE_HREF,
-        });
+        listed.add(positionKey(p));
+        push(pmAmmItem(p.marketId, p.side, m.name, p.shares));
       } else if (isTurbo(p)) {
         const r = roundBy.get(p.market ?? '') ?? roundBy.get(p.marketId);
         if (!r) continue;
@@ -160,20 +222,10 @@ export function deriveNotifications(input: NotificationInput): AppNotification[]
         const due = turboDue(r, side, p.shares);
         const state = turboStakeState(due);
         if (!isClaimable(state)) continue;
-        const name = `${TURBO_ASSET[r.symbol] ?? r.symbol} Up or Down round`;
-        push(
-          state === 'claim'
-            ? {
-                id: `turbo:${r.round}:${side}`, kind: 'turbo-claim', scope: 'personal', time: r.close_ts,
-                message: `You won your ${name}. Claim ${formatUsdc(due.amount ?? 0n)} in Portfolio.`, href: CLAIMABLE_HREF,
-              }
-            : {
-                id: `turbo:${r.round}:${side}`, kind: 'turbo-refund', scope: 'personal', time: r.close_ts,
-                message: `Your ${name} is cancelled. Claim your stake back in Portfolio.`, href: CLAIMABLE_HREF,
-              },
-        );
+        listed.add(positionKey(p));
+        push(turboItem(r.round, side, state, r.symbol, due.amount ?? 0n, r.close_ts));
       } else if (isPledge(p)) {
-        pledges.set(p.marketId, [...(pledges.get(p.marketId) ?? []), { side: p.outcome === 2 ? 2 : 1, units: p.shares }]);
+        pledges.set(p.marketId, [...(pledges.get(p.marketId) ?? []), { side: p.outcome === 2 ? 2 : 1, units: p.shares, key: positionKey(p) }]);
       }
     }
 
@@ -184,30 +236,17 @@ export function deriveNotifications(input: NotificationInput): AppNotification[]
       if (l.status === 'graduated') held.add(id);
       const m = input.opened.get(id) ?? null;
       const dues = sides.map((x) => pledgeDue(l, m, x.side, x.units, now));
-      const question = quoted(launchQuestion(l));
       const withdraw = dues.find((d) => d.state === 'withdraw' && d.why !== 'funding');
-      if (withdraw?.state === 'withdraw') {
-        push(
-          withdraw.why === 'cancelled'
-            ? {
-                id: `launch-cancelled:${id}`, kind: 'launch-cancelled', scope: 'personal', time: null,
-                message: `${question} is cancelled. Withdraw your pledge in full in Portfolio.`, href: CLAIMABLE_HREF,
-              }
-            : {
-                id: `launch-expired:${id}`, kind: 'launch-expired', scope: 'personal', time: l.funding_deadline,
-                message: `${question} closed without opening its market. Withdraw your pledge in full in Portfolio.`, href: CLAIMABLE_HREF,
-              },
-        );
+      if (withdraw?.state === 'withdraw' && withdraw.why !== 'funding') {
+        for (const x of sides) listed.add(x.key);
+        push(launchWithdrawItem(id, withdraw.why, launchQuestion(l), withdraw.why === 'cancelled' ? null : l.funding_deadline));
         continue;
       }
       const exits = dues.filter((d) => launchPledgeState(d, true) === 'claim');
       if (exits.length) {
         const amount = exits.reduce((s, d) => s + (d.state === 'exit' ? d.amount : 0n), 0n);
-        push({
-          id: `launch-exit:${id}`, kind: 'launch-exit', scope: 'personal',
-          time: m && m.resolvedAt > 0 ? m.resolvedAt + m.winnerClaimPriority : null,
-          message: `Your pledge on ${question} can exit for ${formatUsdc(amount)}. Exit in Portfolio.`, href: CLAIMABLE_HREF,
-        });
+        for (const x of sides) listed.add(x.key);
+        push(launchExitItem(id, launchQuestion(l), amount, m && m.resolvedAt > 0 ? m.resolvedAt + m.winnerClaimPriority : null));
         continue;
       }
       const s = venues.get(id);
@@ -215,8 +254,34 @@ export function deriveNotifications(input: NotificationInput): AppNotification[]
       if (l.status === 'graduated' && recent && !(s && final(s))) {
         push({
           id: `launch-opened:${id}`, kind: 'launch-opened', scope: 'personal', time: l.graduated_at,
-          message: `${question} opened its market. Your pledge now holds shares and liquidity.`, href: `/market/${id}`,
+          message: `${quoted(launchQuestion(l))} opened its market. Your pledge now holds shares and liquidity.`, href: `/market/${id}`,
         });
+      }
+    }
+
+    // What Portfolio's rows found owed that the lists above did not give (an older turbo round, a market or launch
+    // the lists leave out, an evidence stake): one item each, a launch's sides in one, while the wallet holds them.
+    if (input.portfolio?.length) {
+      const holding = new Map(positions.map((p) => [positionKey(p), p.shares]));
+      const launchClaims = new Map<string, Extract<PortfolioClaim, { type: 'launch' }>[]>();
+      for (const c of input.portfolio) {
+        if (holding.get(c.key) !== c.shares || listed.has(c.key)) continue;
+        switch (c.type) {
+          case 'venue': push(venueItem(c.marketId, c.outcome, c.state, c.question, c.shares, c.time)); break;
+          case 'pmamm': push(pmAmmItem(c.marketId, c.side, c.name, c.shares)); break;
+          case 'turbo': push(turboItem(c.round, c.side, c.state, c.symbol, c.amount, c.time)); break;
+          case 'evidence': push(evidenceItem(c.itemId, c.state, c.question, c.amount, c.time)); break;
+          case 'launch': launchClaims.set(c.marketId, [...(launchClaims.get(c.marketId) ?? []), c]); break;
+        }
+      }
+      // As for the lists: a withdrawal (any side) says it for the launch, else the sides' exits add up.
+      for (const [id, cs] of launchClaims) {
+        const withdraw = cs.find((c) => c.due !== 'exit');
+        if (withdraw && withdraw.due !== 'exit') {
+          push(launchWithdrawItem(id, withdraw.due, withdraw.question, withdraw.time));
+        } else {
+          push(launchExitItem(id, cs[0]!.question, cs.reduce((s, c) => s + c.amount, 0n), cs.find((c) => c.time !== null)?.time ?? null));
+        }
       }
     }
 
