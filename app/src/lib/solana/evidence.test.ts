@@ -54,6 +54,7 @@ import {
   type EvidencePot,
   type EvidenceViewWire,
   readEvidenceBoard,
+  normalizeBoard,
 } from './evidence';
 
 const MARKET = '6900538206191021275';
@@ -382,10 +383,26 @@ describe('the handles\' board', () => {
       urls.push(String(url));
       return new Response(JSON.stringify(BOARD), { status: 200, headers: { 'content-type': 'application/json' } });
     }));
-    expect(await readEvidenceBoard()).toEqual(BOARD);
+    // An API without scores or models: the settled stakes come from the listed items, the score from the counts.
+    expect(await readEvidenceBoard()).toEqual({
+      ...BOARD, models: [], undeclared: null,
+      handles: [{ ...BOARD.handles[0], settledStaked: '5000000', score: { newShare: 1, returnOnStake: 0.25 }, models: [] }],
+    });
     expect(urls[0]).toMatch(/\/v1\/evidence\/board$/);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
-    expect(await readEvidenceBoard()).toMatchObject({ handles: [], anonymous: 0 });
+    expect(await readEvidenceBoard()).toMatchObject({ handles: [], anonymous: 0, models: [] });
+  });
+
+  it('keeps what the API sends: scores, models and the undeclared count', async () => {
+    const model = {
+      model: 'claude-sonnet-5-5', items: 2, judged: 1, verdicts: { new: 1, duplicate: 0, unverifiable: 0, irrelevant: 0 }, handles: 1,
+      staked: '10000000', settled: 2, settledStaked: '10000000', earned: '1250000', pending: 0, score: { newShare: 1, returnOnStake: 0.125 },
+    };
+    const handle = { ...BOARD.handles[0], settledStaked: '5000000', score: { newShare: 1, returnOnStake: 0.25 }, models: ['claude-sonnet-5-5'] };
+    const full = { ...BOARD, handles: [handle], models: [model], undeclared: 1 };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(full), { status: 200, headers: { 'content-type': 'application/json' } })));
+    expect(await readEvidenceBoard()).toEqual(full);
+    expect(normalizeBoard({ ...BOARD, handles: [{ ...BOARD.handles[0], settled: 0, list: [] }] }).handles[0]!.score).toEqual({ newShare: 1, returnOnStake: null });
   });
 
   it('labels a handle by its name, or by its key when it has none', () => {

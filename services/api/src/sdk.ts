@@ -44,7 +44,7 @@ export { ACTION as SDK_ACTION, KIND, VENUE_PROGRAM_ID as SDK_VENUE_PROGRAM_ID } 
 export {
   EVIDENCE_ITEM_BYTES, EVIDENCE_ITEM_LEGACY_BYTES, EVIDENCE_POT_BYTES, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator,
   evidenceAdvanceDue, evidenceAuthorBlind, evidenceClaimPayout, evidenceContentHash, evidenceItemAddress, evidenceItemId, evidenceItemPayout,
-  evidencePotAddress, VERDICT, type EvidenceItem, type EvidencePot,
+  evidencePotAddress, VERDICT, type EvidenceItem, type EvidencePot, checkDeclaration, evidenceDeclarationHash, type EvidenceDeclaration,
 } from '../../../packages/sdk/src/venue/evidence.js';
 // Evidence handles (optional, the sender's choice): the naming rule and the two ed25519 checks.
 export {

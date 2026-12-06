@@ -63,6 +63,11 @@ export interface ApiContent {
    * key, and the judge never sees who sent the item.
    */
   blind?: string;
+  /**
+   * For an item that declares a model: sha256 of the declaration (so the hash can be checked). The API never sends the
+   * declaration itself, and the judge never sees what the sender says it ran.
+   */
+  declared?: string;
 }
 
 /** The market body behind `Market.metadata_hash` (GET /v1/venue/metadata/:hash). */
@@ -226,7 +231,10 @@ export class HttpEvidenceApi implements EvidenceApi {
     if (r.status === 404) return null;
     if (r.status !== 200) throw new HttpError(r.status, why(r.status, r.body));
     const b = r.body as ApiContent;
-    return { note: b.note, links: b.links, salt: b.salt, ...(typeof b.blind === 'string' ? { blind: b.blind } : {}) };
+    return {
+      note: b.note, links: b.links, salt: b.salt, ...(typeof b.blind === 'string' ? { blind: b.blind } : {}),
+      ...(typeof b.declared === 'string' ? { declared: b.declared } : {}),
+    };
   }
 
   async postReceipt(rec: ReceiptPost): Promise<void> {

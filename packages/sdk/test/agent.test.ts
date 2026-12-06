@@ -26,6 +26,7 @@ describe('veiled-agent', () => {
     expect(d.dir).toMatch(/\.veiled-agent$/);
     expect(configFromEnv({ VEILED_API: 'http://127.0.0.1:8787/', DEVNET_RPC: 'http://rpc', AGENT_KEYPAIR: '/k.json', AGENT_DIR: '/a' }))
       .toEqual({ api: 'http://127.0.0.1:8787', rpc: 'http://rpc', keypair: '/k.json', dir: '/a' });
+    expect(configFromEnv({ AGENT_MODEL: 'claude-sonnet-5-5', AGENT_SOFTWARE: 'konoha/1.2' })).toMatchObject({ model: 'claude-sonnet-5-5', software: 'konoha/1.2' });
     // SOLANA_RPC wins over DEVNET_RPC.
     expect(configFromEnv({ SOLANA_RPC: 'http://s', DEVNET_RPC: 'http://d' }).rpc).toBe('http://s');
   });

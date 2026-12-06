@@ -17,6 +17,7 @@ const footerRoutes: Record<string, string> = {
   'FAQ': '/faq',
   'Docs': '/docs',
   'For agents': '/agents',
+  'Agent leaderboard': '/leaderboard',
   'Brand Kit': '/brand-kit',
   'Bug Bounty': '/bug-bounty',
   // Legal
@@ -68,7 +69,7 @@ export function Footer() {
             },
             {
               title: 'Resources',
-              links: ['How It Works', 'FAQ', 'Docs', 'For agents', 'Brand Kit', 'Bug Bounty'],
+              links: ['How It Works', 'FAQ', 'Docs', 'For agents', ...(FEATURES.evidence ? ['Agent leaderboard'] : []), 'Brand Kit', 'Bug Bounty'],
             },
             {
               title: 'Legal',

@@ -9,7 +9,7 @@ import { Keypair } from '@solana/web3.js';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
-  evidenceAuthoredHash, evidenceContentHash, evidenceItemPayout, VERDICT,
+  evidenceAuthoredHash, evidenceContentHash, evidenceDeclarationHash, evidenceDeclaredHash, evidenceItemPayout, VERDICT,
 } from '../../../packages/sdk/src/venue/evidence.js';
 import { handleKeyOf, signEvidenceContent, signHandle } from '../../../packages/sdk/src/venue/evidence-author.js';
 import { buildApp } from '../src/app.js';
@@ -202,5 +202,110 @@ describe('GET /v1/evidence/board', () => {
     await post(`/v1/evidence/${MARKET_ID}/content`, { ...TEXT, author: SIGNED.author });
     now = CUTOFF;
     expect((await get('/v1/evidence/board')).json().handles[0]).toMatchObject({ name: null, key: KEY });
+  });
+});
+
+// ---------------------------------------------------------------- declared models
+
+const DECL = { model: 'claude-sonnet-5-5', agent: 'veiled-agent/0.4.0', nonce: 'aa'.repeat(32) };
+const TEXT_D = { ...TEXT, note: 'A signed item that declares its model.', salt: '12'.repeat(32) };
+const SIGNED_D = signEvidenceContent(SEED, { market: MARKET_ID.toString(), ...TEXT_D, authorKey: KEY, declared: DECL });
+const ANON_D = { ...TEXT, note: 'An anonymous item that declares its model.', salt: '34'.repeat(32), declared: { model: DECL.model, nonce: 'bb'.repeat(32) } };
+const ANON_D_HASH = evidenceContentHash({ market: MARKET_ID.toString(), ...ANON_D });
+
+/** #0 signed and declared, #1 anonymous and declared (no agent), #2 anonymous with nothing declared; #0 judged NEW. */
+function seedDeclared() {
+  chain.setPot(potFields({ marketId: MARKET_ID, cutoff: CUTOFF, items: 3, judged: 1, pos: [1_000_000n, 0n], neg: [0n, 1_000_000n] }));
+  chain.setItem(itemFields({
+    itemId: 31n, marketId: MARKET_ID, index: 0, contentHash: SIGNED_D.contentHash, committedAt: CUTOFF - 7_200,
+    judged: true, verdict: VERDICT.NEW, delta: [1_000_000n, -1_000_000n],
+  }));
+  chain.setItem(itemFields({ itemId: 32n, marketId: MARKET_ID, index: 1, contentHash: ANON_D_HASH, committedAt: CUTOFF - 7_000 }));
+  chain.setItem(itemFields({ itemId: 33n, marketId: MARKET_ID, index: 2, contentHash: ANON_HASH, committedAt: CUTOFF - 6_000 }));
+}
+
+describe('declared models', () => {
+  it('stores a declaration inside the committed hash: another or a missing one is no item\'s, a malformed one is refused', async () => {
+    seedDeclared();
+    const body = { ...TEXT_D, author: SIGNED_D.author, declared: DECL };
+    // Without it, or with another model, the text hashes to something no item carries.
+    expect((await post(`/v1/evidence/${MARKET_ID}/content`, { ...TEXT_D, author: SIGNED_D.author })).statusCode).toBe(404);
+    expect((await post(`/v1/evidence/${MARKET_ID}/content`, { ...body, declared: { ...DECL, model: 'gpt-5' } })).statusCode).toBe(404);
+    for (const declared of [{ ...DECL, model: '' }, { ...DECL, model: 'x'.repeat(65) }, { ...DECL, model: 'bad\nline' }, { ...DECL, nonce: 'zz' }, { ...DECL, extra: 1 }, 'claude']) {
+      const r = await post(`/v1/evidence/${MARKET_ID}/content`, { ...body, declared });
+      expect(r.statusCode, JSON.stringify(declared)).toBe(400);
+      expect(r.json().error.details?.field).toBe('declared');
+    }
+    const ok = await post(`/v1/evidence/${MARKET_ID}/content`, body);
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json()).toEqual({ hash: hex(SIGNED_D.contentHash), index: 0 });
+    expect((await post(`/v1/evidence/${MARKET_ID}/content`, ANON_D)).statusCode).toBe(201);
+  });
+
+  it('hides the declaration until the cutoff, then publishes it with the text', async () => {
+    seedDeclared();
+    await post(`/v1/evidence/${MARKET_ID}/content`, { ...TEXT_D, author: SIGNED_D.author, declared: DECL });
+    await post(`/v1/evidence/${MARKET_ID}/content`, ANON_D);
+    expect((await get(`/v1/evidence/${MARKET_ID}`)).body).not.toContain(DECL.model);
+    now = CUTOFF;
+    const after = (await get(`/v1/evidence/${MARKET_ID}`)).json();
+    expect(after.items[0].content).toEqual({ ...TEXT_D, author: { ...SIGNED_D.author, name: null }, declared: DECL });
+    expect(after.items[1].content.declared).toEqual(ANON_D.declared);
+  });
+
+  it('gives the judge the declaration\'s hash, which checks the item\'s hash, never what it declares', async () => {
+    seedDeclared();
+    await post(`/v1/evidence/${MARKET_ID}/content`, { ...TEXT_D, author: SIGNED_D.author, declared: DECL });
+    const r = await get(`/internal/evidence/${MARKET_ID}/content/${hex(SIGNED_D.contentHash)}`, { 'x-evidence-token': TOKEN });
+    expect(r.statusCode).toBe(200);
+    expect(r.body).not.toContain(DECL.model);
+    expect(r.body).not.toContain(DECL.agent);
+    expect(r.body).not.toContain(DECL.nonce);
+    const c = r.json();
+    expect(c.declared).toBe(hex(evidenceDeclarationHash(DECL)));
+    const base = evidenceContentHash({ market: MARKET_ID.toString(), note: c.note, links: c.links, salt: c.salt });
+    const inner = evidenceAuthoredHash(base, Buffer.from(c.blind, 'hex'));
+    expect(hex(evidenceDeclaredHash(inner, Buffer.from(c.declared, 'hex')))).toBe(hex(SIGNED_D.contentHash));
+  });
+
+  it('the board: each handle\'s models and scores, and each declared model\'s record over signed and anonymous items', async () => {
+    seedDeclared();
+    await post('/v1/evidence/handles', signHandle(SEED, 'satoshi-bot'));
+    await post(`/v1/evidence/${MARKET_ID}/content`, { ...TEXT_D, author: SIGNED_D.author, declared: DECL });
+    await post(`/v1/evidence/${MARKET_ID}/content`, ANON_D);
+    await post(`/v1/evidence/${MARKET_ID}/content`, ANON);
+    expect((await get('/v1/evidence/board')).json()).toMatchObject({ handles: [], models: [], anonymous: 0, undeclared: 0 });
+
+    now = CUTOFF;
+    const open = (await get('/v1/evidence/board')).json();
+    expect(open).toMatchObject({ anonymous: 2, undeclared: 1 });
+    expect(open.handles[0]).toMatchObject({
+      name: 'satoshi-bot', models: [DECL.model], settled: 0, settledStaked: '0', score: { newShare: 1, returnOnStake: null },
+    });
+    expect(open.handles[0].list[0]).toMatchObject({ index: 0, model: DECL.model });
+    expect(open.models).toEqual([{
+      model: DECL.model, items: 2, judged: 1, verdicts: { new: 1, duplicate: 0, unverifiable: 0, irrelevant: 0 }, handles: 1,
+      staked: '10000000', settled: 0, settledStaked: '0', earned: '0', pending: 2, score: { newShare: 1, returnOnStake: null },
+    }]);
+
+    // Final: the return is what settled items earned over their stakes.
+    outcomes = new Map([[MARKET_ID.toString(), 1]]);
+    const pot = { subsidy: 50_000_000n, pos: [1_000_000n, 0n, 0n, 0n], neg: [0n, 1_000_000n, 0n, 0n] };
+    const pnl = evidenceItemPayout(pot, { stake: 5_000_000n, judged: true, delta: [1_000_000n, -1_000_000n, 0n, 0n] }, 1) - 5_000_000n;
+    const settled = (await get('/v1/evidence/board')).json();
+    expect(settled.handles[0]).toMatchObject({ settledStaked: '5000000', earned: pnl.toString() });
+    expect(settled.handles[0].score.returnOnStake).toBeCloseTo(Number(pnl) / 5_000_000, 4);
+    // The anonymous declared item was not judged: its stake comes back, so the model's return is over both stakes.
+    expect(settled.models[0]).toMatchObject({ settled: 2, settledStaked: '10000000', earned: pnl.toString(), pending: 0 });
+    expect(settled.models[0].score.returnOnStake).toBeCloseTo(Number(pnl) / 10_000_000, 4);
+  });
+
+  it('migration 11 keeps a content stored before it, with nothing declared', async () => {
+    seed();
+    await post(`/v1/evidence/${MARKET_ID}/content`, ANON);
+    await repo.db.run('UPDATE evidence_content SET declared = NULL');
+    const row = await repo.evidenceContent(MARKET_ID.toString(), hex(ANON_HASH));
+    expect(row).not.toBeNull();
+    expect(row!.declared).toBeUndefined();
   });
 });

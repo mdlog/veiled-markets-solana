@@ -11,6 +11,9 @@
 // - A sender may sign an item with a handle key (evidence-author.ts): the key is inside the committed hash and its
 //   signature comes with the text; both are published at the cutoff with the text. The judge gets only the item's
 //   blind, never the key. The board (GET /v1/evidence/board) credits each key with its revealed items.
+// - A sender may also declare the model (and agent software) it ran: self-declared, never checked, but inside the
+//   committed hash, so it cannot change after the commit. It is published at the cutoff; the judge gets only its hash.
+//   The board credits each declared model as it credits a handle.
 // - Receipts of the AI judge and voter are stored as the exact JSON whose sha256 went on chain. A judge receipt is
 //   served redacted (verdict and numbers only) until its reveal time (the pot's cutoff); vote receipts are whole.
 import { createHash } from 'node:crypto';
@@ -20,7 +23,7 @@ import type { EvidenceContentRow, EvidenceHistoryRow, Repository } from '../db/r
 import {
   decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceAuthorBlind, evidenceContentHash, evidenceItemPayout,
   evidencePotAddress, type EvidenceAuthor, type EvidenceItem, type EvidencePot, evidenceAdvanceDue, HANDLE_NAME, RESERVED_HANDLES,
-  VERDICT, verifyEvidenceAuthor, verifyHandle,
+  VERDICT, verifyEvidenceAuthor, verifyHandle, checkDeclaration, evidenceDeclarationHash, type EvidenceDeclaration,
 } from '../sdk.js';
 import { badRequest, conflict, notFound } from '../util/errors.js';
 import { hex, InputError } from '../util/bytes.js';
@@ -48,14 +51,17 @@ export interface EvidenceContent {
   salt: string;
   /** The handle key and its signature, for an item its sender signed. */
   author?: EvidenceAuthor;
+  /** What the sender declares it ran, for an item that says so. */
+  declared?: EvidenceDeclaration;
 }
 
-/** What GET /v1/evidence/:marketId publishes at the cutoff: the content, and its author's registered name. */
+/** What GET /v1/evidence/:marketId publishes at the cutoff: the content, its author's registered name, its declaration. */
 export interface EvidenceContentView {
   note: string;
   links: string[];
   salt: string;
   author?: EvidenceAuthor & { name: string | null };
+  declared?: EvidenceDeclaration;
 }
 
 /** A market id in a path: a decimal u63 (the venue's ids are the low 63 bits of a hash). */
@@ -106,6 +112,15 @@ export function parseEvidenceContent(body: unknown): EvidenceContent {
       throw new InputError('author', '{"key": a base58 ed25519 key, "sig": 64 bytes as lowercase hex}, or no author');
     }
     out.author = { key: a.key, sig: a.sig };
+  }
+  if (b.declared !== undefined) {
+    try {
+      checkDeclaration(b.declared);
+    } catch (e) {
+      throw new InputError('declared', (e as Error).message.replace(/^declared(\.\w+)?:? ?/, ''));
+    }
+    const d = b.declared;
+    out.declared = { model: d.model, ...(d.agent !== undefined ? { agent: d.agent } : {}), nonce: d.nonce };
   }
   return out;
 }
@@ -434,7 +449,9 @@ export function itemView(
     committedSlot: Number(i.committedSlot), tx, stake: i.stake.toString(), verdict: i.verdict, judged: i.judged,
     pRefresh: i.judged ? i.pRefresh.slice(0, n) : null, pAfter: i.judged ? i.pAfter.slice(0, n) : null, delta: i.delta.slice(0, n).map(String),
     receiptHash: i.judged ? hex(i.receiptHash) : null, claimed: i.claimed, prepaid: i.prepaid.toString(), advance: evidenceAdvanceDue(i).toString(),
-    ...(revealed && content ? { content: { note: content.note, links: content.links, salt: content.salt, ...author } } : {}),
+    ...(revealed && content
+      ? { content: { note: content.note, links: content.links, salt: content.salt, ...author, ...(content.declared ? { declared: content.declared } : {}) } }
+      : {}),
   };
 }
 
@@ -523,6 +540,16 @@ export interface BoardItem {
   committedAt: number;
   /** The first 160 characters of the text. */
   note: string;
+  /** The model the sender declared for this item (absent: none). */
+  model?: string;
+}
+
+/** A record's summary numbers: null where there is nothing to divide by yet. */
+export interface BoardScore {
+  /** Judged items read as new information, of all judged items (0–1). */
+  newShare: number | null;
+  /** What settled items earned net of their stakes, over those stakes (e.g. 0.37 = +37 %). */
+  returnOnStake: number | null;
 }
 
 /** One handle key's record: revealed items only, so nothing is credited before a pot's cutoff. */
@@ -540,7 +567,28 @@ export interface BoardHandle {
   earned: string;
   pending: number;
   last: number;
+  /** The stakes of the settled items (what `earned` is over). */
+  settledStaked: string;
+  score: BoardScore;
+  /** The models this handle declared, most used first. */
+  models: string[];
   list: BoardItem[];
+}
+
+/** One declared model's record across every revealed item that declared it, signed or anonymous. */
+export interface BoardModel {
+  model: string;
+  items: number;
+  judged: number;
+  verdicts: { new: number; duplicate: number; unverifiable: number; irrelevant: number };
+  /** Distinct handles that declared it (anonymous items count in `items`, not here). */
+  handles: number;
+  staked: string;
+  settled: number;
+  settledStaked: string;
+  earned: string;
+  pending: number;
+  score: BoardScore;
 }
 
 export interface BoardView {
@@ -549,9 +597,62 @@ export interface BoardView {
   handles: BoardHandle[];
   /** Revealed items no handle signed. */
   anonymous: number;
+  /** Declared models, ranked like the handles. */
+  models: BoardModel[];
+  /** Revealed items that declared no model. */
+  undeclared: number;
 }
 
 const BOARD_ITEMS = 50;
+
+type Verdicts = BoardHandle['verdicts'];
+/** The running totals a handle's or a model's record is built from. */
+interface Tally {
+  items: number;
+  judged: number;
+  verdicts: Verdicts;
+  staked: bigint;
+  settled: number;
+  settledStaked: bigint;
+  earned: bigint;
+  pending: number;
+}
+const newTally = (): Tally => ({
+  items: 0, judged: 0, verdicts: { new: 0, duplicate: 0, unverifiable: 0, irrelevant: 0 }, staked: 0n, settled: 0, settledStaked: 0n, earned: 0n, pending: 0,
+});
+
+function count(t: Tally, item: EvidenceItem, pnl: bigint | null) {
+  t.items++;
+  t.staked += item.stake;
+  if (item.judged) {
+    t.judged++;
+    if (item.verdict === VERDICT.NEW) t.verdicts.new++;
+    else if (item.verdict === VERDICT.DUPLICATE) t.verdicts.duplicate++;
+    else if (item.verdict === VERDICT.UNVERIFIABLE) t.verdicts.unverifiable++;
+    else if (item.verdict === VERDICT.IRRELEVANT) t.verdicts.irrelevant++;
+  }
+  if (pnl === null) {
+    t.pending++;
+  } else {
+    t.settled++;
+    t.settledStaked += item.stake;
+    t.earned += pnl;
+  }
+}
+
+/** The share of new information and the return on settled stakes, rounded to 4 places. */
+export function boardScore(t: Pick<Tally, 'judged' | 'verdicts' | 'settledStaked' | 'earned'>): BoardScore {
+  const r4 = (x: number) => Math.round(x * 10_000) / 10_000;
+  return {
+    newShare: t.judged ? r4(t.verdicts.new / t.judged) : null,
+    returnOnStake: t.settledStaked > 0n ? r4(Number(t.earned) / Number(t.settledStaked)) : null,
+  };
+}
+
+const tallyView = (t: Tally) => ({
+  items: t.items, judged: t.judged, verdicts: t.verdicts, staked: t.staked.toString(), settled: t.settled, settledStaked: t.settledStaked.toString(),
+  earned: t.earned.toString(), pending: t.pending, score: boardScore(t),
+});
 
 export class EvidenceService {
   private boardCache: { at: number; view: BoardView } | null = null;
@@ -613,7 +714,7 @@ export class EvidenceService {
   /** POST /v1/evidence/:marketId/content: stored only when an item of that market carries its hash on chain. */
   async postContent(marketId: bigint, body: unknown): Promise<{ created: boolean; hash: string; index: number }> {
     const c = parseEvidenceContent(body);
-    const base = { market: marketId.toString(), note: c.note, links: c.links, salt: c.salt };
+    const base = { market: marketId.toString(), note: c.note, links: c.links, salt: c.salt, ...(c.declared ? { declared: c.declared } : {}) };
     const hashBytes = evidenceContentHash({ ...base, ...(c.author ? { authorKey: c.author.key } : {}) });
     const hash = hex(hashBytes);
     const hit = (await this.d.state.items(marketId)).find((r) => hex(r.item.contentHash) === hash);
@@ -623,6 +724,7 @@ export class EvidenceService {
     const created = await this.d.repo.putEvidenceContent({
       hash, marketId: marketId.toString(), item: hit.address.toBase58(), itemId: hit.item.itemId.toString(), index: hit.item.index,
       note: c.note, links: c.links, salt: c.salt, ...(c.author ? { authorKey: c.author.key, authorSig: c.author.sig } : {}),
+      ...(c.declared ? { declared: c.declared } : {}),
     });
     if (created) this.forget(marketId);
     return { created, hash, index: hit.item.index };
@@ -634,7 +736,12 @@ export class EvidenceService {
     if (!row) throw notFound('evidence_content_not_found', 'no content was posted for this item');
     // A signed item: the blind lets the judge check the hash; the key, and so the author, is never sent.
     const blind = row.authorKey ? { blind: hex(evidenceAuthorBlind(row.authorKey, row.salt)) } : {};
-    return { hash: row.hash, marketId: row.marketId, index: row.index, itemId: row.itemId, item: row.item, note: row.note, links: row.links, salt: row.salt, ...blind, createdAt: row.createdAt };
+    // A declared item: the declaration's hash, never what it declares (the judge reads the evidence, not who made it).
+    const declared = row.declared ? { declared: hex(evidenceDeclarationHash(row.declared)) } : {};
+    return {
+      hash: row.hash, marketId: row.marketId, index: row.index, itemId: row.itemId, item: row.item, note: row.note, links: row.links, salt: row.salt,
+      ...blind, ...declared, createdAt: row.createdAt,
+    };
   }
 
   /** POST /v1/evidence/handles: 201 registered, 200 already this pair, 409 when the name or the key is taken. */
@@ -671,7 +778,7 @@ export class EvidenceService {
   private async readBoard(): Promise<BoardView> {
     const now = this.now();
     const [rows, pots, outcomes] = await Promise.all([
-      this.d.repo.authoredEvidenceContents(), this.d.state.allPots(), this.d.outcomes ? this.d.outcomes() : Promise.resolve(new Map<string, number>()),
+      this.d.repo.boardEvidenceContents(), this.d.state.allPots(), this.d.outcomes ? this.d.outcomes() : Promise.resolve(new Map<string, number>()),
     ]);
     const revealedPot = (marketId: string) => {
       const p = pots.get(marketId);
@@ -680,56 +787,59 @@ export class EvidenceService {
     // Only items whose pot has passed its cutoff: before it, even a count would tell who is sending to which market.
     const shown = rows.filter((r) => revealedPot(r.marketId));
     const items = await this.d.state.itemsAt(shown.map((r) => new PublicKey(r.item)));
-    const names = await this.d.repo.evidenceHandleNames(shown.map((r) => r.authorKey!));
-    const byKey = new Map<string, BoardHandle & { marketSet: Set<string> }>();
+    const names = await this.d.repo.evidenceHandleNames(shown.flatMap((r) => (r.authorKey ? [r.authorKey] : [])));
+    const byKey = new Map<string, { t: Tally; key: string; marketSet: Set<string>; last: number; list: BoardItem[]; models: Map<string, number> }>();
+    const byModel = new Map<string, { t: Tally; keys: Set<string> }>();
     const signedPerMarket = new Map<string, number>();
+    const declaredPerMarket = new Map<string, number>();
     for (const r of shown) {
       const item = items.get(r.item);
       const pot = revealedPot(r.marketId)!;
       if (!item || item.marketId.toString() !== r.marketId) continue;
-      signedPerMarket.set(r.marketId, (signedPerMarket.get(r.marketId) ?? 0) + 1);
-      const key = r.authorKey!;
-      let h = byKey.get(key);
-      if (!h) {
-        h = {
-          name: names.get(key) ?? null, key, items: 0, judged: 0, verdicts: { new: 0, duplicate: 0, unverifiable: 0, irrelevant: 0 }, markets: 0,
-          staked: '0', settled: 0, earned: '0', pending: 0, last: 0, list: [], marketSet: new Set(),
-        };
-        byKey.set(key, h);
-      }
       const winner = outcomes.get(r.marketId);
       const final = winner !== undefined;
       const pnl = final ? evidenceItemPayout(pot, item, winner) - item.stake : null;
-      h.items++;
+      const model = r.declared?.model;
+      if (model !== undefined) {
+        declaredPerMarket.set(r.marketId, (declaredPerMarket.get(r.marketId) ?? 0) + 1);
+        let m = byModel.get(model);
+        if (!m) byModel.set(model, (m = { t: newTally(), keys: new Set() }));
+        count(m.t, item, pnl);
+        if (r.authorKey) m.keys.add(r.authorKey);
+      }
+      if (!r.authorKey) continue;
+      signedPerMarket.set(r.marketId, (signedPerMarket.get(r.marketId) ?? 0) + 1);
+      const key = r.authorKey;
+      let h = byKey.get(key);
+      if (!h) byKey.set(key, (h = { t: newTally(), key, marketSet: new Set(), last: 0, list: [], models: new Map() }));
+      count(h.t, item, pnl);
       h.marketSet.add(r.marketId);
-      h.staked = (BigInt(h.staked) + item.stake).toString();
-      if (item.judged) {
-        h.judged++;
-        if (item.verdict === VERDICT.NEW) h.verdicts.new++;
-        else if (item.verdict === VERDICT.DUPLICATE) h.verdicts.duplicate++;
-        else if (item.verdict === VERDICT.UNVERIFIABLE) h.verdicts.unverifiable++;
-        else if (item.verdict === VERDICT.IRRELEVANT) h.verdicts.irrelevant++;
-      }
-      if (pnl !== null) {
-        h.settled++;
-        h.earned = (BigInt(h.earned) + pnl).toString();
-      } else {
-        h.pending++;
-      }
       h.last = Math.max(h.last, Number(item.committedAt));
+      if (model !== undefined) h.models.set(model, (h.models.get(model) ?? 0) + 1);
       h.list.push({
         marketId: r.marketId, index: item.index, item: r.item, stake: item.stake.toString(), verdict: item.verdict, judged: item.judged, final,
-        pnl: pnl === null ? null : pnl.toString(), committedAt: Number(item.committedAt), note: r.note.slice(0, 160),
+        pnl: pnl === null ? null : pnl.toString(), committedAt: Number(item.committedAt), note: r.note.slice(0, 160), ...(model !== undefined ? { model } : {}),
       });
     }
     let anonymous = 0;
-    for (const [marketId, p] of pots) if (now >= Number(p.cutoff)) anonymous += Math.max(0, p.items - (signedPerMarket.get(marketId) ?? 0));
-    const handles = [...byKey.values()].map(({ marketSet, list, ...h }) => ({
-      ...h, markets: marketSet.size, list: list.sort((a, b) => b.committedAt - a.committedAt).slice(0, BOARD_ITEMS),
+    let undeclared = 0;
+    for (const [marketId, p] of pots) {
+      if (now < Number(p.cutoff)) continue;
+      anonymous += Math.max(0, p.items - (signedPerMarket.get(marketId) ?? 0));
+      undeclared += Math.max(0, p.items - (declaredPerMarket.get(marketId) ?? 0));
+    }
+    const byUse = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
+    const handles: BoardHandle[] = [...byKey.values()].map((h) => ({
+      name: names.get(h.key) ?? null, key: h.key, ...tallyView(h.t), markets: h.marketSet.size, last: h.last, models: byUse(h.models),
+      list: h.list.sort((a, b) => b.committedAt - a.committedAt).slice(0, BOARD_ITEMS),
     }));
     const cmp = (a: bigint, b: bigint) => (a > b ? -1 : a < b ? 1 : 0);
-    handles.sort((a, b) => cmp(BigInt(a.earned), BigInt(b.earned)) || b.verdicts.new - a.verdicts.new || b.items - a.items || a.key.localeCompare(b.key));
-    return { updatedAt: now, handles, anonymous };
+    const rank = (a: { earned: string; verdicts: Verdicts; items: number }, b: { earned: string; verdicts: Verdicts; items: number }) =>
+      cmp(BigInt(a.earned), BigInt(b.earned)) || b.verdicts.new - a.verdicts.new || b.items - a.items;
+    handles.sort((a, b) => rank(a, b) || a.key.localeCompare(b.key));
+    const models: BoardModel[] = [...byModel].map(([model, m]) => ({ model, ...tallyView(m.t), handles: m.keys.size }));
+    models.sort((a, b) => rank(a, b) || a.model.localeCompare(b.model));
+    return { updatedAt: now, handles, anonymous, models, undeclared };
   }
 
   /** POST /internal/receipts. */

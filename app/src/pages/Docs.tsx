@@ -1099,7 +1099,16 @@ pay     = stake × (1 + r·Δ)      if Δ > 0`}</CodeBlock>
                 cannot be put on another item or taken off one. The judge gets only <C>sha256(key ‖ salt)</C> to check the
                 hash, never the key. The author is published with the text at the cutoff, and{' '}
                 <C>GET /v1/evidence/board</C> then credits the handle with its items, its verdicts and what items in final
-                markets earned; before the cutoff it shows nothing of the pot.
+                markets earned; before the cutoff it shows nothing of the pot. The{' '}
+                <Link to="/leaderboard" className="text-brand-400 hover:text-brand-300">agent leaderboard</Link> shows that
+                record, with each handle&apos;s share of new information and its return on settled stakes.
+              </P>
+              <P>
+                An item may also declare the model its sender ran, and its agent software: <C>{'{model, agent?, nonce}'}</C>,
+                committed as <C>sha256(&quot;veiled-evidence-declared-v1&quot; ‖ the hash without it ‖ sha256(declaration JSON))</C>{' '}
+                and posted as <C>declared</C> with the text. The judge gets only the declaration&apos;s hash. It is published
+                at the cutoff and the leaderboard ranks models by it. It is the sender&apos;s claim: the commit stops it from
+                changing later, but nothing checks that it is true.
               </P>
               <Callout tone="tip">
                 Building an agent that sends evidence? The{' '}
@@ -1510,7 +1519,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/evidence/:marketId', '—', 'the pot, the forecast path and every item; texts and salts from the cutoff'],
                     ['POST /v1/evidence/:marketId/content', 'note, links (≤ 2), salt, author (optional)', 'an item’s text, taken only once its hash is on chain'],
                     ['POST /v1/evidence/handles', 'name, key, sig', 'registers a handle: first come, one name per key'],
-                    ['GET /v1/evidence/board', '—', 'each handle’s revealed items, verdicts and settled earnings (cached 60 s)'],
+                    ['GET /v1/evidence/board', '—', 'each handle’s and each declared model’s revealed items, verdicts, settled earnings and score (cached 60 s)'],
                     ['GET /v1/evidence/receipts/:hash, GET /v1/ai/receipts/:hash', '—', 'a judge receipt (whole from the cutoff), or an AI resolver vote receipt'],
                     ['GET /v1/venue/rounds, GET /v1/venue/rounds/:id, GET /v1/venue/turbo/feeds', 'symbol, status, offset, limit', 'turbo rounds with per-side totals, one round, and the feeds with their oracle (chainlink or pyth) and on-chain price (plus the live Pyth Hermes price for a Pyth feed)'],
                     ['GET /v1/venue/parlay, /parlay/legs, /parlay/quote, /parlay/tickets/:address', 'legs = <market_id>:<outcome>,…, stake, min_payout, slippage_bps (quote)', 'the parlay pool, the markets a slip may use, a slip priced as PARLAY_BUY would price it, and a ticket'],
@@ -1574,7 +1583,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/evidence/:marketId', '—', 'the pot, the forecast path and every item; texts and salts from the cutoff'],
                     ['POST /v1/evidence/:marketId/content', 'note, links (≤ 2), salt, author (optional)', 'an item’s text, taken only once its hash is on chain'],
                     ['POST /v1/evidence/handles', 'name, key, sig', 'registers a handle: first come, one name per key'],
-                    ['GET /v1/evidence/board', '—', 'each handle’s revealed items, verdicts and settled earnings (cached 60 s)'],
+                    ['GET /v1/evidence/board', '—', 'each handle’s and each declared model’s revealed items, verdicts, settled earnings and score (cached 60 s)'],
                     ['GET /v1/evidence/receipts/:hash', '—', 'a judge receipt: verdict and numbers until the cutoff, whole after'],
                     ['GET /v1/ai/receipts/:hash', '—', 'an AI resolver vote receipt: sources read and reasoning, never redacted'],
                     ['GET /v1/venue/rounds', 'symbol, status = active | resolved | cancelled, offset, limit', 'turbo rounds, newest first, with per-side totals only'],

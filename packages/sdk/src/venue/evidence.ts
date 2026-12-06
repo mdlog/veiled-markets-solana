@@ -7,6 +7,8 @@
 //   advance       = min(S·10 %, min over outcomes of the floored loss payout)   (design §3.5; NEW items, before final)
 //   item id       = low 63 bits of sha256("veiled-evidence" ‖ market_id u64 LE ‖ nf1)[24..32]
 //   content hash  = sha256(UTF-8 JSON {"v":1,"market":"<id>","note":…,"links":[…],"salt":"<hex>"}, keys in that order)
+//                   signed: sha256("veiled-evidence-author-v1" ‖ that ‖ sha256(author key ‖ salt))
+//                   declared: sha256("veiled-evidence-declared-v1" ‖ the hash above ‖ sha256(declaration JSON))
 import { sha256 } from '@noble/hashes/sha256';
 import { PublicKey } from '@solana/web3.js';
 import { type PublicKeyLike, bytesToBigInt, concatBytes, equalBytes, hexToBytes, pubkeyBytes, u64ToLeBytes } from '../bytes.js';
@@ -112,6 +114,56 @@ export interface EvidenceContent {
    * taken off it.
    */
   authorKey?: string;
+  /**
+   * What the sender declares it ran (a model and, optionally, its agent software), for an item that says so; absent:
+   * nothing declared. Self-declared and never checked, but committed: it changes the hash (`evidenceDeclaredHash`), so
+   * it cannot be added, changed or removed after the commit. Published at the cutoff; the judge gets only its hash.
+   */
+  declared?: EvidenceDeclaration;
+}
+
+/** What an item's sender says it ran. Nobody can verify it; the commit only fixes it in time. */
+export interface EvidenceDeclaration {
+  /** The model, as the sender names it, e.g. "claude-sonnet-5-5": 1–64 characters (DECLARATION_TEXT). */
+  model: string;
+  /** The agent software and its version, e.g. "veiled-agent/0.4.0" (DECLARATION_TEXT); optional. */
+  agent?: string;
+  /** 32 random bytes, lowercase hex: without it, the hash the judge gets could be matched by trying model names. */
+  nonce: string;
+}
+
+/** A declared model or agent: 1–64 characters, a letter or digit first, then letters, digits, spaces and . _ : / @ + ( ) -. */
+export const DECLARATION_TEXT = /^[A-Za-z0-9](?:[A-Za-z0-9 ._:/@+()-]{0,62}[A-Za-z0-9._:/@+()-])?$/;
+
+/** Throws unless `d` is a declaration the API takes: model and agent under DECLARATION_TEXT, a 32-byte hex nonce. */
+export function checkDeclaration(d: unknown): asserts d is EvidenceDeclaration {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('declared must be {"model", "agent"?, "nonce"}');
+  const o = d as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (k !== 'model' && k !== 'agent' && k !== 'nonce') throw new Error(`declared has an unknown field "${k}"`);
+  if (typeof o.model !== 'string' || !DECLARATION_TEXT.test(o.model)) throw new Error('declared.model: 1–64 characters, letters, digits, spaces and . _ : / @ + ( ) -');
+  if (o.agent !== undefined && (typeof o.agent !== 'string' || !DECLARATION_TEXT.test(o.agent))) {
+    throw new Error('declared.agent: 1–64 characters, letters, digits, spaces and . _ : / @ + ( ) -, or absent');
+  }
+  if (typeof o.nonce !== 'string' || !/^[0-9a-f]{64}$/.test(o.nonce)) throw new Error('declared.nonce: 32 bytes as lowercase hex');
+}
+
+/** The canonical JSON of a declaration (keys in this order; no agent = ""). */
+export function evidenceDeclarationJson(d: EvidenceDeclaration): string {
+  return JSON.stringify({ v: 1, model: d.model, agent: d.agent ?? '', nonce: d.nonce });
+}
+
+/** sha256 of the declaration's canonical JSON: what the judge gets in its place. */
+export function evidenceDeclarationHash(d: EvidenceDeclaration): Uint8Array {
+  return sha256(new TextEncoder().encode(evidenceDeclarationJson(d)));
+}
+
+/** The domain of a declared item's committed hash. */
+export const EVIDENCE_DECLARED_DOMAIN = 'veiled-evidence-declared-v1';
+
+/** The committed hash of a declared item: sha256(EVIDENCE_DECLARED_DOMAIN ‖ the hash without it ‖ the declaration's hash). */
+export function evidenceDeclaredHash(inner: Uint8Array, declaration: Uint8Array): Uint8Array {
+  if (inner.length !== 32 || declaration.length !== 32) throw new RangeError('inner and declaration are 32 bytes each');
+  return sha256(concatBytes(new TextEncoder().encode(EVIDENCE_DECLARED_DOMAIN), inner, declaration));
 }
 
 /** The canonical JSON whose sha256 is committed (EVIDENCE_COMMIT's `recipient`) for an anonymous item. */
@@ -137,10 +189,14 @@ export function evidenceAuthoredHash(base: Uint8Array, blind: Uint8Array): Uint8
   return sha256(concatBytes(new TextEncoder().encode(EVIDENCE_AUTHOR_DOMAIN), base, blind));
 }
 
-/** The hash an item commits: sha256 of the canonical content JSON (UTF-8), or its authored form when it is signed. */
+/**
+ * The hash an item commits: sha256 of the canonical content JSON (UTF-8), its authored form when it is signed, and that
+ * in its declared form when it declares a model.
+ */
 export function evidenceContentHash(c: EvidenceContent): Uint8Array {
   const base = sha256(new TextEncoder().encode(evidenceContentJson(c)));
-  return c.authorKey ? evidenceAuthoredHash(base, evidenceAuthorBlind(c.authorKey, c.salt)) : base;
+  const inner = c.authorKey ? evidenceAuthoredHash(base, evidenceAuthorBlind(c.authorKey, c.salt)) : base;
+  return c.declared ? evidenceDeclaredHash(inner, evidenceDeclarationHash(c.declared)) : inner;
 }
 
 // ------------------------------------------------------------------ accounts (design §4.2)

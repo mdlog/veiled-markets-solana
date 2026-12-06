@@ -351,7 +351,7 @@ describe('migration 10 on an existing database', () => {
         c.hashHex, c.marketId.toString(), c.marketPda.toBase58(), c.body, DOC.category, 1_000,
       ]);
       MIGRATIONS.splice(0, MIGRATIONS.length, ...all);
-      expect(await migrate(fresh.db)).toEqual([10]);
+      expect(await migrate(fresh.db)).toEqual(all.filter((m) => m.id >= 10).map((m) => m.id));
       expect(await migrate(fresh.db)).toEqual([]);
     } finally {
       MIGRATIONS.splice(0, MIGRATIONS.length, ...all);

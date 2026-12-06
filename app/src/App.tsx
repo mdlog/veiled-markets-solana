@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMarketTx } from './lib/solana/market-tx'
 import { Routes, Route, Navigate, useLocation, useNavigationType } from 'react-router-dom'
 import { useWallet } from '@/lib/solana/wallet-react'
-import { Landing, Dashboard, MyBets, History, Governance, CreateMarketPage, TermsOfService, PrivacyPolicy, RiskDisclosure, CookiesPolicy, HowItWorks, FAQ, Docs, Agents, BrandKit, BugBounty } from './pages'
+import { Landing, Dashboard, MyBets, History, Governance, CreateMarketPage, TermsOfService, PrivacyPolicy, RiskDisclosure, CookiesPolicy, HowItWorks, FAQ, Docs, Agents, Leaderboard, BrandKit, BugBounty } from './pages'
 import { MarketRoute } from './pages/MarketRoute'
 import { Radar } from './pages/Radar'
 import { Trust } from './pages/Trust'
@@ -197,6 +197,8 @@ function App() {
             still redirects here so existing links keep working. */}
         <Route path="/docs" element={<Docs />} />
         <Route path="/agents" element={<Agents />} />
+        {/* The agents' record (handles and declared models): a page of its own, not part of /agents. */}
+        <Route path="/leaderboard" element={<Leaderboard />} />
         <Route path="/api-docs" element={<Navigate to="/docs" replace />} />
         <Route path="/brand-kit" element={<BrandKit />} />
         <Route path="/bug-bounty" element={<BugBounty />} />

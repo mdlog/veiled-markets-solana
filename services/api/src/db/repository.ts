@@ -1512,8 +1512,12 @@ export class Repository {
   /** Stores an item's content under its hash. False when that hash was already stored (content never changes). */
   async putEvidenceContent(row: Omit<EvidenceContentRow, 'createdAt'>): Promise<boolean> {
     const changed = await this.db.run(
-      'INSERT INTO evidence_content (hash, market_id, item, item_id, item_index, note, links, salt, author_key, author_sig, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (hash) DO NOTHING',
-      [row.hash, row.marketId, row.item, row.itemId, row.index, row.note, JSON.stringify(row.links), row.salt, row.authorKey ?? null, row.authorSig ?? null, Date.now()],
+      'INSERT INTO evidence_content (hash, market_id, item, item_id, item_index, note, links, salt, author_key, author_sig, declared, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (hash) DO NOTHING',
+      [
+        row.hash, row.marketId, row.item, row.itemId, row.index, row.note, JSON.stringify(row.links), row.salt, row.authorKey ?? null, row.authorSig ?? null,
+        row.declared ? JSON.stringify({ model: row.declared.model, ...(row.declared.agent ? { agent: row.declared.agent } : {}), nonce: row.declared.nonce }) : null,
+        Date.now(),
+      ],
     );
     return changed > 0;
   }
@@ -1523,12 +1527,19 @@ export class Repository {
       hash: String(r.hash), marketId: String(r.market_id), item: String(r.item), itemId: String(r.item_id), index: n(r.item_index),
       note: String(r.note), links: JSON.parse(String(r.links)) as string[], salt: String(r.salt), createdAt: n(r.created_at),
       ...(r.author_key != null && r.author_sig != null ? { authorKey: String(r.author_key), authorSig: String(r.author_sig) } : {}),
+      ...(r.declared != null ? { declared: JSON.parse(String(r.declared)) as EvidenceContentRow['declared'] } : {}),
     };
   }
 
   /** Every content signed with a handle key (the board filters them to revealed pots). */
   async authoredEvidenceContents(): Promise<EvidenceContentRow[]> {
     const rows = await this.db.all('SELECT * FROM evidence_content WHERE author_key IS NOT NULL ORDER BY created_at');
+    return rows.map((r) => this.evidenceContentRow(r));
+  }
+
+  /** Every content signed with a handle key or declaring a model (the board's rows; it filters them to revealed pots). */
+  async boardEvidenceContents(): Promise<EvidenceContentRow[]> {
+    const rows = await this.db.all('SELECT * FROM evidence_content WHERE author_key IS NOT NULL OR declared IS NOT NULL ORDER BY created_at');
     return rows.map((r) => this.evidenceContentRow(r));
   }
 
@@ -1647,6 +1658,8 @@ export interface EvidenceContentRow {
   /** The handle key that signed the item, and its signature (absent: anonymous). */
   authorKey?: string;
   authorSig?: string;
+  /** What the sender declares it ran (absent: nothing declared). Self-declared; committed with the item. */
+  declared?: { model: string; agent?: string; nonce: string };
   createdAt: number;
 }
 

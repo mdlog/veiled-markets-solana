@@ -582,6 +582,15 @@ ALTER TABLE venue_metadata ADD COLUMN standards_checked_at BIGINT;
 ALTER TABLE venue_metadata ADD COLUMN standards_model TEXT;
 `,
   },
+  {
+    id: 11,
+    name: 'evidence_content_declared',
+    // What an item's sender declares it ran (a model and its agent software, with the nonce): the declaration JSON
+    // (venue/evidence.ts `evidenceDeclarationJson`), part of the committed hash. Null = nothing declared.
+    sql: `
+ALTER TABLE evidence_content ADD COLUMN declared TEXT;
+`,
+  },
 ];
 
 export async function migrate(db: SqlDriver): Promise<number[]> {

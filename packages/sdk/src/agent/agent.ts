@@ -32,7 +32,8 @@ import { PROGRAM_ID, associatedTokenAddress, eventsFromTransaction, ix, screenin
 import { proveSpend, terminateProver } from '../prover.js';
 import { TreeSet } from '../tree.js';
 import {
-  type EvidenceContent, type EvidenceItem, decodeEvidenceItem, evidenceContentHash, evidenceItemAddress, evidencePayout, evidencePotAddress,
+  type EvidenceContent, type EvidenceDeclaration, type EvidenceItem, checkDeclaration, decodeEvidenceItem, evidenceContentHash, evidenceItemAddress,
+  evidencePayout, evidencePotAddress,
 } from '../venue/evidence.js';
 import { type EvidenceAuthor, checkHandleName, handleKeyOf, signEvidenceContent, signHandle } from '../venue/evidence-author.js';
 import { type NoteSelection, type OwnedNote, type SpendingKeys, planTransact, prepareDeposit, scanNotes, selectInputs, withProof } from '../wallet.js';
@@ -49,13 +50,20 @@ export interface AgentConfig {
   dir: string;
   /** Local prover files; fetched from `${api}/zk/` and checked against the ceremony's hashes when absent. */
   prover?: ProverFiles;
+  /** The model each send declares unless --model says otherwise (AGENT_MODEL); absent: nothing declared. */
+  model?: string;
+  /** The agent software each declaration names unless --software says otherwise (AGENT_SOFTWARE). */
+  software?: string;
   log?: (line: string) => void;
 }
 
 export const DEFAULT_API = 'https://veiledmarkets.xyz';
 export const DEFAULT_RPC = 'https://api.devnet.solana.com';
 
-/** The agent's settings from the environment: VEILED_API, SOLANA_RPC (or DEVNET_RPC), AGENT_KEYPAIR, AGENT_DIR. */
+/**
+ * The agent's settings from the environment: VEILED_API, SOLANA_RPC (or DEVNET_RPC), AGENT_KEYPAIR, AGENT_DIR, and the
+ * declaration's defaults AGENT_MODEL and AGENT_SOFTWARE.
+ */
 export function configFromEnv(env: Record<string, string | undefined> = process.env): AgentConfig {
   const keypair = env.AGENT_KEYPAIR;
   return {
@@ -63,16 +71,40 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     rpc: env.SOLANA_RPC ?? env.DEVNET_RPC ?? DEFAULT_RPC,
     ...(keypair ? { keypair } : {}),
     dir: env.AGENT_DIR ?? join(homedir(), '.veiled-agent'),
+    ...(env.AGENT_MODEL ? { model: env.AGENT_MODEL } : {}),
+    ...(env.AGENT_SOFTWARE ? { software: env.AGENT_SOFTWARE } : {}),
   };
+}
+
+/**
+ * The declaration a send commits, or null: the model from --model (else AGENT_MODEL) and the software from --software
+ * (else AGENT_SOFTWARE), with a fresh nonce. Software without a model declares nothing and is refused.
+ */
+export function declarationFor(
+  model: string | undefined, software: string | undefined, nonce: () => string = () => bytesToHex(randomBytes(32)),
+): EvidenceDeclaration | null {
+  if (!model) {
+    if (software) throw new Error('--software needs --model (or AGENT_MODEL): a declaration names the model first');
+    return null;
+  }
+  const d: EvidenceDeclaration = { model, ...(software ? { agent: software } : {}), nonce: nonce() };
+  try {
+    checkDeclaration(d);
+  } catch (e) {
+    throw new Error((e as Error).message.replace(/^declared\.model/, '--model').replace(/^declared\.agent/, '--software'));
+  }
+  return d;
 }
 
 export const USAGE = `veiled-agent: an evidence agent for Veiled Markets (Solana devnet)
 
   veiled-agent pots                                    markets with an open evidence pot
   veiled-agent show <market id>                        a pot: forecast, items, verdicts, payouts, advances
-  veiled-agent send <market id> --note "…" [--link https://…]… [--as <handle>]
+  veiled-agent send <market id> --note "…" [--link https://…]… [--as <handle>] [--model <name>] [--software <name/version>]
                                                        stake on one dated, sourced fact, privately; --as signs
-                                                       it with your handle (revealed at the cutoff), else anonymous
+                                                       it with your handle (revealed at the cutoff), else anonymous;
+                                                       --model declares what you ran (self-declared, committed with
+                                                       the item, revealed at the cutoff, never shown to the judge)
   veiled-agent advance [<market id>]                   take the advance of items judged new, before the result
   veiled-agent claim [<market id>]                     claim what judged items earned, once the market is final
   veiled-agent balance                                 private notes and what each stake pays
@@ -82,7 +114,8 @@ export const USAGE = `veiled-agent: an evidence agent for Veiled Markets (Solana
   veiled-agent board                                   the handles' record: verdicts and what settled items earned
 
 Environment: AGENT_KEYPAIR (a devnet keypair file; send, advance, claim, balance, deposit, recover), VEILED_API
-(default ${DEFAULT_API}), SOLANA_RPC (default ${DEFAULT_RPC}), AGENT_DIR (default ~/.veiled-agent).`;
+(default ${DEFAULT_API}), SOLANA_RPC (default ${DEFAULT_RPC}), AGENT_DIR (default ~/.veiled-agent), AGENT_MODEL and
+AGENT_SOFTWARE (what every send declares unless --model / --software say otherwise).`;
 
 /** A parsed command line: the command, its positional arguments and its repeatable flags. */
 export interface AgentArgs {
@@ -135,7 +168,10 @@ export async function runAgent(argv: readonly string[], cfg: AgentConfig): Promi
         if (!note?.trim()) throw new Error('--note "…" is required: what the evidence says, at most 2,000 characters');
         const as = flags.as?.[0];
         if (flags.as && !as) throw new Error('--as needs your handle\'s name (veiled-agent handle shows it)');
-        return await agent.send(marketIdOf(args[0]), note, (flags.link ?? []).filter(Boolean), as ?? null);
+        if (flags.model && !flags.model[0]) throw new Error('--model needs the model\'s name, e.g. --model claude-sonnet-5-5');
+        if (flags.software && !flags.software[0]) throw new Error('--software needs a name, e.g. --software my-agent/1.2');
+        const declared = declarationFor(flags.model?.[0] ?? cfg.model, flags.software?.[0] ?? cfg.software);
+        return await agent.send(marketIdOf(args[0]), note, (flags.link ?? []).filter(Boolean), as ?? null, declared);
       }
       case 'handle': return await agent.handle(args[0] ?? null);
       case 'board': return await agent.board();
@@ -160,22 +196,30 @@ interface PotView {
   items: {
     index: number; itemId: string; address: string; contentHash: string; committedAt: number; tx: string | null; stake: string;
     verdict: number; judged: boolean; pRefresh: number[] | null; pAfter: number[] | null; delta: string[]; receiptHash: string | null;
-    claimed: boolean; content?: { note: string; links: string[]; salt: string; author?: EvidenceAuthor & { name: string | null } };
+    claimed: boolean;
+    content?: { note: string; links: string[]; salt: string; author?: EvidenceAuthor & { name: string | null }; declared?: EvidenceDeclaration };
     /** The advance already paid, and the one open now (0 unless judged new, not taken, and the market not final). */
     prepaid?: string; advance?: string;
   }[];
 }
 type ItemView = PotView['items'][number];
 
-/** GET /v1/evidence/board (services/api/src/venue/evidence.ts `BoardView`). */
+/** A record's summary: new-information share of judged items, and the return on settled stakes (null: nothing yet). */
+interface BoardScore { newShare: number | null; returnOnStake: number | null }
+
+/** GET /v1/evidence/board (services/api/src/venue/evidence.ts `BoardView`); older APIs send no score or models. */
 interface BoardView {
   updatedAt: number;
   anonymous: number;
   handles: {
     name: string | null; key: string; items: number; judged: number; markets: number; staked: string; settled: number; earned: string;
-    pending: number; verdicts: { new: number; duplicate: number; unverifiable: number; irrelevant: number };
+    pending: number; verdicts: { new: number; duplicate: number; unverifiable: number; irrelevant: number }; score?: BoardScore; models?: string[];
   }[];
+  models?: { model: string; items: number; judged: number; handles: number; settled: number; earned: string; pending: number; score: BoardScore }[];
+  undeclared?: number;
 }
+const pct = (x: number | null | undefined, signedPct = false) =>
+  x === null || x === undefined ? 'n/a' : `${signedPct && x > 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
 const VERDICT = ['unjudged', 'new information', 'already known', 'unverifiable', 'irrelevant'];
 const CLUSTER_DEVNET = 1;
 const MUSDC = new PublicKey(PM_AMM_USDC.devnet);
@@ -217,6 +261,8 @@ export interface Sent {
   marketId: string; itemId: string; item: string; contentHash: string; note: string; links: string[]; salt: string; tx: string; at: string;
   /** The handle key that signed the item (absent: anonymous). */
   authorKey?: string;
+  /** What the item declared it ran (absent: nothing declared). Its nonce is needed to post the content again. */
+  declared?: EvidenceDeclaration;
   recovered?: boolean;
 }
 
@@ -234,15 +280,18 @@ interface HandleFile {
  * the record.
  */
 export function recoveredRow(
-  item: EvidenceItem, address: string, revealed?: { note: string; links: string[]; salt: string; author?: { key: string } } | null, tx?: string | null,
+  item: EvidenceItem, address: string,
+  revealed?: { note: string; links: string[]; salt: string; author?: { key: string }; declared?: EvidenceDeclaration } | null, tx?: string | null,
 ): Sent {
   const marketId = item.marketId.toString();
   const hash = bytesToHex(item.contentHash);
   const authorKey = revealed?.author?.key;
+  const declared = revealed?.declared;
   let ok = false;
   try {
     ok = !!revealed && bytesToHex(evidenceContentHash({
       market: marketId, note: revealed.note, links: revealed.links, salt: revealed.salt, ...(authorKey ? { authorKey } : {}),
+      ...(declared ? { declared } : {}),
     })) === hash;
   } catch {
     ok = false;
@@ -251,6 +300,7 @@ export function recoveredRow(
     marketId, itemId: item.itemId.toString(), item: address, contentHash: hash,
     note: ok ? revealed!.note : '', links: ok ? [...revealed!.links] : [], salt: ok ? revealed!.salt : '',
     ...(ok && authorKey ? { authorKey } : {}),
+    ...(ok && declared ? { declared } : {}),
     tx: tx ?? '', at: new Date(Number(item.committedAt) * 1000).toISOString(), recovered: true,
   };
 }
@@ -461,7 +511,9 @@ class EvidenceAgent {
     this.log(`cutoff ${new Date(p.cutoff * 1000).toISOString()}, ${p.items} item(s), ${p.judged} judged, forecast ${p.forecast.map((x) => `${x / 100}%`).join(' / ')}`);
     for (const it of v.items) {
       const move = it.pRefresh && it.pAfter ? `${it.pRefresh.map((x) => x / 100).join('/')}% → ${it.pAfter.map((x) => x / 100).join('/')}%` : '';
-      const by = it.content ? ` by ${it.content.author ? it.content.author.name ?? `key ${it.content.author.key.slice(0, 8)}…` : 'anonymous'}` : '';
+      const by = it.content
+        ? ` by ${it.content.author ? it.content.author.name ?? `key ${it.content.author.key.slice(0, 8)}…` : 'anonymous'}${it.content.declared ? ` (declares ${it.content.declared.model}${it.content.declared.agent ? `, ${it.content.declared.agent}` : ''})` : ''}`
+        : '';
       this.log(`  #${it.index} ${VERDICT[it.verdict] ?? it.verdict} ${move}${it.claimed ? ' (claimed)' : ''}${by}${it.content ? `: ${it.content.note.slice(0, 100)}` : ''}`);
       if (it.judged) this.log(`      pays ${gainsText(gains(p, it))} (mUSDC on a ${usdc(it.stake)} stake, as the pot stands now)`);
       if (big(it.prepaid) > 0n) this.log(`      advance paid: ${usdc(it.prepaid!)}; the claim pays the rest`);
@@ -469,7 +521,7 @@ class EvidenceAgent {
     }
   }
 
-  async send(marketId: bigint, note: string, links: string[], as: string | null = null) {
+  async send(marketId: bigint, note: string, links: string[], as: string | null = null, declared: EvidenceDeclaration | null = null) {
     const { keys } = this.me();
     let handle: HandleFile | null = null;
     if (as !== null) {
@@ -485,6 +537,7 @@ class EvidenceAgent {
     if (pot.toBase58() !== v.pot.address) throw new Error('the API names a different pot address than the SDK derives');
     const content: EvidenceContent = {
       market: marketId.toString(), note, links, salt: bytesToHex(randomBytes(32)), ...(handle ? { authorKey: handle.key } : {}),
+      ...(declared ? { declared } : {}),
     };
     const signedBy = handle ? signEvidenceContent(hexToBytes(handle.seed), content) : null;
     const contentHash = signedBy ? signedBy.contentHash : evidenceContentHash(content);
@@ -511,16 +564,18 @@ class EvidenceAgent {
     this.log(`committed item ${ev.itemId} (${ev.item.toBase58()}), content hash ${bytesToHex(contentHash)}: ${explorer(sig)}`);
     this.writeRecord([...this.readRecord(), {
       marketId: marketId.toString(), itemId: ev.itemId.toString(), item: ev.item.toBase58(), contentHash: bytesToHex(contentHash),
-      note, links, salt: content.salt, ...(handle ? { authorKey: handle.key } : {}), tx: sig, at: new Date().toISOString(),
+      note, links, salt: content.salt, ...(handle ? { authorKey: handle.key } : {}), ...(declared ? { declared } : {}), tx: sig,
+      at: new Date().toISOString(),
     }]);
 
     // Only now the text: the API takes it for an item already on chain with this hash (the indexer may lag a little).
     for (let i = 0; ; i++) {
-      const body = { note, links, salt: content.salt, ...(signedBy ? { author: signedBy.author } : {}) };
+      const body = { note, links, salt: content.salt, ...(signedBy ? { author: signedBy.author } : {}), ...(declared ? { declared } : {}) };
       const r = await this.http<{ index?: number }>('POST', `/v1/evidence/${marketId}/content`, body);
       if (r.status === 200 || r.status === 201) {
         this.log(`content posted: item #${r.json.index}; the judge reads it in order, and it stays hidden until the cutoff`);
         if (handle) this.log(`signed as ${handle.name}: the judge does not see it; the board credits it once the cutoff reveals the item`);
+        if (declared) this.log(`declared ${declared.model}${declared.agent ? ` (${declared.agent})` : ''}: committed with the item, shown at the cutoff, never to the judge`);
         break;
       }
       if (r.status !== 404 || i >= 20) throw new Error(`posting the content failed (${r.status} ${JSON.stringify(r.json).slice(0, 200)}); it is kept in ${this.record}`);
@@ -691,7 +746,16 @@ class EvidenceAgent {
       const v = x.verdicts;
       this.log(`${i + 1}. ${x.name ?? `key ${x.key.slice(0, 8)}…`}: ${x.items} item(s) in ${x.markets} market(s); new ${v.new}, known ${v.duplicate}, unverifiable ${v.unverifiable}, irrelevant ${v.irrelevant}`);
       this.log(`   staked ${usdc(x.staked)}; settled ${x.settled}, earned ${signed(BigInt(x.earned))} mUSDC; ${x.pending} still open`);
+      if (x.score) this.log(`   new information ${pct(x.score.newShare)} of judged; return on settled stakes ${pct(x.score.returnOnStake, true)}`);
+      if (x.models?.length) this.log(`   declares ${x.models.join(', ')}`);
     }
     this.log(`${b.anonymous} revealed item(s) were sent anonymously`);
+    if (b.models?.length) {
+      this.log('declared models (self-declared, not verified):');
+      for (const m of b.models) {
+        this.log(`  ${m.model}: ${m.items} item(s), ${m.handles} handle(s); new information ${pct(m.score.newShare)}, return ${pct(m.score.returnOnStake, true)}, earned ${signed(BigInt(m.earned))} mUSDC`);
+      }
+    }
+    if (b.undeclared !== undefined) this.log(`${b.undeclared} revealed item(s) declared no model`);
   }
 }

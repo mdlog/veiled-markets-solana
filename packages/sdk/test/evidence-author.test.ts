@@ -1,9 +1,10 @@
 // Evidence handles: the authored hash, the author's signature and the handle registration (venue/evidence-author.ts).
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { recoveredRow, USAGE, parseAgentArgs } from '../src/agent/agent.js';
+import { declarationFor, recoveredRow, USAGE, parseAgentArgs } from '../src/agent/agent.js';
 import {
-  type EvidenceItem, evidenceAuthorBlind, evidenceAuthoredHash, evidenceContentHash, evidenceContentJson,
+  type EvidenceItem, DECLARATION_TEXT, EVIDENCE_DECLARED_DOMAIN, checkDeclaration, evidenceAuthorBlind, evidenceAuthoredHash, evidenceContentHash,
+  evidenceContentJson, evidenceDeclarationHash, evidenceDeclarationJson, evidenceDeclaredHash,
 } from '../src/venue/evidence.js';
 import {
   checkHandleName, handleKeyOf, signEvidenceContent, signHandle, verifyEvidenceAuthor, verifyHandle,
@@ -79,5 +80,71 @@ describe('evidence handles', () => {
     expect(USAGE).toMatch(/veiled-agent handle \[<name>\]/);
     expect(USAGE).toMatch(/veiled-agent board/);
     expect(USAGE).toMatch(/--as <handle>/);
+  });
+});
+
+describe('declared models', () => {
+  const decl = { model: 'claude-sonnet-5-5', agent: 'konoha/1.2', nonce: '0f'.repeat(32) };
+  const item = (contentHash: Uint8Array): EvidenceItem => ({
+    itemId: 7n, marketId: 42n, index: 3, contentHash, committedSlot: 1n, committedAt: 1_796_000_000n, stake: 1_000_000n, verdict: 0,
+    judged: false, delta: [0n, 0n, 0n, 0n], pRefresh: [0, 0, 0, 0], pAfter: [0, 0, 0, 0], receiptHash: new Uint8Array(32), claimed: false,
+    bump: 255, prepaid: 0n,
+  });
+
+  it('wraps the hash once more: sha256(domain ‖ hash without it ‖ sha256(declaration JSON)), for anonymous and signed items', () => {
+    const json = JSON.stringify({ v: 1, model: decl.model, agent: decl.agent, nonce: decl.nonce });
+    expect(evidenceDeclarationJson(decl)).toBe(json);
+    expect(evidenceDeclarationJson({ model: 'm', nonce: decl.nonce })).toBe(JSON.stringify({ v: 1, model: 'm', agent: '', nonce: decl.nonce }));
+    const dh = evidenceDeclarationHash(decl);
+    expect(hex(dh)).toBe(createHash('sha256').update(json).digest('hex'));
+    const anon = evidenceContentHash({ ...base, declared: decl });
+    const manual = createHash('sha256').update(Buffer.concat([Buffer.from(EVIDENCE_DECLARED_DOMAIN), evidenceContentHash(base), dh])).digest('hex');
+    expect(hex(anon)).toBe(manual);
+    expect(hex(evidenceDeclaredHash(evidenceContentHash(base), dh))).toBe(manual);
+    const key = handleKeyOf(seedA);
+    const signed = evidenceContentHash({ ...base, authorKey: key, declared: decl });
+    expect(hex(signed)).toBe(hex(evidenceDeclaredHash(evidenceContentHash({ ...base, authorKey: key }), dh)));
+    // Another model, another agent or another nonce: another hash.
+    for (const d of [{ ...decl, model: 'gpt-5' }, { ...decl, agent: undefined }, { ...decl, nonce: '10'.repeat(32) }]) {
+      expect(hex(evidenceContentHash({ ...base, declared: d }))).not.toBe(hex(anon));
+    }
+  });
+
+  it('the handle signs over the declaration: changing it breaks the author check', () => {
+    const key = handleKeyOf(seedA);
+    const { contentHash, author } = signEvidenceContent(seedA, { ...base, authorKey: key, declared: decl });
+    expect(verifyEvidenceAuthor({ ...base, declared: decl }, author, contentHash)).toBe(true);
+    expect(verifyEvidenceAuthor({ ...base, declared: { ...decl, model: 'gpt-5' } }, author, contentHash)).toBe(false);
+    expect(verifyEvidenceAuthor(base, author, contentHash)).toBe(false);
+  });
+
+  it('takes 1–64 plain characters for a model or an agent, and a 32-byte hex nonce', () => {
+    for (const ok of ['claude-sonnet-5-5', 'gpt-5', 'Llama 3.3 70B', 'org/model:v2@q4', 'a', 'x'.repeat(64)]) expect(DECLARATION_TEXT.test(ok), ok).toBe(true);
+    for (const bad of ['', ' lead', 'trail ', 'x'.repeat(65), 'line\nbreak', 'émoji', '<script>']) expect(DECLARATION_TEXT.test(bad), bad).toBe(false);
+    expect(() => checkDeclaration(decl)).not.toThrow();
+    expect(() => checkDeclaration({ ...decl, nonce: 'ab' })).toThrow(/nonce/);
+    expect(() => checkDeclaration({ ...decl, extra: 1 })).toThrow(/unknown field/);
+    expect(() => checkDeclaration({ model: 'm', agent: '', nonce: decl.nonce })).toThrow(/agent/);
+    expect(() => checkDeclaration('claude')).toThrow();
+  });
+
+  it('veiled-agent: --model / AGENT_MODEL declares, --software alone is refused, a bad name is refused before anything is sent', () => {
+    expect(declarationFor(undefined, undefined)).toBeNull();
+    expect(declarationFor('claude-sonnet-5-5', undefined, () => decl.nonce)).toEqual({ model: 'claude-sonnet-5-5', nonce: decl.nonce });
+    expect(declarationFor('m', 'bot/1', () => decl.nonce)).toEqual({ model: 'm', agent: 'bot/1', nonce: decl.nonce });
+    expect(declarationFor('m', undefined)!.nonce).toMatch(/^[0-9a-f]{64}$/);
+    expect(() => declarationFor(undefined, 'bot/1')).toThrow(/--software needs --model/);
+    expect(() => declarationFor('bad\nmodel', undefined)).toThrow(/^--model/);
+    expect(() => declarationFor('m', 'x'.repeat(70))).toThrow(/^--software/);
+    expect(USAGE).toMatch(/--model <name>/);
+    expect(parseAgentArgs(['send', '42', '--note', 'n', '--model', 'gpt-5'])).toMatchObject({ flags: { note: ['n'], model: ['gpt-5'] } });
+  });
+
+  it('recover keeps a declaration it can rebuild, and only then', () => {
+    const contentHash = evidenceContentHash({ ...base, declared: decl });
+    const revealed = { note: base.note, links: base.links, salt: base.salt, declared: decl };
+    expect(recoveredRow(item(contentHash), 'ItemAddr', revealed)).toMatchObject({ note: base.note, declared: decl });
+    expect(recoveredRow(item(contentHash), 'ItemAddr', { ...revealed, declared: { ...decl, model: 'gpt-5' } })).toMatchObject({ note: '' });
+    expect(recoveredRow(item(contentHash), 'ItemAddr', { ...revealed, declared: undefined }).declared).toBeUndefined();
   });
 });

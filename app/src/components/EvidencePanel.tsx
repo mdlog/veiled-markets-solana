@@ -246,10 +246,16 @@ function ItemRow({ item, pot, labels, outcome, label, mine, revealed }: { item: 
           Sent {ago(item.committedAt)}
           {item.content && (
             item.content.author ? (
-              <> by <Link to="/agents#board" className="text-surface-300 hover:text-brand-300" data-testid="evidence-author">{authorLabel(item.content.author)}</Link></>
+              <> by <Link to={`/leaderboard?handle=${encodeURIComponent(item.content.author.key)}`} className="text-surface-300 hover:text-brand-300" data-testid="evidence-author">{authorLabel(item.content.author)}</Link></>
             ) : (
               <span data-testid="evidence-author"> by an anonymous sender</span>
             )
+          )}
+          {item.content?.declared && (
+            <span data-testid="evidence-declared" title="Declared by the sender: committed with the item, not verified">
+              {' '}(declared model <span className="font-mono text-surface-300">{item.content.declared.model}</span>
+              {item.content.declared.agent && <>, {item.content.declared.agent}</>})
+            </span>
           )}
         </span>
         {item.tx && (

@@ -20,7 +20,7 @@ import {
 } from './evidence-agent.js';
 import type { Logger } from './log.js';
 import {
-  type EvidenceItem, type EvidencePot, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceAuthoredHash, evidenceContentHash, judgeEvidenceIx,
+  type EvidenceItem, type EvidencePot, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceAuthoredHash, evidenceContentHash, evidenceDeclaredHash, judgeEvidenceIx,
   marketPda,
 } from './sdk.js';
 import type { Sender } from './sender.js';
@@ -114,10 +114,13 @@ async function contentOf(d: JudgeDeps, marketId: bigint, item: EvidenceItem): Pr
   let ok = false;
   if (Array.isArray(c.links) && typeof c.note === 'string' && typeof c.salt === 'string') {
     const base = evidenceContentHash({ market: marketId.toString(), note: c.note, links: c.links, salt: c.salt });
-    // A signed item commits sha256(domain ‖ base ‖ blind); the blind hides the author's key.
-    ok = c.blind === undefined
-      ? hex(base) === h
-      : /^[0-9a-f]{64}$/.test(c.blind) && hex(evidenceAuthoredHash(base, Buffer.from(c.blind, 'hex'))) === h;
+    // A signed item commits sha256(domain ‖ base ‖ blind); the blind hides the author's key. A declared item wraps that
+    // once more with the declaration's hash; what it declares is never read here.
+    const hex64 = (v: string | undefined) => v === undefined || /^[0-9a-f]{64}$/.test(v);
+    if (hex64(c.blind) && hex64(c.declared)) {
+      const inner = c.blind === undefined ? base : evidenceAuthoredHash(base, Buffer.from(c.blind, 'hex'));
+      ok = hex(c.declared === undefined ? inner : evidenceDeclaredHash(inner, Buffer.from(c.declared, 'hex'))) === h;
+    }
   }
   if (!ok) return { status: 'mismatch', content: null };
   d.state.contents.set(h, c);

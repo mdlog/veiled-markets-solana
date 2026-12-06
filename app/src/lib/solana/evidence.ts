@@ -105,6 +105,15 @@ export interface EvidenceContent {
   salt: string;
   /** The handle that signed the item (its key, signature and registered name), published at the cutoff; absent: anonymous. */
   author?: { key: string; sig: string; name: string | null };
+  /** What the sender declares it ran, published at the cutoff: self-declared, committed with the item, never verified. */
+  declared?: EvidenceDeclared;
+}
+
+/** A sender's declaration: the model and, optionally, its agent software (with the nonce that hides it from the judge). */
+export interface EvidenceDeclared {
+  model: string;
+  agent?: string;
+  nonce: string;
 }
 
 export interface EvidenceItem {
@@ -269,6 +278,14 @@ export interface BoardItem {
   pnl: string | null;
   committedAt: number;
   note: string;
+  /** The model the sender declared for this item (absent: none). */
+  model?: string;
+}
+
+/** A record's summary: judged items read as new information (0–1), and settled earnings over settled stakes. */
+export interface BoardScore {
+  newShare: number | null;
+  returnOnStake: number | null;
 }
 
 /** One handle's record, from revealed items only (micro-USDC as decimal strings). */
@@ -284,7 +301,28 @@ export interface BoardHandle {
   earned: string;
   pending: number;
   last: number;
+  /** The stakes of the settled items: what `earned` is over. */
+  settledStaked: string;
+  score: BoardScore;
+  /** The models this handle declared, most used first. */
+  models: string[];
   list: BoardItem[];
+}
+
+/** One declared model's record over every revealed item that declared it, signed or anonymous. */
+export interface BoardModel {
+  model: string;
+  items: number;
+  judged: number;
+  verdicts: { new: number; duplicate: number; unverifiable: number; irrelevant: number };
+  /** Distinct handles that declared it. */
+  handles: number;
+  staked: string;
+  settled: number;
+  settledStaked: string;
+  earned: string;
+  pending: number;
+  score: BoardScore;
 }
 
 export interface EvidenceBoard {
@@ -292,13 +330,45 @@ export interface EvidenceBoard {
   handles: BoardHandle[];
   /** Revealed items no handle signed. */
   anonymous: number;
+  /** Declared models, ranked like the handles. */
+  models: BoardModel[];
+  /** Revealed items that declared no model; null from an API that does not count them. */
+  undeclared: number | null;
 }
 
-/** The handles' record. Demo mode has no handles. */
+/** The score from a record's counts (what the API sends; computed here for an API that sends none). */
+export function boardScore(r: { judged: number; verdicts: { new: number }; earned: string; settledStaked: string }): BoardScore {
+  const r4 = (x: number) => Math.round(x * 10_000) / 10_000;
+  const stake = BigInt(r.settledStaked);
+  return { newShare: r.judged ? r4(r.verdicts.new / r.judged) : null, returnOnStake: stake > 0n ? r4(Number(BigInt(r.earned)) / Number(stake)) : null };
+}
+
+type RawBoard = Omit<EvidenceBoard, 'handles' | 'models' | 'undeclared'> & {
+  handles: Array<Omit<BoardHandle, 'settledStaked' | 'score' | 'models'> & Partial<Pick<BoardHandle, 'settledStaked' | 'score' | 'models'>>>;
+  models?: BoardModel[];
+  undeclared?: number;
+};
+
+/** Fills what an older API leaves out: the settled stakes (from the listed items), the score, the models. */
+export function normalizeBoard(raw: RawBoard): EvidenceBoard {
+  return {
+    updatedAt: raw.updatedAt,
+    anonymous: raw.anonymous,
+    handles: raw.handles.map((h) => {
+      const settledStaked = h.settledStaked ?? h.list.filter((i) => i.final).reduce((a, i) => a + BigInt(i.stake), 0n).toString();
+      return { ...h, settledStaked, score: h.score ?? boardScore({ ...h, settledStaked }), models: h.models ?? [] };
+    }),
+    models: raw.models ?? [],
+    undeclared: raw.undeclared ?? null,
+  };
+}
+
+/** The handles' and declared models' record. Demo mode has none. */
 export async function readEvidenceBoard(): Promise<EvidenceBoard> {
-  if (isMockData()) return { updatedAt: Math.floor(Date.now() / 1000), handles: [], anonymous: 0 };
-  const raw = (await getJson('/v1/evidence/board')) as EvidenceBoard | null;
-  return raw ?? { updatedAt: Math.floor(Date.now() / 1000), handles: [], anonymous: 0 };
+  const empty: EvidenceBoard = { updatedAt: Math.floor(Date.now() / 1000), handles: [], anonymous: 0, models: [], undeclared: 0 };
+  if (isMockData()) return empty;
+  const raw = (await getJson('/v1/evidence/board')) as RawBoard | null;
+  return raw && Array.isArray(raw.handles) ? normalizeBoard(raw) : empty;
 }
 
 /** A handle's label: its name, or the start of its key when it signed without registering one. */
