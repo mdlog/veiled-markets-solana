@@ -741,7 +741,7 @@ The live deployment is one Railway project with four services ([`deploy/railway/
 
 | Service | What | Network |
 |---|---|---|
-| `web` | The built app and [`serve-web.mjs`](scripts/deploy/serve-web.mjs), which serves the files and proxies `/v1` to `api` and `/ai` to `resolver` | Public: `veiledmarkets.xyz` |
+| `web` | The built app and [`serve-web.mjs`](scripts/deploy/serve-web.mjs), which serves the files, proxies `/v1` to `api` and `/ai` to `resolver`, and gives market, launch and turbo pages a link card with their question and odds | Public: `veiledmarkets.xyz` |
 | `api` | `services/api`: indexer, relayer, venue and evidence reads; SQLite on a volume | Private |
 | `resolver` | `services/resolver`: AI drafting, review, source check, and the AI judge's model calls | Private |
 | `keeper` | `services/keeper`: turbo rounds, the AI judge and the AI voter (`AI_AGENT=1`) | None |

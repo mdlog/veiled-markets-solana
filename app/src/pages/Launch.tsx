@@ -10,12 +10,15 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Clock, ExternalLink, Rocket, Shield, ShieldAlert, ShieldCheck, Users, Wallet } from 'lucide-react'
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
+import { ShareMenu } from '@/components/ShareMenu'
+import { usePageTitle } from '@/hooks/usePageTitle'
 import { LaunchPledgePanel } from '@/components/solana/LaunchPledgePanel'
 import { Skeleton } from '@/components/solana/primitives'
 import { FEATURES } from '@/lib/solana/config'
 import { explorerAddress } from '@/lib/solana/explorer'
 import { countdown, formatBps, formatDate, formatUsdc } from '@/lib/solana/format'
 import { launchLabels, launchStanding, type LaunchStanding } from '@/lib/solana/launch'
+import { launchShareText, shareUrlFor } from '@/lib/share'
 import { readLaunch, type VenueLaunch } from '@/lib/solana/launches'
 import { isMockData } from '@/lib/solana/mode'
 import { checkLaunchRulesLock, readLaunchHashOnChain, resolutionSchedule, type RulesLock } from '@/lib/solana/rules-lock'
@@ -216,6 +219,20 @@ export function LaunchSummary({ launch, now }: { launch: VenueLaunch; now: numbe
           </>
         )}
       </div>
+
+      <div className="mt-6 flex items-center gap-3 border-t border-white/[0.04] pt-6">
+        <ShareMenu
+          url={shareUrlFor(`/launch/${launch.market_id}`)}
+          title={question}
+          text={launchShareText({
+            question,
+            outcomeLabels: labels,
+            openYesBps: odds,
+            progressBps: launch.progress_bps,
+            state: standing.state === 'ready' ? 'funding' : standing.state,
+          })}
+        />
+      </div>
     </div>
   )
 }
@@ -301,6 +318,7 @@ export function Launch() {
   }, [funding, read])
 
   const launch = data?.launch ?? null
+  usePageTitle(launch?.metadata?.question)
   useEffect(() => {
     if (!launch) return
     let live = true

@@ -12,7 +12,6 @@ import {
   MessageSquare,
   FileText,
   ExternalLink,
-  Share2,
   Bookmark,
   BookmarkCheck,
   AlertCircle,
@@ -68,6 +67,9 @@ import {
 } from '@/lib/amm'
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
+import { ShareMenu } from '@/components/ShareMenu'
+import { usePageTitle } from '@/hooks/usePageTitle'
+import { marketShareText, shareUrlFor } from '@/lib/share'
 import { OutcomeSelector } from '@/components/OutcomeSelector'
 import { TokenIcon, TokenSelect } from '@/components/TokenSelect'
 import { ProbabilityDonut } from '@/components/ProbabilityDonut'
@@ -380,8 +382,7 @@ export function MarketDetail() {
   const [isFetchingRecords, setIsFetchingRecords] = useState(false)
   const [fetchRecordError, setFetchRecordError] = useState<string | null>(null)
 
-  // Share & Bookmark state
-  const [linkCopied, setLinkCopied] = useState(false)
+  // Bookmark state (the Share menu keeps its own)
   const [isBookmarked, setIsBookmarked] = useState(() => {
     const saved = localStorage.getItem('veiled_bookmarks')
     return saved ? (JSON.parse(saved) as string[]).includes(marketId || '') : false
@@ -797,6 +798,9 @@ export function MarketDetail() {
       handleFetchRecords()
     }
   }, [tradeMode, market?.id, isWalletConnected])
+
+  // The tab says which market this is (the link card's title, kept after the app loads); a turbo id's page sets its own.
+  usePageTitle(market?.question, !(turboSymbol && turboSymbol !== 'loading'))
 
   // Turbo dispatch: if the probe resolved a turbo symbol for this market_id,
   // render TurboDetail transparently. The /market/:marketId URL stays in the
@@ -1285,23 +1289,19 @@ export function MarketDetail() {
 
                 {/* Action buttons */}
                 <div className="flex items-center gap-3 mt-6 pt-6 border-t border-white/[0.04]">
-                  <button
-                    onClick={async () => {
-                      // The URL this page was checked at: its confirmed hash, else the id (never an unchecked index link).
-                      const url = new URL(createTxHash ? `/market/${createTxHash}` : marketPath(market.id, {}), window.location.origin).href
-                      if (navigator.share) {
-                        try { await navigator.share({ title: market.question, url }) } catch {}
-                      } else {
-                        await navigator.clipboard.writeText(url)
-                        setLinkCopied(true)
-                        setTimeout(() => setLinkCopied(false), 2000)
-                      }
-                    }}
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs text-surface-400 hover:text-white hover:bg-white/[0.04] transition-all duration-200"
-                  >
-                    {linkCopied ? <Check className="w-3.5 h-3.5 text-yes-400" /> : <Share2 className="w-3.5 h-3.5" />}
-                    {linkCopied ? 'Copied!' : 'Share'}
-                  </button>
+                  <ShareMenu
+                    // The URL this page was checked at: its confirmed hash, else the id (never an unchecked index link).
+                    url={shareUrlFor(createTxHash ? `/market/${createTxHash}` : marketPath(market.id, {}))}
+                    title={market.question}
+                    text={marketShareText({
+                      question: market.question,
+                      outcomeLabels,
+                      prices: prices.length ? prices : market.outcomePrices,
+                      state: market.status === MARKET_STATUS.RESOLVED ? 'resolved'
+                        : market.status === MARKET_STATUS.CANCELLED ? 'cancelled'
+                        : isExpired ? 'closed' : 'open',
+                    })}
+                  />
                   <button
                     onClick={() => {
                       const saved = JSON.parse(localStorage.getItem('veiled_bookmarks') || '[]') as string[]
