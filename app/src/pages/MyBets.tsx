@@ -2,6 +2,9 @@
 //
 //   summary   what the portfolio is worth, the private cash (Deposit, Withdraw) and what can be claimed
 //   tabs      Positions (every position, one action a row), Claimable (the rows owed something), History, Privacy
+//   ?type=    Positions and Claimable filter by type of position (markets, liquidity, turbo, launches, evidence,
+//             parlays: lib/solana/position-type), a chip per type held; the other rows are hidden, never unmounted,
+//             so each still reports its claim
 //
 // The claimable rows are also published, in memory, to the header's notifications (lib/solana/portfolio-claims): each
 // row reads its own round, launch or item, where the bell reads whole lists only, so a claim found here is listed
@@ -15,7 +18,7 @@
 import { RefreshCw } from 'lucide-react'
 import { PAGE_CONTAINER } from '@/lib/layout'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useWalletStore } from '@/lib/store'
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
@@ -23,10 +26,13 @@ import { PrivateBalancePanel, type PortfolioTotals } from '@/components/PrivateB
 import {
   Disclosure, History, isClaimable, PositionsTable, positionKey, PublicFootprint, useVenueNames, type RowReport,
 } from '@/components/solana/PrivateAccount'
+import { PositionTypeEmpty, PositionTypeFilter } from '@/components/solana/PositionTypeFilter'
 import { cn } from '@/lib/utils'
 import { FEATURES } from '@/lib/solana/config'
 import { useMarkets } from '@/lib/solana/market-hooks'
 import { claimSig, usePortfolioClaims } from '@/lib/solana/portfolio-claims'
+import { countPositionTypes, readPositionType, selectedFilter, type PositionFilter } from '@/lib/solana/position-type'
+import { FILTER_NAV, isFilterNav } from '@/lib/nav-state'
 import { useVault } from '@/lib/solana/vault'
 
 type Tab = 'positions' | 'claimable' | 'history' | 'privacy'
@@ -45,12 +51,14 @@ export function MyBets() {
     return () => clearInterval(t)
   }, [])
   const venues = useVenueNames(venueTick)
-  const { hash, key: visit } = useLocation()
+  const { pathname, search, hash, key: visit, state: navState } = useLocation()
+  const navigate = useNavigate()
   const [tab, setTab] = useState<Tab>(() => (hash === '#claimable' ? 'claimable' : 'positions'))
-  // /portfolio#claimable (the header's notifications link there) opens the Claimable tab, also from this page.
+  // /portfolio#claimable (the header's notifications link there) opens the Claimable tab, also from this page. A
+  // change of the type filter keeps the hash, and is not a visit: it leaves the tab as it is.
   useEffect(() => {
-    if (hash === '#claimable') setTab('claimable')
-  }, [hash, visit])
+    if (hash === '#claimable' && !isFilterNav(navState)) setTab('claimable')
+  }, [hash, visit]) // eslint-disable-line react-hooks/exhaustive-deps
   const [refreshing, setRefreshing] = useState(false)
 
   // Each row reports its state, value and claim; the summary and the Claimable tab add them up.
@@ -81,6 +89,25 @@ export function MyBets() {
     }
     return { positions: value, claimCount, claimAmount }
   }, [positions, reports])
+
+  // The type filter (?type=), over the list the tab shows: every position, or the claimable ones. Its chips count
+  // that list; a type it has none of (unknown, or its last position went) shows All, with that type's empty state.
+  const claimable = useMemo(() => positions.filter((p) => isClaimable(reports.get(positionKey(p))?.state ?? 'unknown')), [positions, reports])
+  const listView = tab === 'claimable' ? 'claimable' : 'all'
+  const listed = listView === 'claimable' ? claimable : positions
+  const typeCounts = useMemo(() => countPositionTypes(listed), [listed])
+  const typeParam = useMemo(() => new URLSearchParams(search).get('type'), [search])
+  const filter = selectedFilter(typeParam, typeCounts)
+  const wanted = readPositionType(typeParam)
+  const missingType = wanted && filter === 'all' ? wanted : null
+  // In the URL, so a link or Back keeps it; replaced, not pushed, so Back leaves the page instead of undoing a chip.
+  const pickFilter = (f: PositionFilter) => {
+    const q = new URLSearchParams(search)
+    if (f === 'all') q.delete('type')
+    else q.set('type', f)
+    const next = q.toString() ? `?${q}` : ''
+    if (next !== search) navigate({ pathname, search: next, hash }, { replace: true, state: FILTER_NAV })
+  }
 
   // What the rows found owed, for the header's notifications: one entry per position (a row not read yet keeps what it
   // published before, a claimed one drops out). The vault clears it on lock, disconnect and wallet change.
@@ -197,7 +224,15 @@ export function MyBets() {
                   ) : null}
                   {positions.length > 0 && (
                     <div hidden={tab === 'claimable' && totals.claimCount === 0}>
-                      <PositionsTable positions={positions} byId={byId} venues={venues} view={tab === 'claimable' ? 'claimable' : 'all'} report={report} />
+                      {listed.length > 0 && (
+                        <div className="pb-2 pt-4">
+                          <PositionTypeFilter counts={typeCounts} value={filter} onChange={pickFilter} view={listView} />
+                          <PositionTypeEmpty type={missingType} view={listView} />
+                        </div>
+                      )}
+                      <PositionsTable
+                        positions={positions} byId={byId} venues={venues} view={listView} type={filter} report={report}
+                      />
                     </div>
                   )}
                 </section>

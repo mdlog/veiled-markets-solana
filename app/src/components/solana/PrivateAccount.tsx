@@ -37,9 +37,11 @@ import {
   isClaimable, launchPledgeState, pmAmmShareState, positionKey, turboStakeState, TURBO_ASSET, venueShareState, type RowState,
 } from '@/lib/solana/position-state'
 import { claimSig, type PortfolioClaim } from '@/lib/solana/portfolio-claims'
+import { positionType, type PositionFilter } from '@/lib/solana/position-type'
 import { useBetsStore } from '@/lib/store'
 import { Dialog } from './Dialog'
 import { SideText } from './market-bits'
+import { FILTER_LABEL } from './PositionTypeFilter'
 import { Skeleton } from './primitives'
 import { tradeMarket } from './TradePanel'
 
@@ -671,22 +673,28 @@ function EvidenceRow({ p, venues, hidden, report }: { p: PositionView; venues: M
   )
 }
 
+const NEVER = () => false
+const ALWAYS = () => true
+
 /**
- * Every private position in one table, one action per row. `view` 'claimable' hides the rest without unmounting
- * them, so each row keeps reading its market and reporting whether it is owed anything.
+ * Every private position in one table, one action per row. `view` 'claimable' and a `type` filter hide the other rows
+ * without unmounting them, so each row keeps reading its market and reporting whether it is owed anything (the summary,
+ * the Claimable tab and the header's notifications count on every row's report).
  */
-export function PositionsTable({ positions, byId, venues, view, report }: {
+export function PositionsTable({ positions, byId, venues, view, type = 'all', report }: {
   positions: PositionView[]
   byId: Map<string, Market>
   venues: Map<string, VenueName>
   view: 'all' | 'claimable'
+  /** Only this type of position is shown (lib/solana/position-type); 'all' by default. */
+  type?: PositionFilter
   report: Report
 }) {
-  const hidden = (s: RowState) => view === 'claimable' && !isClaimable(s)
+  const byView = view === 'claimable' ? (s: RowState) => !isClaimable(s) : NEVER
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-left sm:min-w-[720px]">
-        <caption className="sr-only">Your private positions</caption>
+        <caption className="sr-only">{type === 'all' ? 'Your private positions' : `Your private positions: ${FILTER_LABEL[type].toLowerCase()} only`}</caption>
         <thead>
           <tr className="border-b border-white/[0.06] text-xs text-surface-500">
             <th scope="col" className="py-2.5 pr-4 font-medium">Market</th>
@@ -700,13 +708,20 @@ export function PositionsTable({ positions, byId, venues, view, report }: {
         <tbody>
           {positions.map((p) => {
             const key = positionKey(p)
-            if (p.kind === KIND.TURBO && p.launch) return <LaunchRow key={key} p={p} v={venues.get(p.marketId)} hidden={hidden} report={report} />
-            if (p.kind === KIND.TURBO) return <TurboRow key={key} p={p} hidden={hidden} report={report} />
-            if (p.kind === KIND.EVIDENCE) return <EvidenceRow key={key} p={p} venues={venues} hidden={hidden} report={report} />
-            if (p.kind === KIND.PARLAY) return <ParlayRow key={key} p={p} hidden={hidden} report={report} />
-            if (p.kind === KIND.LP || (p.kind === KIND.VENUE_SHARE && !p.outcome)) return <LpRow key={key} p={p} v={venues.get(p.marketId)} hidden={hidden} report={report} />
-            if (p.kind === KIND.VENUE_SHARE) return <VenueRow key={key} p={p} v={venues.get(p.marketId)} hidden={hidden} report={report} />
-            return <PmAmmRow key={key} p={p} m={byId.get(p.marketId)} hidden={hidden} report={report} />
+            // The same type the filter counts picks the row: a row is always under the chip that counts it.
+            const t = positionType(p)
+            const hidden = type !== 'all' && t !== type ? ALWAYS : byView
+            switch (t) {
+              case 'launches': return <LaunchRow key={key} p={p} v={venues.get(p.marketId)} hidden={hidden} report={report} />
+              case 'turbo': return <TurboRow key={key} p={p} hidden={hidden} report={report} />
+              case 'evidence': return <EvidenceRow key={key} p={p} venues={venues} hidden={hidden} report={report} />
+              case 'parlays': return <ParlayRow key={key} p={p} hidden={hidden} report={report} />
+              case 'liquidity': return <LpRow key={key} p={p} v={venues.get(p.marketId)} hidden={hidden} report={report} />
+              case 'markets':
+                return p.kind === KIND.VENUE_SHARE
+                  ? <VenueRow key={key} p={p} v={venues.get(p.marketId)} hidden={hidden} report={report} />
+                  : <PmAmmRow key={key} p={p} m={byId.get(p.marketId)} hidden={hidden} report={report} />
+            }
           })}
         </tbody>
       </table>

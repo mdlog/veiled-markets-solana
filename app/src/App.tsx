@@ -21,6 +21,7 @@ import { MobileNav } from './components/MobileNav'
 import { ParlaySlip } from './components/ParlaySlip'
 import { DepositPromptHost } from './components/solana/FundsDialogs'
 import { FEATURES } from './lib/solana/config'
+import { isFilterNav } from './lib/nav-state'
 
 // Protected Route Component
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -57,13 +58,13 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 // A new page opens at the top, or at the element its #hash names once that has rendered. Back and forward (POP)
-// keep the browser's own scroll handling.
+// keep the browser's own scroll handling, and so does a filter changed in the URL (lib/nav-state: Portfolio's ?type=).
 function ScrollToTop() {
-  const { pathname, hash } = useLocation()
+  const { pathname, hash, state } = useLocation()
   const navigationType = useNavigationType()
 
   useEffect(() => {
-    if (navigationType === 'POP') return
+    if (navigationType === 'POP' || isFilterNav(state)) return
     if (!hash) {
       window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior })
       return
