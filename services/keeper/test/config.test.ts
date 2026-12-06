@@ -14,6 +14,7 @@ describe('loadConfig', () => {
     expect(c).toMatchObject({
       rpcUrl: 'https://api.devnet.solana.com', wsUrl: undefined, keypairPath: '/keys/devnet-keeper.json', symbols: null,
       dryRun: false, port: 18792, host: '127.0.0.1', priorityFeeMicroLamports: 10_000, rpcRequestsPer10s: 40, logLevel: 'info',
+      graduate: { enabled: true, everySec: 15 },
     });
     expect(c.programId.toBase58()).toBe(DEFAULT_PROGRAM_ID);
     expect(DEFAULT_PROGRAM_ID).toBe('8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos');
@@ -24,13 +25,21 @@ describe('loadConfig', () => {
       RPC_URL: 'https://devnet.helius-rpc.com/?api-key=k', RPC_WS_URL: 'wss://devnet.helius-rpc.com/?api-key=k',
       KEEPER_KEYPAIR_PATH: '/k.json', VENUE_PROGRAM_ID: 'DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i',
       KEEPER_SYMBOLS: ' SOL, BTC ,SOL', KEEPER_DRY_RUN: '1', KEEPER_PORT: '9000', KEEPER_PRIORITY_FEE: '0',
-      KEEPER_RPC_PER_10S: '90', LOG_LEVEL: 'debug',
+      KEEPER_RPC_PER_10S: '90', LOG_LEVEL: 'debug', KEEPER_GRADUATE: '1', KEEPER_GRADUATE_EVERY_S: '30',
     }));
     expect(c).toMatchObject({
       rpcUrl: 'https://devnet.helius-rpc.com/?api-key=k', wsUrl: 'wss://devnet.helius-rpc.com/?api-key=k', symbols: ['SOL', 'BTC'],
       dryRun: true, port: 9000, priorityFeeMicroLamports: 0, rpcRequestsPer10s: 90, logLevel: 'debug',
+      graduate: { enabled: true, everySec: 30 },
     });
     expect(c.programId.toBase58()).toBe('DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i');
+  });
+
+  test('the launch graduation crank is on unless KEEPER_GRADUATE=0', () => {
+    for (const off of ['0', 'false', 'no']) {
+      expect(loadConfig(env({ KEEPER_KEYPAIR_PATH: '/k.json', KEEPER_GRADUATE: off })).graduate).toEqual({ enabled: false, everySec: 15 });
+    }
+    expect(loadConfig(env({ KEEPER_KEYPAIR_PATH: '/k.json', KEEPER_GRADUATE: '' })).graduate.enabled).toBe(true);
   });
 
   test('a dry run needs no keypair; a live run does', () => {
@@ -49,6 +58,9 @@ describe('loadConfig', () => {
     [{ RPC_URL: 'ftp://x' }, /RPC_URL must use/],
     [{ RPC_URL: 'nope' }, /RPC_URL is not a URL/],
     [{ KEEPER_DRY_RUN: 'maybe' }, /KEEPER_DRY_RUN/],
+    [{ KEEPER_GRADUATE: 'maybe' }, /KEEPER_GRADUATE must be 1 or 0/],
+    [{ KEEPER_GRADUATE_EVERY_S: '2' }, /KEEPER_GRADUATE_EVERY_S must be between 5 and 600/],
+    [{ KEEPER_GRADUATE_EVERY_S: '15s' }, /KEEPER_GRADUATE_EVERY_S must be an integer/],
   ])('refuses %o', (bad, msg) => {
     expect(() => loadConfig(env({ KEEPER_KEYPAIR_PATH: '/k.json', ...bad }))).toThrow(msg);
   });

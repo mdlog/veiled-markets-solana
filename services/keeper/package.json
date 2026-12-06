@@ -2,7 +2,7 @@
   "name": "@veiled/keeper",
   "version": "0.1.0",
   "private": true,
-  "description": "Veiled Markets on Solana: the turbo keeper (opens, settles, cancels and closes veiled_venue turbo rounds from Pyth push-oracle accounts)",
+  "description": "Veiled Markets on Solana: the turbo keeper (opens, settles, cancels and closes veiled_venue turbo rounds from Pyth push-oracle accounts) and the launch graduation crank",
   "type": "module",
   "engines": {
     "node": ">=22.12"
