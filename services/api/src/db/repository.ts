@@ -163,7 +163,7 @@ export interface VenuePriceRow {
   signature: string;
 }
 
-/** A turbo round as the index holds it (migration 6). Prices are Pyth integers with exponent `expo`. */
+/** A turbo round as the index holds it (migration 6). Prices are Pyth or Chainlink integers, exponent `expo`. */
 export interface IndexedRound {
   round: string;
   roundId: string;

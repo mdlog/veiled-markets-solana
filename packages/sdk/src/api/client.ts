@@ -302,7 +302,7 @@ export class VeiledApi {
     return this.request('GET', `/v1/venue/rounds/${encodeURIComponent(idOrAddress)}`);
   }
 
-  /** The configured turbo feeds with their latest Pyth price. */
+  /** The configured turbo feeds with their latest on-chain price (Pyth or Chainlink) and oracle. */
   turboFeeds(): Promise<TurboFeedsResponse> {
     return this.request('GET', '/v1/venue/turbo/feeds');
   }

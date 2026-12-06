@@ -1,10 +1,14 @@
-// The live Pyth price of each turbo feed, from Pyth Hermes's price stream, for display only.
+// The live Pyth price of each Pyth turbo feed, from Pyth Hermes's price stream, for display only.
 //
 // Rounds open and settle on the feed's on-chain Pyth account (the sponsored push feed), which the network updates
 // about every 30 s for SOL and every 60 s for BTC on devnet: a chart drawn from it barely moves. Hermes publishes the
 // same feed about once a second. It answers only with an API key (Authorization: Bearer) since its 2026 Core upgrade,
 // so this runs when PYTH_API_KEY is set; without it GET /v1/venue/turbo/feeds has no `live` price and the app shows the
 // on-chain one, as before.
+//
+// Chainlink feeds (feed_id = the price account's own bytes) are never streamed: their id means nothing to Hermes, and
+// their on-chain account already updates about every 3 s. `pythFeedIds` is the only list this stream is given.
+import { isChainlinkFeed } from './chainlink.js';
 
 export interface LivePrice {
   price: bigint;
@@ -40,6 +44,15 @@ export interface HermesStreamOptions {
 }
 
 const normId = (id: string) => id.trim().toLowerCase().replace(/^0x/, '');
+
+/**
+ * The ids Hermes may stream: the enabled Pyth turbo feeds' (a Chainlink feed, whose feed_id is its price account's
+ * bytes, is left out), plus `extra` Pyth ids (the relayer's SOL/USD), without duplicates.
+ */
+export function pythFeedIds(feeds: ReadonlyArray<{ feedId: string; priceAccount: string; enabled: boolean }>, extra: readonly string[] = []): string[] {
+  const ids = feeds.filter((f) => f.enabled && !isChainlinkFeed(normId(f.feedId), f.priceAccount)).map((f) => normId(f.feedId));
+  return [...new Set([...ids, ...extra.map(normId)])];
+}
 
 /** The prices in one Hermes stream event's `data` (its `parsed` list); anything else is skipped. */
 export function parseHermesEvent(data: string): Array<{ id: string } & LivePrice> {

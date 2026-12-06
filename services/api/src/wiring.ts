@@ -15,7 +15,7 @@ import { MarketIndex } from './markets/market-index.js';
 import { Radar } from './markets/radar.js';
 import { AltManager } from './relayer/alt.js';
 import { RelayService } from './relayer/relayer.js';
-import { PythSolUsd } from './relayer/sol-price.js';
+import { PYTH_SOL_USD_FEED_ID, PythSolUsd } from './relayer/sol-price.js';
 import { TxSender } from './relayer/sender.js';
 import { ScreeningSigner } from './screening/attestation.js';
 import { DenylistProvider, RangeProvider, ScreeningService } from './screening/screening.js';
@@ -25,7 +25,7 @@ import { VeiledProgram } from './veiled/program.js';
 import { VeiledState } from './veiled/state.js';
 import { VENUE_STATUS, VenueProgram } from './venue/program.js';
 import { VenueState } from './venue/state.js';
-import { HermesStream } from './venue/hermes.js';
+import { HermesStream, pythFeedIds } from './venue/hermes.js';
 import { EvidenceService, EvidenceState } from './venue/evidence.js';
 import { HttpStandardsChecker } from './venue/standards.js';
 
@@ -109,14 +109,15 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
     };
   }
 
-  // The live turbo price (Pyth Hermes), for display, when the venue is on and a Pyth API key is set. The relayer prices
-  // its fees at its SOL price first when RELAYER_SOL_USD=pyth and the SOL feed is enabled.
+  // The live turbo price (Pyth Hermes), for display, when the venue is on and a Pyth API key is set: the enabled Pyth
+  // feeds only (never a Chainlink feed's id). With RELAYER_SOL_USD=pyth the relayer prices its fees at Hermes's SOL/USD
+  // first, so that id is streamed too, whichever oracle the SOL turbo feed reads.
   const livePrices =
     venueState && cfg.pyth.apiKey
       ? new HermesStream({
           url: cfg.pyth.hermesUrl,
           apiKey: cfg.pyth.apiKey,
-          feedIds: async () => (await venueState.getFeeds()).filter((f) => f.enabled).map((f) => f.feedId),
+          feedIds: async () => pythFeedIds(await venueState.getFeeds(), cfg.relayer.enabled && cfg.relayer.solUsd === 'pyth' ? [PYTH_SOL_USD_FEED_ID] : []),
           log: proxyLog,
         })
       : undefined;

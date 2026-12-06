@@ -62,6 +62,7 @@ import { checkVenueMarket, requireGlobals } from './relayer/venue.js';
 import { VENUE_ALT_KEY } from './relayer/relayer.js';
 import { requiredDisputeBond, requiredVoteBond, VENUE_ACTION, VENUE_STATUS, type VenueConfigInfo, type VenueMarket, type VenueProgram } from './venue/program.js';
 import { checkClaim, checkSlip, legOpen, PARLAY_ERRORS } from './venue/parlay.js';
+import { oracleOf } from './venue/oracle.js';
 import { quoteVenue, VENUE_QUOTE_ACTIONS, VenueQuoteError, withSlippage, type VenueQuoteAction } from './venue/quote.js';
 import type { VenueLaunchAccount, VenueState } from './venue/state.js';
 import type { LivePrices } from './venue/hermes.js';
@@ -106,7 +107,7 @@ export interface AppDeps {
   startedAt?: number;
   /** Evidence pots (EVIDENCE-DESIGN §5): /v1/evidence/*, /v1/ai/receipts/*, /internal/*. Absent = 503. */
   evidence?: EvidenceService;
-  /** The live Pyth price of each turbo feed (Pyth Hermes, venue/hermes.ts). Absent = the on-chain price only. */
+  /** The live Pyth price of each Pyth turbo feed (Pyth Hermes, venue/hermes.ts). Absent = the on-chain price only. */
   livePrices?: LivePrices;
   /**
    * The resolver's market standards check (venue/standards.ts), built when the internal token is configured. The
@@ -1001,8 +1002,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const v = venueOf();
     const feeds = await v.state.getFeeds();
     const now = Math.floor(Date.now() / 1000);
-    const prices = await Promise.all(feeds.map((f) => v.state.getPrice(f.priceAccount)));
-    return { updated_at: now, feeds: feeds.map((f, i) => turboFeedView(f, prices[i]!, now, deps.livePrices?.latest(f.feedId, now) ?? null)) };
+    // Each price account is read by its owner (Pyth or Chainlink); Chainlink ones on a ~1 s cache. Hermes's live price
+    // is for Pyth feeds only.
+    const oracles = feeds.map((f) => oracleOf(f.feedId, f.priceAccount));
+    const prices = await Promise.all(feeds.map((f, i) => v.state.getPrice(f.priceAccount, oracles[i])));
+    return {
+      updated_at: now,
+      feeds: feeds.map((f, i) => turboFeedView(f, prices[i]!, now, oracles[i] === 'pyth' ? (deps.livePrices?.latest(f.feedId, now) ?? null) : null)),
+    };
   });
 
   // ---- parlays (actions 14–15): read from chain, never from the index ----

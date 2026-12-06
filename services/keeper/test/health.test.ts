@@ -66,7 +66,7 @@ test('GET /health: per-feed age, last opened round and status; counts; balance',
   });
   expect(h.feeds).toEqual([
     {
-      symbol: 'SOL', status: 'ok', priceAccount: SOL_PRICE_ACCOUNT, duration: 300, closeWindow: 60, lastUpdateAge: 7,
+      symbol: 'SOL', oracle: 'pyth', status: 'ok', priceAccount: SOL_PRICE_ACCOUNT, duration: 300, closeWindow: 60, lastUpdateAge: 7,
       lastPublishTime: B0 - 7, verification: 'full', price: '72.20847169', error: null, lastOpenError: null,
       lastOpenedRound: { openTs: B0, round: venue.roundAddress('SOL', B0).toBase58(), signature: 'sig-1', by: 'keeper' },
       boundary: { openTs: B0, state: 'opened', attempts: 1, waiting: null },

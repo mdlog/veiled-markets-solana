@@ -189,6 +189,21 @@ describe('accounts', () => {
     });
     expect(() => venue.decodeFeed(address, bad)).toThrow(/duration 30/);
   });
+
+  test('close_window floors: 20 s for a Chainlink feed (feed_id = the price account bytes), 60 s for Pyth', async () => {
+    const chain = new FakeChain(venue, new FakeClock(0));
+    const clEth = '669U43LNHx7LsVj95uYksnhXUfWKDsdzVqev3V4Jpw3P';
+    const clFeed = Buffer.from(new PublicKey(clEth).toBytes()).toString('hex');
+    const decode = async (p: { priceAccount: string; feedId: string; closeWindow: number }) => {
+      const address = await chain.putFeed({ symbol: 'ETH', ...p });
+      return venue.decodeFeed(address, chain.accounts.get(address.toBase58())!.data);
+    };
+    expect(await decode({ priceAccount: clEth, feedId: clFeed, closeWindow: 30 })).toMatchObject({ closeWindow: 30, feedId: clFeed });
+    expect((await decode({ priceAccount: clEth, feedId: clFeed, closeWindow: 20 })).closeWindow).toBe(20);
+    await expect(decode({ priceAccount: clEth, feedId: clFeed, closeWindow: 19 })).rejects.toThrow(/close_window 19/);
+    await expect(decode({ priceAccount: SOL_PRICE_ACCOUNT, feedId: SOL_FEED_ID, closeWindow: 30 })).rejects.toThrow(/close_window 30/);
+    await expect(decode({ priceAccount: clEth, feedId: SOL_FEED_ID, closeWindow: 30 })).rejects.toThrow(/close_window 30/);
+  });
 });
 
 describe('the close rule (turbo/state.rs outstanding, instructions.rs close_round)', () => {

@@ -23,8 +23,9 @@ import {
   type TurboRoundAccount, type VenueConfigInfo, type VenueMarket, type VenueProgram,
 } from './program.js';
 import { legCapBps, legExposureRoom, legMaxPayout, outcomeOdds, PARLAY_ERRORS, pricingReserves, type ClaimCheck } from './parlay.js';
-import { scaledPrice, type PythPrice } from './pyth.js';
-import type { PriceRead, VenueLaunchAccount } from './state.js';
+import { oracleOf, type OraclePrice, type PriceRead } from './oracle.js';
+import { scaledPrice } from './pyth.js';
+import type { VenueLaunchAccount } from './state.js';
 import type { LivePrice } from './hermes.js';
 import { advanceMarket } from './advance.js';
 import { pricesOf, withSlippage, type VenueQuote } from './quote.js';
@@ -458,6 +459,7 @@ export function turboRoundView(live: TurboRoundAccount | null, idx: IndexedRound
       symbol: live.symbol,
       price_account: live.priceAccount,
       feed_id: live.feedId,
+      oracle: oracleOf(live.feedId, live.priceAccount),
       status: ROUND_STATUS_NAMES[live.status] ?? 'active',
       winner: live.status === TURBO.RESOLVED ? (TURBO_SIDE_NAMES[live.winner] ?? null) : null,
       open_ts: live.openTs,
@@ -487,6 +489,7 @@ export function turboRoundView(live: TurboRoundAccount | null, idx: IndexedRound
     symbol: r.symbol,
     price_account: r.priceAccount,
     feed_id: r.feedId,
+    oracle: oracleOf(r.feedId, r.priceAccount),
     status: ROUND_STATUS_NAMES[r.status] ?? 'active',
     winner: r.status === TURBO.RESOLVED && r.winner ? (TURBO_SIDE_NAMES[r.winner] ?? null) : null,
     open_ts: r.openTs,
@@ -509,8 +512,13 @@ export function turboRoundView(live: TurboRoundAccount | null, idx: IndexedRound
   };
 }
 
+/**
+ * A feed with its on-chain price (`p`, read by the account's owner) and, for a Pyth feed, its Hermes price (`live`;
+ * a Chainlink feed never has one: Hermes streams Pyth feed ids only).
+ */
 export function turboFeedView(f: TurboFeedAccount, p: PriceRead, now: number, live: LivePrice | null = null): TurboFeed {
-  const pr = (x: PythPrice) => ({
+  const oracle = oracleOf(f.feedId, f.priceAccount);
+  const pr = (x: OraclePrice) => ({
     ...price(x.price, x.conf, x.expo, x.publishTime),
     age_sec: Math.max(0, now - x.publishTime),
     verification: x.verification,
@@ -520,12 +528,15 @@ export function turboFeedView(f: TurboFeedAccount, p: PriceRead, now: number, li
     symbol: f.symbol,
     price_account: f.priceAccount,
     feed_id: f.feedId,
+    oracle,
     duration: f.duration,
     close_window: f.closeWindow,
     enabled: f.enabled,
     price: p.ok ? pr(p.price) : null,
     price_error: p.ok ? null : p.reason,
-    live: live ? { ...price(live.price, live.conf, live.expo, live.publishTime), age_sec: Math.max(0, now - live.publishTime), source: 'pyth_hermes' } : null,
+    live: live && oracle === 'pyth'
+      ? { ...price(live.price, live.conf, live.expo, live.publishTime), age_sec: Math.max(0, now - live.publishTime), source: 'pyth_hermes' }
+      : null,
   };
 }
 

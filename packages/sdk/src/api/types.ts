@@ -877,7 +877,13 @@ export interface TurboRound {
   asset_id: string;
   symbol: string;
   price_account: string;
+  /** Pyth: the Pyth feed id; Chainlink: the price account's own 32 bytes (64 hex). */
   feed_id: string;
+  /**
+   * The oracle the round opened and settles on (copied from its feed at open): 'chainlink' iff `feed_id` is the 32
+   * bytes of `price_account`, else 'pyth'. Absent from an API older than Chainlink support: read it as 'pyth'.
+   */
+  oracle?: TurboOracle;
   status: TurboRoundStatus;
   /** Once settled: 'up' only on a strictly higher close; a tie is 'down'. */
   winner: 'up' | 'down' | null;
@@ -915,23 +921,41 @@ export interface TurboRoundsResponse {
   rounds: TurboRound[];
 }
 
+/**
+ * A turbo feed's oracle, chosen on chain by the owner of its price account: Pyth (a `PriceUpdateV2` of the receiver
+ * rec5EKMG…) or Chainlink Data Feeds (a `Transmissions` account of the store HEvSKofv…, which devnet updates about
+ * every 3 s). A Chainlink feed's `feed_id` is its price account's own 32 bytes.
+ */
+export type TurboOracle = 'pyth' | 'chainlink';
+
+/** Why a turbo feed has no `price`: no account, an owner that is neither oracle, or bytes of another layout. */
+export type TurboPriceError = 'missing' | 'unknown_oracle' | 'unparsable';
+
 export interface TurboFeed {
   /** The TurboFeed PDA (`["feed", symbol]`). */
   feed: string;
   symbol: string;
   price_account: string;
+  /** Pyth: the Pyth feed id; Chainlink: the price account's own 32 bytes (64 hex). */
   feed_id: string;
+  /** 'chainlink' iff `feed_id` is the 32 bytes of `price_account`. Absent from an older API: read it as 'pyth'. */
+  oracle?: TurboOracle;
   /** Seconds a round runs. */
   duration: number;
   close_window: number;
   enabled: boolean;
-  /** The latest price in the Pyth account (cached a few seconds); null with `price_error` when unreadable. */
-  price: (TurboPrice & { age_sec: number; verification: 'full' | 'partial' }) | null;
-  price_error: 'missing' | 'not_pyth' | 'unparsable' | null;
   /**
-   * The same feed's live price from Pyth Hermes (about once a second), for display: rounds open and settle on `price`,
-   * the on-chain account, which devnet updates about every 30–60 s. Null or absent when the server has no Hermes
-   * access (no API key) or the stream is stale.
+   * The latest price in the feed's on-chain account, what rounds open and settle on (Pyth: cached up to 5 s;
+   * Chainlink: up to 1 s); null with `price_error` when unreadable. Chainlink: `conf` is "0", `expo` is −decimals and
+   * `verification` is null (Pyth: 'full' or 'partial'; the venue only opens and settles on 'full').
+   */
+  price: (TurboPrice & { age_sec: number; verification: 'full' | 'partial' | null }) | null;
+  price_error: TurboPriceError | null;
+  /**
+   * Pyth feeds only: the same feed's live price from Pyth Hermes (about once a second), for display: rounds open and
+   * settle on `price`, the on-chain account, which devnet updates about every 30–60 s. Null or absent when the server
+   * has no Hermes access (no API key), the stream is stale, or the feed is a Chainlink one (its `price` is already
+   * about 3 s fresh).
    */
   live?: (TurboPrice & { age_sec: number; source: 'pyth_hermes' }) | null;
 }

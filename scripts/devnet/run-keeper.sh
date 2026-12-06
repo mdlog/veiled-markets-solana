@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds services/keeper (the turbo keeper: opens, settles, cancels and closes veiled_venue's turbo rounds from Pyth)
+# Builds services/keeper (the turbo keeper: opens, settles, cancels and closes veiled_venue's turbo rounds from Pyth or
+# Chainlink price accounts)
 # and runs it against devnet, detached, like run-resolver.sh, with GET /health on 127.0.0.1:${KEEPER_PORT:-18792}.
 #
 # The keypair is read by path and never printed: KEEPER_KEYPAIR_PATH, default $DEVNET_KEYS/devnet-keeper.json. Create

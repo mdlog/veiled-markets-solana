@@ -605,7 +605,7 @@ export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<
       return rentFor(bytes);
     },
   };
-  const venueState = new VenueState(venueProgram, rpc as never, { configMs: 0, marketsMs: 0, roundsMs: 0, feedsMs: 0, priceMs: 0, parlayMs: 0, accountMs: 0 });
+  const venueState = new VenueState(venueProgram, rpc as never, { configMs: 0, marketsMs: 0, roundsMs: 0, feedsMs: 0, priceMs: 0, chainlinkPriceMs: 0, parlayMs: 0, accountMs: 0 });
   const metadata = new Map<string, number>();
   const env = (await makeEnv({
     venue: { program: venueProgram, state: venueState, metadataOutcomes: async (h) => metadata.get(h) ?? null },

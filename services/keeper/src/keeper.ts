@@ -14,9 +14,15 @@
 // Before every send the account state is read again: if another keeper already acted, nothing is sent. Retries are
 // bounded: opens by B + 50, settles by the window's end, cancels and closes by an exponential backoff that gives up
 // after CANCEL_CLOSE_MAX_ATTEMPTS (the round is then listed as stuck in /health).
+//
+// A price account is read by its owner, as the program does: the Pyth receiver (PriceUpdateV2, src/pyth.ts) or the
+// Chainlink store (Transmissions, src/chainlink.ts). A Chainlink transmission becomes a Full update with conf 0,
+// exponent −decimals and publish_time = timestamp, and a Chainlink feed's feed_id is its price account's own bytes,
+// so every rule above applies to both unchanged (Chainlink feeds update every ~3 s and run a 30 s close window).
 import { LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
 import type { AccountData, Chain } from './chain.js';
 import type { Logger } from './log.js';
+import { CHAINLINK_STORE, ChainlinkDecodeError, chainlinkPriceUpdate, isChainlinkFeed } from './chainlink.js';
 import { PYTH_RECEIVER, type PriceUpdate, PythDecodeError, decodePriceUpdate, formatPrice, isFull, moveRailOk, priceRailsOk } from './pyth.js';
 import type { Action, SendResult, Sender } from './sender.js';
 import {
@@ -50,6 +56,7 @@ interface PriceObs {
   account: string;
   /** When the keeper last read or was told about the account. */
   seenAt: number;
+  /** Pyth PriceUpdateV2 or a Chainlink transmission (in the same shape: Full, conf 0); null when unusable. */
   update: PriceUpdate | null;
   /** Why `update` is null or unusable (missing account, wrong owner, undecodable). */
   error: string | null;
@@ -95,6 +102,8 @@ export interface Counts {
 
 export interface FeedHealth {
   symbol: string;
+  /** Which oracle the feed reads: Chainlink iff its feed_id is its price account's own 32 bytes. */
+  oracle: 'pyth' | 'chainlink';
   status: 'ok' | 'stale';
   priceAccount: string;
   duration: number;
@@ -284,15 +293,24 @@ export class Keeper {
   private observe(account: PublicKey, acc: AccountData | null, now: number): PriceObs {
     const id = k(account);
     let obs: PriceObs;
+    const owner = acc ? k(acc.owner) : null;
     if (!acc) {
       obs = { account: id, seenAt: now, update: null, error: 'price account not found' };
-    } else if (k(acc.owner) !== PYTH_RECEIVER) {
-      obs = { account: id, seenAt: now, update: null, error: `price account owner is ${k(acc.owner)}, not the Pyth receiver` };
+    } else if (owner !== PYTH_RECEIVER && owner !== CHAINLINK_STORE) {
+      obs = {
+        account: id, seenAt: now, update: null,
+        error: `price account owner is ${owner}, neither the Pyth receiver (${PYTH_RECEIVER}) nor the Chainlink store (${CHAINLINK_STORE})`,
+      };
     } else {
+      // The program picks the oracle by the owner too (Pyth PriceUpdateV2 or Chainlink Transmissions).
       try {
-        obs = { account: id, seenAt: now, update: decodePriceUpdate(acc.data), error: null };
+        const update = owner === PYTH_RECEIVER ? decodePriceUpdate(acc.data) : chainlinkPriceUpdate(account, acc.data);
+        obs = { account: id, seenAt: now, update, error: null };
       } catch (e) {
-        obs = { account: id, seenAt: now, update: null, error: e instanceof PythDecodeError ? e.message : `undecodable: ${(e as Error).message}` };
+        const error = e instanceof PythDecodeError ? e.message
+          : e instanceof ChainlinkDecodeError ? `Chainlink ${e.message}`
+          : `undecodable: ${(e as Error).message}`;
+        obs = { account: id, seenAt: now, update: null, error };
       }
     }
     // An older publish_time than the one already seen (a lagging RPC node) never replaces a newer one.
@@ -720,6 +738,7 @@ export class Keeper {
       if (stale) warnings.push(`${f.view.symbol} feed is stale${age === null ? '' : ` (${age} s)`}`);
       return {
         symbol: f.view.symbol,
+        oracle: isChainlinkFeed(f.view.feedId, f.view.priceAccount) ? 'chainlink' : 'pyth',
         status: stale ? 'stale' : 'ok',
         priceAccount: k(f.view.priceAccount),
         duration: f.view.duration,

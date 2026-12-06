@@ -2,17 +2,19 @@
 // /v1/config, a wallet's votes, disputes and committee votes with what each bond can do now, the market `phase` (the
 // stored status moved with the clock, as the program would) with its list filter, and the account cache under the
 // routes: display reads may be served from it, quotes never are.
+import { readFileSync } from 'node:fs';
 import BN from 'bn.js';
 import bs58 from 'bs58';
 import { Keypair, PublicKey } from '@solana/web3.js';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { VeiledApi } from '../../../packages/sdk/src/api/index.js';
 import { buildApp, type AppDeps } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { ScreeningSigner } from '../src/screening/attestation.js';
 import { DenylistProvider, ScreeningService } from '../src/screening/screening.js';
-import { CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, VENUE_PAUSE, VENUE_STATUS } from '../src/venue/program.js';
+import { CHAINLINK_STORE } from '../src/venue/chainlink.js';
+import { CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, PYTH_RECEIVER, VENUE_PAUSE, VENUE_STATUS } from '../src/venue/program.js';
 import { VenueState } from '../src/venue/state.js';
 import { venuePhase } from '../src/venue/view.js';
 import { program } from './helpers/program.js';
@@ -440,6 +442,49 @@ describe('/v1/config venue', () => {
 });
 
 describe('the account cache under the routes', () => {
+  it('turbo prices: Chainlink accounts up to 1 s old, Pyth ones up to 5 s (production settings)', async () => {
+    const e = await makeVenueEnv();
+    const CL = '669U43LNHx7LsVj95uYksnhXUfWKDsdzVqev3V4Jpw3P';
+    const clData = Buffer.from(readFileSync(new URL('../../../solana/crates/veiled-chainlink/fixtures/eth-usd.base64', import.meta.url), 'utf8').trim(), 'base64');
+    const pythData = Buffer.from(readFileSync(new URL('./fixtures/pyth-sol-usd.base64', import.meta.url), 'utf8').trim(), 'base64');
+    e.chain.accounts.set(CL, { owner: new PublicKey(CHAINLINK_STORE), data: clData });
+    e.chain.accounts.set(PYTH_SOL.toBase58(), { owner: new PublicKey(PYTH_RECEIVER), data: pythData });
+    const read: string[][] = [];
+    const rpc = {
+      ...e.venueRpc,
+      getMultipleAccountsInfoAndContext: (keys: PublicKey[], ...rest: unknown[]) => {
+        read.push(keys.map((k) => k.toBase58()));
+        return (e.venueRpc.getMultipleAccountsInfoAndContext as (...a: unknown[]) => unknown)(keys, ...rest);
+      },
+    } as typeof e.venueRpc;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const T0 = 1_800_000_000_000;
+      vi.setSystemTime(T0);
+      const state = new VenueState(venueProgram, rpc);
+      const both = async (hint: boolean) => {
+        read.length = 0;
+        const [c, p] = await Promise.all([state.getPrice(CL, hint ? 'chainlink' : undefined), state.getPrice(PYTH_SOL.toBase58(), hint ? 'pyth' : undefined)]);
+        expect([c.ok && c.price.oracle, p.ok && p.price.oracle]).toEqual(['chainlink', 'pyth']);
+        return read.flat().sort();
+      };
+      expect(await both(true)).toEqual([CL, PYTH_SOL.toBase58()].sort());
+      vi.setSystemTime(T0 + 999);
+      expect(await both(true)).toEqual([]);
+      vi.setSystemTime(T0 + 1_000);
+      expect(await both(true)).toEqual([CL]);
+      vi.setSystemTime(T0 + 4_999);
+      expect(await both(true)).toEqual([CL]);
+      vi.setSystemTime(T0 + 5_000);
+      expect(await both(true)).toEqual([PYTH_SOL.toBase58()]); // Chainlink was read 1 ms ago
+      // Without the hint, an account already seen owned by the Chainlink store keeps the short TTL.
+      vi.setSystemTime(T0 + 6_000);
+      expect(await both(false)).toEqual([CL]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('display reads may be up to accountMs old; quotes read the market now', async () => {
     const e = await makeVenueEnv();
     const id = 7_201n;

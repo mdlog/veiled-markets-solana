@@ -6,6 +6,7 @@
 import anchor, { BorshCoder, type Idl, type IdlInstructionAccountItem } from '@anchor-lang/core';
 import { PublicKey, SystemProgram, TransactionInstruction } from '@solana/web3.js';
 import idlJson from '../../../solana/idl/veiled_venue.json' with { type: 'json' };
+import { isChainlinkFeed } from './chainlink.js';
 import {
   TURBO_ACTIVE, TURBO_CANCELLED, TURBO_DOWN, TURBO_RESOLVED, TURBO_UP, roundId, turboFeedPda, turboRoundPda,
   venueConfigPda,
@@ -28,7 +29,10 @@ export const TURBO_ROUND_SIZE = 344;
 export const MAX_SYMBOL_LEN = 16;
 export const MIN_DURATION = 60;
 export const MAX_DURATION = 3_600;
+/** The close-window floor of a Pyth feed (the program raises it to 150 for Pyth BTC). */
 export const MIN_CLOSE_WINDOW = 60;
+/** The close-window floor of a Chainlink feed (transmissions every ~3 s). */
+export const MIN_CLOSE_WINDOW_CHAINLINK = 20;
 export const MAX_CLOSE_WINDOW = 300;
 export const OPEN_TOLERANCE = 60;
 export const BASELINE_MAX_AGE = 60;
@@ -258,13 +262,16 @@ export class Venue {
     const duration = int(raw.duration, 'duration');
     const closeWindow = int(raw.close_window, 'close_window');
     if (duration < MIN_DURATION || duration > MAX_DURATION) throw new VenueDecodeError(`duration ${duration} out of range`);
-    if (closeWindow < MIN_CLOSE_WINDOW || closeWindow > MAX_CLOSE_WINDOW) throw new VenueDecodeError(`close_window ${closeWindow} out of range`);
+    const priceAccount = key(raw.price_account, 'price_account');
+    const feedId = hex(bytes(raw.feed_id, 32, 'feed_id'));
+    const floor = isChainlinkFeed(feedId, priceAccount) ? MIN_CLOSE_WINDOW_CHAINLINK : MIN_CLOSE_WINDOW;
+    if (closeWindow < floor || closeWindow > MAX_CLOSE_WINDOW) throw new VenueDecodeError(`close_window ${closeWindow} out of range`);
     if (!address.equals(this.feedAddress(symbol))) throw new VenueDecodeError(`${address.toBase58()} is not the feed PDA of ${symbol}`);
     return {
       address,
       symbol,
-      priceAccount: key(raw.price_account, 'price_account'),
-      feedId: hex(bytes(raw.feed_id, 32, 'feed_id')),
+      priceAccount,
+      feedId,
       duration,
       closeWindow,
       enabled: raw.enabled === true,

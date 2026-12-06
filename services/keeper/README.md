@@ -1,7 +1,8 @@
 # @veiled/keeper
 
 The turbo keeper: a Node 22 TypeScript service that opens, settles, cancels and closes `veiled_venue`'s turbo
-rounds (5-minute UP/DOWN rounds settled from Pyth push-oracle accounts, `solana/programs/veiled_venue/src/turbo/`),
+rounds (5-minute UP/DOWN rounds settled from Pyth push-oracle or Chainlink Data Feeds accounts,
+`solana/programs/veiled_venue/src/turbo/`),
 and graduates crowd-seeded launches once their pledges reach the threshold (`docs/solana/LAUNCH-DESIGN.md`).
 
 Every rule is enforced on chain (`REPORT.md`, "Turbo"). The keeper only has to be timely: open on every boundary,
@@ -20,8 +21,14 @@ A failed discovery keeps the previous view and is reported in `/health`.
 
 **Tick** (every 2 s):
 1. Reads every price account in use (the enabled feeds', and those of rounds inside their settle window) in one
-   `getMultipleAccounts`. Each account must be owned by the Pyth receiver `rec5EKMG…`, decode as `PriceUpdateV2`
-   (`src/pyth.ts`, the TS twin of `solana/crates/veiled-pyth`), and carry the feed id it is configured for.
+   `getMultipleAccounts`. The owner picks the oracle, as on chain: the Pyth receiver `rec5EKMG…` (decoded as
+   `PriceUpdateV2`, `src/pyth.ts`, the TS twin of `solana/crates/veiled-pyth`) or the Chainlink store `HEvSKofv…`
+   (decoded as `Transmissions`, `src/chainlink.ts`, the twin of `solana/crates/veiled-chainlink`: the latest
+   transmission reads as a Full update with `price = answer`, `conf = 0`, `exponent = −decimals`,
+   `publish_time = timestamp`); any other owner is an error. The update must carry the feed id the feed is configured
+   for: a Chainlink feed's `feed_id` is its price account's own 32 bytes, which is also how the keeper (and the API)
+   tells the two kinds of feed apart. Chainlink feeds transmit every ~3 s and run a 30 s close window (floor 20 s;
+   Pyth's is 60 s).
 2. **Open.** For each enabled feed, at each `duration` boundary `B` (`B % duration == 0`): once `now ≥ B` and the
    account holds a **Full** update with `publish_time ≥ now − 55`, it sends `open_round(symbol, B)`. A Partial or
    older update means wait. It retries (a fresh transaction every 5 s) until `now > B + 50`, then skips the boundary
@@ -135,7 +142,7 @@ Every value is validated at start; a bad one exits with code 2 and a message nam
 | Field | Meaning |
 |---|---|
 | `ok`, `warnings` | `ok` is false when any warning is present: a stale feed, balance below 0.2 SOL, a failed discovery, a stuck round, turbo paused, or no enabled feed; and from the graduation crank, launches held for a balance below 0.01 SOL, a failed launch scan, or `PAUSE_CREATE` set while launches are funding |
-| `feeds[]` | Per enabled feed: `symbol`, `status` (`ok` or `stale`: no usable update, or older than 120 s), `lastUpdateAge` (s), `lastPublishTime`, `verification` (`full`/`partial`), `price`, `error` (wrong owner, wrong feed id, undecodable, missing), `lastOpenError` (the last failed open, by Anchor error name), `lastOpenedRound` (`openTs`, `round`, `signature`, `by`: `keeper` or `other`), `boundary` (the current boundary: `pending`, `opened`, `skipped` or `dry-run`, attempts, what it waits for), `priceAccount`, `duration`, `closeWindow` |
+| `feeds[]` | Per enabled feed: `symbol`, `oracle` (`pyth` or `chainlink`), `status` (`ok` or `stale`: no usable update, or older than 120 s), `lastUpdateAge` (s), `lastPublishTime`, `verification` (`full`/`partial`), `price`, `error` (wrong owner, wrong feed id, undecodable, missing), `lastOpenError` (the last failed open, by Anchor error name), `lastOpenedRound` (`openTs`, `round`, `signature`, `by`: `keeper` or `other`), `boundary` (the current boundary: `pending`, `opened`, `skipped` or `dry-run`, attempts, what it waits for), `priceAccount`, `duration`, `closeWindow` |
 | `counts` | `opened`, `settled`, `cancelled`, `closed` (transactions this process confirmed), `failed` (send attempts that did not land: simulation, send or confirmation errors), `skipped` (boundaries given up at B + 50) |
 | `balance` | `lamports`, `sol`, `low` (below 0.2 SOL) and a `warning` |
 | `rounds` | `tracked`, `active`, `awaitingSettle` (inside their window), `awaitingClaims` (settled or cancelled, still owed), `stuck` (cancel or close gave up) |
@@ -178,6 +185,7 @@ qualifying update as soon as it is seen, from the subscription as well as the po
 - `src/venue.ts`: the venue IDL (`solana/idl/veiled_venue.json`, bundled), `@anchor-lang/core`'s `BorshCoder`, the four
   instructions built in IDL order, `TurboFeed`/`TurboRound`/`VenueConfig` decoders, `outstanding()` and the close rule
 - `src/pyth.ts`: `PriceUpdateV2` decoder and the price rails
+- `src/chainlink.ts`: Chainlink `Transmissions` decoder (latest transmission → the keeper's update shape)
 - `src/sender.ts`: simulate, size compute, priority fee, sign, send, confirm; dry run
 - `src/chain.ts`: the read interface and its web3.js implementation
 - `src/rpc.ts`: request budget and 429 backoff
@@ -190,21 +198,27 @@ account list and discriminator, so a drift fails the tests.
 
 ## Tests
 
-`npm test`: **153 tests in 11 files**, no network (vitest):
+`npm test`: **169 tests in 12 files**, no network (vitest):
 
-- `test/keeper.test.ts` (24): the scheduler on a fake clock and a fake chain that applies the program's turbo rules:
+- `test/keeper.test.ts` (28): the scheduler on a fake clock and a fake chain that applies the program's turbo rules:
   opens at the boundary (once); waits for a Full update ≤ 55 s old; skips a boundary after B + 50 and opens the next;
   retries a failed open every 5 s until B + 50; refuses a stale feed (and reports it); wrong owner or feed id; paused;
   `KEEPER_SYMBOLS`; disabled feeds; settles on the first Full update ≥ `close_ts` and ignores Partial and earlier
   updates (subscription path), from the poll, with bounded retries inside the window, never on an update past the
   window; cancels after the window and not before; cancel backoff and give-up; closes only when nothing is owed, a
   cancelled round with refunds outstanding only at 30 days, and a whole no-bet round (open, settle, close); idempotency
-  when another keeper opened, won a race, settled, cancelled or closed first; dry run; health; a failing discovery.
-- `test/venue.test.ts` (19): the four discriminators and account lists (PDAs derived independently), `open_round`'s
+  when another keeper opened, won a race, settled, cancelled or closed first; dry run; health; a failing discovery;
+  Chainlink: a Chainlink feed opening beside a Pyth one and settling (subscription and poll), a first transmission
+  past the 30 s window (no settle, the program refuses it too, cancelled), a misconfigured feed id, no round yet and
+  a foreign owner.
+- `test/venue.test.ts` (20): the four discriminators and account lists (PDAs derived independently), `open_round`'s
   Borsh data, missing/extra/fixed accounts, account discriminators, a `TurboRound` and a `TurboFeed` built with the
-  coder and decoded, refusals, and the close rule.
+  coder and decoded, refusals, the close-window floors (20 s Chainlink, 60 s Pyth), and the close rule.
 - `test/pyth.test.ts` (11): the three devnet captures in `solana/crates/veiled-pyth/fixtures/` (exact SOL, BTC and ETH
   fields), the Partial layout, lengths, bad discriminator and tag, extremes, rails.
+- `test/chainlink.test.ts` (11): the four devnet captures in `solana/crates/veiled-chainlink/fixtures/` (SOL, BTC, ETH,
+  LINK: every field against its JSON), the feed-id rule, the discriminator, the ring index, decimals, no round yet,
+  i128 answers (negative, i64 bounds), truncated, bad discriminator, version and ring.
 - `test/launches.test.ts` (28): the graduation crank on the fake chain (which applies `graduate_launch`'s rules): the
   SDK builder's discriminator and accounts against the IDL, the IDL coder's Launch decoded by the SDK; an eligible
   launch gets one send, signed and paid by the keeper key, and nothing after; several launches in one pass; the 10 s

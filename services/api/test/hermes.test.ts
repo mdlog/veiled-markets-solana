@@ -1,5 +1,6 @@
+import { PublicKey } from '@solana/web3.js';
 import { describe, expect, it } from 'vitest';
-import { HermesStream, parseHermesEvent } from '../src/venue/hermes.js';
+import { HermesStream, parseHermesEvent, pythFeedIds } from '../src/venue/hermes.js';
 
 const SOL = 'ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d';
 const BTC = 'e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43';
@@ -104,5 +105,41 @@ describe('HermesStream', () => {
     await new Promise((r) => setTimeout(r, 30));
     await s.stop();
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('pythFeedIds: Hermes never sees a Chainlink feed', () => {
+  const PYTH_SOL_ACCOUNT = '7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE';
+  const CL_ETH = '669U43LNHx7LsVj95uYksnhXUfWKDsdzVqev3V4Jpw3P';
+  const CL_SOL = '99B2bTijsU6f1GCT73HmdR7HCFFjGMBcPZY6jZ96ynrR';
+  const bytesOf = (a: string) => Buffer.from(new PublicKey(a).toBytes()).toString('hex');
+
+  it('keeps the enabled Pyth feeds, drops Chainlink feeds (feed_id = the price account bytes) and disabled ones', () => {
+    const feeds = [
+      { feedId: SOL, priceAccount: PYTH_SOL_ACCOUNT, enabled: true },
+      { feedId: `0x${BTC.toUpperCase()}`, priceAccount: PYTH_SOL_ACCOUNT, enabled: true },
+      { feedId: bytesOf(CL_ETH), priceAccount: CL_ETH, enabled: true },
+      { feedId: bytesOf(CL_SOL).toUpperCase(), priceAccount: CL_SOL, enabled: true },
+      { feedId: 'aa'.repeat(32), priceAccount: PYTH_SOL_ACCOUNT, enabled: false },
+    ];
+    expect(pythFeedIds(feeds)).toEqual([SOL, BTC]);
+    // The relayer's SOL/USD (RELAYER_SOL_USD=pyth) is added once, even when every turbo feed is Chainlink.
+    expect(pythFeedIds(feeds.slice(2), [SOL])).toEqual([SOL]);
+    expect(pythFeedIds(feeds, [`0x${SOL}`])).toEqual([SOL, BTC]);
+    expect(pythFeedIds([])).toEqual([]);
+  });
+
+  it('the stream connects with the Pyth ids only', async () => {
+    const calls: { url: string; headers: Record<string, string> }[] = [];
+    const feeds = [
+      { feedId: SOL, priceAccount: PYTH_SOL_ACCOUNT, enabled: true },
+      { feedId: bytesOf(CL_ETH), priceAccount: CL_ETH, enabled: true },
+    ];
+    const s = new HermesStream({ url: 'https://h', apiKey: KEY, feedIds: async () => pythFeedIds(feeds), fetchImpl: streamFetch([event(SOL, '7', 100)], calls) });
+    s.start();
+    await until(() => s.latest(SOL, 100) !== null);
+    await s.stop();
+    expect(calls[0]!.url).toContain(`ids[]=${SOL}&parsed=true`);
+    expect(calls[0]!.url).not.toContain(bytesOf(CL_ETH));
   });
 });

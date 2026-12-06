@@ -1,17 +1,20 @@
 // A fake chain for the scheduler tests: in-memory accounts (encoded with the venue IDL's coder, so the keeper's real
 // decoders run), subscriptions the test fires by hand, and a Sender that applies the four turbo instructions and
 // `graduate_launch` with the program's rules (solana/programs/veiled_venue/src/turbo/instructions.rs,
-// launch/instructions.rs), so "another keeper acted first" and on-chain refusals behave as on devnet. No network.
+// launch/instructions.rs), so "another keeper acted first" and on-chain refusals behave as on devnet. Price accounts
+// are read by owner, as the program does: Pyth PriceUpdateV2 or Chainlink Transmissions. No network.
 import anchor from '@anchor-lang/core';
 import { Keypair, PublicKey, type TransactionInstruction } from '@solana/web3.js';
 import type { AccountData, Chain } from '../../src/chain.js';
-import { PYTH_RECEIVER, decodePriceUpdate, moveRailOk, priceRailsOk } from '../../src/pyth.js';
+import { CHAINLINK_STORE, chainlinkPriceUpdate } from '../../src/chainlink.js';
+import { PYTH_RECEIVER, type PriceUpdate, decodePriceUpdate, moveRailOk, priceRailsOk } from '../../src/pyth.js';
 import type { Action, SendRequest, SendResult, Sender } from '../../src/sender.js';
 import {
   LAUNCH_FUNDING, LAUNCH_GRADUATED, type LaunchAccount, PAUSE_CREATE, TURBO_ACTIVE, TURBO_CANCELLED, TURBO_DOWN, TURBO_RESOLVED,
   TURBO_UP, assetIdFromHash, decodeLaunch, launchPda, marketPda, roundId,
 } from '../../src/sdk.js';
 import { CLAIM_TIMEOUT, PAUSE_TURBO, type TurboRoundView, type Venue, outstanding } from '../../src/venue.js';
+import { type TransmissionSpec, encodeTransmissions } from './chainlink.js';
 import { type PriceSpec, encodePriceUpdate } from './pyth.js';
 
 const { BN } = anchor as unknown as { BN: new (v: string | number) => unknown };
@@ -163,6 +166,11 @@ export class FakeChain implements Chain, Sender {
     this.accounts.set(account, { owner: new PublicKey(owner), data: encodePriceUpdate(spec), lamports: 1 });
   }
 
+  /** A Chainlink Transmissions account (owned by the store program unless `owner` says otherwise). */
+  setChainlinkPrice(account: string, spec: TransmissionSpec, owner = CHAINLINK_STORE): void {
+    this.accounts.set(account, { owner: new PublicKey(owner), data: encodeTransmissions(spec), lamports: 1 });
+  }
+
   /** A round in any state, as `open_round` (and later steps) would have written it. */
   async putRound(p: Partial<TurboRoundView> & { symbol: string; openTs: number; priceAccount: PublicKey; feedId: string }): Promise<PublicKey> {
     const rid = roundId(p.symbol, BigInt(p.openTs));
@@ -299,9 +307,7 @@ export class FakeChain implements Chain, Sender {
       if (feed.symbol !== symbol) no('TurboBadSymbol');
       if (openTs <= 0 || openTs % feed.duration !== 0 || Math.abs(now - openTs) > 60) no('TurboBadOpenTime');
       if (!keyAt(3).equals(feed.priceAccount)) no('TurboBadPriceAccount');
-      const pa = this.accounts.get(keyAt(3).toBase58()) ?? no('TurboBadPriceAccount');
-      if (pa.owner.toBase58() !== PYTH_RECEIVER) no('TurboBadPriceAccount');
-      const u = decodePriceUpdate(pa.data);
+      const u = this.readPrice(keyAt(3), no);
       if (u.feedId !== feed.feedId) no('TurboWrongFeedId');
       if (u.verification.level !== 'full') no('TurboPartialPrice');
       if (now - u.publishTime > 60) no('TurboStalePrice');
@@ -325,8 +331,7 @@ export class FakeChain implements Chain, Sender {
       if (now < r.closeTs) no('TurboRoundNotEnded');
       if (now > windowEnd) no('TurboWindowClosed');
       if (!keyAt(1).equals(r.priceAccount)) no('TurboBadPriceAccount');
-      const pa = this.accounts.get(keyAt(1).toBase58()) ?? no('TurboBadPriceAccount');
-      const u = decodePriceUpdate(pa.data);
+      const u = this.readPrice(keyAt(1), no);
       if (u.feedId !== r.feedId) no('TurboWrongFeedId');
       if (u.verification.level !== 'full') no('TurboPartialPrice');
       if (u.publishTime < r.closeTs) no('TurboPriceTooEarly');
@@ -358,5 +363,14 @@ export class FakeChain implements Chain, Sender {
       return;
     }
     throw new Error(`the fake chain does not run ${name}`);
+  }
+
+  /** The program's oracle read: the owner picks the decoder (a Chainlink feed id is the account's own bytes). */
+  private readPrice(address: PublicKey, no: (code: string) => never): PriceUpdate {
+    const pa = this.accounts.get(address.toBase58()) ?? no('TurboBadPriceAccount');
+    const owner = pa.owner.toBase58();
+    if (owner === PYTH_RECEIVER) return decodePriceUpdate(pa.data);
+    if (owner === CHAINLINK_STORE) return chainlinkPriceUpdate(address, pa.data);
+    return no('TurboBadPriceAccount');
   }
 }

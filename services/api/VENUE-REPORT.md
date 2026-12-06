@@ -491,13 +491,21 @@ account, for example `{"error":{"code":"not_a_turbo_round","message":"this accou
 
 ### GET /v1/venue/turbo/feeds
 
-Returns the TurboFeed accounts, cached 30 s and sorted by symbol, each with the latest price from its Pyth
-`PriceUpdateV2` account. The price is read through the server's RPC and cached 5 s per account, with at
-most 64 entries.
+Returns the TurboFeed accounts, cached 30 s and sorted by symbol, each with its oracle and the latest price from
+its price account, decoded by the account's owner as the program does: a Pyth `PriceUpdateV2` (owner the Pyth
+receiver) or a Chainlink Data Feeds `Transmissions` account (owner the chainlink-solana store
+`HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny`). The price is read through the server's RPC and cached per account:
+5 s for Pyth, 1 s for Chainlink (devnet transmits about every 3 s and the app polls each second).
 
-- The parser checks the discriminator and the owner (the Pyth receiver), and accepts Full and Partial
-  verification.
-- If the price cannot be read, `price` is null and `price_error` is `missing`, `not_pyth` or `unparsable`.
+- `oracle` is `chainlink` iff `feed_id` is the 32 bytes of `price_account` (how a Chainlink TurboFeed is configured;
+  rounds copy both at open, so round views carry the same `oracle`), else `pyth`.
+- Pyth: the parser checks the discriminator and accepts Full and Partial verification (`verification` `full` or
+  `partial`). Chainlink: the latest transmission (discriminator, version 2, the live ring), with `price` = the answer,
+  `conf` "0", `expo` −decimals, `publish_time` the transmission's timestamp, and `verification` null.
+- If the price cannot be read, `price` is null and `price_error` is `missing`, `unknown_oracle` (an owner that is
+  neither oracle) or `unparsable` (including a Chainlink account with no round yet).
+- `live` (Pyth Hermes) is for Pyth feeds only: Hermes is never asked for a Chainlink feed id, and `live` is null for
+  a Chainlink feed.
 - `value` is `price × 10^expo` as an exact decimal string.
 
 ```json
@@ -884,7 +892,7 @@ cluster in `test/helpers/venue-env.ts`. The brief is `briefs/services-wave4.md`.
 | VenueConfig and the committee, for display (`/v1/config`, the market list, detail, votes, parlay pool, votes by wallet) | view | ≤ 15 s old (as before) |
 | A market for display (detail, votes, history and trades when not indexed, votes by wallet), a round (`/v1/venue/rounds/:id`), a ticket and its legs (`/v1/venue/parlay/tickets/:id`), Vote PDAs | view | ≤ `VENUE_ACCOUNT_CACHE_MS` (3 s) |
 | ParlayGlobals for `/v1/venue/parlay` and `/legs` | view | ≤ 5 s (as before) |
-| Pyth prices (`/v1/venue/turbo/feeds`) | view | ≤ 5 s (as before) |
+| Turbo prices (`/v1/venue/turbo/feeds`) | view | Pyth ≤ 5 s (as before), Chainlink ≤ 1 s |
 | The lists (markets, rounds, feeds, parlay legs) | getProgramAccounts, cached as before | 10 s (`VENUE_REFRESH_SEC`), 5 s, 30 s, 5 s |
 
 `fresh` never uses the cache or a read already in flight. It may share a call that has not gone out yet, because that

@@ -1,26 +1,33 @@
-// Configures veiled_venue's turbo feeds on devnet (admin `set_turbo_feed`): SOL/USD and BTC/USD from Pyth's sponsored
-// push-oracle accounts, with the addresses, feed ids and close windows of docs/solana/research/pyth-devnet.md §1–§2
-// (SOL updates every 31–35 s: 60 s window; BTC every 62–89 s: 150 s, the program's floor for the BTC feed id).
-// ETH/USD is not configured: its account was ~15 days stale on 2 Dec, and on 4 Dec it updated only every ~300 s
-// (4 updates in 9 min), too slow for open_round (baseline ≤ 60 s old) and a close window of ≤ 300 s. The keeper
-// (services/keeper) then opens a round per symbol every 300 s.
+// Configures veiled_venue's turbo feeds on devnet (admin `set_turbo_feed`): SOL/USD, BTC/USD, ETH/USD and LINK/USD
+// from Chainlink Data Feeds (the chainlink-solana store's Transmissions accounts), each with duration 300 s and a 30 s
+// close window. The program picks a feed's oracle by its price account's owner (the Pyth receiver or the Chainlink
+// store); a Chainlink feed's feed_id is the 32 bytes of its Transmissions account.
+//
+// Why Chainlink: Pyth's sponsored devnet push accounts update slowly (docs/solana/research/pyth-devnet.md: SOL every
+// 31–35 s, which needed a 60 s close window; BTC every 62–89 s, 150 s, the program's floor for the Pyth BTC feed id),
+// and ETH/USD was ~15 days stale on 2 Dec, then updated only every ~300 s on 4 Dec, too slow for open_round (baseline
+// ≤ 60 s old). Chainlink's devnet feeds transmit about every 3 s, so a round settles within seconds of close_ts on a
+// 30 s window (the program's floor for a Chainlink feed is 20 s), and ETH and LINK become possible. The keeper
+// (services/keeper) reads either oracle and opens a round per enabled symbol every 300 s.
 //
 //   source scripts/devnet/env.sh && node scripts/devnet/run.mjs turbo-feeds --check   # read-only, no key read
 //   source scripts/devnet/env.sh && node scripts/devnet/run.mjs turbo-feeds           # send (the venue admin signs)
 //
-// Both modes check each price account (owner = the Pyth receiver, the expected feed id, Full, its age), compare the
-// TurboFeed PDAs with the settings below, and simulate set_turbo_feed unsigned, which shows whether the deployed
-// program has the turbo instructions at all. A send skips feeds that already match and re-reads them afterwards.
-// The instruction is encoded by hand and checked against solana/idl/veiled_venue.json first. Keys are read by path
-// from $DEVNET_KEYS and never printed.
+// Both modes check each price account by the feed's oracle (turbo-oracles.mts). Chainlink: owner = the store, the
+// Transmissions discriminator, version 2, "<SYMBOL> / USD", a latest round at most 60 s old with a positive answer.
+// Pyth: owner = the receiver, the expected feed id, its verification and age. Then they compare the TurboFeed PDAs
+// with the settings below, and simulate set_turbo_feed unsigned, which shows whether the deployed program accepts
+// them (a program without Chainlink support refuses the store's accounts and a 30 s window). A send skips feeds that
+// already match and re-reads them afterwards. The instruction is encoded by hand and checked against
+// solana/idl/veiled_venue.json first. Keys are read by path from $DEVNET_KEYS and never printed.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
   Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, TransactionMessage, VersionedTransaction,
   sendAndConfirmTransaction,
 } from '@solana/web3.js';
-import { PYTH_RECEIVER, decodePriceUpdate, formatPrice } from '../../services/keeper/src/pyth.js';
 import { patientConnection } from './rpc.mjs';
+import { type FeedSettings, checkPriceAccount, chainlinkFeed } from './turbo-oracles.mjs';
 
 const KEYS = process.env.DEVNET_KEYS ?? '/media/mdlog/mdlog/build-cache/veiled-solana/keys';
 const RPC = process.env.DEVNET_RPC ?? 'https://api.devnet.solana.com';
@@ -30,33 +37,18 @@ const VENUE = new PublicKey(process.env.VENUE_PROGRAM_ID ?? '8SBHdDfBtEo9BniaiM7
 const ADMIN_KEY = 'devnet-deployer';
 const ADMIN = 'DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R';
 
-interface FeedSettings {
-  symbol: string;
-  priceAccount: string;
-  feedId: string;
-  duration: number;
-  closeWindow: number;
-  enabled: boolean;
-}
-
-/** docs/solana/research/pyth-devnet.md §1 (addresses, feed ids) and §2/§4 (windows). */
+/**
+ * Chainlink devnet Transmissions accounts (captured in solana/crates/veiled-chainlink/fixtures/): feed_id = the
+ * account's bytes, duration 300, close_window 30, enabled. The former Pyth settings, for a rollback (a Pyth feed is
+ * written as an object: feed_id = the Pyth feed id): SOL 7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE, feed
+ * ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d, close_window 60; BTC
+ * 4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo, feed e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43, 150.
+ */
 const FEEDS: FeedSettings[] = [
-  {
-    symbol: 'SOL',
-    priceAccount: '7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE',
-    feedId: 'ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d',
-    duration: 300,
-    closeWindow: 60,
-    enabled: true,
-  },
-  {
-    symbol: 'BTC',
-    priceAccount: '4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo',
-    feedId: 'e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43',
-    duration: 300,
-    closeWindow: 150,
-    enabled: true,
-  },
+  chainlinkFeed('SOL', '99B2bTijsU6f1GCT73HmdR7HCFFjGMBcPZY6jZ96ynrR'),
+  chainlinkFeed('BTC', '6PxBx93S8x3tno1TsFZwT5VqP8drrRCbCXygEXYNkFJe'),
+  chainlinkFeed('ETH', '669U43LNHx7LsVj95uYksnhXUfWKDsdzVqev3V4Jpw3P'),
+  chainlinkFeed('LINK', 'HXoZZBWv25N4fm2vfSKnHXTeDJ31qaAcWZe3ZKeM6dQv'),
 ];
 
 const log = (s: string) => console.log(s);
@@ -143,15 +135,10 @@ function decodeFeed(data: Buffer): FeedSettings {
 
 const conn = patientConnection(RPC);
 
-async function checkPriceAccount(f: FeedSettings): Promise<void> {
-  const acc = await conn.getAccountInfo(new PublicKey(f.priceAccount));
-  if (!acc) throw new Error(`${f.symbol}: price account ${f.priceAccount} not found`);
-  if (acc.owner.toBase58() !== PYTH_RECEIVER) throw new Error(`${f.symbol}: price account owner is ${acc.owner}, not the Pyth receiver`);
-  const u = decodePriceUpdate(acc.data);
-  if (u.feedId !== f.feedId) throw new Error(`${f.symbol}: price account carries feed ${u.feedId}, not ${f.feedId}`);
-  const age = Math.floor(Date.now() / 1000) - u.publishTime;
-  const note = age > 120 ? `  ⚠ older than 120 s: the keeper reports it stale and opens nothing until it updates` : '';
-  log(`· ${f.symbol}: ${f.priceAccount} ${u.verification.level}, $${formatPrice(u.price, u.exponent)} ± ${formatPrice(u.conf, u.exponent)}, ${age} s old${note}`);
+/** Reads the feed's price account and checks it as its oracle requires (turbo-oracles.mts); throws when unusable. */
+async function checkFeedPrice(f: FeedSettings): Promise<void> {
+  const acc = await conn.getAccountInfo(new PublicKey(f.priceAccount), 'confirmed');
+  log(checkPriceAccount(f, acc, Math.floor(Date.now() / 1000)));
 }
 
 /** Simulated without a signature: errors tell whether the program has set_turbo_feed and accepts the settings. */
@@ -180,7 +167,7 @@ log(`admin ${admin}${admin.toBase58() === ADMIN ? '' : `  ⚠ expected ${ADMIN}`
 
 const todo: FeedSettings[] = [];
 for (const f of FEEDS) {
-  await checkPriceAccount(f);
+  await checkFeedPrice(f);
   const address = feedPda(f.symbol);
   const acc = await conn.getAccountInfo(address);
   if (acc && acc.owner.equals(VENUE)) {

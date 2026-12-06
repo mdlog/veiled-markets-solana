@@ -222,7 +222,7 @@ export interface TurboFeedSetEvent {
   closeWindow: bigint;
   enabled: boolean;
 }
-/** A round opened; the baseline was read on chain from the Pyth account (N-32 audit log). */
+/** A round opened; the baseline was read on chain from its price account, Pyth or Chainlink (N-32 audit log). */
 export interface RoundOpenedEvent {
   name: 'RoundOpened';
   round: PublicKey;
@@ -241,7 +241,10 @@ export interface RoundOpenedEvent {
   bettingDeadline: bigint;
   closeWindow: bigint;
 }
-/** A round settled from its Pyth account. `winner` 1 UP / 2 DOWN (a tie is DOWN); `status` 2 resolved, 3 cancelled. */
+/**
+ * A round settled from its price account (Pyth or Chainlink). `winner` 1 UP / 2 DOWN (a tie is DOWN); `status` 2
+ * resolved, 3 cancelled.
+ */
 export interface RoundSettledEvent {
   name: 'RoundSettled';
   round: PublicKey;

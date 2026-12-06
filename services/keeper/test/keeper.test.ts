@@ -6,6 +6,7 @@ import { CANCEL_CLOSE_MAX_ATTEMPTS, Keeper } from '../src/keeper.js';
 import { memoryLogger } from '../src/log.js';
 import { TURBO_ACTIVE, TURBO_CANCELLED, TURBO_RESOLVED, TURBO_UP } from '../src/sdk.js';
 import { CLAIM_TIMEOUT, PAUSE_TURBO, Venue } from '../src/venue.js';
+import { CL_ETH, CL_SOL, STORE, clFeedId } from './helpers/chainlink.js';
 import { FakeChain, FakeClock } from './helpers/fake-chain.js';
 import { BTC_FEED_ID, BTC_PRICE_ACCOUNT, SOL_FEED_ID, SOL_PRICE_ACCOUNT } from './helpers/pyth.js';
 
@@ -157,7 +158,7 @@ describe('open', () => {
     await keeper.discover();
     await step(B0);
     expect(chain.sent).toHaveLength(0);
-    expect(keeper.health().feeds[0]!.error).toMatch(/not the Pyth receiver/);
+    expect(keeper.health().feeds[0]!.error).toMatch(/neither the Pyth receiver \(rec5EKMG\w+\) nor the Chainlink store \(HEvSKofv\w+\)/);
     chain.setPrice(SOL_PRICE_ACCOUNT, { feedId: BTC_FEED_ID, publishTime: B0 + 1 });
     await step(B0 + 3);
     expect(chain.sent).toHaveLength(0);
@@ -490,5 +491,136 @@ describe('health', () => {
     expect(h.feeds).toHaveLength(1);
     await step(B0);
     expect(chain.sentOf('open_round')).toHaveLength(1);
+  });
+});
+
+describe('chainlink', () => {
+  const CLOSE = B0 + 300;
+  const ETH_PA = new PublicKey(CL_ETH);
+  const ETH_FEED = clFeedId(CL_ETH);
+  const ETH_ANSWER = 138_352_183_196n; // the devnet capture's answer (1383.52183196, 8 decimals)
+  const ethPrice = (timestamp: number, answer = ETH_ANSWER) => chain.setChainlinkPrice(CL_ETH, { timestamp, answer, description: 'ETH / USD' });
+  const asOther = (ix: TransactionInstruction) => {
+    const d = venue.coder.instruction.decode(Buffer.from(ix.data))!;
+    return chain.apply(d.name, d.data as Record<string, unknown>, ix, Keypair.generate().publicKey);
+  };
+  beforeEach(async () => {
+    await chain.putFeed({ symbol: 'ETH', priceAccount: CL_ETH, feedId: ETH_FEED, duration: 300, closeWindow: 30 });
+  });
+
+  test('a Chainlink feed opens beside a Pyth one and settles on the first transmission at or after close_ts', async () => {
+    solPrice(B0 - 2);
+    ethPrice(B0 - 2);
+    await keeper.discover();
+    await step(B0);
+    expect(chain.sentOf('open_round').map((s) => s.args.symbol).sort()).toEqual(['ETH', 'SOL']);
+    const addr = venue.roundAddress('ETH', B0);
+    const r0 = chain.round(addr)!;
+    expect(r0).toMatchObject({
+      status: TURBO_ACTIVE, feedId: ETH_FEED, closeWindow: 30, closeTs: CLOSE, baselinePrice: ETH_ANSWER, baselineConf: 0n,
+      baselineExpo: -8, baselinePublishTime: B0 - 2,
+    });
+    expect(r0.priceAccount.toBase58()).toBe(CL_ETH);
+    const h = keeper.health();
+    expect(h.ok).toBe(true);
+    expect(h.feeds.map((f) => [f.symbol, f.oracle]).sort()).toEqual([['ETH', 'chainlink'], ['SOL', 'pyth']]);
+    expect(h.feeds.find((f) => f.symbol === 'ETH')).toMatchObject({
+      status: 'ok', priceAccount: CL_ETH, closeWindow: 30, verification: 'full', price: '1383.52183196', lastUpdateAge: 2, error: null,
+    });
+
+    // Bets on both sides; transmissions keep landing every ~3 s.
+    await chain.writeRound({ ...r0, poolUp: 2_000_000n, poolDown: 1_000_000n, betsUp: 2, betsDown: 1 });
+    await keeper.discover();
+    ethPrice(CLOSE - 1, ETH_ANSWER + 1_000n); // before close_ts: not the close price
+    await step(CLOSE);
+    expect(chain.sentOf('settle_round')).toHaveLength(0);
+    expect(keeper.health().subscriptions).toBe(2); // the SOL (Pyth) and ETH (Chainlink) price accounts
+
+    clock.set(CLOSE + 2);
+    ethPrice(CLOSE + 2, ETH_ANSWER + 5_000_000n); // UP
+    chain.emit(ETH_PA);
+    await keeper.idle();
+    const settles = chain.sentOf('settle_round');
+    expect(settles).toHaveLength(1);
+    expect(settles[0]!.ix.keys.map((k) => k.pubkey.toBase58())).toEqual([addr.toBase58(), CL_ETH]);
+    expect(chain.round(addr)).toMatchObject({
+      status: TURBO_RESOLVED, winner: TURBO_UP, closePrice: ETH_ANSWER + 5_000_000n, closePublishTime: CLOSE + 2,
+    });
+    expect(keeper.counts.settled).toBe(1);
+  });
+
+  test('settles from the 2 s poll, and the next boundary opens on the same transmissions', async () => {
+    await noOpens();
+    const round = await chain.putRound({
+      symbol: 'ETH', openTs: B0, priceAccount: ETH_PA, feedId: ETH_FEED, closeWindow: 30, baselinePrice: ETH_ANSWER, baselineConf: 0n,
+      poolDown: 10n, betsDown: 1,
+    });
+    ethPrice(CLOSE - 2);
+    clock.set(CLOSE);
+    await keeper.discover();
+    await step(CLOSE);
+    ethPrice(CLOSE + 1, ETH_ANSWER - 7n);
+    await step(CLOSE + 2);
+    expect(chain.sentOf('settle_round')).toHaveLength(1);
+    expect(chain.round(round)).toMatchObject({ status: TURBO_RESOLVED, winner: 2, closePrice: ETH_ANSWER - 7n });
+    expect(chain.sentOf('open_round').map((s) => [s.args.symbol, String(s.args.open_ts)])).toEqual([['ETH', String(CLOSE)]]);
+  });
+
+  test('the first transmission after close past the 30 s window never settles; the round is cancelled', async () => {
+    await noOpens();
+    await chain.putFeed({ symbol: 'ETH', priceAccount: CL_ETH, feedId: ETH_FEED, closeWindow: 30, enabled: false });
+    const round = await chain.putRound({
+      symbol: 'ETH', openTs: B0, priceAccount: ETH_PA, feedId: ETH_FEED, closeWindow: 30, baselinePrice: ETH_ANSWER, baselineConf: 0n,
+      poolUp: 10n, poolDown: 10n, betsUp: 1, betsDown: 1,
+    });
+    ethPrice(CLOSE - 2);
+    clock.set(CLOSE);
+    await keeper.discover();
+    for (let t = CLOSE; t <= CLOSE + 30; t += 2) await step(t); // the feed stalls through the whole window
+    expect(chain.sent).toHaveLength(0);
+
+    // A transmission stamped CLOSE + 31 (the keeper's clock a second behind the chain's) is past the window.
+    clock.set(CLOSE + 30);
+    ethPrice(CLOSE + 31, ETH_ANSWER + 1n);
+    chain.emit(ETH_PA);
+    await keeper.idle();
+    expect(chain.sent).toHaveLength(0);
+    expect(log.entries.some((e) => e.msg === 'settle waiting' && e.fields.why === 'first update after close_ts is past the window')).toBe(true);
+    await expect(asOther(venue.settleRound({ round, priceAccount: ETH_PA }))).rejects.toThrow('TurboPriceTooLate');
+
+    await step(CLOSE + 31);
+    expect(chain.sentOf('settle_round')).toHaveLength(0);
+    expect(chain.sentOf('cancel_round')).toHaveLength(1);
+    expect(chain.round(round)!.status).toBe(TURBO_CANCELLED);
+  });
+
+  test('a Chainlink account configured under another feed id, or with no round yet, is never opened on', async () => {
+    await noOpens();
+    // ETH's feed points at the SOL Transmissions account: the feed id (ETH's bytes) is not that account's, so by the
+    // rule it is not a Chainlink feed (and a 30 s window would not even decode); the program refuses it as well.
+    await chain.putFeed({ symbol: 'ETH', priceAccount: CL_SOL, feedId: ETH_FEED, closeWindow: 60 });
+    chain.setChainlinkPrice(CL_SOL, { timestamp: B0 - 2 });
+    await keeper.discover();
+    await step(B0);
+    expect(chain.sent).toHaveLength(0);
+    expect(keeper.health().feeds[0]).toMatchObject({ oracle: 'pyth', error: `price account carries feed ${clFeedId(CL_SOL)}, not ${ETH_FEED}` });
+
+    await chain.putFeed({ symbol: 'ETH', priceAccount: CL_ETH, feedId: ETH_FEED, closeWindow: 30 });
+    chain.setChainlinkPrice(CL_ETH, { timestamp: B0 + 1, latestRoundId: 0 });
+    await keeper.discover();
+    await step(B0 + 3);
+    expect(chain.sent).toHaveLength(0);
+    expect(keeper.health().feeds[0]!.error).toMatch(/^Chainlink NoRound/);
+
+    // Transmissions bytes under a third owner are neither oracle.
+    chain.setChainlinkPrice(CL_ETH, { timestamp: B0 + 4 }, Keypair.generate().publicKey.toBase58());
+    await step(B0 + 6);
+    expect(chain.sent).toHaveLength(0);
+    expect(keeper.health().feeds[0]!.error).toMatch(new RegExp(`nor the Chainlink store \\(${STORE}\\)`));
+
+    chain.setChainlinkPrice(CL_ETH, { timestamp: B0 + 7 });
+    await step(B0 + 8);
+    expect(chain.sentOf('open_round').map((s) => s.args.symbol)).toEqual(['ETH']);
+    expect(keeper.health().feeds[0]).toMatchObject({ oracle: 'chainlink', status: 'ok', error: null });
   });
 });

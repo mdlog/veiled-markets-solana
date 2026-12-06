@@ -2,8 +2,8 @@
 // venue logs (events encoded with the venue IDL's BorshCoder) through parseVeiledTx into migration 6's tables: market
 // state from votes, disputes, committee and resolution events in chain order (any apply order, rollback by replay),
 // price history, turbo rounds with per-side aggregates only. The API side serves them over Fastify's inject joined with
-// live accounts of a fake cluster: votes, history, rounds, feeds (a real Pyth PriceUpdateV2 account) and wallet
-// balances. A privacy block checks that nothing links two bets or two claims.
+// live accounts of a fake cluster: votes, history, rounds, feeds (a real Pyth PriceUpdateV2 account and a real
+// Chainlink Transmissions account) and wallet balances. A privacy block checks that nothing links two bets or two claims.
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import BN from 'bn.js';
@@ -23,6 +23,7 @@ import { ScreeningSigner } from '../src/screening/attestation.js';
 import { DenylistProvider, ScreeningService } from '../src/screening/screening.js';
 import { hex } from '../src/util/bytes.js';
 import { canonicalMetadata } from '../src/venue/metadata.js';
+import { CHAINLINK_STORE } from '../src/venue/chainlink.js';
 import { PYTH_RECEIVER } from '../src/venue/program.js';
 import { parsePriceUpdate, PythParseError, scaledPrice } from '../src/venue/pyth.js';
 import { stopProofWorkers } from '../src/veiled/ext.js';
@@ -415,6 +416,15 @@ const BTC_PYTH = Keypair.generate().publicKey;
 /** Pyth BTC/USD (the id the devnet TurboFeed for BTC carries). */
 const BTC_FEED_ID = Uint8Array.from(Buffer.from('e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43', 'hex'));
 const PYTH_DATA = Buffer.from(readFileSync(new URL('./fixtures/pyth-sol-usd.base64', import.meta.url), 'utf8').trim(), 'base64');
+/** Chainlink ETH/USD on devnet (solana/crates/veiled-chainlink fixture): its TurboFeed's feed_id is the account's bytes. */
+const CL_ETH = new PublicKey('669U43LNHx7LsVj95uYksnhXUfWKDsdzVqev3V4Jpw3P');
+const CL_ETH_FEED_ID = CL_ETH.toBytes();
+const CL_ETH_DATA = Buffer.from(
+  readFileSync(new URL('../../../solana/crates/veiled-chainlink/fixtures/eth-usd.base64', import.meta.url), 'utf8').trim(), 'base64',
+);
+const CL_ETH_META = JSON.parse(readFileSync(new URL('../../../solana/crates/veiled-chainlink/fixtures/eth-usd.json', import.meta.url), 'utf8')) as {
+  latest: { timestamp: number; answer: string };
+};
 
 beforeAll(async () => {
   env = await makeVenueEnv({ now: () => NOW });
@@ -431,16 +441,19 @@ beforeAll(async () => {
     }),
   );
   env.chain.accounts.set(venueProgram.committeePda.toBase58(), { owner: venueProgram.programId, data: await encodeCommittee([M1, M2, M3], 2) });
-  // Turbo: a live round, two feeds (SOL with a real Pyth account, BTC whose price account is missing).
+  // Turbo: a live round, three feeds (SOL with a real Pyth account, BTC whose price account is missing, ETH with a real
+  // Chainlink account and its 30 s close window).
   await env.setRound(roundFields({ symbol: 'SOL', openTs: LIVE_OPEN, poolUp: 5_000_000n, poolDown: 2_000_000n, betsUp: 4, betsDown: 1, feePot: 35_175n }));
-  const feed = async (symbol: string, priceAccount: PublicKey, feedId: Uint8Array) =>
+  const feed = async (symbol: string, priceAccount: PublicKey, feedId: Uint8Array, closeWindow = 120) =>
     env.chain.accounts.set(venueProgram.feedPda(symbol).toBase58(), {
       owner: venueProgram.programId,
-      data: await encodeFeed({ symbol, priceAccount, feedId, duration: 300, closeWindow: 120, enabled: true }),
+      data: await encodeFeed({ symbol, priceAccount, feedId, duration: 300, closeWindow, enabled: true }),
     });
   await feed('SOL', PYTH_SOL, SOL_FEED_ID);
   await feed('BTC', BTC_PYTH, BTC_FEED_ID);
+  await feed('ETH', CL_ETH, CL_ETH_FEED_ID, 30);
   env.chain.accounts.set(PYTH_SOL.toBase58(), { owner: new PublicKey(PYTH_RECEIVER), data: PYTH_DATA });
+  env.chain.accounts.set(CL_ETH.toBase58(), { owner: new PublicKey(CHAINLINK_STORE), data: CL_ETH_DATA });
 
   for (const s of HISTORY) await env.repo.applyTx(parseVeiledTx(program, s.sig, await parse(s.raw), false, VENUE_ID));
   const c = canonicalMetadata(DOC, (id) => venueProgram.marketPda(id));
@@ -476,8 +489,11 @@ beforeAll(async () => {
     balances: new WalletBalances(balancesRpc as never, new PublicKey(USDC), { ttlMs: 10_000 }),
     rpcStatus: async () => ({ ok: true, latencyMs: 1, slot: 1 }),
     version: 'test',
-    // Pyth Hermes has SOL's live price, not BTC's.
-    livePrices: { latest: (id, now) => (id === hex(SOL_FEED_ID) ? { price: 15012345678n, conf: 4200000n, expo: -8, publishTime: now - 1 } : null) },
+    // Pyth Hermes has SOL's live price, not BTC's. (It would never stream ETH's Chainlink id: answering one anyway
+    // shows the route never asks for it.)
+    livePrices: {
+      latest: (id, now) => (id === hex(SOL_FEED_ID) || id === hex(CL_ETH_FEED_ID) ? { price: 15012345678n, conf: 4200000n, expo: -8, publishTime: now - 1 } : null),
+    },
   };
   app = await buildApp(deps);
 }, 60_000);
@@ -566,13 +582,13 @@ describe('GET /v1/venue/rounds, /v1/venue/rounds/:id, /v1/venue/turbo/feeds', ()
     expect(r).toMatchObject({ count: 2, offset: 0, limit: 50 });
     const [live, done] = r.rounds;
     expect(live).toMatchObject({
-      round: LIVE.address.toBase58(), round_id: hex(LIVE.id), asset_id: LIVE.assetId.toString(), symbol: 'SOL', status: 'active', winner: null,
+      round: LIVE.address.toBase58(), round_id: hex(LIVE.id), asset_id: LIVE.assetId.toString(), symbol: 'SOL', oracle: 'pyth', status: 'active', winner: null,
       open_ts: LIVE_OPEN, close_ts: LIVE_OPEN + 300, betting_deadline: LIVE_OPEN + 240, betting_open: true, pools: { up: '5000000', down: '2000000' },
       bets: { up: 4, down: 1 }, fee_pot: '35175', close_price: null, payout_ratio: null, closed: false, live: true,
       open_price: { price: '15000000000', expo: -8, value: '150' },
     });
     expect(done).toMatchObject({
-      round: ROUND.address.toBase58(), status: 'resolved', winner: 'down', betting_open: false, pools: { up: POOL_UP.toString(), down: POOL_DOWN.toString() },
+      round: ROUND.address.toBase58(), oracle: 'pyth', status: 'resolved', winner: 'down', betting_open: false, pools: { up: POOL_UP.toString(), down: POOL_DOWN.toString() },
       bets: { up: 2, down: 1 }, fee_pot: FEE_POT.toString(), claimed: null, paid_out: null, closed: true, live: false,
       close_price: { price: '14900000000', value: '149' },
     });
@@ -594,23 +610,39 @@ describe('GET /v1/venue/rounds, /v1/venue/rounds/:id, /v1/venue/turbo/feeds', ()
     expect((await get('/v1/venue/rounds/zz')).statusCode).toBe(400);
   });
 
-  it('feeds with the latest Pyth price (a real PriceUpdateV2 account), or the reason there is none, and the live one', async () => {
+  it('feeds with the latest price (a real Pyth PriceUpdateV2 and a real Chainlink Transmissions account), or the reason there is none, and the live one', async () => {
     const f = (await get('/v1/venue/turbo/feeds')).json();
-    expect(f.feeds.map((x: { symbol: string }) => x.symbol)).toEqual(['BTC', 'SOL']);
-    const [btc, sol] = f.feeds;
+    expect(f.feeds.map((x: { symbol: string }) => x.symbol)).toEqual(['BTC', 'ETH', 'SOL']);
+    const [btc, eth, sol] = f.feeds;
     expect(btc).toMatchObject({
-      feed: venueProgram.feedPda('BTC').toBase58(), price_account: BTC_PYTH.toBase58(), feed_id: hex(BTC_FEED_ID), price: null, price_error: 'missing',
+      feed: venueProgram.feedPda('BTC').toBase58(), price_account: BTC_PYTH.toBase58(), feed_id: hex(BTC_FEED_ID), oracle: 'pyth', price: null,
+      price_error: 'missing',
     });
     const p = parsePriceUpdate(PYTH_DATA);
     expect(sol).toMatchObject({
-      feed: venueProgram.feedPda('SOL').toBase58(), symbol: 'SOL', price_account: PYTH_SOL.toBase58(), feed_id: hex(SOL_FEED_ID), duration: 300,
-      close_window: 120, enabled: true, price_error: null,
-      price: { price: p.price.toString(), conf: p.conf.toString(), expo: p.expo, value: scaledPrice(p.price, p.expo), publish_time: p.publishTime },
+      feed: venueProgram.feedPda('SOL').toBase58(), symbol: 'SOL', price_account: PYTH_SOL.toBase58(), feed_id: hex(SOL_FEED_ID), oracle: 'pyth',
+      duration: 300, close_window: 120, enabled: true, price_error: null,
+      price: {
+        price: p.price.toString(), conf: p.conf.toString(), expo: p.expo, value: scaledPrice(p.price, p.expo), publish_time: p.publishTime,
+        verification: p.verification,
+      },
     });
     expect(sol.price.age_sec).toBeGreaterThanOrEqual(0);
     // The live price (Pyth Hermes) is a separate field: rounds still open and settle on `price`.
     expect(sol.live).toMatchObject({ price: '15012345678', conf: '4200000', expo: -8, value: '150.12345678', age_sec: 1, source: 'pyth_hermes' });
     expect(btc.live).toBeNull();
+    // Chainlink: feed_id is the account's bytes; price = answer, conf 0, expo −decimals, no verification level, and
+    // never a Hermes price.
+    expect(eth).toEqual({
+      feed: venueProgram.feedPda('ETH').toBase58(), symbol: 'ETH', price_account: CL_ETH.toBase58(), feed_id: hex(CL_ETH_FEED_ID), oracle: 'chainlink',
+      duration: 300, close_window: 30, enabled: true, price_error: null,
+      price: {
+        price: CL_ETH_META.latest.answer, conf: '0', expo: -8, value: scaledPrice(BigInt(CL_ETH_META.latest.answer), -8),
+        publish_time: CL_ETH_META.latest.timestamp, age_sec: expect.any(Number), verification: null,
+      },
+      live: null,
+    });
+    expect(eth.price.value).toBe('1383.52183196');
   });
 });
 
@@ -688,7 +720,8 @@ describe('SDK client: the new methods hit the new routes', () => {
     expect((await api.venueHistory(MARKET.toBase58(), { limit: 2 })).points).toHaveLength(2);
     expect((await api.venueRounds({ status: 'resolved' })).rounds[0]!.winner).toBe('down');
     expect((await api.venueRound(hex(LIVE.id))).live).toBe(true);
-    expect((await api.turboFeeds()).feeds).toHaveLength(2);
+    const feeds = (await api.turboFeeds()).feeds;
+    expect(feeds.map((x) => [x.symbol, x.oracle])).toEqual([['BTC', 'pyth'], ['ETH', 'chainlink'], ['SOL', 'pyth']]);
     expect((await api.walletBalances(WALLET.toBase58())).usdc).toBe('13000000');
     expect((await api.venueMarkets({ q: 'solana' })).count).toBe(1);
   });

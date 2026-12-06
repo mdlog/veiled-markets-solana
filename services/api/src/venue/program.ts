@@ -119,7 +119,10 @@ export const TURBO = {
 export const TURBO_SIDE_NAMES: Record<number, 'up' | 'down'> = { 1: 'up', 2: 'down' };
 export type RoundStatusName = 'active' | 'resolved' | 'cancelled';
 export const ROUND_STATUS_NAMES: Record<number, RoundStatusName> = { 1: 'active', 2: 'resolved', 3: 'cancelled' };
-/** Pyth's receiver program: the owner of every PriceUpdateV2 account a feed may name (turbo/constants.rs). */
+/**
+ * Pyth's receiver program: the owner of every PriceUpdateV2 account a feed may name (turbo/constants.rs). The other
+ * owner a feed may name is the Chainlink store (venue/chainlink.ts `CHAINLINK_STORE`).
+ */
 export const PYTH_RECEIVER = 'rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ';
 
 /** A venue `Market` account, decoded. Amounts are bigint (u64); times are unix seconds. */
@@ -263,7 +266,10 @@ export interface ParlayTicketAccount {
   settledTs: number;
 }
 
-/** A `TurboRound` account (turbo/state.rs). Prices carry the Pyth exponent `expo`. */
+/**
+ * A `TurboRound` account (turbo/state.rs). Prices carry the oracle exponent `expo` (Pyth's, or −decimals for a
+ * Chainlink round, whose confs are 0).
+ */
 export interface TurboRoundAccount {
   address: string;
   assetId: bigint;
@@ -302,7 +308,10 @@ export interface TurboRoundAccount {
   settledAt: number;
 }
 
-/** A `TurboFeed` account: one tradable symbol, its Pyth account and round shape. */
+/**
+ * A `TurboFeed` account: one tradable symbol, its price account (Pyth or Chainlink, told apart by owner on chain;
+ * a Chainlink feed's feed_id is the account's own bytes) and round shape.
+ */
 export interface TurboFeedAccount {
   address: string;
   symbol: string;

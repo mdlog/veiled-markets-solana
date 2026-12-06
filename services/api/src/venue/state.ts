@@ -1,8 +1,8 @@
 // On-chain state of the venue program, read directly (authoritative, independent of the indexer): VenueConfig, single
 // Market accounts and the list of every Market (cached, for /v1/venue/markets); turbo rounds and feeds, the committee,
-// and the Pyth prices the feeds name; the parlay pool, its approved legs and tickets, with the slot they were read at
-// (K-1 prices on that slot); evidence pots and items (actions 16–17); crowd-seeded launches (LAUNCH-DESIGN §5), and
-// what a turbo-coded relay names (a round, a launch, or a launched market: the alias of §4).
+// and the Pyth or Chainlink prices the feeds name; the parlay pool, its approved legs and tickets, with the slot they
+// were read at (K-1 prices on that slot); evidence pots and items (actions 16–17); crowd-seeded launches (LAUNCH-DESIGN
+// §5), and what a turbo-coded relay names (a round, a launch, or a launched market: the alias of §4).
 //
 // Every single-account read goes through one AccountCache (wave 4): batched getMultipleAccounts calls, a short-lived
 // cache, and concurrent reads of the same account joined. Each read says how it may be served:
@@ -22,10 +22,13 @@ import {
 } from '../sdk.js';
 import { unhex } from '../util/bytes.js';
 import {
-  accountFieldOffset, MARKET_ACCOUNT_BYTES, PARLAY, PYTH_RECEIVER, type CommitteeAccount, type ParlayGlobalsAccount, type ParlayTicketAccount,
+  accountFieldOffset, MARKET_ACCOUNT_BYTES, PARLAY, type CommitteeAccount, type ParlayGlobalsAccount, type ParlayTicketAccount,
   type TurboFeedAccount, type TurboRoundAccount, type VenueConfigInfo, type VenueMarket, type VenueProgram,
 } from './program.js';
-import { parsePriceUpdate, PythParseError, type PythPrice } from './pyth.js';
+import { CHAINLINK_STORE } from './chainlink.js';
+import { readOraclePrice, type OracleName, type PriceRead } from './oracle.js';
+
+export type { OraclePrice, PriceRead } from './oracle.js';
 
 type Rpc = Pick<Connection, 'getProgramAccounts' | 'getMinimumBalanceForRentExemption' | 'getMultipleAccountsInfoAndContext'>;
 type Info = Pick<AccountInfo<Buffer>, 'owner' | 'data'>;
@@ -138,11 +141,10 @@ export interface ParlayLegsRead {
   markets: VenueMarket[];
 }
 
-/** The latest price of a Pyth account, or why there is none. */
-export type PriceRead = { ok: true; price: PythPrice } | { ok: false; reason: 'missing' | 'not_pyth' | 'unparsable' };
-
-/** Pyth accounts read at most this often each (the feed list holds a handful). */
+/** Pyth accounts read at most this often each (the feed list holds a handful; devnet pushes every 30–60 s). */
 const PRICE_TTL_MS = 5_000;
+/** Chainlink accounts read at most this often each: devnet transmits about every 3 s and the app polls each second. */
+export const CHAINLINK_PRICE_TTL_MS = 1_000;
 /** How old a display read of a venue account may be by default (ms). */
 export const DEFAULT_ACCOUNT_CACHE_MS = 3_000;
 
@@ -156,7 +158,10 @@ export interface VenueStateTtl {
   marketsMs?: number;
   roundsMs?: number;
   feedsMs?: number;
+  /** Pyth price accounts, for display. */
   priceMs?: number;
+  /** Chainlink price accounts, for display. */
+  chainlinkPriceMs?: number;
   /** ParlayGlobals (display) and the approved legs list. */
   parlayMs?: number;
   /** The getProgramAccounts list of every Launch. */
@@ -181,6 +186,9 @@ export class VenueState {
   private readonly configMs: number;
   private readonly parlayMs: number;
   private readonly priceTtl: number;
+  private readonly chainlinkPriceTtl: number;
+  /** Price accounts seen owned by the Chainlink store: read on its shorter TTL even when the caller gives no hint. */
+  private readonly chainlinkAccounts = new Set<string>();
 
   constructor(
     readonly program: VenueProgram,
@@ -220,6 +228,7 @@ export class VenueState {
       return out.sort((a, b) => a.symbol.localeCompare(b.symbol));
     });
     this.priceTtl = ttl.priceMs ?? PRICE_TTL_MS;
+    this.chainlinkPriceTtl = ttl.chainlinkPriceMs ?? CHAINLINK_PRICE_TTL_MS;
     // Rent of a new Market (MKT_CREATE pays it): read from the cluster, refreshed hourly.
     this.rent = new Cached(3_600_000, () => this.rpc.getMinimumBalanceForRentExemption(MARKET_ACCOUNT_BYTES, 'confirmed'));
     // Rent of a new Ticket (PARLAY_BUY: the relayer pays it, `close_ticket` returns it once the ticket is finished).
@@ -305,17 +314,18 @@ export class VenueState {
     return this.program.decodeCommittee(Buffer.from(info.data));
   }
 
-  /** The latest price in a Pyth `PriceUpdateV2` account (display: up to `priceMs` old). */
-  async getPrice(account: string): Promise<PriceRead> {
-    const info = (await this.accounts.view([new PublicKey(account)], this.priceTtl)).infos[0] ?? null;
-    if (!info) return { ok: false, reason: 'missing' };
-    if (info.owner.toBase58() !== PYTH_RECEIVER) return { ok: false, reason: 'not_pyth' };
-    try {
-      return { ok: true, price: parsePriceUpdate(Uint8Array.from(info.data)) };
-    } catch (e) {
-      if (e instanceof PythParseError) return { ok: false, reason: 'unparsable' };
-      throw e;
-    }
+  /**
+   * The latest price in a turbo price account, decoded by its owner as the program does: a Pyth `PriceUpdateV2` or a
+   * Chainlink `Transmissions` account ('unknown_oracle' else). Display only: Pyth accounts up to `priceMs` old,
+   * Chainlink ones up to `chainlinkPriceMs` (`oracle` is the caller's hint, from the feed's feed_id; an account once
+   * seen owned by the Chainlink store keeps its TTL without one).
+   */
+  async getPrice(account: string, oracle?: OracleName): Promise<PriceRead> {
+    const chainlink = oracle === 'chainlink' || this.chainlinkAccounts.has(account);
+    const info = (await this.accounts.view([new PublicKey(account)], chainlink ? this.chainlinkPriceTtl : this.priceTtl)).infos[0] ?? null;
+    if (info?.owner.toBase58() === CHAINLINK_STORE) this.chainlinkAccounts.add(account);
+    else this.chainlinkAccounts.delete(account);
+    return readOraclePrice(info);
   }
 
   /** One round account: read now by default (the relayer and the turbo quotes); 'view' for display. */
