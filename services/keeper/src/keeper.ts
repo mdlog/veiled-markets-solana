@@ -3,11 +3,16 @@
 // - discover (on start and every minute): every TurboFeed (enabled ones kept), every TurboRound that still exists
 //   (closed rounds are gone), VenueConfig (pause bit, vault) and the keeper's balance;
 // - tick (every 2 s): read every price account in use in one batched call, then
-//   - open each enabled feed's round at each `duration` boundary B once now ≥ B and the feed holds a Full update
-//     with publish_time ≥ now − 55, retrying until now > B + 50 (then the boundary is skipped and logged), and
-//     never on a feed whose latest update is older than 120 s (reported stale);
+//   - open each enabled feed's round at each `duration` boundary B on the first Full update published at or after B
+//     (and at most 55 s old), retrying until now > B + 50 (then the boundary is skipped and logged), and never on a
+//     feed whose latest update is older than 120 s (reported stale);
 //   - settle each active round on the first Full update with close_ts ≤ publish_time ≤ close_ts + close_window,
 //     also driven by an onAccountChange subscription while the round is in its window (Partial updates wait);
+//   - one price ends a round and starts the next: the round ending at B is settled in the same transaction that
+//     opens the round starting at B, so both read one update and the new round's baseline (its price to beat) is
+//     the old round's close. A round settles alone only when that open cannot carry it: no open coming for its
+//     feed and price account (disabled, paused, boundary done or given up), a joint send that failed, or fewer than
+//     JOIN_MARGIN seconds left in its window;
 //   - cancel each round still active after close_ts + close_window;
 //   - close each settled or cancelled round that owes nothing (or is 30 days past settled_at).
 //
@@ -46,6 +51,8 @@ export const TIMING = {
   STALE_AFTER: 120,
   OPEN_RETRY: 5,
   SETTLE_RETRY: 2,
+  /** A round waits for the next round's open to carry its settle until this many seconds before its window ends. */
+  JOIN_MARGIN: 10,
   BACKOFF_BASE: 2,
   BACKOFF_CAP: 1_800,
 } as const;
@@ -89,6 +96,10 @@ interface RoundState {
   dryRunDone: Set<Action>;
   /** publish_time of the last update logged as not qualifying (to log each once). */
   noted: number | null;
+  /** A joint settle-and-open carrying this round's settle is in flight. */
+  joining: boolean;
+  /** A joint send failed: settle this round alone. */
+  soloSettle: boolean;
 }
 
 export interface Counts {
@@ -279,6 +290,8 @@ export class Keeper {
       gaveUp: new Set(),
       dryRunDone: new Set(),
       noted: null,
+      joining: false,
+      soloSettle: false,
     };
     this.rounds.set(id, st);
     const feed = this.feeds.get(view.symbol);
@@ -429,11 +442,13 @@ export class Keeper {
 
   // ------------------------------------------------------------------ open
 
-  private openable(feed: TurboFeedView, now: number): { ok: true; update: PriceUpdate } | { ok: false; why: string; stale: boolean } {
+  private openable(feed: TurboFeedView, now: number, openTs: number): { ok: true; update: PriceUpdate } | { ok: false; why: string; stale: boolean } {
     const { update, error } = this.feedUpdate(feed);
     if (!update) return { ok: false, why: error ?? 'no price read yet', stale: error !== null };
     const age = now - update.publishTime;
     if (age > TIMING.STALE_AFTER) return { ok: false, why: `latest update is ${age} s old`, stale: true };
+    // The baseline is a price of the round itself, and the same update settles the round ending at B (published ≥ B).
+    if (update.publishTime < openTs) return { ok: false, why: 'no update since the boundary yet', stale: false };
     if (!isFull(update)) return { ok: false, why: 'latest update is Partial', stale: false };
     if (update.publishTime < now - TIMING.OPEN_FRESHNESS) return { ok: false, why: `latest update is ${age} s old (need ≤ ${TIMING.OPEN_FRESHNESS})`, stale: false };
     if (!priceRailsOk(update)) return { ok: false, why: 'price fails the rails (price > 0, conf ≤ price/200)', stale: false };
@@ -466,7 +481,7 @@ export class Keeper {
       return;
     }
     if (this.config && (this.config.paused & PAUSE_TURBO) !== 0) return this.wait(feed, 'venue paused (PAUSE_TURBO)');
-    const check = this.openable(view, now);
+    const check = this.openable(view, now, B);
     if (!check.ok) return this.wait(feed, check.why);
     cur.waiting = null;
     this.launch(key, () => this.open(feed, B, roundAddr));
@@ -479,16 +494,33 @@ export class Keeper {
     this.d.log.info('open waiting', { symbol: feed.view.symbol, openTs: b.openTs, why });
   }
 
+  /**
+   * The active round of `view`'s feed ending at `openTs` on the same price account, whose settle the open at
+   * `openTs` carries (null: the open goes alone).
+   */
+  private endingRound(view: TurboFeedView, openTs: number): RoundState | null {
+    for (const st of this.rounds.values()) {
+      const r = st.view;
+      if (r.symbol !== view.symbol || r.closeTs !== openTs || !isActive(r) || !r.priceAccount.equals(view.priceAccount)) continue;
+      if (st.soloSettle || st.gaveUp.has('settle') || st.dryRunDone.has('settle') || this.inflight.has(`settle:${k(r.address)}`)) return null;
+      return st;
+    }
+    return null;
+  }
+
   private async open(feed: FeedState, openTs: number, roundAddr: PublicKey): Promise<void> {
     const { chain, venue, sender, log } = this.d;
     const { view } = feed;
     const b = feed.boundary!;
     b.attempts++;
     const ctx = { symbol: view.symbol, openTs, round: roundAddr };
-    // The account state decides: if the round exists, someone opened it.
-    const [roundAcc, priceAcc] = await chain.getAccounts([roundAddr, view.priceAccount]);
+    const ending = this.endingRound(view, openTs);
+    // The account state decides: if the round exists, someone opened it; the ending round settles only if active.
+    const [roundAcc, priceAcc, endingAcc] = await chain.getAccounts(
+      ending ? [roundAddr, view.priceAccount, ending.view.address] : [roundAddr, view.priceAccount],
+    );
     const now = this.clock.now();
-    this.observe(view.priceAccount, priceAcc ?? null, now);
+    const obs = this.observe(view.priceAccount, priceAcc ?? null, now);
     if (roundAcc && roundAcc.owner.equals(venue.programId) && roundAcc.data.length > 0) {
       b.state = 'opened';
       const st = this.adoptRound(venue.decodeRound(roundAddr, roundAcc.data));
@@ -496,29 +528,59 @@ export class Keeper {
       return;
     }
     if (now > openTs + TIMING.OPEN_GIVE_UP) return;
-    const check = this.openable(view, now);
+    const check = this.openable(view, now, openTs);
     if (!check.ok) return this.wait(feed, check.why);
-    const res = await sender.send({
-      action: 'open',
-      ix: venue.openRound({ opener: sender.payer, symbol: view.symbol, openTs, priceAccount: view.priceAccount }),
-      deadline: openTs + TIMING.OPEN_GIVE_UP,
-      context: { ...ctx, baselinePublishTime: check.update.publishTime, price: formatPrice(check.update.price, check.update.exponent) },
-    });
+    let join: RoundState | null = null;
+    if (ending && endingAcc) {
+      const r = (ending.view = venue.decodeRound(ending.view.address, endingAcc.data));
+      if (isActive(r) && now <= r.closeTs + r.closeWindow && !this.settleBlocker(r, obs)) join = ending;
+    } else if (ending && !endingAcc) {
+      this.rounds.delete(k(ending.view.address));
+    }
+    const u = check.update;
+    const jctx = join ? { settles: join.view.address, settlesOpenTs: join.view.openTs } : {};
+    if (join) {
+      join.joining = true;
+      join.retry.settle.attempts++;
+    }
+    let res: SendResult;
+    try {
+      res = await sender.send({
+        action: 'open',
+        ...(join ? { prefix: [venue.settleRound({ round: join.view.address, priceAccount: join.view.priceAccount })] } : {}),
+        ix: venue.openRound({ opener: sender.payer, symbol: view.symbol, openTs, priceAccount: view.priceAccount }),
+        deadline: join ? Math.min(openTs + TIMING.OPEN_GIVE_UP, join.view.closeTs + join.view.closeWindow) : openTs + TIMING.OPEN_GIVE_UP,
+        context: { ...ctx, ...jctx, baselinePublishTime: u.publishTime, price: formatPrice(u.price, u.exponent) },
+      });
+    } finally {
+      if (join) join.joining = false;
+    }
     if (!res.ok) {
-      this.failed('open', res, ctx);
+      this.failed('open', res, { ...ctx, ...jctx });
       b.nextTryAt = this.clock.now() + TIMING.OPEN_RETRY;
       feed.lastError = res.code ?? res.error;
+      // The ending round must not wait on another joint try: it settles alone (the window is short).
+      if (join) join.soloSettle = true;
       return;
     }
     if (res.dryRun) {
       b.state = 'dry-run';
+      if (join) join.dryRunDone.add('settle');
       return;
     }
     b.state = 'opened';
     this.counts.opened++;
     feed.lastError = null;
     feed.lastOpened = { openTs, round: k(roundAddr), signature: res.signature, by: 'keeper' };
-    log.info('opened', { ...ctx, signature: res.signature });
+    if (join) {
+      this.counts.settled++;
+      log.info('settled', {
+        symbol: join.view.symbol, round: join.view.address, openTs: join.view.openTs, closeTs: join.view.closeTs,
+        signature: res.signature, publishTime: u.publishTime, withOpen: true,
+      });
+      await this.refresh(join);
+    }
+    log.info('opened', { ...ctx, signature: res.signature, ...(join ? { baselineIsCloseOf: join.view.address } : {}) });
     try {
       const [acc] = await chain.getAccounts([roundAddr]);
       if (acc && acc.owner.equals(venue.programId)) this.adoptRound(venue.decodeRound(roundAddr, acc.data));
@@ -544,11 +606,28 @@ export class Keeper {
     return null;
   }
 
+  /**
+   * The feed whose next open will carry `st`'s settle (one transaction, so the new baseline is this close), or null
+   * when `st` must settle alone: no enabled feed of its symbol on its price account at a boundary, turbo paused, that
+   * boundary already opened or given up, a failed joint send, or fewer than JOIN_MARGIN seconds left in the window.
+   */
+  private openCarrying(st: RoundState, now: number): FeedState | null {
+    const r = st.view;
+    if (st.soloSettle || now > r.closeTs + r.closeWindow - TIMING.JOIN_MARGIN || now > r.closeTs + TIMING.OPEN_GIVE_UP) return null;
+    if (this.config && (this.config.paused & PAUSE_TURBO) !== 0) return null;
+    const feed = this.feeds.get(r.symbol);
+    if (!feed || !feed.view.priceAccount.equals(r.priceAccount) || r.closeTs % feed.view.duration !== 0) return null;
+    const b = feed.boundary;
+    if (b && b.openTs === r.closeTs && b.state !== 'pending') return null;
+    if (this.rounds.has(k(this.d.venue.roundAddress(r.symbol, r.closeTs)))) return null;
+    return feed;
+  }
+
   private maybeSettle(st: RoundState, now: number): void {
     const r = st.view;
     if (!this.inSettleWindow(r, now) || st.gaveUp.has('settle') || st.dryRunDone.has('settle')) return;
     const key = `settle:${k(r.address)}`;
-    if (this.inflight.has(key) || now < st.retry.settle.nextTryAt) return;
+    if (st.joining || this.inflight.has(key) || now < st.retry.settle.nextTryAt) return;
     const obs = this.prices.get(k(r.priceAccount));
     const why = this.settleBlocker(r, obs);
     if (why) {
@@ -560,6 +639,8 @@ export class Keeper {
       }
       return;
     }
+    const carrier = this.openCarrying(st, now);
+    if (carrier) return this.maybeOpen(carrier, now);
     this.launch(key, () => this.settle(st));
   }
 
@@ -615,7 +696,7 @@ export class Keeper {
     if (!isActive(r) || !(now > r.closeTs + r.closeWindow)) return;
     if (st.gaveUp.has('cancel') || st.dryRunDone.has('cancel') || now < st.retry.cancel.nextTryAt) return;
     const id = k(r.address);
-    if (this.inflight.has(`settle:${id}`)) return;
+    if (st.joining || this.inflight.has(`settle:${id}`)) return;
     this.launch(`cancel:${id}`, () => this.cancel(st));
   }
 

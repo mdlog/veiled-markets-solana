@@ -38,11 +38,12 @@ async function serve(handler: http.RequestListener) {
 
 test('GET /health: per-feed age, last opened round and status; counts; balance', async () => {
   const venue = new Venue(new PublicKey('8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos'));
-  const clock = new FakeClock(B0);
+  // 7 s past the boundary, on an update published at it (a round opens on an update at or after its boundary).
+  const clock = new FakeClock(B0 + 7);
   const chain = new FakeChain(venue, clock);
   await chain.putConfig();
   await chain.putFeed({ symbol: 'SOL', priceAccount: SOL_PRICE_ACCOUNT, feedId: SOL_FEED_ID });
-  chain.setPrice(SOL_PRICE_ACCOUNT, { feedId: SOL_FEED_ID, publishTime: B0 - 7 });
+  chain.setPrice(SOL_PRICE_ACCOUNT, { feedId: SOL_FEED_ID, publishTime: B0 });
   const keeper = new Keeper({ chain, sender: chain, venue, clock, log: memoryLogger() });
   await keeper.discover();
   await keeper.tick();
@@ -67,7 +68,7 @@ test('GET /health: per-feed age, last opened round and status; counts; balance',
   expect(h.feeds).toEqual([
     {
       symbol: 'SOL', oracle: 'pyth', status: 'ok', priceAccount: SOL_PRICE_ACCOUNT, duration: 300, closeWindow: 60, lastUpdateAge: 7,
-      lastPublishTime: B0 - 7, verification: 'full', price: '72.20847169', error: null, lastOpenError: null,
+      lastPublishTime: B0, verification: 'full', price: '72.20847169', error: null, lastOpenError: null,
       lastOpenedRound: { openTs: B0, round: venue.roundAddress('SOL', B0).toBase58(), signature: 'sig-1', by: 'keeper' },
       boundary: { openTs: B0, state: 'opened', attempts: 1, waiting: null },
     },

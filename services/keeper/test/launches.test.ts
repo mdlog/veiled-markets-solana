@@ -438,7 +438,7 @@ describe('the switch, and the turbo keeper alongside', () => {
 
   test('turbo unchanged: the keeper opens its round as before and sends only turbo; the crank only graduate_launch', async () => {
     await chain.putFeed({ symbol: 'SOL', priceAccount: SOL_PRICE_ACCOUNT, feedId: SOL_FEED_ID, duration: 300, closeWindow: 60 });
-    chain.setPrice(SOL_PRICE_ACCOUNT, { feedId: SOL_FEED_ID, publishTime: T0 - 4 });
+    chain.setPrice(SOL_PRICE_ACCOUNT, { feedId: SOL_FEED_ID, publishTime: T0 });
     await chain.putLaunch({ marketId: ID });
     const keeper = new Keeper({ chain, sender: chain, venue, clock, log });
     await keeper.discover();

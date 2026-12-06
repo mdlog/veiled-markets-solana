@@ -19,6 +19,8 @@ export type Action = 'open' | 'settle' | 'cancel' | 'close' | 'judge' | 'vote' |
 export interface SendRequest {
   action: Action;
   ix: TransactionInstruction;
+  /** Instructions that run before `ix` in the same transaction: all of them land, or none does. */
+  prefix?: TransactionInstruction[];
   /** Unix seconds after which the transaction is useless: confirmation is not awaited past it (plus a margin). */
   deadline?: number;
   /** Extra log fields (symbol, round, open_ts). */
@@ -100,12 +102,13 @@ export class RpcSender implements Sender {
     this.confirmTimeoutMs = o.confirmTimeoutMs ?? 60_000;
   }
 
-  private message(ix: TransactionInstruction, units: number, blockhash: string) {
+  private message(req: SendRequest, units: number, blockhash: string) {
     const budget = [ComputeBudgetProgram.setComputeUnitLimit({ units })];
     if (this.o.priorityFeeMicroLamports > 0) {
       budget.push(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: this.o.priorityFeeMicroLamports }));
     }
-    return new TransactionMessage({ payerKey: this.payer, recentBlockhash: blockhash, instructions: [...budget, ix] }).compileToV0Message();
+    const instructions = [...budget, ...(req.prefix ?? []), req.ix];
+    return new TransactionMessage({ payerKey: this.payer, recentBlockhash: blockhash, instructions }).compileToV0Message();
   }
 
   async send(req: SendRequest): Promise<SendResult> {
@@ -119,7 +122,7 @@ export class RpcSender implements Sender {
 
     let sim: SimulatedTransactionResponse;
     try {
-      const probe = new VersionedTransaction(this.message(req.ix, MAX_COMPUTE_UNITS, latest.blockhash));
+      const probe = new VersionedTransaction(this.message(req, MAX_COMPUTE_UNITS, latest.blockhash));
       sim = (await this.conn.simulateTransaction(probe, { sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed' })).value;
     } catch (e) {
       return { ok: false, stage: 'simulate', error: (e as Error).message, code: null, signature: null };
@@ -132,6 +135,7 @@ export class RpcSender implements Sender {
         program: req.ix.programId,
         accounts: req.ix.keys.map((k) => `${k.pubkey.toBase58()}${k.isSigner ? ' (signer)' : ''}${k.isWritable ? ' (writable)' : ''}`),
         data: Buffer.from(req.ix.data).toString('hex'),
+        ...(req.prefix?.length ? { before: req.prefix.map((ix) => ({ program: ix.programId, data: Buffer.from(ix.data).toString('hex') })) } : {}),
         computeUnitLimit: units,
         priorityFeeMicroLamports: this.o.priorityFeeMicroLamports,
         simulation: sim.err ? { error: describe(sim.err), code, logs: (sim.logs ?? []).slice(-8) } : { ok: true, unitsConsumed: sim.unitsConsumed },
@@ -144,7 +148,7 @@ export class RpcSender implements Sender {
     }
 
     const units = computeUnitLimit(sim.unitsConsumed);
-    const tx = new VersionedTransaction(this.message(req.ix, units, latest.blockhash));
+    const tx = new VersionedTransaction(this.message(req, units, latest.blockhash));
     tx.sign([this.signer]);
     let signature: string;
     try {

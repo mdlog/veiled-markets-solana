@@ -54,7 +54,7 @@ describe('open', () => {
     await step(B0 - 10);
     expect(chain.sent).toHaveLength(0); // the previous boundary (B0 − 300) is long past its open window
 
-    solPrice(B0 - 4);
+    solPrice(B0);
     await step(B0);
     const opens = chain.sentOf('open_round');
     expect(opens).toHaveLength(1);
@@ -64,7 +64,7 @@ describe('open', () => {
     const round = chain.round(venue.roundAddress('SOL', B0))!;
     expect(round.status).toBe(TURBO_ACTIVE);
     expect(round.opener.equals(chain.payer)).toBe(true);
-    expect(round.baselinePublishTime).toBe(B0 - 4);
+    expect(round.baselinePublishTime).toBe(B0);
     expect(keeper.counts.opened).toBe(1);
 
     await step(B0 + 2);
@@ -73,7 +73,7 @@ describe('open', () => {
     const h = keeper.health();
     expect(h.feeds[0]!.lastOpenedRound).toMatchObject({ openTs: B0, by: 'keeper', signature: 'sig-1' });
     expect(h.feeds[0]!.status).toBe('ok');
-    expect(h.feeds[0]!.lastUpdateAge).toBe(34);
+    expect(h.feeds[0]!.lastUpdateAge).toBe(30);
   });
 
   test('waits for a Full update at most 55 s old, then opens inside the window', async () => {
@@ -108,7 +108,7 @@ describe('open', () => {
     await step(B0 + 53);
     expect(chain.sent).toHaveLength(0);
 
-    solPrice(B0 + 290);
+    solPrice(B0 + 300);
     await step(B0 + 300);
     expect(chain.sentOf('open_round').map((s) => String(s.args.open_ts))).toEqual([String(B0 + 300)]);
     expect(keeper.counts.skipped).toBe(1);
@@ -119,7 +119,7 @@ describe('open', () => {
     await keeper.discover();
     for (let i = 0; i < 100; i++) chain.failNext.push({ stage: 'confirm', error: 'block height exceeded' });
     for (let t = B0; t <= B0 + 60; t++) {
-      if (t % 30 === 0) solPrice(t - 2);
+      if (t % 30 === 0) solPrice(t);
       await step(t);
     }
     const opens = chain.sentOf('open_round');
@@ -177,8 +177,8 @@ describe('open', () => {
 
   test('KEEPER_SYMBOLS: only allowlisted feeds are opened', async () => {
     await chain.putFeed({ symbol: 'BTC', priceAccount: BTC_PRICE_ACCOUNT, feedId: BTC_FEED_ID, duration: 300, closeWindow: 150 });
-    chain.setPrice(BTC_PRICE_ACCOUNT, { feedId: BTC_FEED_ID, publishTime: B0 - 2, price: 5_993_328_679_481n, conf: 5_081_320_519n });
-    solPrice(B0 - 2);
+    chain.setPrice(BTC_PRICE_ACCOUNT, { feedId: BTC_FEED_ID, publishTime: B0, price: 5_993_328_679_481n, conf: 5_081_320_519n });
+    solPrice(B0);
     makeKeeper({ symbols: ['BTC'] });
     await keeper.discover();
     await step(B0);
@@ -193,6 +193,93 @@ describe('open', () => {
     await step(B0);
     expect(chain.sent).toHaveLength(0);
     expect(keeper.health().feeds).toHaveLength(0);
+  });
+});
+
+describe('one price ends a round and starts the next', () => {
+  const B1 = B0 + 300;
+  const prev = () => venue.roundAddress('SOL', B0);
+  const next = () => venue.roundAddress('SOL', B1);
+
+  async function openFirst() {
+    solPrice(B0 + 1, { price: 7_220_000_000n });
+    await keeper.discover();
+    await step(B0 + 2);
+    expect(chain.round(prev())!.status).toBe(TURBO_ACTIVE);
+  }
+
+  test('opens only on an update published at or after the boundary', async () => {
+    solPrice(B0 - 4);
+    await keeper.discover();
+    await step(B0);
+    await step(B0 + 2);
+    expect(chain.sent).toHaveLength(0);
+    expect(keeper.health().feeds[0]!.boundary).toMatchObject({ openTs: B0, state: 'pending', waiting: 'no update since the boundary yet' });
+    solPrice(B0 + 3);
+    await step(B0 + 4);
+    expect(chain.sentOf('open_round')).toHaveLength(1);
+    expect(chain.round(prev())!.baselinePublishTime).toBe(B0 + 3);
+  });
+
+  test('settles the ending round and opens the next in one transaction: the next price to beat is the close', async () => {
+    await openFirst();
+    // The boundary passes on an update published before it: neither the settle nor the open may use it.
+    solPrice(B1 - 2, { price: 7_250_000_000n });
+    await step(B1);
+    expect(chain.sentOf('settle_round')).toHaveLength(0);
+    expect(chain.sentOf('open_round')).toHaveLength(1);
+
+    // The first update at or after the boundary, pushed by the subscription.
+    clock.set(B1 + 7);
+    solPrice(B1 + 6, { price: 7_310_000_000n });
+    chain.emit(SOL_PA);
+    await keeper.idle();
+    const settles = chain.sentOf('settle_round');
+    const opens = chain.sentOf('open_round');
+    expect(settles).toHaveLength(1);
+    expect(opens).toHaveLength(2);
+    expect(settles[0]!.result).toBe(opens[1]!.result); // one transaction
+    expect(settles[0]!.at).toBe(B1 + 7);
+    const closed = chain.round(prev())!;
+    expect(closed).toMatchObject({ closePrice: 7_310_000_000n, closePublishTime: B1 + 6 });
+    expect(chain.round(next())).toMatchObject({ status: TURBO_ACTIVE, baselinePrice: closed.closePrice, baselinePublishTime: closed.closePublishTime });
+    expect(keeper.counts).toMatchObject({ opened: 2, settled: 1, failed: 0 });
+    expect(log.entries.some((e) => e.msg === 'settled' && e.fields.withOpen === true)).toBe(true);
+  });
+
+  test('the 2 s poll sends the same joint transaction when no notification arrives', async () => {
+    await openFirst();
+    solPrice(B1 + 1, { price: 7_180_000_000n });
+    await step(B1 + 2);
+    const [settle] = chain.sentOf('settle_round');
+    expect(settle!.result).toBe(chain.sentOf('open_round')[1]!.result);
+    expect(chain.round(next())!.baselinePrice).toBe(chain.round(prev())!.closePrice);
+  });
+
+  test('a failed joint send settles the ending round alone, then opens the next', async () => {
+    await openFirst();
+    solPrice(B1 + 1, { price: 7_300_000_000n });
+    chain.failNext.push({ stage: 'send', error: 'Blockhash not found' });
+    await step(B1 + 2);
+    expect(chain.round(prev())!.status).toBe(TURBO_ACTIVE);
+    expect(chain.round(next())).toBeNull();
+
+    await step(B1 + 4); // the settle goes alone now
+    expect(chain.round(prev())!.status).not.toBe(TURBO_ACTIVE);
+    await step(B1 + 8); // the open's retry, alone
+    expect(chain.round(next())).toMatchObject({ status: TURBO_ACTIVE, baselinePublishTime: B1 + 1 });
+    expect(chain.sentOf('settle_round').map((s) => s.result.ok)).toEqual([false, true]);
+  });
+
+  test('settles alone when the next round cannot open (turbo paused)', async () => {
+    await openFirst();
+    await chain.putConfig(PAUSE_TURBO);
+    await keeper.discover();
+    solPrice(B1 + 1, { price: 7_300_000_000n });
+    await step(B1 + 2);
+    expect(chain.sentOf('settle_round')).toHaveLength(1);
+    expect(chain.sentOf('open_round')).toHaveLength(1);
+    expect(chain.round(prev())!.status).not.toBe(TURBO_ACTIVE);
   });
 });
 
@@ -367,7 +454,7 @@ describe('close', () => {
   });
 
   test('the whole life of a round with no bets: open, settle (cancelled: no winners), close', async () => {
-    solPrice(B0 - 3);
+    solPrice(B0);
     await keeper.discover();
     await step(B0);
     const round = venue.roundAddress('SOL', B0);
@@ -379,8 +466,9 @@ describe('close', () => {
     await step(B0 + 300 + 5);
     expect(chain.sentOf('close_round')).toHaveLength(1);
     expect(chain.round(round)).toBeNull();
-    // The next round opened on the same boundary as the close of this one.
+    // The next round opened on the same boundary as the close of this one, in the settle's transaction.
     expect(chain.sentOf('open_round').map((s) => String(s.args.open_ts))).toEqual([String(B0), String(B0 + 300)]);
+    expect(chain.sentOf('settle_round')[0]!.result).toBe(chain.sentOf('open_round')[1]!.result);
     expect(keeper.counts).toMatchObject({ opened: 2, settled: 1, closed: 1, cancelled: 0, failed: 0 });
   });
 });
@@ -391,7 +479,7 @@ describe('idempotency: another keeper acted first', () => {
     venue.coder.instruction.decode(Buffer.from(ix.data))!.data as Record<string, unknown>, ix, other);
 
   test('open: the round already exists, so nothing is sent', async () => {
-    solPrice(B0 - 3);
+    solPrice(B0);
     await keeper.discover();
     clock.set(B0);
     await asOther(venue.openRound({ opener: other, symbol: 'SOL', openTs: B0, priceAccount: SOL_PA }));
@@ -404,7 +492,7 @@ describe('idempotency: another keeper acted first', () => {
   });
 
   test('open: a race lost between the check and the send is read back from the chain, not retried', async () => {
-    solPrice(B0 - 3);
+    solPrice(B0);
     await keeper.discover();
     chain.beforeSend = async (_req, name) => {
       if (name === 'open_round') await asOther(venue.openRound({ opener: other, symbol: 'SOL', openTs: B0, priceAccount: SOL_PA }));
@@ -452,7 +540,7 @@ describe('dry run', () => {
   test('sends nothing and logs each action once', async () => {
     chain.dryRun = true;
     makeKeeper({ dryRun: true });
-    solPrice(B0 - 3);
+    solPrice(B0);
     await keeper.discover();
     for (let t = B0; t <= B0 + 20; t += 2) await step(t);
     expect(chain.sentOf('open_round')).toHaveLength(1);
@@ -466,9 +554,9 @@ describe('dry run', () => {
 describe('health', () => {
   test('reports balance below 0.2 SOL, counts and per-feed state', async () => {
     chain.balance = 150_000_000;
-    solPrice(B0 - 3);
+    solPrice(B0);
     await keeper.discover();
-    await step(B0);
+    await step(B0 + 3);
     const h = keeper.health();
     expect(h.balance).toMatchObject({ lamports: 150_000_000, sol: 0.15, low: true });
     expect(h.balance!.warning).toMatch(/below 0.2 SOL/);
@@ -480,7 +568,7 @@ describe('health', () => {
   });
 
   test('a failing discovery keeps the last view and is reported', async () => {
-    solPrice(B0 - 3);
+    solPrice(B0);
     await keeper.discover();
     chain.getProgramAccounts = async () => {
       throw new Error('429 Too Many Requests');
@@ -509,16 +597,16 @@ describe('chainlink', () => {
   });
 
   test('a Chainlink feed opens beside a Pyth one and settles on the first transmission at or after close_ts', async () => {
-    solPrice(B0 - 2);
-    ethPrice(B0 - 2);
+    solPrice(B0);
+    ethPrice(B0);
     await keeper.discover();
-    await step(B0);
+    await step(B0 + 2);
     expect(chain.sentOf('open_round').map((s) => s.args.symbol).sort()).toEqual(['ETH', 'SOL']);
     const addr = venue.roundAddress('ETH', B0);
     const r0 = chain.round(addr)!;
     expect(r0).toMatchObject({
       status: TURBO_ACTIVE, feedId: ETH_FEED, closeWindow: 30, closeTs: CLOSE, baselinePrice: ETH_ANSWER, baselineConf: 0n,
-      baselineExpo: -8, baselinePublishTime: B0 - 2,
+      baselineExpo: -8, baselinePublishTime: B0,
     });
     expect(r0.priceAccount.toBase58()).toBe(CL_ETH);
     const h = keeper.health();

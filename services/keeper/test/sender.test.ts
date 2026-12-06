@@ -133,6 +133,18 @@ describe('RpcSender', () => {
     expect((res as { error: string }).error).toMatch(/not confirmed within/);
   });
 
+  test('a prefix runs before the instruction in the one transaction, simulated together', async () => {
+    const settle = ix();
+    const open = venue.openRound({ opener: payer.publicKey, symbol: 'SOL', openTs: 1_800_000_300, priceAccount: Keypair.generate().publicKey });
+    await sender().send({ action: 'open', prefix: [settle], ix: open });
+    for (const tx of [conn.sims[0]!, conn.sent[0]!]) {
+      const [, , first, second] = decompile(tx);
+      expect(Buffer.from(first!.data)).toEqual(Buffer.from(settle.data));
+      expect(Buffer.from(second!.data)).toEqual(Buffer.from(open.data));
+    }
+    expect(conn.sent).toHaveLength(1);
+  });
+
   test('no priority fee instruction when the fee is 0', async () => {
     await sender({ priorityFeeMicroLamports: 0 }).send({ action: 'close', ix: ix() });
     const ixs = decompile(conn.sent[0]!);

@@ -251,24 +251,36 @@ export class FakeChain implements Chain, Sender {
 
   // ------------------------------------------------------------------ Sender (the program's rules)
 
+  /**
+   * One transaction: `prefix` then `ix`, all applied or none (a failing instruction rolls the accounts back). Each
+   * instruction is recorded in `sent`, all with the transaction's one result object.
+   */
   async send(req: SendRequest): Promise<SendResult> {
-    const decoded = this.venue.coder.instruction.decode(Buffer.from(req.ix.data));
-    if (!decoded) throw new Error('undecodable instruction');
+    const ixs = [...(req.prefix ?? []), req.ix];
+    const decoded = ixs.map((ix) => {
+      const d = this.venue.coder.instruction.decode(Buffer.from(ix.data));
+      if (!d) throw new Error('undecodable instruction');
+      return { ix, name: d.name, args: d.data as Record<string, unknown> };
+    });
     const record = (result: SendResult) => {
-      this.sent.push({ action: req.action, name: decoded.name, args: decoded.data as Record<string, unknown>, ix: req.ix, at: this.clock.now(), result });
+      for (const d of decoded) this.sent.push({ action: req.action, name: d.name, args: d.args, ix: d.ix, at: this.clock.now(), result });
       return result;
     };
-    if (this.beforeSend) await this.beforeSend(req, decoded.name);
+    const signature = `sig-${this.sent.length + 1}`;
+    if (this.beforeSend) await this.beforeSend(req, decoded[decoded.length - 1]!.name);
     const fail = this.failNext.shift();
-    if (fail) return record({ ok: false, stage: fail.stage, error: fail.error, code: fail.code ?? null, signature: fail.code ? `sig-${this.sent.length + 1}` : null });
+    if (fail) return record({ ok: false, stage: fail.stage, error: fail.error, code: fail.code ?? null, signature: fail.code ? signature : null });
     if (this.dryRun) return record({ ok: true, dryRun: true, computeUnitLimit: 25_000, simulationError: null });
+    const before = new Map(this.accounts);
     try {
-      await this.apply(decoded.name, decoded.data as Record<string, unknown>, req.ix, req.ix.keys[0]!.pubkey);
+      for (const d of decoded) await this.apply(d.name, d.args, d.ix, d.ix.keys[0]!.pubkey);
     } catch (e) {
+      this.accounts.clear();
+      for (const [key, acc] of before) this.accounts.set(key, acc);
       if (e instanceof ProgramError) return record({ ok: false, stage: 'simulate', error: e.message, code: e.message, signature: null });
       throw e;
     }
-    return record({ ok: true, dryRun: false, signature: `sig-${this.sent.length + 1}`, computeUnitLimit: 25_000 });
+    return record({ ok: true, dryRun: false, signature, computeUnitLimit: 25_000 });
   }
 
   /** Applies an instruction as signer `by` (another keeper uses this directly). */
