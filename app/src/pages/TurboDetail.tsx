@@ -25,9 +25,12 @@ import { TurboRollingView } from '@/components/TurboRollingView'
 import type { TurboSymbol } from '@/components/TurboMarketPanel'
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
+import { ShareMenu } from '@/components/ShareMenu'
+import { usePageTitle } from '@/hooks/usePageTitle'
+import { shareUrlFor, turboShareText } from '@/lib/share'
 import {
   ArrowLeft, TrendingUp, TrendingDown, Clock, Info, Zap, FileText, Activity,
-  Share2, Check, Bookmark, BookmarkCheck, Radio, Shield, Droplets, ExternalLink,
+  Check, Bookmark, BookmarkCheck, Radio, Shield, Droplets, ExternalLink,
   ChevronLeft, ChevronRight,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -110,7 +113,6 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
       return saved.includes(symbol)
     } catch { return false }
   })
-  const [linkCopied, setLinkCopied] = useState(false)
   const [currentMarket, setCurrentMarket] = useState<TurboCurrentMarket | null>(null)
   const [marketIdCopied, setMarketIdCopied] = useState(false)
   /** aleo_tx_id of the create_market_turbo tx for the *currently active*
@@ -227,8 +229,10 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
   const historyEnd = historyStart + HISTORY_PAGE_SIZE
   const paginatedHistory = history.slice(historyStart, historyEnd)
 
-  const shareUrl = typeof window !== 'undefined' ? window.location.href : ''
+  // The symbol's page, whatever spelling or query string this one was opened with.
+  const shareUrl = shareUrlFor(`/turbo/${symbol}`)
   const marketTitle = `${SYMBOL_NAMES[symbol]} Up or Down — 5 Minutes`
+  usePageTitle(`${SYMBOL_NAMES[symbol] ? `${SYMBOL_NAMES[symbol]} (${symbol})` : symbol} up or down in 5 minutes`)
 
   return (
     <div className="min-h-screen bg-surface-950 text-white flex flex-col">
@@ -335,21 +339,11 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
 
                 {/* Action buttons */}
                 <div className="flex items-center gap-3 mt-6 pt-6 border-t border-white/[0.04]">
-                  <button
-                    onClick={async () => {
-                      if (navigator.share) {
-                        try { await navigator.share({ title: marketTitle, url: shareUrl }) } catch {}
-                      } else {
-                        await navigator.clipboard.writeText(shareUrl)
-                        setLinkCopied(true)
-                        setTimeout(() => setLinkCopied(false), 2000)
-                      }
-                    }}
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs text-surface-400 hover:text-white hover:bg-white/[0.04] transition-all duration-200"
-                  >
-                    {linkCopied ? <Check className="w-3.5 h-3.5 text-yes-400" /> : <Share2 className="w-3.5 h-3.5" />}
-                    {linkCopied ? 'Copied!' : 'Share'}
-                  </button>
+                  <ShareMenu
+                    url={shareUrl}
+                    title={marketTitle}
+                    text={turboShareText({ symbol, name: SYMBOL_NAMES[symbol], minutes: 5 })}
+                  />
                   <button
                     onClick={() => {
                       try {
