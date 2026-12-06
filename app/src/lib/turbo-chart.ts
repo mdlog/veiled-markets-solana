@@ -29,8 +29,10 @@ export function drawPriceAxis(ctx: CanvasRenderingContext2D, layout: PriceAxisLa
   const ink = layout.ink ?? ((a: number) => `rgba(255, 255, 255, ${a})`)
   const range = yMax - yMin
   const step = niceStep(range)
-  // Show decimals when the price range is small (e.g. SOL $82-$83).
-  const fracDigits = range < 10 ? 2 : range < 100 ? 1 : 0
+  // Show decimals when the price range is small (e.g. SOL $82-$83), and as many as the step needs so no two labels
+  // read the same (LINK moves by fractions of a cent: steps of $0.002 need 3), at most 4.
+  const stepDigits = step > 0 ? Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)) : 0
+  const fracDigits = Math.min(4, Math.max(range < 10 ? 2 : range < 100 ? 1 : 0, stepDigits))
   ctx.font = '11px ui-monospace, SFMono-Regular, monospace'
   ctx.fillStyle = ink(0.4)
   ctx.textAlign = 'left'

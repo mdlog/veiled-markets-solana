@@ -1,37 +1,55 @@
-// The demo turbo rounds (?source=mock): the keeper's SOL and BTC rounds, simulated in this browser so the turbo pages
-// run offline. It answers what /v1/venue/rounds and /v1/venue/turbo/feeds answer on devnet, in the same shapes, and
+// The demo turbo rounds (?source=mock): the keeper's SOL, BTC, ETH and LINK rounds on Chainlink feeds, simulated in
+// this browser so the turbo pages run offline. It answers what /v1/venue/rounds and /v1/venue/turbo/feeds answer on devnet, in the same shapes, and
 // applies the program's rules (solana/programs/veiled_venue/REPORT.md, turbo): a 0.5 % fee on each bet, bets refused
 // from `betting_deadline` (close − duration/5), UP only on a strictly higher close (a tie is DOWN), a winning side with
 // no stake cancels the round, and a claim pays `stake × pool / winning stake` (the stake back on a cancel).
 //
 // Demo differences, so a demo (and the e2e) can walk a round from bet to claim: rounds last 90 s instead of 300 s,
 // the "keeper" settles 3 s after the close, and every round has a seeded pool from other bettors. The price is a
-// deterministic curve of time, so every tab sees the same rounds. The round ids, PDAs and note asset ids are the real
+// deterministic curve of time, so every tab sees the same rounds; like a devnet Chainlink feed it publishes a new
+// answer every 3 s (8 decimals, no confidence interval), the open price is the latest answer at the open and the close
+// the first one at or after the close. The round ids, PDAs and note asset ids are the real
 // ones (the SDK's roundId / turboRoundPda / assetIdFromHash), so planTransact's round check runs unchanged.
-import type { TurboFeed, TurboPrice, TurboRound, TurboRoundStatus } from '@veiled/sdk/api/types';
+import type { TurboFeed, TurboPrice, TurboRoundStatus } from '@veiled/sdk/api/types';
+import { decodeBase58 } from '../base58';
 import { DataError } from '../errors';
+import { toHex } from '../hex';
+import { CHAINLINK_DEVNET_FEEDS, type TurboRoundView } from '../turbo-oracle';
 import { venueIds, venueTurbo } from '../venue-sdk';
 import { mockChain } from './chain';
 import { mulberry32 } from './fixtures';
 
 export const MOCK_TURBO_DURATION = 90;
-const CLOSE_WINDOW = 60;
+/** The Chainlink feeds' close window (seconds after the close a price may be published). */
+const CLOSE_WINDOW = 30;
 const SETTLE_DELAY = 3;
 const EXPO = -8;
+/** A devnet Chainlink feed publishes about every 3 s; the demo's answers land on seconds ≡ 1 (mod 3). */
+const TICK = 3;
+const tickAtOrBefore = (t: number) => t - (((t - 1) % TICK) + TICK) % TICK;
+const tickAtOrAfter = (t: number) => tickAtOrBefore(t + TICK - 1);
 const now = () => Math.floor(Date.now() / 1000);
 
 interface SymbolSpec {
   symbol: string;
   base: number;
-  /** The Pyth receiver accounts the devnet feeds use (solana/programs/veiled_venue/REPORT.md). */
+  /** The Chainlink feed account devnet's turbo feed reads (owned by the Chainlink store program). */
   priceAccount: string;
+  /** A Chainlink feed's id is its price account's own 32 bytes, in hex. */
   feedId: string;
   seed: number;
 }
 
+const chainlinkSpec = (symbol: string, base: number, seed: number): SymbolSpec => {
+  const priceAccount = CHAINLINK_DEVNET_FEEDS[symbol];
+  return { symbol, base, priceAccount, feedId: toHex(decodeBase58(priceAccount)), seed };
+};
+
 export const MOCK_TURBO_SYMBOLS: readonly SymbolSpec[] = [
-  { symbol: 'SOL', base: 186.4, priceAccount: '7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE', feedId: 'ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d', seed: 11 },
-  { symbol: 'BTC', base: 91_850, priceAccount: '4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo', feedId: 'e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43', seed: 23 },
+  chainlinkSpec('SOL', 186.4, 11),
+  chainlinkSpec('BTC', 91_850, 23),
+  chainlinkSpec('ETH', 3_140, 31),
+  chainlinkSpec('LINK', 14.2, 41),
 ];
 
 const specOf = (symbol: string): SymbolSpec => {
@@ -48,13 +66,19 @@ export function mockTurboPrice(symbol: string, t: number): number {
   return s.base * (1 + wave);
 }
 
-function pythPrice(value: number, publishTime: number): TurboPrice {
+/** A Chainlink answer in the API's price shape: 8 decimals, conf 0, published at `publishTime`. */
+function chainlinkPrice(value: number, publishTime: number): TurboPrice {
   const raw = BigInt(Math.round(value * 1e8));
-  const conf = raw / 5000n;
   const whole = raw / 100_000_000n;
   const frac = (raw % 100_000_000n).toString().padStart(8, '0');
-  return { price: raw.toString(), conf: conf.toString(), expo: EXPO, value: `${whole}.${frac}`, publish_time: publishTime };
+  return { price: raw.toString(), conf: '0', expo: EXPO, value: `${whole}.${frac}`, publish_time: publishTime };
 }
+
+/** The feed's answer at a second: the latest one published at or before it. */
+const answerAt = (symbol: string, t: number): TurboPrice => {
+  const at = tickAtOrBefore(t);
+  return chainlinkPrice(mockTurboPrice(symbol, at), at);
+};
 
 // ------------------------------------------------------------------ state (inside the demo chain)
 
@@ -109,7 +133,7 @@ function seeded(k: RoundKey): { up: bigint; down: bigint; betsUp: number; betsDo
 
 const big = (s: string | undefined) => BigInt(s ?? '0');
 
-function roundOf(k: RoundKey, at = now()): TurboRound {
+function roundOf(k: RoundKey, at = now()): TurboRoundView {
   const t = mockTurbo();
   const closeTs = k.openTs + MOCK_TURBO_DURATION;
   const deadline = Number(venueTurbo.bettingDeadline(BigInt(k.openTs), BigInt(closeTs)));
@@ -118,16 +142,17 @@ function roundOf(k: RoundKey, at = now()): TurboRound {
   const up = seed.up + big(mine?.stake.up);
   const down = seed.down + big(mine?.stake.down);
   const fees = ((seed.up + seed.down) * venueTurbo.TURBO_FEE_BPS) / (venueTurbo.FEE_DENOMINATOR - venueTurbo.TURBO_FEE_BPS) + big(mine?.fees);
-  const open = mockTurboPrice(k.symbol, k.openTs);
+  const open = answerAt(k.symbol, k.openTs);
   let status: TurboRoundStatus = 'active';
   let winner: 'up' | 'down' | null = null;
   let close: TurboPrice | null = null;
   let payoutRatio: number | null = null;
   if (t.cancelled[k.pda]) status = 'cancelled';
   else if (at >= closeTs + SETTLE_DELAY) {
-    const closeValue = mockTurboPrice(k.symbol, closeTs);
-    close = pythPrice(closeValue, closeTs + 1);
-    const settled = venueTurbo.closeTurboRound(BigInt(pythPrice(open, k.openTs).price), BigInt(close.price), up, down);
+    // The first answer published at or after the close (well inside the close window).
+    const closeAt = tickAtOrAfter(closeTs);
+    close = chainlinkPrice(mockTurboPrice(k.symbol, closeAt), closeAt);
+    const settled = venueTurbo.closeTurboRound(BigInt(open.price), BigInt(close.price), up, down);
     winner = settled.winner === venueTurbo.TURBO_UP ? 'up' : 'down';
     status = settled.status === venueTurbo.TURBO_RESOLVED ? 'resolved' : 'cancelled';
     if (status === 'resolved') payoutRatio = Number(settled.payoutPool) / Number(settled.winningStake);
@@ -140,6 +165,7 @@ function roundOf(k: RoundKey, at = now()): TurboRound {
     symbol: k.symbol,
     price_account: specOf(k.symbol).priceAccount,
     feed_id: specOf(k.symbol).feedId,
+    oracle: 'chainlink',
     status,
     winner,
     open_ts: k.openTs,
@@ -147,7 +173,7 @@ function roundOf(k: RoundKey, at = now()): TurboRound {
     betting_deadline: deadline,
     close_window: CLOSE_WINDOW,
     betting_open: status === 'active' && at < deadline,
-    open_price: pythPrice(open, k.openTs),
+    open_price: open,
     close_price: close,
     pools: { up: up.toString(), down: down.toString() },
     bets: { up: seed.betsUp + (mine?.count.up ?? 0), down: seed.betsDown + (mine?.count.down ?? 0) },
@@ -161,13 +187,13 @@ function roundOf(k: RoundKey, at = now()): TurboRound {
 }
 
 /** The demo rounds, newest first (the API's order). */
-export function mockTurboRounds(f: { symbol?: string; status?: TurboRoundStatus; offset?: number; limit?: number } = {}): TurboRound[] {
+export function mockTurboRounds(f: { symbol?: string; status?: TurboRoundStatus; offset?: number; limit?: number } = {}): TurboRoundView[] {
   const at = now();
   const latest = Math.floor(at / MOCK_TURBO_DURATION) * MOCK_TURBO_DURATION;
   const symbols = f.symbol ? [specOf(f.symbol).symbol] : MOCK_TURBO_SYMBOLS.map((s) => s.symbol);
   const offset = f.offset ?? 0;
   const limit = f.limit ?? 50;
-  const out: TurboRound[] = [];
+  const out: TurboRoundView[] = [];
   // Enough rounds back to fill the page after the status filter (a demo day at most).
   for (let i = 0; out.length < offset + limit && i < 960; i++) {
     for (const symbol of symbols) {
@@ -179,7 +205,7 @@ export function mockTurboRounds(f: { symbol?: string; status?: TurboRoundStatus;
 }
 
 /** One demo round by PDA or 64-hex round id, or null. */
-export function mockTurboRound(id: string): TurboRound | null {
+export function mockTurboRound(id: string): TurboRoundView | null {
   let k = keys.get(id);
   if (!k) {
     const latest = Math.floor(now() / MOCK_TURBO_DURATION) * MOCK_TURBO_DURATION;
@@ -193,8 +219,8 @@ export function mockTurboRound(id: string): TurboRound | null {
   return k ? roundOf(k) : null;
 }
 
-/** The demo feeds, with the price now. */
-export function mockTurboFeeds(): TurboFeed[] {
+/** The demo feeds, with the latest answer now (Chainlink: no confidence interval, no verification level, no Hermes). */
+export function mockTurboFeeds(): (Omit<TurboFeed, 'price'> & { oracle: 'chainlink'; price: (TurboPrice & { age_sec: number; verification: null }) | null })[] {
   const at = now();
   return MOCK_TURBO_SYMBOLS.map((s) => ({
     feed: venueIds.turboFeedPda(s.symbol).toBase58(),
@@ -204,8 +230,10 @@ export function mockTurboFeeds(): TurboFeed[] {
     duration: MOCK_TURBO_DURATION,
     close_window: CLOSE_WINDOW,
     enabled: true,
-    price: { ...pythPrice(mockTurboPrice(s.symbol, at), at), age_sec: 0, verification: 'full' as const },
+    oracle: 'chainlink' as const,
+    price: { ...answerAt(s.symbol, at), age_sec: at - tickAtOrBefore(at), verification: null },
     price_error: null,
+    live: null,
   }));
 }
 

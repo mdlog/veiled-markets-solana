@@ -18,7 +18,7 @@ const mode = vi.hoisted(() => ({ mock: true }));
 vi.mock('./mode', async (importOriginal) => ({ ...(await importOriginal<typeof import('./mode')>()), isMockData: () => mode.mock }));
 
 import type { TurboFeed } from '@veiled/sdk/api/types';
-import { chainedOf, currentTurboRound, invalidateTurbo, listTurboRounds, pythNumber, readTurboPrice, turboDisplayPrice, readTurboRound, sideName, sideNumber, turboClaimable, turboDue, turboNetStake, turboOdds, turboSymbols } from './turbo';
+import { chainedOf, currentTurboRound, invalidateTurbo, listTurboRounds, pythNumber, readTurboPrice, roundOracle, turboDisplayPrice, readTurboRound, sideName, sideNumber, turboClaimable, turboDue, turboNetStake, turboOdds, turboSymbols } from './turbo';
 import { mockCancelTurboRound, mockTurboBet, mockTurboClaim, MOCK_TURBO_DURATION } from './mock/turbo';
 
 const price = (value: string, publish_time = 1_800_000_000) => ({ price: '0', conf: '0', expo: -8, value, publish_time });
@@ -134,27 +134,61 @@ describe('turboDisplayPrice', () => {
     live,
   });
 
-  it('shows the live Pyth Hermes price when the API has one', () => {
+  it('shows the live Pyth Hermes price when the API has one (a Pyth feed)', () => {
     const live = { price: '6700000000', conf: '2000000', expo: -8, value: '67', publish_time: 1029, age_sec: 1, source: 'pyth_hermes' as const };
-    expect(turboDisplayPrice(feed(live))).toEqual({ price: 67, publishTime: 1029, conf: 0.02, source: 'live' });
+    expect(turboDisplayPrice(feed(live))).toEqual({ price: 67, publishTime: 1029, conf: 0.02, source: 'live', oracle: 'pyth' });
   });
 
   it('falls back to the on-chain account the round settles on, and to null without either', () => {
-    expect(turboDisplayPrice(feed(null))).toEqual({ price: 66.89405509, publishTime: 1000, conf: 0.031, source: 'onchain' });
+    expect(turboDisplayPrice(feed(null))).toEqual({ price: 66.89405509, publishTime: 1000, conf: 0.031, source: 'onchain', oracle: 'pyth' });
     expect(turboDisplayPrice(feed(undefined))?.source).toBe('onchain');
     expect(turboDisplayPrice({ ...feed(null), price: null, price_error: 'missing' })).toBeNull();
     expect(turboDisplayPrice(undefined)).toBeNull();
   });
+
+  // A Chainlink feed: its feed_id is the hex of its price account (SOL/USD on devnet); conf 0, no verification, no Hermes.
+  const chainlinkFeed = (over: Record<string, unknown> = {}) => ({
+    ...feed(null),
+    price_account: '99B2bTijsU6f1GCT73HmdR7HCFFjGMBcPZY6jZ96ynrR',
+    feed_id: '78f57ae1195e8c497a8be054ad52adf4c8976f8436732309e22af7067724ad96',
+    close_window: 30,
+    price: { price: '5831903208', conf: '0', expo: -8, value: '58.31903208', publish_time: 1796541035, age_sec: 2, verification: null },
+    oracle: 'chainlink',
+    ...over,
+  });
+
+  it('shows a Chainlink feed\'s on-chain answer, with no confidence interval, even if a live price were sent', () => {
+    const live = { price: '1', conf: '1', expo: -8, value: '0.00000001', publish_time: 1, age_sec: 0, source: 'pyth_hermes' as const };
+    expect(turboDisplayPrice(chainlinkFeed({ live }))).toEqual({ price: 58.31903208, publishTime: 1796541035, conf: 0, source: 'onchain', oracle: 'chainlink' });
+  });
 });
 
 describe('demo rounds (?source=mock)', () => {
-  it('serves SOL and BTC rounds, newest first, with a live Pyth-shaped price', async () => {
-    expect(await turboSymbols()).toEqual(['SOL', 'BTC']);
+  it('serves SOL, BTC, ETH and LINK rounds on Chainlink feeds, newest first, with an 8-decimal price and no conf', async () => {
+    expect(await turboSymbols()).toEqual(['SOL', 'BTC', 'ETH', 'LINK']);
     const rounds = await listTurboRounds({ symbol: 'SOL', limit: 3 });
     expect(rounds).toHaveLength(3);
     expect(rounds[0].open_ts - rounds[1].open_ts).toBe(MOCK_TURBO_DURATION);
+    expect(rounds[0].price_account).toBe('99B2bTijsU6f1GCT73HmdR7HCFFjGMBcPZY6jZ96ynrR');
+    expect(roundOracle(rounds[0])).toBe('chainlink');
+    expect(rounds[0].open_price).toMatchObject({ conf: '0', expo: -8 });
+    expect(rounds[0].close_window).toBe(30);
     const p = await readTurboPrice('SOL');
     expect(p?.price).toBeGreaterThan(150);
+    expect(p).toMatchObject({ conf: 0, source: 'onchain', oracle: 'chainlink' });
+    for (const s of ['ETH', 'LINK']) expect((await readTurboPrice(s))?.oracle).toBe('chainlink');
+  });
+
+  it('settles a demo round on the first answer at or after the close, inside the 30 s window', async () => {
+    const settled = (await listTurboRounds({ symbol: 'LINK', status: 'resolved', limit: 5 }))[0]
+      ?? (await listTurboRounds({ symbol: 'LINK', status: 'cancelled', limit: 5 }))[0];
+    expect(settled?.close_price).toBeTruthy();
+    const t = settled!.close_price!.publish_time;
+    expect(t).toBeGreaterThanOrEqual(settled!.close_ts);
+    expect(t).toBeLessThanOrEqual(settled!.close_ts + settled!.close_window);
+    // The open price is the latest answer at the open (the demo feed publishes every 3 s).
+    expect(settled!.open_ts - settled!.open_price.publish_time).toBeGreaterThanOrEqual(0);
+    expect(settled!.open_ts - settled!.open_price.publish_time).toBeLessThan(3);
   });
 
   it('finds the current round, and a round by its PDA', async () => {

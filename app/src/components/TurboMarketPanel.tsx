@@ -1,13 +1,13 @@
 // ============================================================================
-// TurboMarketPanel — 5-Minute Pyth-Backed UP/DOWN Market UI
+// TurboMarketPanel — 5-Minute UP/DOWN Market UI (Chainlink or Pyth price feed)
 // ============================================================================
-// NEAR-origin. On Solana the live price is the Pyth account the keeper and the
-// settler read (GET /v1/venue/turbo/feeds, polled), the round (baseline, pools,
-// betting deadline, status) comes from /v1/venue/rounds/:id, and a bet or a
-// claim is a private action through the relayer (TURBO_BET 12, TURBO_CLAIM 13:
-// lib/solana/turbo.ts): the wallet signs nothing and is in no transaction.
-// Reuses Pyth Hermes streaming directly in the browser (no backend trust for
-// chart display). Backend operator only needed for tx broadcast.
+// NEAR-origin. On Solana the live price is the price account the keeper and
+// the settler read (GET /v1/venue/turbo/feeds, polled): a Chainlink feed since
+// 6 Dec 2026, a Pyth account before. The round (baseline, pools, betting
+// deadline, status, oracle, close window) comes from /v1/venue/rounds/:id, and
+// a bet or a claim is a private action through the relayer (TURBO_BET 12,
+// TURBO_CLAIM 13: lib/solana/turbo.ts): the wallet signs nothing and is in no
+// transaction.
 //
 // Layout matches the screenshot:
 //   - Symbol logo + question
@@ -40,7 +40,8 @@ import {
 import { useBetsStore, useWalletStore } from '@/lib/store'
 import { useThemeInk } from '@/lib/theme-colors'
 import { isChainTxId } from '@/lib/solana/config'
-import { betTurbo, claimTurbo, readTurboPrice, readTurboRound, turboNetStake } from '@/lib/solana/turbo'
+import { betTurbo, claimTurbo, readTurboPrice, readTurboRound, roundOracle, turboNetStake } from '@/lib/solana/turbo'
+import { oracleName, type TurboOracle } from '@/lib/solana/turbo-oracle'
 import { explainError } from '@/lib/solana/errors'
 import { drawPriceAxis, easeToward, visibleCurve } from '@/lib/turbo-chart'
 import { FlipNumber, PriceFlip } from '@/components/FlipDigits'
@@ -59,9 +60,25 @@ import { useVault } from '@/lib/solana/vault'
 /** The least a turbo bet must stake once the relayer fee is off (TURBO_MIN_TRADE, micro-USDC). */
 const TURBO_MIN_BET = Number(venueTurbo.TURBO_MIN_TRADE)
 
-// Note: price data comes from the Pyth price account (the API reads it on
-// chain, cached a few seconds), the same account the round is settled from, so
-// every user sees the price the program will read.
+/** How a round settles: the oracle it opened with and its close window (seconds), from the round view. */
+export interface SettleRule {
+  oracle: TurboOracle
+  closeWindow: number
+}
+
+/**
+ * The settle rule in a sentence: the first price published at or after the close, which the program accepts up to
+ * the close window after it. Generic until the round is read.
+ */
+export function settleText(rule: SettleRule | null): string {
+  if (!rule) return 'The round settles from the first price published at or after the close, within its close window.'
+  return `The round settles from the first ${oracleName(rule.oracle)} price published at or after the close; the program accepts one published up to ${rule.closeWindow} s after it.`
+}
+
+// Note: price data comes from the round's price account (a Chainlink feed, or
+// Pyth for rounds opened before 6 Dec 2026; the API reads it on chain, cached a
+// few seconds), the same account the round is settled from, so every user sees
+// the price the program will read.
 
 export const SYMBOL_LOGOS: Record<string, string> = {
   BTC: 'https://assets.coingecko.com/coins/images/1/small/bitcoin.png',
@@ -239,6 +256,7 @@ export function TurboMarketPanel({
   const [marketCredits, setMarketCredits] = useState<bigint | null>(null)
   /** Wall-clock time at which the contract stops taking bets on this round (null until it is known). */
   const [betCloseMs, setBetCloseMs] = useState<number | null>(null)
+  const [settleRule, setSettleRule] = useState<SettleRule | null>(null)
   const [shares, setShares] = useState<ParsedTurboShare[] | null>(null)
   const [pasteMode, setPasteMode] = useState(false)
   const [pastedRecord, setPastedRecord] = useState('')
@@ -280,7 +298,7 @@ export function TurboMarketPanel({
   })
   const navigate = useNavigate()
 
-  // ── Subscribe to Pyth Hermes SSE for live ticks ──
+  // ── Poll the feed's price for live ticks ──
   // STOP streaming once deadline passes — freeze chart at final price.
   const [frozen, setFrozen] = useState(false)
   const setFinalPrice = useState<number | null>(null)[1] // setter only, value comes from closingPrice prop
@@ -368,15 +386,16 @@ export function TurboMarketPanel({
   }, [closingPrice, baselinePrice, deadlineMs])
 
   useEffect(() => {
-    // Subscribe to BACKEND price stream, not Pyth directly. Backend is the
+    // Poll the API's price for the feed, not the oracle directly. The API is the
     // single source of truth for what price every user sees — ensures all
     // clients display identical prices regardless of their network latency.
     // Backend also controls when to stop broadcasting (at resolving phase),
     // so all charts freeze simultaneously.
     if (frozen || status === 'resolved' || status === 'cancelled') return
 
-    // The Pyth price, polled each second: the API's live Pyth Hermes price (about 1/s) when it has one, else the
-    // on-chain account's (devnet updates it about every 30–60 s). The round still opens and settles on the account.
+    // The feed's price, polled each second (readTurboPrice): a Chainlink feed's on-chain answer (devnet updates it
+    // about every 3 s); for a Pyth feed the API's live Pyth Hermes price (about 1/s) when it has one, else the on-chain
+    // account's (about every 30–90 s). The round still opens and settles on the account.
     let stopped = false
     const poll = async () => {
       try {
@@ -414,6 +433,8 @@ export function TurboMarketPanel({
         if (cancelled || !t) return
         // The program refuses bets from close − duration / 5 (the round's betting_deadline, unix seconds).
         setBetCloseMs(t.betting_deadline * 1000)
+        // The settle rule the panel explains: the round's own oracle and close window.
+        setSettleRule({ oracle: roundOracle(t), closeWindow: t.close_window })
       })
       .catch(() => undefined)
     return () => { cancelled = true }
@@ -1089,9 +1110,8 @@ export function TurboMarketPanel({
           Both share handleBet, busy, betAmount, and selectedSide state. */}
       {!hideBetUI && isActive && !bettingOpen && (
         <div className="px-4 py-3 border-t border-surface-700/30 text-sm text-surface-400">
-          Betting is closed for this round: the last fifth of a round takes no new bets. The round settles from the
-          first Pyth price published after the close, within 60 s for SOL and 150 s for BTC. If nobody bet on the
-          winning side, it is cancelled and every stake is refunded.
+          Betting is closed for this round: the last fifth of a round takes no new bets. {settleText(settleRule)} If
+          nobody bet on the winning side, it is cancelled and every stake is refunded.
         </div>
       )}
       {!hideBetUI && bettingOpen && (() => {

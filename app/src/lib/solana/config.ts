@@ -140,7 +140,7 @@ const DEFAULT_FEATURES = {
    * scripts/devnet/venue-resolution.mts.
    */
   governance: false,
-  /** Turbo rounds (veiled_venue, the keeper's SOL and BTC rounds on Pyth): private TURBO_BET / TURBO_CLAIM (kind-4 notes). */
+  /** Turbo rounds (veiled_venue, the keeper's SOL, BTC, ETH and LINK rounds on Chainlink feeds): private TURBO_BET / TURBO_CLAIM (kind-4 notes). */
   turbo: false,
   /** Parlays (veiled_venue's house pool): private PARLAY_BUY / PARLAY_CLAIM on approved venue legs (kind-5 notes). */
   parlays: false,

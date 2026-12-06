@@ -65,7 +65,7 @@ const NOT_IN_APP = [
   !FEATURES.create && 'Creating a market privately: deployed on devnet, not in the app yet',
   !FEATURES.liquidity && 'Providing liquidity from your private balance: deployed on devnet, not in the app yet',
   !FEATURES.resolution && 'Bonded voting, disputes and the committee for Veiled’s own markets: deployed on devnet, not in the app yet',
-  !FEATURES.turbo && 'Turbo rounds priced by Pyth: deployed on devnet, not in the app yet',
+  !FEATURES.turbo && 'Turbo rounds priced by Chainlink: deployed on devnet, not in the app yet',
   !FEATURES.parlays && 'Parlays: planned, not deployed yet',
 ].filter((x): x is string => typeof x === 'string')
 
@@ -209,14 +209,14 @@ const mechanisms: Mechanism[] = [
     on: FEATURES.turbo,
     icon: Radio,
     title: 'Turbo Markets (short UP/DOWN rounds)',
-    description: 'Fast parimutuel UP/DOWN rounds on a crypto price, priced by Pyth on chain (SOL/USD and BTC/USD on devnet):',
+    description: 'Fast parimutuel UP/DOWN rounds on a crypto price, priced by Chainlink Data Feeds on chain (SOL/USD, BTC/USD, ETH/USD and LINK/USD on devnet):',
     items: [
       'A round lasts 5 minutes unless its feed sets another length; no bets are taken in its last fifth',
       'Bets and claims are private, through the same note pool as market trades',
       'Winners split the pool in proportion to their stake, after a 0.5% fee on each bet; a tie goes to DOWN',
-      'The baseline and the close are read from a Pyth price account on chain; no one submits a price, and anyone can open or settle a round (on devnet a keeper does)',
+      'The baseline and the close are read from a Chainlink feed account on chain; no one submits a price, and anyone can open or settle a round (on devnet a keeper does). Rounds opened before 6 Dec 2026 read a Pyth price account',
       'A round nobody settles in its window can be cancelled by anyone, and every stake is refunded (the fee is not)',
-      'Each round’s prices and their Pyth publish times are recorded in its on-chain events',
+      'Each round’s prices and the times they were published are recorded in its on-chain events',
       'Stakes still unclaimed 30 days after a round is settled or cancelled go to the Veiled Treasury',
     ],
   },

@@ -34,7 +34,7 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
     links: [
       { label: 'Pool program', href: LINKS.contract },
       { label: 'Verify a disclosure', to: '/verify' },
-      // Solana has no Turbo oracle operator or audit log: rounds settle from Pyth in veiled_venue (devnet address).
+      // Solana has no Turbo oracle operator or audit log: rounds settle from Chainlink feeds (Pyth before 6 Dec 2026) in veiled_venue (devnet address).
       ...(FEATURES.venueMarkets ? [{ label: 'Venue program', href: accountUrl('8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos') }] : []),
       { label: 'Source code', href: LINKS.github },
       { label: 'Brand kit', to: '/brand-kit' },

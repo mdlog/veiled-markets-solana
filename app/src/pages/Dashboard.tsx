@@ -25,7 +25,8 @@ import { getLeadingOutcome } from '@/lib/market-outcomes'
 import { resolvePendingMarkets, hasPendingMarkets, getPendingMarketsInfo, clearPendingMarkets, type PendingMarketInfo } from '@/lib/solana/pending-markets'
 import { devWarn } from '../lib/logger'
 import { ENABLED_TOKEN_KEYS, FEATURES, tokenLabel } from '@/lib/solana/config'
-import { currentTurboRound } from '@/lib/solana/turbo'
+import { currentTurboRound, turboSymbols } from '@/lib/solana/turbo'
+import { TURBO_SYMBOL_ORDER } from '@/lib/solana/turbo-oracle'
 import { useLoadMoreOnScroll } from '@/hooks/useLoadMoreOnScroll'
 
 // ── localStorage helpers ──
@@ -81,8 +82,16 @@ export function Dashboard() {
     const [activityFeed, setActivityFeed] = useState<ActivityItem[]>([])
     const [showFilters, setShowFilters] = useState(() => new URLSearchParams(window.location.search).has('token'))
     const [parlayMode, setParlayMode] = useState(false)
-    // The turbo feeds devnet runs (the keeper opens SOL and BTC rounds).
-    const HERO_SYMBOLS = ['SOL', 'BTC'] as const
+    // The enabled turbo feeds, in the turbo pages' order (SOL, BTC, ETH and LINK on devnet, on Chainlink feeds).
+    const [heroSymbols, setHeroSymbols] = useState<readonly string[]>(TURBO_SYMBOL_ORDER)
+    useEffect(() => {
+        if (!FEATURES.turbo) return
+        let cancelled = false
+        turboSymbols()
+            .then((list) => { if (!cancelled && list.length > 0) setHeroSymbols(list) })
+            .catch(() => {})
+        return () => { cancelled = true }
+    }, [])
     const [turboMarkets, setTurboMarkets] = useState<Record<string, TurboHeroMarket>>({})
     const [activeHeroSymbol, setActiveHeroSymbol] = useState<string>('SOL')
 
@@ -96,7 +105,7 @@ export function Dashboard() {
 
         async function fetchTurbo() {
             const results: Record<string, TurboHeroMarket> = {}
-            await Promise.all(HERO_SYMBOLS.map(async (symbol) => {
+            await Promise.all(heroSymbols.map(async (symbol) => {
                 try {
                     // The symbol's newest round from /v1/venue/rounds (lib/solana/turbo.ts).
                     const m = await currentTurboRound(symbol)
@@ -105,7 +114,7 @@ export function Dashboard() {
                     const deadlineMs = m.deadline_ms
                     results[symbol] = {
                         marketId: m.market_id,
-                        symbol: (m.symbol || symbol) as typeof symbol,
+                        symbol: (m.symbol || symbol) as TurboHeroMarket['symbol'],
                         baselinePrice: m.baseline_price,
                         deadlineMs,
                     }
@@ -116,7 +125,7 @@ export function Dashboard() {
         fetchTurbo()
         const id = setInterval(fetchTurbo, 10_000)
         return () => { cancelled = true; clearInterval(id) }
-    }, [])
+    }, [heroSymbols])
 
     useEffect(() => {
         if (FEATURES.parlays && slipLegs.length > 0) {
@@ -301,7 +310,7 @@ export function Dashboard() {
                         activityFeed={activityFeed}
                         onMarketClick={handleMarketClick}
                         turboMarket={turboMarket}
-                        turboSymbols={HERO_SYMBOLS as unknown as string[]}
+                        turboSymbols={[...heroSymbols]}
                         turboMarkets={turboMarkets}
                         activeHeroSymbol={activeHeroSymbol}
                         onHeroSymbolChange={setActiveHeroSymbol}

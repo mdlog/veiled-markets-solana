@@ -130,7 +130,7 @@ export function Features() {
     {
       icon: Timer,
       title: 'Turbo rounds',
-      text: 'Call a crypto price up or down over five minutes. Each round opens and settles from a Pyth price account on chain, and its events record both prices.',
+      text: 'Call a crypto price up or down over five minutes. Each round opens and settles from a Chainlink price feed read on chain, and its events record both prices.',
       spec: `5-minute rounds · ${source.short}`,
     },
     {

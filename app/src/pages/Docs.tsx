@@ -528,7 +528,7 @@ export function Docs() {
                 {
                   icon: Radio,
                   title: 'Turbo rounds',
-                  desc: `5-minute UP/DOWN rounds on SOL and BTC in veiled_venue, opened and settled from Pyth price accounts on chain. Winners split the pool; the fee is 0.5% of each bet. ${status(FEATURES.turbo)}`,
+                  desc: `5-minute UP/DOWN rounds on SOL, BTC, ETH and LINK in veiled_venue, opened and settled from Chainlink price feeds read on chain. Winners split the pool; the fee is 0.5% of each bet. ${status(FEATURES.turbo)}`,
                 },
                 ...(FEATURES.launches
                   ? [
@@ -1114,18 +1114,19 @@ pay     = stake × (1 + r·Δ)      if Δ > 0`}</CodeBlock>
             <SectionHeader id="turbo" icon={Radio} title="Turbo rounds" />
             <P>
               Parimutuel UP/DOWN rounds on a crypto price, in <C>veiled_venue</C>. No one submits a price: the program
-              reads the baseline and the close from a Pyth price account on chain. {status(FEATURES.turbo)} On devnet the
-              admin has set two feeds, SOL/USD and BTC/USD, both with 300-second rounds, and a keeper opens, settles and closes
-              their rounds. Bets and claims go through the note pool like trades (actions 12 and 13)
+              reads the baseline and the close from a price account on chain, a Chainlink Data Feeds account since 6 Dec
+              2026 (rounds opened before then read a Pyth price account, and still settle on it). {status(FEATURES.turbo)}{' '}
+              On devnet the admin has set four Chainlink feeds, SOL/USD, BTC/USD, ETH/USD and LINK/USD, all with 300-second
+              rounds and a 30-second close window, and a keeper opens, settles and closes their rounds. Bets and claims go through the note pool like trades (actions 12 and 13)
               {FEATURES.turbo ? '.' : '; this build of the app does not offer them.'}
             </P>
             <Table
               head={['Instruction', 'Who', 'What']}
               rows={[
-                [<C key="f">set_turbo_feed(symbol, params)</C>, 'admin', 'the Pyth account, feed id, round length (60–3,600 s, default 300 s) and close window (60–300 s, at least 150 s for BTC/USD)'],
+                [<C key="f">set_turbo_feed(symbol, params)</C>, 'admin', 'the price account (a Chainlink feed or a Pyth account), feed id, round length (60–3,600 s, default 300 s) and close window'],
                 [<C key="o">open_round(symbol, open_ts)</C>, 'anyone', 'opens the round at a multiple of its length, within 60 s of now; reads the baseline'],
                 ['TURBO_BET (12)', 'veiled, for the relayer', 'stake in, 0.5% fee to the round’s fee pot; at least 1,000 micro-USDC; refused from the betting deadline (close − length / 5)'],
-                [<C key="s">settle_round</C>, 'anyone', 'settles from an update published in [close, close + close window]'],
+                [<C key="s">settle_round</C>, 'anyone', 'settles from a price published in [close, close + close window]'],
                 [<C key="c">cancel_round</C>, 'anyone after the close window; the admin before a settle', 'every stake refunds (not the fee)'],
                 ['TURBO_CLAIM (13)', 'veiled, for the relayer', 'stake × payout pool / winning stake to a winner, or the stake on a cancelled round'],
                 [<C key="x">close_round</C>, 'anyone', 'once nothing is owed, or 30 days after the settle or cancel: the rest goes to the Treasury, the rent to the opener'],
@@ -1133,21 +1134,51 @@ pay     = stake × (1 + r·Δ)      if Δ > 0`}</CodeBlock>
             />
             <H3>What the program checks</H3>
             <Bullets>
-              <li>The price account is the feed&apos;s, owned by the Pyth receiver <C>rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ</C>, with a full verification level and the feed id.</li>
-              <li>The baseline is at most 60 s old; every price has a confidence at most 0.5% of the price; the close moves at most 50% from the baseline.</li>
+              <li>
+                The price account is the feed&apos;s, and its owner picks the oracle: the Chainlink store program{' '}
+                <C>HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny</C> (a <C>Transmissions</C> account: the latest answer, its
+                timestamp and the decimals) or the Pyth receiver <C>rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ</C> (a price
+                update with a full verification level and the feed id). Any other owner is refused.
+              </li>
+              <li>
+                A Chainlink feed&apos;s id is its price account&apos;s own 32 bytes; its price is the answer with exponent
+                −decimals (−8), published at the transmission&apos;s timestamp, with no confidence interval (conf 0).
+              </li>
+              <li>The baseline is at most 60 s old; a Pyth price has a confidence at most 0.5% of the price; the close moves at most 50% from the baseline.</li>
               <li>A close above the baseline is UP; anything else, a tie included, is DOWN. A winning side with no stake cancels the round.</li>
-              <li>Events <C>RoundOpened</C> and <C>RoundSettled</C> record the Pyth account, price, confidence, exponent and publish time.</li>
+              <li>Events <C>RoundOpened</C> and <C>RoundSettled</C> record the price account, price, confidence, exponent and publish time.</li>
             </Bullets>
             <H3>Payouts</H3>
             <CodeBlock title="parimutuel">{`pool    = total UP + total DOWN            (stakes after the 0.5% fee)
 payout  = your stake × pool / winning side's total stake`}</CodeBlock>
-            <H3>Pyth price accounts on devnet</H3>
+            <H3>Chainlink feed accounts on devnet</H3>
+            <Table
+              head={['Symbol', 'Chainlink feed account', 'On devnet']}
+              rows={[
+                ['SOL/USD', <C key="s">99B2bTijsU6f1GCT73HmdR7HCFFjGMBcPZY6jZ96ynrR</C>, 'updates about every 3 s; 300 s rounds, close window 30 s'],
+                ['BTC/USD', <C key="b">6PxBx93S8x3tno1TsFZwT5VqP8drrRCbCXygEXYNkFJe</C>, 'updates about every 3 s; 300 s rounds, close window 30 s'],
+                ['ETH/USD', <C key="e">669U43LNHx7LsVj95uYksnhXUfWKDsdzVqev3V4Jpw3P</C>, 'updates about every 3 s; 300 s rounds, close window 30 s'],
+                ['LINK/USD', <C key="l">HXoZZBWv25N4fm2vfSKnHXTeDJ31qaAcWZe3ZKeM6dQv</C>, 'updates about every 3 s; 300 s rounds, close window 30 s'],
+              ]}
+            />
+            <P muted>
+              Anyone can read a feed account with <C>getAccountInfo</C>; Chainlink documents reading it directly (the{' '}
+              <C>chainlink_solana</C> crate, <C>read_feed_v2</C>). See{' '}
+              <a href="https://docs.chain.link/data-feeds/solana" target="_blank" rel="noopener noreferrer" className="text-brand-300 hover:underline">
+                Chainlink Data Feeds on Solana
+              </a>{' '}
+              and its{' '}
+              <a href="https://docs.chain.link/data-feeds/price-feeds/addresses?network=solana" target="_blank" rel="noopener noreferrer" className="text-brand-300 hover:underline">
+                Solana feed addresses
+              </a>
+              . Each round&apos;s verify page reads its feed account from your browser.
+            </P>
+            <H3>Pyth price accounts (rounds opened before 6 Dec 2026)</H3>
             <Table
               head={['Symbol', 'Pyth account', 'On devnet']}
               rows={[
-                ['SOL/USD', <C key="s">7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE</C>, 'updates every 31–35 s; feed set: 300 s rounds, close window 60 s'],
-                ['BTC/USD', <C key="b">4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo</C>, 'updates every 62–89 s; feed set: 300 s rounds, close window 150 s'],
-                ['ETH/USD', <C key="e">42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC</C>, 'stale on devnet: not set, and an open would be refused'],
+                ['SOL/USD', <C key="s">7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE</C>, 'updated every 31–35 s; 300 s rounds, close window 60 s'],
+                ['BTC/USD', <C key="b">4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo</C>, 'updated every 62–89 s; 300 s rounds, close window 150 s'],
               ]}
             />
           </section>
@@ -1369,7 +1400,7 @@ remaining accounts: parlays (14–15) the parlay pool, then the leg markets; evi
             <H3>veiled_venue: turbo</H3>
             <MethodList
               methods={[
-                { name: 'set_turbo_feed(symbol, params)', tag: 'admin', desc: 'Pyth account, feed id, round length, close window, enabled.' },
+                { name: 'set_turbo_feed(symbol, params)', tag: 'admin', desc: 'Price account (Chainlink feed or Pyth account), feed id, round length, close window, enabled.' },
                 { name: 'open_round(symbol, open_ts), settle_round, cancel_round, close_round', tag: 'anyone (cancel: also the admin before a settle)', desc: 'See Turbo rounds above.' },
               ]}
             />
@@ -1481,7 +1512,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['POST /v1/evidence/handles', 'name, key, sig', 'registers a handle: first come, one name per key'],
                     ['GET /v1/evidence/board', '—', 'each handle’s revealed items, verdicts and settled earnings (cached 60 s)'],
                     ['GET /v1/evidence/receipts/:hash, GET /v1/ai/receipts/:hash', '—', 'a judge receipt (whole from the cutoff), or an AI resolver vote receipt'],
-                    ['GET /v1/venue/rounds, GET /v1/venue/rounds/:id, GET /v1/venue/turbo/feeds', 'symbol, status, offset, limit', 'turbo rounds with per-side totals, one round, and the feeds with their on-chain and live Pyth prices'],
+                    ['GET /v1/venue/rounds, GET /v1/venue/rounds/:id, GET /v1/venue/turbo/feeds', 'symbol, status, offset, limit', 'turbo rounds with per-side totals, one round, and the feeds with their oracle (chainlink or pyth) and on-chain price (plus the live Pyth Hermes price for a Pyth feed)'],
                     ['GET /v1/venue/parlay, /parlay/legs, /parlay/quote, /parlay/tickets/:address', 'legs = <market_id>:<outcome>,…, stake, min_payout, slippage_bps (quote)', 'the parlay pool, the markets a slip may use, a slip priced as PARLAY_BUY would price it, and a ticket'],
                   ]}
                 />
@@ -1548,7 +1579,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/ai/receipts/:hash', '—', 'an AI resolver vote receipt: sources read and reasoning, never redacted'],
                     ['GET /v1/venue/rounds', 'symbol, status = active | resolved | cancelled, offset, limit', 'turbo rounds, newest first, with per-side totals only'],
                     ['GET /v1/venue/rounds/:id', '—', 'one round: open and close prices, pools, betting deadline'],
-                    ['GET /v1/venue/turbo/feeds', '—', 'the turbo feeds with the on-chain Pyth price rounds settle on, and the live Pyth Hermes price'],
+                    ['GET /v1/venue/turbo/feeds', '—', 'the turbo feeds with their oracle (chainlink or pyth), the on-chain price rounds settle on, and for a Pyth feed the live Pyth Hermes price'],
                     ['GET /v1/venue/parlay', '—', 'the parlay pool: balance, open exposure, limits'],
                     ['GET /v1/venue/parlay/legs', 'offset, limit', 'the markets a slip may use, with odds and caps'],
                     ['GET /v1/venue/parlay/quote', 'legs = <market_id>:<outcome>,…, stake, min_payout, slippage_bps', 'the slip priced as PARLAY_BUY would price it now, with the relayer fee'],
@@ -1850,7 +1881,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                       ['Liquidity from the private balance', 'deployed', FEATURES.liquidity ? 'yes' : 'not yet'],
                       ['Bonded resolution, disputes', 'deployed', FEATURES.resolution ? 'yes' : 'not yet'],
                       ['Committee', 'deployed: 3 operator-held keys, quorum 2', FEATURES.governance ? 'yes' : 'no: its desk is not in this build; escalation and votes go through scripts/devnet/venue-resolution.mts'],
-                      ['Turbo rounds', 'deployed: SOL and BTC feeds, run by a keeper', FEATURES.turbo ? 'yes' : 'not yet'],
+                      ['Turbo rounds', 'deployed: SOL, BTC, ETH and LINK feeds on Chainlink, run by a keeper', FEATURES.turbo ? 'yes' : 'not yet'],
                       ['Parlays', 'deployed: a house pool of about 300 mUSDC from the admin', FEATURES.parlays ? 'yes' : 'not yet'],
                     ]
                   : [
@@ -1863,7 +1894,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                       ['Committee', 'deployed: 3 operator-held keys, quorum 2', FEATURES.governance ? 'yes' : 'no: its desk is not in this release; escalation and votes go through scripts/devnet/venue-resolution.mts'],
                       ['Evidence pots and the AI judge', 'deployed: the judge runs in the keeper', FEATURES.evidence ? 'yes' : 'not yet'],
                       ['The AI resolver’s bonded vote', 'deployed: the keeper votes with the AI key', FEATURES.evidence ? 'yes' : 'not yet'],
-                      ['Turbo rounds', 'deployed: SOL and BTC feeds, run by a keeper', FEATURES.turbo ? 'yes' : 'not yet'],
+                      ['Turbo rounds', 'deployed: SOL, BTC, ETH and LINK feeds on Chainlink, run by a keeper', FEATURES.turbo ? 'yes' : 'not yet'],
                       ['Parlays', 'deployed: a house pool of about 300 mUSDC from the admin', FEATURES.parlays ? 'yes' : 'not yet'],
                     ]
               }

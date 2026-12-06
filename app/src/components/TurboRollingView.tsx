@@ -2,7 +2,7 @@
 // TurboRollingView — Continuous rolling 5-minute market stream
 // ============================================================================
 // State machine:
-//   LIVE       → countdown running, Pyth streaming, buy buttons active
+//   LIVE       → countdown running, price polling, buy buttons active
 //   RESOLVING  → countdown at 00:00, price frozen, "RESOLVING…" + final direction
 //   RESULT     → shows UP/DOWN result for 5 seconds, then auto-transitions to next
 //   LOADING    → fetching next market from backend /chain/symbol endpoint
@@ -13,8 +13,8 @@
 // when the market transitions.
 //
 // NEAR-origin. On Solana the keeper opens a round every `duration` seconds
-// from the Pyth account (the baseline is read on chain), and anyone settles
-// it from the same account. The view polls the symbol's newest round from
+// from the feed's price account (a Chainlink feed; Pyth before 6 Dec 2026; the
+// baseline is read on chain), and anyone settles it from the same account. The view polls the symbol's newest round from
 // /v1/venue/rounds (lib/solana/turbo.ts currentTurboRound) every 5 s.
 // ============================================================================
 
@@ -244,7 +244,7 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
   // countdown will handle the rest.
   // key={market.market_id} forces React to fully unmount+remount the panel
   // when market changes. This resets all internal state: frozen, ticks,
-  // currentPrice, pool — so the new market starts fresh with live Pyth data.
+  // currentPrice, pool — so the new market starts fresh with live price data.
   //
   // Prefer the ON-CHAIN closing_price. For ACTIVE markets we deliberately
   // refuse to fall back to frozen_price: the backend sets frozen_price the

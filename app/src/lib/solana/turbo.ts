@@ -1,12 +1,13 @@
-// Turbo rounds as the NEAR turbo pages read them: the keeper's SOL and BTC rounds from /v1/venue/rounds, the live Pyth
-// price from /v1/venue/turbo/feeds, and private bets and claims (TURBO_BET 12, TURBO_CLAIM 13) through the engine. In
-// demo mode (?source=mock) the same reads come from the demo rounds (mock/turbo.ts).
+// Turbo rounds as the NEAR turbo pages read them: the keeper's rounds (SOL, BTC, ETH and LINK on devnet) from
+// /v1/venue/rounds, the latest price from /v1/venue/turbo/feeds, and private bets and claims (TURBO_BET 12, TURBO_CLAIM
+// 13) through the engine. In demo mode (?source=mock) the same reads come from the demo rounds (mock/turbo.ts).
 //
 // NEAR-origin: the turbo oracle's /chain/symbol, /stream and /audit endpoints, and src/lib/near/turbo.ts. On NEAR a
 // backend operator created and resolved each market; on Solana a keeper opens a round every `duration` seconds
-// (`open_round`, baseline read on chain from the Pyth account) and anyone settles it from the same account
-// (`settle_round`). A round is addressed by its TurboRound PDA, which is also the UI's market id; its kind-4 notes
-// carry the round's asset id (the low 63 bits of sha256(symbol ‖ open_ts)).
+// (`open_round`, baseline read on chain from the feed's price account) and anyone settles it from the same account
+// (`settle_round`). The price account is a Chainlink feed since 6 Dec 2026 and was a Pyth account before
+// (turbo-oracle.ts); a round keeps the oracle it opened with. A round is addressed by its TurboRound PDA, which is
+// also the UI's market id; its kind-4 notes carry the round's asset id (the low 63 bits of sha256(symbol ‖ open_ts)).
 import type { TurboFeed, TurboPrice, TurboRound, TurboRoundStatus } from '@veiled/sdk/api/types';
 import { createApi, toDataError } from './api';
 import { KIND } from './config';
@@ -18,8 +19,9 @@ import { cachedView, invalidateViews } from './rpc';
 import { mockTurboFeeds, mockTurboRound, mockTurboRounds } from './mock/turbo';
 import { noteKeys, refreshNotes, type Note, type PrivateStep } from './private';
 import { venueTurbo } from './venue-sdk';
+import { orderTurboSymbols, turboOracle, type TurboOracle } from './turbo-oracle';
 
-export type { TurboFeed, TurboPrice, TurboRound, TurboRoundStatus };
+export type { TurboFeed, TurboPrice, TurboRound, TurboRoundStatus, TurboOracle };
 
 const api = createApi();
 
@@ -33,7 +35,7 @@ async function call<T>(path: string, fn: () => Promise<T>): Promise<T> {
 
 const now = () => Math.floor(Date.now() / 1000);
 
-/** A Pyth price as a number (`price × 10^expo`, from the exact decimal `value`). */
+/** A round or feed price as a number (`price × 10^expo`, from the exact decimal `value`; Chainlink: expo −8). */
 export const pythNumber = (p: TurboPrice | null | undefined): number => (p ? Number(p.value) : 0);
 
 /** 1 UP, 2 DOWN, as the NEAR pages name the sides. */
@@ -43,37 +45,71 @@ export const sideName = (n: number): TurboSideName => (n === 2 ? 'DOWN' : 'UP');
 
 // ------------------------------------------------------------------ reads
 
-/** The turbo feeds (one per symbol) with the latest Pyth price (the API caches it 5 s). */
-export function listTurboFeeds(): Promise<TurboFeed[]> {
-  if (isMockData()) return Promise.resolve(mockTurboFeeds());
-  // Short: the live price (Pyth Hermes) changes about once a second, and the Turbo chart polls each second.
-  return cachedView('turbo:feeds', 900, async () => (await call('/v1/venue/turbo/feeds', () => api.turboFeeds())).feeds);
+/**
+ * The turbo feeds (one per symbol) with the latest on-chain price (the API caches it a few seconds), in the pages'
+ * order (SOL, BTC, ETH, LINK, then any other). `oracle` is the API's, or derived from the feed id when it sends none.
+ */
+export function listTurboFeeds(): Promise<TurboFeedView[]> {
+  if (isMockData()) return Promise.resolve(withOracle(mockTurboFeeds()));
+  // Short: a Chainlink feed updates about every 3 s (Pyth Hermes about once a second), and the Turbo chart polls each second.
+  return cachedView('turbo:feeds', 900, async () => withOracle((await call('/v1/venue/turbo/feeds', () => api.turboFeeds())).feeds));
 }
 
-/** The symbols with an enabled feed (SOL and BTC on devnet), in the API's order. */
+/**
+ * A feed as the API serves it, with its oracle always set. A Chainlink feed's `price` has conf 0 and a null
+ * `verification` (Chainlink has neither), and no `live` price (Pyth Hermes serves Pyth feeds only).
+ */
+export type TurboFeedView = Omit<TurboFeed, 'price'> & {
+  oracle: TurboOracle;
+  price: (TurboPrice & { age_sec: number; verification: 'full' | 'partial' | null }) | null;
+};
+
+function withOracle(feeds: readonly (Omit<TurboFeed, 'price'> & { oracle?: string | null; price: TurboFeedView['price'] })[]): TurboFeedView[] {
+  const order = orderTurboSymbols(feeds.map((f) => f.symbol));
+  return feeds
+    .map((f) => ({ ...f, oracle: turboOracle(f) }))
+    .sort((a, b) => order.indexOf(a.symbol.toUpperCase()) - order.indexOf(b.symbol.toUpperCase()));
+}
+
+/** The symbols with an enabled feed (SOL, BTC, ETH and LINK on devnet), in the pages' order. */
 export async function turboSymbols(): Promise<string[]> {
   return (await listTurboFeeds()).filter((f) => f.enabled).map((f) => f.symbol);
 }
 
+/** The oracle of a round (the API's `oracle`, else derived from its feed id): the one it opened and settles on. */
+export const roundOracle = (r: Pick<TurboRound, 'price_account' | 'feed_id'> & { oracle?: string | null }): TurboOracle => turboOracle(r);
+
 export interface TurboDisplayPrice {
   price: number;
   publishTime: number;
+  /** The confidence interval in USD; 0 for Chainlink, which has none. */
   conf: number;
-  /** live: Pyth Hermes (about once a second); onchain: the Pyth account the round opens and settles on. */
+  /** live: Pyth Hermes (Pyth feeds only, about once a second); onchain: the price account the round opens and settles on. */
   source: 'live' | 'onchain';
+  oracle: TurboOracle;
 }
 
 /**
- * The price to show for a feed: its live Pyth Hermes price when the API has one (the same Pyth feed, about once a
- * second), else the on-chain account's, which devnet updates about every 30–60 s. Null when neither is readable.
+ * The price to show for a feed. A Chainlink feed: its on-chain price (devnet updates it about every 3 s). A Pyth
+ * feed: its live Pyth Hermes price when the API has one (the same Pyth feed, about once a second), else the on-chain
+ * account's, which devnet updates about every 30–90 s. Null when neither is readable.
  */
-export function turboDisplayPrice(f: TurboFeed | undefined): TurboDisplayPrice | null {
-  const p = f?.live ?? f?.price;
-  if (!f || !p) return null;
-  return { price: pythNumber(p), publishTime: p.publish_time, conf: Number(p.conf) * 10 ** p.expo, source: f.live ? 'live' : 'onchain' };
+export function turboDisplayPrice(f: (Omit<TurboFeed, 'price'> & { oracle?: string | null; price: TurboFeedView['price'] }) | undefined): TurboDisplayPrice | null {
+  if (!f) return null;
+  const oracle = turboOracle(f);
+  const live = oracle === 'pyth' ? f.live ?? null : null;
+  const p = live ?? f.price;
+  if (!p) return null;
+  return {
+    price: pythNumber(p),
+    publishTime: p.publish_time,
+    conf: oracle === 'chainlink' ? 0 : Number(p.conf) * 10 ** p.expo,
+    source: live ? 'live' : 'onchain',
+    oracle,
+  };
 }
 
-/** The latest Pyth price of a symbol (turboDisplayPrice), or null when the feed is unreadable. */
+/** The latest price of a symbol (turboDisplayPrice), or null when the feed is unreadable. */
 export async function readTurboPrice(symbol: string): Promise<TurboDisplayPrice | null> {
   return turboDisplayPrice((await listTurboFeeds()).find((x) => x.symbol === symbol.toUpperCase()));
 }

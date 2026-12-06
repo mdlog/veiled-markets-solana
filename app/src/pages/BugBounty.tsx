@@ -51,7 +51,7 @@ export function BugBounty() {
                 },
                 {
                   title: 'Relayer, Keeper & Operator Scope',
-                  desc: 'The relayer that submits private transactions, the keeper that opens and settles turbo rounds from Pyth price accounts on chain, each round\'s price check on its verify page, and the AI judge and resolver that the operator runs',
+                  desc: 'The relayer that submits private transactions, the keeper that opens and settles turbo rounds from Chainlink price feeds on chain, each round\'s price check on its verify page, and the AI judge and resolver that the operator runs',
                 },
                 {
                   title: 'Frontend Scope',

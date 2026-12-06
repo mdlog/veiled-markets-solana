@@ -1,4 +1,4 @@
-// Live data for the landing page: the pm-AMM markets from the services API, Turbo rounds and Pyth prices from the
+// Live data for the landing page: the pm-AMM markets from the services API, Turbo rounds and their Chainlink feed prices from the
 // services API (/v1/venue/rounds, /v1/venue/turbo/feeds; FEATURES.turbo), and a few protocol facts read from chain. Every number shown on the landing page comes from here or is a fixed protocol fact.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -76,8 +76,8 @@ export function useLiveMarkets() {
   }
 }
 
-/** The symbols devnet's keeper runs rounds for (veiled_venue TurboFeed: SOL/USD and BTC/USD). */
-export const TURBO_SYMBOLS = ['SOL', 'BTC'] as const
+/** The symbols devnet's keeper runs rounds for (veiled_venue TurboFeed on Chainlink: SOL/USD, BTC/USD, ETH/USD, LINK/USD). */
+export const TURBO_SYMBOLS = ['SOL', 'BTC', 'ETH', 'LINK'] as const
 export type TurboSymbol = (typeof TURBO_SYMBOLS)[number]
 
 interface ChainRound {
@@ -90,7 +90,7 @@ interface ChainRound {
 
 export interface TurboRow {
   symbol: TurboSymbol
-  /** Latest Pyth price (the round's price account), or null before the first read. */
+  /** Latest price of the round's price account (a Chainlink feed), or null before the first read. */
   price: number | null
   /** The open round's "price to beat". */
   baseline: number | null
@@ -100,7 +100,7 @@ export interface TurboRow {
 
 const isTurboSymbol = (s: string): s is TurboSymbol => (TURBO_SYMBOLS as readonly string[]).includes(s)
 
-/** Open Turbo rounds (every 15 s) and live Pyth prices (every 4 s) from the API. Polling pauses in background tabs. */
+/** Open Turbo rounds (every 15 s) and their feeds' latest prices (every 4 s) from the API. Polling pauses in background tabs. */
 export function useTurboBoard(): { rows: TurboRow[]; offline: boolean } {
   const [rounds, setRounds] = useState<Partial<Record<TurboSymbol, ChainRound>>>({})
   const [prices, setPrices] = useState<Partial<Record<TurboSymbol, number>>>({})

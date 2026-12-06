@@ -35,7 +35,7 @@ const ITEMS: { label: string; id: string; text: string; links: { href: string; t
 ]
 
 // Solana: the first card is a program, the relayer pays Solana fees rather than gas, and the code is the Solana
-// repository. There is no Turbo oracle operator on Solana: rounds settle from Pyth accounts in veiled_venue
+// repository. There is no Turbo oracle operator on Solana: rounds settle from Chainlink feed accounts (Pyth before 6 Dec 2026) in veiled_venue
 // (veiled_venue/REPORT.md, Turbo). Until Veiled's own markets run (FEATURES.venueMarkets, NEAR-PORT §4.3), the third
 // card shows the market maker every market here trades on.
 /** veiled_venue on devnet (docs/solana/DEVNET.md, Addresses). */
@@ -51,7 +51,7 @@ ITEMS.splice(
     ? {
         label: 'Venue program',
         id: VENUE_PROGRAM,
-        text: `veiled_venue: ${FEATURES.pmamm || !FEATURES.evidence ? 'Veiled’s own markets and their resolution' : 'Veiled’s own markets, their resolution and their evidence pots'}${FEATURES.turbo ? ', and Turbo rounds settled from Pyth price accounts on chain' : ''}. The Veiled pool trades on it by CPI.`,
+        text: `veiled_venue: ${FEATURES.pmamm || !FEATURES.evidence ? 'Veiled’s own markets and their resolution' : 'Veiled’s own markets, their resolution and their evidence pots'}${FEATURES.turbo ? ', and Turbo rounds settled from Chainlink price feeds on chain' : ''}. The Veiled pool trades on it by CPI.`,
         links: [{ href: accountUrl(VENUE_PROGRAM), text: 'Solana Explorer' }],
       }
     : {

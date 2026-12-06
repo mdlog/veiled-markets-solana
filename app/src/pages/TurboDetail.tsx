@@ -12,9 +12,10 @@
 //   - Sidebar: recent results
 //
 // NEAR-origin. On Solana the rounds come from /v1/venue/rounds (the keeper
-// opens one per symbol every few minutes from the Pyth account; anyone settles
-// it from the same account). History rows link the round account and the Pyth
-// price account on the explorer, and /verify/turbo/:round shows both prices.
+// opens one per symbol every few minutes from the feed's price account: a
+// Chainlink feed, or Pyth for rounds opened before 6 Dec 2026; anyone settles
+// it from the same account). History rows link the round account and the price
+// account on the explorer, and /verify/turbo/:round shows both prices.
 // ============================================================================
 
 import { explorerAddress } from '@/lib/solana/explorer'
@@ -35,8 +36,9 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { VENUE_PROGRAM_ID as NEAR_CONTRACT_ID } from '@veiled/sdk/constants'
-import { currentTurboRound, listTurboRounds, pythNumber } from '@/lib/solana/turbo'
-/** Explorer link for an account (the round, the Pyth price account) on this cluster. */
+import { currentTurboRound, listTurboRounds, pythNumber, roundOracle } from '@/lib/solana/turbo'
+import { oracleName, type TurboOracle } from '@/lib/solana/turbo-oracle'
+/** Explorer link for an account (the round, the price account) on this cluster. */
 const getTransactionUrl = (address: string) => explorerAddress(address)
 import { useTurboPriceSource } from '@/hooks/useTurboPriceSource'
 
@@ -47,7 +49,8 @@ interface ResolvedEntry {
   direction: 'UP' | 'DOWN'
   timestamp: string              // resolve timestamp (ISO)
   create_tx?: string             // the TurboRound account (opened by the keeper, settled on chain)
-  resolve_tx?: string            // the Pyth price account the round opened and settled from
+  resolve_tx?: string            // the price account the round opened and settled from
+  oracle?: TurboOracle           // whose account it is: Chainlink, or Pyth for rounds opened before 6 Dec 2026
   create_timestamp?: string      // create timestamp (ISO)
   refunded?: boolean             // settled with no stake on the winning side: the program cancels it, stakes refund
   create_block?: number          // aleo block height at create
@@ -99,7 +102,9 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
   const { symbol: rawSymbol } = useParams<{ symbol: string }>()
   const navigate = useNavigate()
   const symbol = symbolOverride ?? ((rawSymbol?.toUpperCase() || 'BTC') as TurboSymbol)
-  const priceSource = useTurboPriceSource()
+  // The symbol's feed: its oracle (Chainlink since 6 Dec 2026) and its price account, for the rules and the sidebar.
+  const priceSource = useTurboPriceSource(symbol)
+  const feedAccount = priceSource.priceAccount ?? undefined
   const [history, setHistory] = useState<ResolvedEntry[]>([])
   /** Total number of resolved rounds for this symbol across ALL time,
    *  read from Supabase's Content-Range header. `history` itself is
@@ -163,7 +168,8 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
 
         setHistory(resolveRows.map(r => {
           // The baseline is the RoundOpened price and the final price the RoundSettled one, both read on chain from
-          // the Pyth account. A tie settles DOWN (UP only on a strictly higher close).
+          // the round's price account (Chainlink, or Pyth before 6 Dec 2026). A tie settles DOWN (UP only on a
+          // strictly higher close).
           const baseline = pythNumber(r.open_price)
           const closing = pythNumber(r.close_price)
           return {
@@ -175,6 +181,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
             timestamp: new Date((r.close_price?.publish_time ?? r.close_ts) * 1000).toISOString(),
             create_tx: r.round,
             resolve_tx: r.price_account,
+            oracle: roundOracle(r),
             create_timestamp: new Date(r.open_ts * 1000).toISOString(),
           } satisfies ResolvedEntry
         }))
@@ -292,7 +299,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                       {marketTitle}
                     </h1>
                     <p className="text-xs text-surface-400 mt-1">
-                      Rolling 5-minute {SYMBOL_NAMES[symbol]}/USD prediction markets · {priceSource.label} · Auto-chaining
+                      Rolling 5-minute {symbol}/USD prediction markets · {priceSource.label} · Auto-chaining
                     </p>
                   </div>
                 </div>
@@ -412,8 +419,8 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                           <Info className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
                           <p>
                             This market will resolve to <span className="font-bold text-emerald-400">"Up"</span> if
-                            the {SYMBOL_NAMES[symbol]} price at the end of the time range specified in the title
-                            is greater than or equal to the price at the beginning of that range. Otherwise, it
+                            the {symbol}/USD price at the end of the time range specified in the title
+                            is greater than the price at the beginning of that range. Otherwise, including a tie, it
                             will resolve to <span className="font-bold text-rose-400">"Down"</span>.
                           </p>
                         </div>
@@ -427,12 +434,12 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                             </code>{' '}
                             price feed available at{' '}
                             <a
-                              href={priceSource.feedUrl(symbol)}
+                              href={priceSource.feedUrl(symbol, feedAccount)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-amber-400 hover:text-amber-300 underline"
                             >
-                              {priceSource.feedText(symbol)}
+                              {priceSource.feedText(symbol, feedAccount)}
                             </a>
                             .
                           </p>
@@ -539,7 +546,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                                   {isUp ? 'UP' : 'DOWN'}
                                 </span>
                                 {h.refunded && (
-                                  <span className="text-[11px] text-amber-300/80 mt-0.5" title="Settled at a real Pyth price, but nobody had staked on the winning side: the program cancelled the round and every stake refunds.">
+                                  <span className="text-[11px] text-amber-300/80 mt-0.5" title={`Settled at a real ${oracleName(h.oracle ?? 'pyth')} price, but nobody had staked on the winning side: the program cancelled the round and every stake refunds.`}>
                                     No winning stake · refunded
                                   </span>
                                 )}
@@ -595,7 +602,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                                     href={getTransactionUrl(resolveTx)}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    title="View the Pyth price account the round settled from"
+                                    title={`View the ${oracleName(h.oracle ?? 'pyth')} price account the round settled from`}
                                     className="shrink-0 text-surface-500 hover:text-amber-400 transition-colors"
                                   >
                                     <ExternalLink className="w-3 h-3" />
@@ -791,7 +798,7 @@ export function TurboDetail({ symbolOverride }: TurboDetailProps = {}) {
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-surface-500">Oracle</span>
                       <a
-                        href={priceSource.feedUrl(symbol)}
+                        href={priceSource.feedUrl(symbol, feedAccount)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1"

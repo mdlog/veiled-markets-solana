@@ -7,7 +7,7 @@
 //      Portfolio as an Up or Down bet;
 //   4. the venue admin cancels the round (Trust's demo controls); the stake's row in Portfolio says "Refunded: claim
 //      the stake back" and TURBO_CLAIM (13) refunds it there, privately;
-//   5. VerifyTurbo shows a settled round's two Pyth prices, read on chain, with the round and Pyth account links.
+//   5. VerifyTurbo shows a settled round's two Chainlink prices, read on chain, with the round and feed account links.
 //
 // Demo rounds last 90 s and take bets until 18 s before their close; the test waits for a fresh round before it bets.
 // The default build has the turbo flag off (smoke.spec.ts); this spec builds its own preview with it on (port 4176).
@@ -20,8 +20,8 @@ useFlagPreview({ flags: 'turbo,parlays', port: 4176, outDir: 'node_modules/.turb
 
 /** The demo round length (lib/solana/mock/turbo.ts MOCK_TURBO_DURATION); rounds start on multiples of it. */
 const ROUND = 90
-/** The SOL/USD Pyth receiver account the devnet feed reads (solana/programs/veiled_venue/REPORT.md). */
-const SOL_PYTH = '7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE'
+/** The SOL/USD Chainlink feed account the devnet feed reads (lib/solana/turbo-oracle.ts CHAINLINK_DEVNET_FEEDS). */
+const SOL_CHAINLINK = '99B2bTijsU6f1GCT73HmdR7HCFFjGMBcPZY6jZ96ynrR'
 
 /** Waits, away from the round page, until the current demo round is at most `maxElapsed` seconds old. */
 async function freshRound(page: Page, maxElapsed: number) {
@@ -47,10 +47,10 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
   await expect(page.getByTestId('private-balance')).toHaveText('0.00 USDC')
   const signsAtStart = await signCount(page)
 
-  // The board: one live round per feed (SOL and BTC on devnet).
+  // The board: one live round per feed (SOL, BTC, ETH and LINK on devnet, on Chainlink feeds).
   await goInApp(page, '/turbo')
   await expect(page.getByRole('heading', { name: 'Veiled Turbo' })).toBeVisible()
-  await expect(page.getByText('2 active')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/4 open/)).toBeVisible({ timeout: 30_000 })
   await page.screenshot({ path: `${SHOTS}turbo-board.png` })
 
   // Both balances short: 2,000 USDC with nothing private and 1,000 mUSDC in the wallet. The ticket says so; no bet.
@@ -128,7 +128,7 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
   await expect(page.getByText('Nothing to claim', { exact: true })).toBeVisible({ timeout: 30_000 })
   await expect(summary).toContainText('Nothing to claim right now')
 
-  // VerifyTurbo: a settled round's baseline and close, read on chain from the Pyth account, with both links.
+  // VerifyTurbo: a settled round's baseline and close, read on chain from the Chainlink feed account, with both links.
   await goInApp(page, '/turbo/SOL')
   await page.getByRole('button', { name: 'History' }).first().click()
   const verify = page.locator('a[href^="/verify/turbo/"]').first()
@@ -138,7 +138,7 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
   await expect(page.getByText('Verify Turbo Market')).toBeVisible()
   await expect(page.getByText(/create · SOL/i).first()).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText(/resolve · SOL/i).first()).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Pyth price account' }).first()).toHaveAttribute('href', new RegExp(SOL_PYTH))
+  await expect(page.getByRole('link', { name: 'Chainlink feed account' }).first()).toHaveAttribute('href', new RegExp(SOL_CHAINLINK))
   await expect(page.getByRole('link', { name: 'Round account' }).first()).toHaveAttribute('href', new RegExp(href.split('/').pop()!))
   await page.screenshot({ path: `${SHOTS}turbo-verify.png` })
 })

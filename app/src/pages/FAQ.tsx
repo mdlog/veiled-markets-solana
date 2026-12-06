@@ -41,8 +41,8 @@ const faqs: FAQItem[] = [
     category: 'General',
     question: 'What is Veiled Markets?',
     answer: PMAMM
-      ? `Veiled Markets is a privacy-preserving prediction market on Solana. Your balance and your positions are private notes inside the Veiled program. Every trade carries a zero-knowledge proof and is submitted by a relayer, so no trade is linked to your wallet. You trade pm-AMM markets on Solana, where the Veiled pool trades for you${VENUE ? ', and Veiled’s own Yes/No markets' : ''}${FEATURES.turbo ? ', plus short UP/DOWN Turbo rounds priced by Pyth' : ''}.`
-      : `Veiled Markets is a privacy-preserving prediction market on Solana. Your balance and your positions are private notes inside the Veiled program. Every trade carries a zero-knowledge proof and is submitted by a relayer, so no trade is linked to your wallet. You trade Veiled’s own Yes/No markets${FEATURES.turbo ? ', and short UP/DOWN Turbo rounds priced by Pyth' : ''}.${FEATURES.evidence ? ' Markets with an evidence pot pay agents for dated, sourced facts that move the AI judge’s forecast toward the outcome.' : ''}`,
+      ? `Veiled Markets is a privacy-preserving prediction market on Solana. Your balance and your positions are private notes inside the Veiled program. Every trade carries a zero-knowledge proof and is submitted by a relayer, so no trade is linked to your wallet. You trade pm-AMM markets on Solana, where the Veiled pool trades for you${VENUE ? ', and Veiled’s own Yes/No markets' : ''}${FEATURES.turbo ? ', plus short UP/DOWN Turbo rounds priced by Chainlink' : ''}.`
+      : `Veiled Markets is a privacy-preserving prediction market on Solana. Your balance and your positions are private notes inside the Veiled program. Every trade carries a zero-knowledge proof and is submitted by a relayer, so no trade is linked to your wallet. You trade Veiled’s own Yes/No markets${FEATURES.turbo ? ', and short UP/DOWN Turbo rounds priced by Chainlink' : ''}.${FEATURES.evidence ? ' Markets with an evidence pot pay agents for dated, sourced facts that move the AI judge’s forecast toward the outcome.' : ''}`,
   },
   {
     category: 'General',
@@ -198,7 +198,7 @@ const faqs: FAQItem[] = [
   {
     category: 'Turbo Markets',
     question: 'What are Turbo Markets?',
-    answer: 'Rolling UP/DOWN rounds on a crypto price: on devnet, SOL/USD and BTC/USD, in 5-minute rounds. A round can open at every boundary of its length, and you predict whether the price at the close will be higher than the baseline at the open. Both prices are read on chain from a Pyth price account, so there is no voting and no operator price.',
+    answer: 'Rolling UP/DOWN rounds on a crypto price: on devnet, SOL/USD, BTC/USD, ETH/USD and LINK/USD, in 5-minute rounds. A round can open at every boundary of its length, and you predict whether the price at the close will be higher than the baseline at the open. Both prices are read on chain from a Chainlink Data Feeds account, so there is no voting and no operator price. Rounds opened before 6 Dec 2026 used Pyth price accounts instead.',
   },
   {
     category: 'Turbo Markets',
@@ -213,22 +213,22 @@ const faqs: FAQItem[] = [
   {
     category: 'Turbo Markets',
     question: 'What happens when the round ends?',
-    answer: 'Anyone can settle the round with a Pyth update published inside its close window (on devnet a keeper does it); the program checks the account and the publish time. Winners then claim privately into their private balance. If nobody settles it in time, anyone can cancel the round and every stake is refunded (the fee is not). Stakes still unclaimed 30 days after the round is settled or cancelled go to the Veiled Treasury.',
+    answer: 'Anyone can settle the round with a price published inside its close window, 30 seconds after the close for the Chainlink feeds (on devnet a keeper does it, on the first price at or after the close); the program checks the account and the publish time. Winners then claim privately into their private balance. If nobody settles it in time, anyone can cancel the round and every stake is refunded (the fee is not). Stakes still unclaimed 30 days after the round is settled or cancelled go to the Veiled Treasury.',
   },
   {
     category: 'Turbo Markets',
     question: 'Who operates the Turbo markets?',
-    answer: 'No one supplies prices. Anyone can open a round at its time and settle it, and on devnet a keeper opens, settles and closes every round; the program reads the baseline and the close from the Pyth price account set for that feed, and refuses a baseline more than 60 seconds old or with a confidence wider than 0.5% of the price. Veiled’s admin chooses which feeds run and can cancel a round before it is settled.',
+    answer: 'No one supplies prices. Anyone can open a round at its time and settle it, and on devnet a keeper opens, settles and closes every round; the program reads the baseline and the close from the Chainlink feed account set for that feed, and refuses a baseline more than 60 seconds old. (For the earlier Pyth rounds it also refused a confidence wider than 0.5% of the price; Chainlink has no confidence interval.) Veiled’s admin chooses which feeds run and can cancel a round before it is settled.',
   },
   {
     category: 'Turbo Markets',
     question: 'How do I verify the operator isn\'t cheating?',
-    answer: 'There is no operator price to check. Each round’s on-chain events record both prices with the Pyth account, the confidence, the exponent and the publish time, so anyone can compare them with Pyth’s history.',
+    answer: 'There is no operator price to check. Each round’s on-chain events record both prices with the price account, the exponent and the publish time. A round’s verify page reads its Chainlink feed account straight from Solana (its owner must be the Chainlink store program) and checks that the close was published inside the close window. For the earlier Pyth rounds it compares both prices with Pyth’s history.',
   },
   {
     category: 'Turbo Markets',
     question: 'Are Turbo markets available for governance disputes?',
-    answer: 'No. Turbo rounds settle from Pyth on chain and cannot be disputed. Five-minute rounds leave no time for voting, and both prices of every round are on chain for anyone to check.',
+    answer: 'No. Turbo rounds settle from Chainlink price feeds on chain (Pyth for rounds opened before 6 Dec 2026) and cannot be disputed. Five-minute rounds leave no time for voting, and both prices of every round are on chain for anyone to check.',
   },
 ]
 

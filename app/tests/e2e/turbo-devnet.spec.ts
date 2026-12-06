@@ -112,7 +112,7 @@ test('live devnet turbo: a private bet on a keeper round, the stake in Portfolio
   await nav(page, 'Portfolio')
   await expect(page.locator(`[data-testid="turbo-position"][data-round="${round.round}"]`)).toContainText(`${NAMES[SYMBOL] ?? SYMBOL} Up or Down`, { timeout: 60_000 })
 
-  // VerifyTurbo: a settled round's prices, read on chain from the Pyth account, with the round and Pyth links. The
+  // VerifyTurbo: a settled round's prices, read on chain from its price account (Chainlink; Pyth before 6 Dec 2026), with both links. The
   // newest settled round (History polls every 30 s), with a bet or not.
   await goInApp(page, `/turbo/${SYMBOL}`)
   await page.getByRole('button', { name: 'History' }).first().click()
@@ -121,7 +121,7 @@ test('live devnet turbo: a private bet on a keeper round, the stake in Portfolio
   await goInApp(page, (await verify.getAttribute('href'))!)
   await expect(page.getByText('Verify Turbo Market')).toBeVisible()
   await expect(page.getByText(new RegExp(`resolve · ${SYMBOL}`, 'i')).first()).toBeVisible({ timeout: 60_000 })
-  await expect(page.getByRole('link', { name: 'Pyth price account' }).first()).toHaveAttribute('href', new RegExp(round.price_account))
+  await expect(page.getByRole('link', { name: /^(Chainlink feed|Pyth price) account$/ }).first()).toHaveAttribute('href', new RegExp(round.price_account))
   await shot(page, 'verify')
 
   if (!SETTLE) return

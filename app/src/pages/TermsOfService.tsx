@@ -112,7 +112,7 @@ export function TermsOfService() {
               <li>Prediction markets are resolved by bonded voting from Solana wallets, with a dispute window.</li>
               <li>A disputed or tied market goes to a committee; on devnet it is three keys the operator holds, any two of which decide. A market the committee does not decide in time is cancelled and refunded.</li>
               <li>On markets with an evidence pot, an AI resolver run by the operator may cast one of the bonded votes. Its vote can be disputed like any other.</li>
-              <li>Turbo rounds open and settle from Pyth price accounts read on chain; nobody submits a price. Anyone can settle a round (on devnet a keeper does). There is no voting or dispute, and a round nobody settles in its window can be cancelled by anyone and refunded.</li>
+              <li>Turbo rounds open and settle from Chainlink price feeds read on chain (rounds opened before 6 Dec 2026, from Pyth price accounts); nobody submits a price. Anyone can settle a round (on devnet a keeper does). There is no voting or dispute, and a round nobody settles in its window can be cancelled by anyone and refunded.</li>
               <li>Parlays settle from the outcomes of their leg markets.</li>
               <li>The program owner (one key on devnet) can pause deposits, trading and market creation, resolve or cancel a market before any bonded vote, end trading early, change fees and minimum amounts after a timelock, manage the treasury and the parlay payout pool, and upgrade both programs. It cannot pause redeems, refunds, claims or withdrawals.</li>
             </ul>

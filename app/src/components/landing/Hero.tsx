@@ -14,7 +14,7 @@ const PROOF_POINTS = [
   { icon: ShieldCheck, text: 'Groth16 proofs' },
   // Turbo rounds are a venue feature (FEATURES.turbo); without them the point is the market maker the trades use.
   FEATURES.turbo
-    ? { icon: Activity, text: 'Pyth-priced Turbo' }
+    ? { icon: Activity, text: 'Chainlink-priced Turbo' }
     : { icon: Activity, text: FEATURES.pmamm ? 'pm-AMM markets' : 'FPMM markets' },
   // pm-AMM is being sunset (FEATURES.pmamm): without it the hero pitches what sets Veiled's own markets apart.
   ...(!FEATURES.pmamm && FEATURES.evidence ? [{ icon: Bot, text: 'AI judge with receipts' }] : []),
@@ -202,7 +202,7 @@ function FactsStrip({ openMarkets }: { openMarkets: number | null }) {
   const items: { value: ReactNode; label: string }[] = [
     { value: openMarkets === null ? '—' : <CountUp to={openMarkets} />, label: 'Markets open now' },
     FEATURES.turbo
-      ? { value: <CountUp to={5} format={(n) => `${Math.round(n)} min`} />, label: 'Turbo rounds on SOL and BTC' }
+      ? { value: <CountUp to={5} format={(n) => `${Math.round(n)} min`} />, label: 'Turbo rounds on SOL, BTC, ETH and LINK' }
       : { value: facts.relayerMaxFee === null ? '—' : formatUsdc(facts.relayerMaxFee, { unit: false }), label: 'Most the relayer can charge per private action (USDC)' },
     {
       value: facts.notes === null ? '—' : <CountUp to={facts.notes} format={(n) => Math.round(n).toLocaleString('en-US')} />,

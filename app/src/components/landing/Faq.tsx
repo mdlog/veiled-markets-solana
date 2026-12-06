@@ -47,7 +47,7 @@ export function Faq() {
     },
   ]
   // Solana: voting, disputes and Turbo are venue features (FEATURES.resolution, FEATURES.turbo). Until they run, a
-  // pm-AMM market resolves by its authority; once they run, Turbo settles from Pyth on chain, not from an oracle operator.
+  // pm-AMM market resolves by its authority; once they run, Turbo settles from Chainlink feeds on chain (Pyth before 6 Dec 2026), not from an oracle operator.
   // With pm-AMM off, the answer is the venue's alone: the AI resolver's bonded vote (FEATURES.evidence), refunds on a
   // cancelled market and the settlement report.
   items[0].a = items[0].a.replace('Which account holds', 'Which wallet holds')
@@ -61,7 +61,7 @@ export function Faq() {
       : ''
   if (resolves) {
     resolves.a = FEATURES.resolution
-      ? `Veiled’s own markets resolve by vote: voters post a USDC bond, anyone can dispute the result, and disputes go to a committee, which on devnet is three keys the operator holds.${aiVote}${FEATURES.turbo ? ' Turbo rounds settle from a Pyth price account on chain, with no operator price.' : ''} ${byAuthority}`
+      ? `Veiled’s own markets resolve by vote: voters post a USDC bond, anyone can dispute the result, and disputes go to a committee, which on devnet is three keys the operator holds.${aiVote}${FEATURES.turbo ? ' Turbo rounds settle from a Chainlink price feed read on chain, with no operator price.' : ''} ${byAuthority}`
       : FEATURES.pmamm
         ? byAuthority
         : 'Veiled’s own markets are resolved on chain. Winning shares are redeemed privately, through the pool.'

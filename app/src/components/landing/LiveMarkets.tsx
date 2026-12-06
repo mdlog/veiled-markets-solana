@@ -24,7 +24,7 @@ const POOL_STEPS = [
 const TURBO_STEPS = [
   'A round opens at the live price.',
   'Pick up or down before the five-minute clock runs out.',
-  'The program reads the closing price from Pyth, settles the round and logs both prices.',
+  'The program reads the closing price from a Chainlink feed, settles the round and logs both prices.',
 ]
 
 export function LiveMarkets({

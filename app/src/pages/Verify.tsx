@@ -192,7 +192,7 @@ export function Verify() {
                     <li>Anything about the sender&apos;s other notes.</li>
                   </ul>
                   <p className="mt-4 text-xs text-surface-400">
-                    Checking a turbo round instead? Each round&apos;s opening and closing Pyth prices are on its own page,{' '}
+                    Checking a turbo round instead? Each round&apos;s opening and closing prices (Chainlink, or Pyth before 6 Dec 2026) are on its own page,{' '}
                     <span className="font-mono">/verify/turbo/&lt;round&gt;</span>, linked from the round.
                   </p>
                 </RecordPanel>

@@ -53,6 +53,15 @@ describe('drawPriceAxis', () => {
     expect(starts).toEqual(EXPECTED_PRICES.map((p) => [6, layout.toY(p) + 0.5]));
     expect(ends).toEqual(EXPECTED_PRICES.map((p) => [706, layout.toY(p) + 0.5]));
   });
+
+  it('gives a low price (LINK) as many decimals as its step needs, so no two labels read the same', () => {
+    const { ctx, calls } = recordingContext();
+    drawPriceAxis(ctx, { yMin: 14.138, yMax: 14.152, plotLeft: 0, plotWidth: 100, toY: (p) => 1000 - p * 10, gridLines: false });
+    const labels = calls.filter((c) => c.op === 'fillText').map((c) => String(c.args[0]));
+    expect(labels.length).toBeGreaterThan(2);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(labels[0]).toMatch(/^\$14\.\d{3}$/);
+  });
 });
 
 // The line is a monotone cubic curve through the prices (d3's curveMonotoneX): rounded joins, and never a high or a low

@@ -351,7 +351,7 @@ export async function fetchTurboMarket(marketId: string): Promise<TurboMarketVie
   const winningOutcome: TurboSide | null =
     winnerNum === TURBO_OUTCOME.UP ? 'UP' : winnerNum === TURBO_OUTCOME.DOWN ? 'DOWN' : null
 
-  // Pyth prices as integers (price × 10^expo); a malformed one reads as 0 instead of throwing.
+  // Round prices (Chainlink, or Pyth before 6 Dec 2026) as integers (price × 10^expo); a malformed one reads as 0 instead of throwing.
   const baseMatch = /^(-?\d+)$/.exec(r.open_price.price)
   const closeMatch = /^(-?\d+)$/.exec(r.close_price?.price ?? '')
   return {
