@@ -3,6 +3,13 @@
 Status: design only, 6 Dec 2026. Nothing here is built. Build it only if the minimal cut (§7) can be green on devnet
 well before the deadline (8 Dec 2026 21:00 UTC). Inspiration: Trueo's Launchpad (docs.trueo.com/proposal-funding).
 
+> **Status update, 6 Dec 2026.** The program side is live on devnet (README, DEVNET.md), with the Launching section,
+> the launch page and pledge panel, and the keeper's graduation. Proposing is now built too: `POST /v1/venue/launches`
+> (the relayer signs and pays `propose_launch`, rate-limited per IP and capped per day; services/api/README.md) and,
+> on `/create`, "Launch with the crowd" beside "Fund it yourself" for Yes/No venue markets (§1 step 1). Still not
+> built: `POST /v1/venue/launches/:id/graduate` (the keeper graduates instead), the launch quote route and the indexer
+> history. The devnet script's `propose` still works, with the team key.
+
 **In one paragraph.** A proposed Yes/No market does not trade until the crowd funds it. Each pledge is private USDC
 from the note pool on one side. The per-side totals set the opening odds and become the pool. When the total reaches
 the proposal's threshold, anyone may graduate it. That creates an ordinary venue `Market` whose FPMM reserves open at
@@ -237,7 +244,10 @@ collide in practice. Launches made under the alias keep working after the dedica
     `open_yes_bps = Y·10⁴/A`, deadlines, `can_graduate` with a reason, `standards`, and after graduation the market
     link. The detail adds the public pledge history.
   - `POST /v1/venue/launches` (propose): relayer-signed, rate-limited like `/v1/markets/:market/register`, with the
-    standards rule above.
+    standards rule above. Built: `{metadata_hash, close_ts, resolution_deadline, funding_deadline, threshold}`, every
+    refusal checked before sending (the metadata stored, checked, not hidden and Yes/No; no market or launch of it;
+    §2.2's bounds with a 120 s land margin on the funding window; creation not paused), then
+    `RATE_LAUNCH_PROPOSE_PER_HOUR` per IP and `RELAYER_LAUNCH_PROPOSALS_PER_DAY` for all.
   - `POST /v1/venue/launches/:id/graduate`: relayer-signed when eligible.
   - `GET /v1/venue/quote?action=launch_pledge|launch_exit`.
 - `src/indexer/parse.ts` and `src/db/migrations.ts`: the six `Launch*` events into a `venue_launch_events` table, for
@@ -268,7 +278,10 @@ key pays the Market rent).
   - a preview: "the opening price moves from 47.6 % to 51.0 % Yes", the shares on each side, the LP slice, the 5 %
     fee, and the payout if Yes or No wins with no later trading;
   - a "Pledge privately" button (1–2 proofs) and "Withdraw".
-- `pages/CreateMarket.tsx`, step "Timing & liquidity": the launch option (threshold, funding window).
+- `pages/CreateMarket.tsx`, step "Timing & liquidity": the launch option (threshold, funding window). Built: radio
+  cards "Fund it yourself" / "Launch with the crowd" (`components/create/LaunchChoice.tsx`, rules in
+  `lib/create/crowd-launch.ts`); the review shows the funding terms and "Propose launch", which posts the metadata,
+  calls the route and opens `/launch/:marketId` with the transaction and an invitation to pledge first.
 - `lib/solana/positions.ts`: launch notes as positions, valued with `lp-math.ts`, with "Exit" once final.
 
 Preview math (`lib/solana/launch.ts`, on top of the SDK twin), with `Y, N, A` the current gross totals, `a` the

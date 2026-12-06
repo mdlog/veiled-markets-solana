@@ -15,7 +15,7 @@ vi.mock('@/lib/solana/config', async (importOriginal) => {
 });
 vi.mock('@/components/solana/LaunchPledgePanel', () => ({ LaunchPledgePanel: () => <aside data-testid="pledge-panel-stub" /> }));
 
-import { LaunchView } from './Launch';
+import { LaunchView, ProposedBanner } from './Launch';
 
 const NOW = 1_796_517_151 + 3_600;
 const U = 1_000_000;
@@ -132,5 +132,25 @@ describe('LaunchView', () => {
   it('a launch with no pledges yet shows no odds', () => {
     const t = text(render(live({ status: 'funding', pledged_yes: '0', pledged_no: '0', pledged: '0', progress_bps: 0, open_yes_bps: null, pledge_count: 0, graduated_at: null, funding_deadline: NOW + 86_400 })));
     expect(t).toContain('Opens at — No pledges yet');
+  });
+});
+
+describe('ProposedBanner', () => {
+  const proposed = { signature: 'Sig111', explorer: 'https://explorer.solana.com/tx/Sig111?cluster=devnet', status: 'confirmed' as const };
+  const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+
+  it('just proposed: the transaction, and an invitation to pledge first', () => {
+    const html = renderToStaticMarkup(<ProposedBanner proposed={proposed} landed onClose={() => {}} />);
+    expect(text(html)).toContain('Your launch is proposed.');
+    expect(text(html)).toContain('Be the first to pledge: your pledge sets the opening odds');
+    expect(html).toContain('href="https://explorer.solana.com/tx/Sig111?cluster=devnet"');
+    expect(html).toContain('aria-label="Dismiss"');
+  });
+
+  it('sent but not on the API yet: waiting for the confirmation', () => {
+    const html = renderToStaticMarkup(<ProposedBanner proposed={{ ...proposed, status: 'sent' }} landed={false} />);
+    expect(text(html)).toContain('Your launch was sent and is waiting for confirmation.');
+    expect(text(html)).toContain('It shows here once the network confirms it');
+    expect(html).not.toContain('aria-label="Dismiss"');
   });
 });

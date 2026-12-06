@@ -31,6 +31,8 @@ import type {
   TurboRoundStatus,
   VenueHistoryResponse,
   VenueLaunch,
+  VenueLaunchProposeRequest,
+  VenueLaunchProposeResponse,
   VenueLaunchesResponse,
   VenueLaunchStatus,
   VenueMarketDetailResponse,
@@ -345,6 +347,16 @@ export class VeiledApi {
   /** One launch by its PDA (base58) or its decimal market id, read live from chain. */
   venueLaunch(idOrAddress: string | bigint): Promise<VenueLaunch> {
     return this.request('GET', `/v1/venue/launches/${encodeURIComponent(idOrAddress.toString())}`);
+  }
+
+  /**
+   * Proposes a crowd-seeded launch of a stored Yes/No text: the API's relayer signs and pays `propose_launch`, so no
+   * wallet is named. Every refusal (`metadata_unknown`, `metadata_not_checked`, `launch_not_binary`, `market_hidden`,
+   * `market_exists`, `launch_exists`, `bad_launch_times`, `bad_create_times`, `bad_launch_threshold`, `venue_paused`,
+   * the rate limits) comes before anything is sent.
+   */
+  proposeLaunch(req: VenueLaunchProposeRequest, timeoutMs = 90_000): Promise<VenueLaunchProposeResponse> {
+    return this.request('POST', '/v1/venue/launches', undefined, req, timeoutMs);
   }
 
   /** One venue market by its PDA (base58) or its decimal market id, read live from chain. */

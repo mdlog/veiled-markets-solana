@@ -20,9 +20,12 @@ import type { Repository } from '../db/repository.js';
 import { attestationInstruction } from '../screening/attestation.js';
 import { ProviderUnavailable, ScreeningRefused, type ScreeningService } from '../screening/screening.js';
 import {
+  assetIdFromHash,
   deriveMarketPda,
+  launchMath,
   marketState,
   minOutput,
+  proposeLaunchIx,
   PM_AMM_DAO,
   PM_AMM_PROGRAM_ID,
   quoteSwap,
@@ -47,7 +50,7 @@ import { FixedSolUsd, type SolUsdPrice, type SolUsdReading } from './sol-price.j
 import type { RelayInput } from './request.js';
 import { cuLimitFor, isTransientRpcError, SendFailed, SimulationFailed, TxTooLarge, type TxSender } from './sender.js';
 import {
-  checkEvidenceOpen, checkLaunch, checkLaunchExit, checkLaunchMetadata, checkTurboRound, checkVenueChain, checkVenueMarket, checkVenueShape, evaluateClaim,
+  checkEvidenceOpen, checkLaunch, checkLaunchExit, checkLaunchMetadata, checkProposeMetadata, checkTurboRound, checkVenueChain, checkVenueMarket, checkVenueShape, evaluateClaim,
   evaluateEvidenceClaim, evidenceWrongStake, parlayError, QUOTE_ACTION, quoteError, readParlayTicket, readTurboTarget, requireGlobals, requireItem, requirePot,
   requirePotMarket, slipError,
   VENUE_ERRORS, type VenuePlan, type VenueRelayDeps,
@@ -128,6 +131,28 @@ export interface EvidenceQuoteInfo {
  */
 export type RelayQuote = Omit<QuoteResponse, 'action'> & { action: QuoteAction; evidence?: EvidenceQuoteInfo };
 
+/** POST /v1/venue/launches, parsed: the stored text's hash and `propose_launch`'s terms (Unix seconds, micro-USDC). */
+export interface LaunchProposal {
+  metadataHash: Uint8Array;
+  fundingDeadline: number;
+  closeTs: number;
+  resolutionDeadline: number;
+  threshold: bigint;
+}
+
+/** What the relayer answers for a proposal it sent (the route adds the explorer link). */
+export interface LaunchProposed {
+  signature: string;
+  market_id: string;
+  launch: string;
+  market: string;
+  status: 'confirmed' | 'sent';
+  slot?: number;
+}
+
+/** Compute units for `propose_launch` (a PDA creation and a 190-byte write); the sender tunes it to the simulation. */
+const PROPOSE_LAUNCH_CU = 200_000;
+
 /** §12 F-02: rollover is allowed in the last ROLLOVER_MARGIN leaves of the active tree (IDL constant). */
 const DEFAULT_ROLLOVER_MARGIN = 131_072;
 /** SOL the relayer needs for a rollover's rent (~0.466 SOL for the 66,880-byte tree), on top of RELAYER_REFUSE_SOL. */
@@ -164,6 +189,8 @@ export class RelayService {
   private readonly nfLimiter: SlidingWindowLimiter;
   private readonly registerBudget: SlidingWindowLimiter;
   private readonly registering = new Map<string, Promise<RegisterMarketResponse>>();
+  /** Launch proposals in flight, by metadata hash: a second one for the same text waits for nothing and is refused. */
+  private readonly proposing = new Set<string>();
   private advancing: Promise<string | null> | null = null;
   lastRelay: { at: number; signature: string | null; status: string } | null = null;
   private readonly price: SolUsdPrice;
@@ -1253,6 +1280,108 @@ export class RelayService {
     return { market, record, signature: result.signature, status: 'confirmed', idempotent: false, lookup_table: table, slot: result.slot };
   }
 
+  // ---- crowd-seeded launches: propose_launch, signed and paid by the relayer (LAUNCH-DESIGN §1 step 1, §5) ----
+
+  /**
+   * `propose_launch` for a stored Yes/No text, signed and paid by the relayer (the Launch's rent, ~0.0022 SOL), so no
+   * proposer wallet appears on chain. Every refusal comes before anything is signed, in this order: the relayer paused
+   * or the venue off; the text (MKT_CREATE's rule: stored, passed the market standards where enforced, not hidden, two
+   * outcomes); creation paused on the venue; a Market or a Launch already at the text's PDAs; the program's bounds on
+   * the terms, with the land margin; a proposal of the same text in flight; the relayer's SOL. `budget` (the per-client
+   * and daily limits) is taken last, just before the send, so a refused proposal uses none of it.
+   */
+  async proposeLaunch(p: LaunchProposal, o: { budget?: () => void } = {}): Promise<LaunchProposed> {
+    if (this.paused) throw unavailable('relayer_paused', 'the relayer is paused by the operator');
+    const venue = this.opts.venue;
+    if (!venue) throw unavailable('venue_disabled', 'the venue is not enabled on this server');
+    if (p.metadataHash.length !== 32 || p.metadataHash.every((b) => b === 0)) {
+      throw badRequest('metadata_hash_required', 'metadata_hash must be the 32-byte hash of a stored text, not zero');
+    }
+    const hash = hex(p.metadataHash);
+    const id = assetIdFromHash(p.metadataHash);
+    const launch = venue.program.launchPda(id);
+    const market = venue.program.marketPda(id);
+    await checkProposeMetadata(venue, hash, id);
+
+    const vcfg = await venue.state.getConfig(true).catch(() => null);
+    if (!vcfg) throw unavailable('venue_not_initialized', 'the venue program is not initialized on this cluster yet');
+    if (vcfg.paused & VENUE_PAUSE.CREATE) throw badRequest('venue_paused', 'market creation (and with it a launch proposal) is paused on the venue');
+
+    const taken = await venue.state.proposeTargets(market, launch);
+    if (taken.launch) {
+      throw conflict('launch_exists', 'a launch of this text already exists: pledge to it instead', { market_id: id.toString(), launch: launch.toBase58() });
+    }
+    if (taken.market) {
+      throw conflict('market_exists', 'a market of this text already exists, so it cannot launch: trade it instead', { market_id: id.toString(), market: market.toBase58() });
+    }
+
+    const now = this.nowSec();
+    const problem = launchMath.checkLaunchTerms(p, {
+      now,
+      marginSec: launchMath.LAUNCH_LAND_MARGIN_SEC,
+      creationFee: vcfg.creationFee,
+      voteWindow: vcfg.voteWindow,
+      disputeWindow: vcfg.disputeWindow,
+    });
+    if (problem) throw termsRefusal(problem, now);
+
+    if (this.proposing.has(hash)) {
+      throw conflict('launch_in_progress', 'a launch of this text is being proposed right now', { market_id: id.toString(), launch: launch.toBase58() });
+    }
+    this.proposing.add(hash);
+    try {
+      if ((await this.balanceSol()) < this.opts.refuseSol) throw unavailable('relayer_underfunded', 'the relayer is out of funds, try again later');
+      o.budget?.();
+      const ix = proposeLaunchIx({
+        payer: this.feePayer,
+        metadataHash: p.metadataHash,
+        closeTs: BigInt(p.closeTs),
+        resolutionDeadline: BigInt(p.resolutionDeadline),
+        fundingDeadline: BigInt(p.fundingDeadline),
+        threshold: p.threshold,
+        programId: venue.program.programId,
+      });
+      const done = (signature: string, status: 'confirmed' | 'sent', slot?: number): LaunchProposed => ({
+        signature, market_id: id.toString(), launch: launch.toBase58(), market: market.toBase58(), status, ...(slot !== undefined ? { slot } : {}),
+      });
+      let result;
+      try {
+        result = await this.opts.sender.run([ix], [], PROPOSE_LAUNCH_CU);
+      } catch (e) {
+        if (e instanceof SendFailed && !e.onChainError) {
+          // Unknown outcome (timeout): reported as sent; the launch shows on /v1/venue/launches/:id once it lands.
+          venue.state.invalidateMarkets();
+          return done(e.signature, 'sent');
+        }
+        throw await this.proposeFailure(e, venue, market, launch, id);
+      }
+      this.balance = null;
+      // The launches list is cached 5 s: drop it (and the account views) so the new launch shows at once.
+      venue.state.invalidateMarkets();
+      this.opts.onSent?.(result.signature);
+      this.opts.log.info({ market_id: id.toString(), signature: result.signature }, 'proposed launch (relayer-paid)');
+      return done(result.signature, 'confirmed', result.slot);
+    } finally {
+      this.proposing.delete(hash);
+    }
+  }
+
+  /** A propose_launch the simulation or the chain refused: the program's error by name (VENUE_ERRORS), or a race lost. */
+  private async proposeFailure(e: unknown, venue: VenueRelayDeps, market: PublicKey, launch: PublicKey, id: bigint): Promise<ApiError> {
+    if (!(e instanceof SimulationFailed)) return this.mapFailure(e);
+    const named = e.logs.map((l) => /Error Code: (\w+)\./.exec(l)?.[1]).find((n) => n && VENUE_ERRORS[n]);
+    // Another proposal or an MKT_CREATE of the same text got there between the read and the simulation.
+    const taken = await venue.state.proposeTargets(market, launch).catch(() => null);
+    if (taken?.launch) return conflict('launch_exists', 'a launch of this text already exists: pledge to it instead', { market_id: id.toString(), launch: launch.toBase58() });
+    if (taken?.market) return conflict('market_exists', 'a market of this text already exists, so it cannot launch: trade it instead', { market_id: id.toString(), market: market.toBase58() });
+    this.opts.log.warn({ err: named ?? e.message, cu: e.unitsConsumed }, 'propose_launch simulation failed (nothing sent)');
+    if (named) {
+      const [code, text] = VENUE_ERRORS[named]!;
+      return new ApiError(422, code, `${text} (nothing was sent)`, { anchor_error: named, logs: e.logs.slice(-12) });
+    }
+    return new ApiError(422, 'simulation_failed', `${e.message} (nothing was sent)`, { logs: e.logs.slice(-12) });
+  }
+
   private mapFailure(e: unknown): ApiError {
     if (e instanceof ApiError) return e;
     if (e instanceof SimulationFailed) {
@@ -1572,4 +1701,25 @@ function unknownRoot(treeId: number | null): ApiError {
       '): sync the tree again and prove again. Nothing was sent and the notes are not spent.',
     { tree_id: treeId, retry: 'reprove' },
   );
+}
+
+const isoOf = (t: number) => new Date(t * 1000).toISOString().replace('.000Z', 'Z');
+
+/** A proposal's terms the program would refuse (launchMath.checkLaunchTerms), as the API's 400 with the bound crossed. */
+function termsRefusal(p: NonNullable<ReturnType<typeof launchMath.checkLaunchTerms>>, now: number): ApiError {
+  if (p.code === 'bad_launch_threshold') {
+    return badRequest(p.code, `the threshold must be at least ${p.min} micro-USDC (100 USDC, and 20 times the venue's creation fee)`, {
+      reason: p.reason,
+      min_threshold: p.min.toString(),
+    });
+  }
+  const text: Record<typeof p.reason, string> = {
+    funding_too_short: `the funding deadline must be at least 1 hour (plus ${launchMath.LAUNCH_LAND_MARGIN_SEC} s for the transaction to land) from now: not before ${isoOf(p.min)}`,
+    funding_too_long: `the funding deadline must be at most 14 days from now: not after ${isoOf(p.max)}`,
+    close_too_soon: `trading must close at least 1 hour after the funding deadline: not before ${isoOf(p.min)}`,
+    close_too_far: `trading must close at most 366 days from now: not after ${isoOf(p.max)}`,
+    resolution_too_soon: `the resolution deadline must leave two vote windows and a dispute window after the close: not before ${isoOf(p.min)}`,
+    resolution_too_far: `the resolution deadline must be at most 90 days after the close: not after ${isoOf(p.max)}`,
+  };
+  return badRequest(p.code, text[p.reason], { reason: p.reason, min: p.min, max: p.max, now });
 }

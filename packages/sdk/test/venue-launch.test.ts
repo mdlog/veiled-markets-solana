@@ -13,7 +13,8 @@ import { Writer } from '../src/program/borsh.js';
 import { launchPda, marketPda, VENUE_SEEDS } from '../src/venue/ids.js';
 import { launch as launchNs } from '../src/venue/index.js';
 import {
-  canGraduate, decodeLaunch, exitPayout, graduation, isLaunchAccount, LAUNCH_ACCOUNT_BYTES, LAUNCH_CANCELLED, LAUNCH_FEE_BPS, LAUNCH_FUNDING,
+  canGraduate, checkLaunchTerms, CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, decodeLaunch, LAUNCH_LAND_MARGIN_SEC,
+  launchFundingDeadline, exitPayout, graduation, isLaunchAccount, LAUNCH_ACCOUNT_BYTES, LAUNCH_CANCELLED, LAUNCH_FEE_BPS, LAUNCH_FUNDING,
   LAUNCH_GRADUATED, LAUNCH_MAX_FUNDING, LAUNCH_MIN_FUNDING, LAUNCH_MIN_PLEDGE, LAUNCH_MIN_SIDE_BPS, LAUNCH_MIN_THRESHOLD, launchAccountDiscriminator,
   LaunchError, launchState, LP_RATE_ONE, marketLaunchLpRate, minThreshold, openYesBps, PAUSE_CREATE, pledgeLp, pledgeShares, progressBps, type LaunchedMarketState,
 } from '../src/venue/launch.js';
@@ -231,6 +232,60 @@ describe('the graduation gate', () => {
     expect(launchState({ ...funding, status: LAUNCH_CANCELLED }, 0)).toBe('cancelled');
     expect(progressBps(50n * U, 100n * U)).toBe(5_000);
     expect(progressBps(105n * U, 100n * U)).toBe(10_000);
+  });
+});
+
+describe('propose_launch terms (launch/instructions.rs handle_propose_launch)', () => {
+  const now = 1_800_000_000;
+  // Devnet's windows: a 30-minute vote window and a 30-minute dispute window (2 × vote + dispute = 1.5 h).
+  const o = { now, creationFee: 0n, voteWindow: 1_800, disputeWindow: 1_800 };
+  const funding = now + 86_400;
+  const ok = { fundingDeadline: funding, closeTs: funding + 86_400, resolutionDeadline: funding + 86_400 + 7 * 86_400, threshold: 100n * U };
+
+  it('mirrors the program constants', () => {
+    expect([CREATE_CLOSE_MIN_DELAY, CREATE_CLOSE_MAX_DELAY, CREATE_RESOLUTION_MAX_DELAY]).toEqual([3_600, 366 * 86_400, 90 * 86_400]);
+    expect(LAUNCH_LAND_MARGIN_SEC).toBe(120);
+  });
+
+  it('accepts terms inside every bound, and each bound itself', () => {
+    expect(checkLaunchTerms(ok, o)).toBeNull();
+    const edge = now + LAUNCH_MIN_FUNDING + LAUNCH_LAND_MARGIN_SEC;
+    expect(checkLaunchTerms({ ...ok, fundingDeadline: edge, closeTs: edge + 3_600, resolutionDeadline: edge + 3_600 + 5_400 }, o)).toBeNull();
+    const far = now + LAUNCH_MAX_FUNDING;
+    expect(checkLaunchTerms({ ...ok, fundingDeadline: far, closeTs: far + 3_600, resolutionDeadline: far + 3_600 + 5_400 }, o)).toBeNull();
+    expect(checkLaunchTerms({ ...ok, closeTs: now + CREATE_CLOSE_MAX_DELAY, resolutionDeadline: now + CREATE_CLOSE_MAX_DELAY + 5_400 }, o)).toBeNull();
+    expect(checkLaunchTerms({ ...ok, resolutionDeadline: ok.closeTs + CREATE_RESOLUTION_MAX_DELAY }, o)).toBeNull();
+  });
+
+  it('refuses in the program\'s order, naming the bound crossed', () => {
+    const fundMin = now + 3_600 + 120;
+    expect(checkLaunchTerms({ ...ok, fundingDeadline: fundMin - 1 }, o)).toEqual({ code: 'bad_launch_times', reason: 'funding_too_short', min: fundMin, max: now + 14 * 86_400 });
+    // The land margin is the caller's: 0 is the program at the second it runs.
+    expect(checkLaunchTerms({ ...ok, fundingDeadline: now + 3_600, closeTs: now + 7_200, resolutionDeadline: now + 7_200 + 5_400 }, { ...o, marginSec: 0 })).toBeNull();
+    expect(checkLaunchTerms({ ...ok, fundingDeadline: now + 14 * 86_400 + 1 }, o)).toMatchObject({ code: 'bad_launch_times', reason: 'funding_too_long' });
+    expect(checkLaunchTerms({ ...ok, closeTs: funding + 3_599 }, o)).toEqual({ code: 'bad_create_times', reason: 'close_too_soon', min: funding + 3_600, max: now + 366 * 86_400 });
+    expect(checkLaunchTerms({ ...ok, closeTs: now + 366 * 86_400 + 1, resolutionDeadline: now + 367 * 86_400 }, o)).toMatchObject({ code: 'bad_create_times', reason: 'close_too_far' });
+    expect(checkLaunchTerms({ ...ok, resolutionDeadline: ok.closeTs + 5_399 }, o)).toEqual({ code: 'bad_create_times', reason: 'resolution_too_soon', min: ok.closeTs + 5_400, max: ok.closeTs + 90 * 86_400 });
+    expect(checkLaunchTerms({ ...ok, resolutionDeadline: ok.closeTs + 90 * 86_400 + 1 }, o)).toMatchObject({ code: 'bad_create_times', reason: 'resolution_too_far' });
+    expect(checkLaunchTerms({ ...ok, threshold: 100n * U - 1n }, o)).toEqual({ code: 'bad_launch_threshold', reason: 'threshold_too_low', min: 100n * U });
+    // 5 % of the threshold covers the creation fee: a 10 USDC fee needs 200 USDC.
+    expect(checkLaunchTerms({ ...ok, threshold: 199n * U }, { ...o, creationFee: 10n * U })).toEqual({ code: 'bad_launch_threshold', reason: 'threshold_too_low', min: 200n * U });
+    // The funding window is checked before the close, the close before the resolution deadline.
+    expect(checkLaunchTerms({ ...ok, fundingDeadline: now, closeTs: now, threshold: 0n }, o)?.code).toBe('bad_launch_times');
+    expect(checkLaunchTerms({ ...ok, closeTs: funding, resolutionDeadline: funding, threshold: 0n }, o)?.reason).toBe('close_too_soon');
+  });
+
+  it('a client\'s funding deadline clears the API\'s margin at 1 hour and stays under 14 days', () => {
+    expect(launchFundingDeadline(now, 24 * 3_600)).toBe(now + 86_400);
+    expect(launchFundingDeadline(now, 3_600)).toBe(now + 3_600 + 240);
+    expect(launchFundingDeadline(now, 60)).toBe(now + 3_600 + 240);
+    expect(launchFundingDeadline(now, 14 * 86_400)).toBe(now + 14 * 86_400 - 120);
+    expect(launchFundingDeadline(now, 30 * 86_400)).toBe(now + 14 * 86_400 - 120);
+    // Checked a minute later by the API, both ends still pass.
+    for (const w of [3_600, 14 * 86_400]) {
+      const f = launchFundingDeadline(now, w);
+      expect(checkLaunchTerms({ ...ok, fundingDeadline: f, closeTs: f + 3_600, resolutionDeadline: f + 3_600 + 5_400 }, { ...o, now: now + 60 })).toBeNull();
+    }
   });
 });
 

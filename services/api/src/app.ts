@@ -39,6 +39,7 @@ import type {
   VenueHistoryResponse,
   VenueLaunch,
   VenueLaunchesResponse,
+  VenueLaunchProposeResponse,
   VenueMarketDetailResponse,
   VenueMarketsResponse,
   VenueMetadataPostResponse,
@@ -65,6 +66,7 @@ import { quoteVenue, VENUE_QUOTE_ACTIONS, VenueQuoteError, withSlippage, type Ve
 import type { VenueLaunchAccount, VenueState } from './venue/state.js';
 import type { LivePrices } from './venue/hermes.js';
 import { parseHash, parseMarketId, type EvidenceService } from './venue/evidence.js';
+import { explorerTx, launchRateLimited, parseLaunchProposal } from './venue/propose.js';
 import {
   breaksStandards, StandardsBudget, standardsInput, standardsRateLimited, standardsUnavailable, StandardsUnavailable, type StandardsChecker,
   type StandardsInput, type StandardsVerdict, type StandardViolation,
@@ -121,6 +123,8 @@ const ACTIONS = new Set([
   'parlay_buy', 'parlay_claim', 'evidence_commit', 'evidence_claim',
 ]);
 const METADATA_PATH = '/v1/venue/metadata';
+/** GET lists the launches; POST proposes one (the relayer signs and pays propose_launch). */
+const LAUNCHES_PATH = '/v1/venue/launches';
 /** The relay action (5–10) of each venue quote action. */
 const VENUE_RELAY_ACTION: Record<VenueQuoteAction, number> = { buy: 5, sell: 6, redeem: 7, refund: 8, lp_add: 9, lp_withdraw: 10 };
 
@@ -183,6 +187,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const registerLimit = new SlidingWindowLimiter(cfg.rate.registerPerMin, 60_000);
   const metadataLimit = new SlidingWindowLimiter(cfg.rate.metadataPerMin, 60_000);
   const evidenceLimit = new SlidingWindowLimiter(cfg.rate.evidencePerHour, 3_600_000);
+  // POST /v1/venue/launches: every request takes RATE_REGISTER_PER_MIN, like a registration (the relayer pays both);
+  // a proposal that passed every check also takes this client's hourly and everyone's daily budget, just before it is
+  // sent (a refused one uses up neither).
+  const launchLimit = new SlidingWindowLimiter(cfg.rate.registerPerMin, 60_000);
+  const launchBudget = new StandardsBudget(cfg.rate.launchProposePerHour, Math.max(1, cfg.relayer.launchProposalsPerDay));
   // Metadata POSTs that reach the model (enforce only): its own budget, below the resolver's shared one.
   const standardsBudget = new StandardsBudget(cfg.rate.standardsPerIpHour, cfg.rate.standardsDailyCap);
   const isRegister = (path: string) => REGISTER_PATH.test(path);
@@ -207,6 +216,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
             ? registerLimit
             : req.method === 'POST' && (path === METADATA_PATH || path === `${METADATA_PATH}/`)
               ? metadataLimit
+              : req.method === 'POST' && (path === LAUNCHES_PATH || path === `${LAUNCHES_PATH}/`)
+                ? launchLimit
               : req.method === 'POST' && EVIDENCE_CONTENT_PATH.test(path)
                 ? evidenceLimit
                 : readLimit;
@@ -879,7 +890,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return { market: address.toBase58(), n, points };
   });
 
-  // ---- crowd-seeded launches (LAUNCH-DESIGN §5, minimal cut: read only) ----
+  // ---- crowd-seeded launches (LAUNCH-DESIGN §5): the list, one launch, and the proposal the relayer signs ----
 
   /** The view of each launch; `marketExists` says whether its Market PDA already holds an account. */
   const launchViews = async (v: NonNullable<AppDeps['venue']>, launches: VenueLaunchAccount[], marketExists: (pda: PublicKey) => boolean | null) => {
@@ -924,6 +935,28 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const market = await v.state.readMarket(v.program.marketPda(read.launch.marketId), 'view');
     const [view] = await launchViews(v, [read.launch], () => market.kind !== 'missing');
     return view!;
+  });
+
+  // Propose a launch (LAUNCH-DESIGN §1 step 1, §5): a stored Yes/No text, with its funding terms. The relayer signs and
+  // pays `propose_launch`, so the proposer's wallet never appears; the API sees the client's IP, as for any request, and
+  // logs only the route pattern. Every refusal comes before anything is sent (RelayService.proposeLaunch); a proposal
+  // that passed them takes RATE_LAUNCH_PROPOSE_PER_HOUR from this client and RELAYER_LAUNCH_PROPOSALS_PER_DAY from all
+  // (0 = proposals off). The answer names the launch; GET /v1/venue/launches/:id serves it at once (the cache is
+  // dropped on send). 201 once confirmed, 202 when sent but not confirmed in time.
+  app.post(LAUNCHES_PATH, async (req, reply): Promise<VenueLaunchProposeResponse> => {
+    if (!deps.relayer) throw unavailable('relayer_disabled', 'the relayer is not enabled on this server');
+    venueOf();
+    if (cfg.relayer.launchProposalsPerDay === 0) throw unavailable('launch_proposals_disabled', 'launch proposals are turned off on this server');
+    const proposal = parseLaunchProposal(req.body);
+    const ip = ipOf(req);
+    const r = await deps.relayer.proposeLaunch(proposal, {
+      budget: () => {
+        const b = launchBudget.take(ip);
+        if (!b.ok) throw launchRateLimited(b);
+      },
+    });
+    reply.status(r.status === 'confirmed' ? 201 : 202);
+    return { ...r, explorer: explorerTx(r.signature, cfg.cluster) };
   });
 
   // ---- turbo rounds (NEAR-PORT §2.2, actions 12–13) ----

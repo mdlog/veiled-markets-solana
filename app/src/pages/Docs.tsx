@@ -228,6 +228,7 @@ function tocFor(pmamm: boolean): TocGroup[] {
         ...(pmamm ? [] : [{ id: 'evidence', label: 'Evidence pots' }]),
         { id: 'turbo', label: 'Turbo rounds' },
         { id: 'parlays', label: 'Parlays' },
+        ...(FEATURES.launches ? [{ id: 'launches', label: 'Crowd launches' }] : []),
         { id: 'tokens', label: 'Token' },
       ],
     },
@@ -534,7 +535,7 @@ export function Docs() {
                       {
                         icon: Rocket,
                         title: 'Launching (devnet)',
-                        desc: 'A market can start as a launch that collects private pledges on Yes or No. Once the pledges reach its threshold, with each side at least 5%, it opens at the odds they imply (Yes = Yes pledges ÷ all pledges), and each pledger holds shares and liquidity in it. The dashboard lists the launches still funding; a launch\'s page takes a private pledge, split between Yes and No as you choose, and shows what it would pay either way. A pledge can be withdrawn in full until the market opens, and exits from Portfolio once the market is resolved or cancelled.',
+                        desc: 'A market can start as a launch that collects private pledges on Yes or No. Once the pledges reach its threshold, with each side at least 5%, it opens at the odds they imply (Yes = Yes pledges ÷ all pledges), and each pledger holds shares and liquidity in it. The dashboard lists the launches still funding; a launch\'s page takes a private pledge, split between Yes and No as you choose, and shows what it would pay either way. A pledge can be withdrawn in full until the market opens, and exits from Portfolio once the market is resolved or cancelled. Anyone can propose a launch from the create page; the relayer pays for it.',
                       },
                     ]
                   : []),
@@ -1188,6 +1189,26 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
             )}
           </section>
 
+          {FEATURES.launches && (
+            <section className="mb-16">
+              <SectionHeader id="launches" icon={Rocket} title="Crowd launches" />
+              <P>
+                A Yes/No market can start as a launch instead of being funded by its creator. On the create page, at the
+                liquidity step, pick &quot;Launch with the crowd&quot; and set a funding target (at least 100 USDC) and a
+                funding window (1 hour to 14 days). The relayer proposes it on chain and pays the account rent, so your
+                wallet is never named and you spend nothing. {status(FEATURES.launches)}
+              </P>
+              <Bullets>
+                <li>Anyone pledges private USDC on Yes, No or both from the launch&apos;s page. The pledges on each side set the opening odds: Yes = Yes pledges ÷ all pledges.</li>
+                <li>Once the pledges reach the target, with each side at least 5%, the market opens at those odds; the keeper opens it within seconds. Each pledger holds shares of their side and a slice of the market&apos;s liquidity.</li>
+                <li>Until then a pledge can be withdrawn in full. If the window ends first, the market never opens and every pledge withdraws in full.</li>
+                <li>A 5% launch fee comes off the pledges when the market opens, in place of the creation fee. The proposer earns no fee and has no special rights.</li>
+                <li>The betting deadline must leave trading at least an hour after the funding window ends. The text passes the same AI review and market standards as any market.</li>
+                <li>The API proposes a few launches per IP an hour and a daily number for everyone (<C>POST /v1/venue/launches</C>).</li>
+              </Bullets>
+            </section>
+          )}
+
           <section className="mb-16">
             <SectionHeader id="tokens" icon={Coins} title="Token" />
             <Table
@@ -1448,6 +1469,13 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, side (lp_withdraw: 0, or 1 for the creator’s LP), slippage_bps', 'output, min_output, fees, prices before and after'],
                     ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
                     ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
+                    ...(FEATURES.launches
+                      ? [
+                          ['GET /v1/venue/launches', 'status = funding | graduated | expired | cancelled, offset, limit', 'crowd launches, newest first: pledges per side, threshold, progress, opening odds, deadlines, whether it can open'],
+                          ['GET /v1/venue/launches/:id', '—', 'one launch by address or market id, read live'],
+                          ['POST /v1/venue/launches', 'metadata_hash, close_ts, resolution_deadline, funding_deadline, threshold', 'proposes a launch of stored metadata, signed and paid by the relayer: signature, explorer, market_id, launch'],
+                        ]
+                      : []),
                     ['GET /v1/evidence/:marketId', '—', 'the pot, the forecast path and every item; texts and salts from the cutoff'],
                     ['POST /v1/evidence/:marketId/content', 'note, links (≤ 2), salt, author (optional)', 'an item’s text, taken only once its hash is on chain'],
                     ['POST /v1/evidence/handles', 'name, key, sig', 'registers a handle: first come, one name per key'],
@@ -1505,6 +1533,13 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/relayer/fees', '—', 'each action’s relayer fee now, the SOL/USD price it is priced at, and the actions refused at that price'],
                     ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
                     ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
+                    ...(FEATURES.launches
+                      ? [
+                          ['GET /v1/venue/launches', 'status = funding | graduated | expired | cancelled, offset, limit', 'crowd launches, newest first: pledges per side, threshold, progress, opening odds, deadlines, whether it can open'],
+                          ['GET /v1/venue/launches/:id', '—', 'one launch by address or market id, read live'],
+                          ['POST /v1/venue/launches', 'metadata_hash, close_ts, resolution_deadline, funding_deadline, threshold', 'proposes a launch of stored metadata, signed and paid by the relayer: signature, explorer, market_id, launch'],
+                        ]
+                      : []),
                     ['GET /v1/evidence/:marketId', '—', 'the pot, the forecast path and every item; texts and salts from the cutoff'],
                     ['POST /v1/evidence/:marketId/content', 'note, links (≤ 2), salt, author (optional)', 'an item’s text, taken only once its hash is on chain'],
                     ['POST /v1/evidence/handles', 'name, key, sig', 'registers a handle: first come, one name per key'],

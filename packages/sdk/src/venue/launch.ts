@@ -296,6 +296,76 @@ export function canGraduate(
   return { ok: true };
 }
 
+// ------------------------------------------------------------------ propose (`propose_launch`, §2.2)
+
+/** MKT_CREATE's bounds on a market's times (program `constants.rs`), which `propose_launch` applies to the launch's. */
+export const CREATE_CLOSE_MIN_DELAY = 3_600;
+export const CREATE_CLOSE_MAX_DELAY = 366 * 86_400;
+export const CREATE_RESOLUTION_MAX_DELAY = 90 * 86_400;
+/**
+ * `propose_launch` lands a little after it is checked or built, and the funding window must still be at least an hour
+ * when it does: the devnet script builds its times with this margin, and the API refuses a funding deadline closer
+ * than `LAUNCH_MIN_FUNDING + LAUNCH_LAND_MARGIN_SEC` from its clock.
+ */
+export const LAUNCH_LAND_MARGIN_SEC = 120;
+
+/** A proposal's terms (`LaunchParams` without the hash): Unix seconds, and the threshold in micro-USDC. */
+export interface LaunchTerms {
+  fundingDeadline: number;
+  closeTs: number;
+  resolutionDeadline: number;
+  threshold: bigint;
+}
+
+/**
+ * Why `propose_launch` would refuse terms (its checks after the hash and the PDAs, in its order), with the bound
+ * crossed: `min` / `max` are Unix seconds for the times, micro-USDC for the threshold.
+ */
+export type LaunchTermsProblem =
+  | { code: 'bad_launch_times'; reason: 'funding_too_short' | 'funding_too_long'; min: number; max: number }
+  | { code: 'bad_create_times'; reason: 'close_too_soon' | 'close_too_far' | 'resolution_too_soon' | 'resolution_too_far'; min: number; max: number }
+  | { code: 'bad_launch_threshold'; reason: 'threshold_too_low'; min: bigint };
+
+/**
+ * The program's checks on a proposal's terms (launch/instructions.rs `handle_propose_launch`), as they stand when it
+ * lands `marginSec` after `now` at the latest: `funding_deadline − now ∈ [1 h, 14 d]`; `close_ts ≥ funding_deadline +
+ * CREATE_CLOSE_MIN_DELAY` and `close_ts − now ≤ CREATE_CLOSE_MAX_DELAY`; `resolution_deadline − close_ts ∈ [2 ×
+ * vote_window + dispute_window, CREATE_RESOLUTION_MAX_DELAY]`; `threshold ≥ minThreshold(creation_fee)`. Only the
+ * funding window's floor moves against the proposer as the clock runs, so only it takes the margin. Null = accepted.
+ */
+export function checkLaunchTerms(
+  t: LaunchTerms,
+  o: { now: number; marginSec?: number; creationFee: bigint; voteWindow: number; disputeWindow: number },
+): LaunchTermsProblem | null {
+  const margin = o.marginSec ?? LAUNCH_LAND_MARGIN_SEC;
+  const fundingMin = o.now + LAUNCH_MIN_FUNDING + margin;
+  const fundingMax = o.now + LAUNCH_MAX_FUNDING;
+  if (t.fundingDeadline < fundingMin) return { code: 'bad_launch_times', reason: 'funding_too_short', min: fundingMin, max: fundingMax };
+  if (t.fundingDeadline > fundingMax) return { code: 'bad_launch_times', reason: 'funding_too_long', min: fundingMin, max: fundingMax };
+  const closeMin = t.fundingDeadline + CREATE_CLOSE_MIN_DELAY;
+  const closeMax = o.now + CREATE_CLOSE_MAX_DELAY;
+  if (t.closeTs < closeMin) return { code: 'bad_create_times', reason: 'close_too_soon', min: closeMin, max: closeMax };
+  if (t.closeTs > closeMax) return { code: 'bad_create_times', reason: 'close_too_far', min: closeMin, max: closeMax };
+  const resolutionMin = t.closeTs + 2 * o.voteWindow + o.disputeWindow;
+  const resolutionMax = t.closeTs + CREATE_RESOLUTION_MAX_DELAY;
+  if (t.resolutionDeadline < resolutionMin) return { code: 'bad_create_times', reason: 'resolution_too_soon', min: resolutionMin, max: resolutionMax };
+  if (t.resolutionDeadline > resolutionMax) return { code: 'bad_create_times', reason: 'resolution_too_far', min: resolutionMin, max: resolutionMax };
+  const min = minThreshold(o.creationFee);
+  if (t.threshold < min) return { code: 'bad_launch_threshold', reason: 'threshold_too_low', min };
+  return null;
+}
+
+/**
+ * The funding deadline a client sends for a window of `windowSec` from `now`: kept at least `1 h + 2 × marginSec`
+ * ahead (the API's land margin, plus as much again for the request and a client clock a little behind) and at most
+ * `14 d − marginSec` (a client clock a little ahead), so a 1-hour or a 14-day window is not refused at the edge.
+ */
+export function launchFundingDeadline(now: number, windowSec: number, marginSec = LAUNCH_LAND_MARGIN_SEC): number {
+  const lo = LAUNCH_MIN_FUNDING + 2 * marginSec;
+  const hi = LAUNCH_MAX_FUNDING - marginSec;
+  return now + Math.min(Math.max(Math.round(windowSec), lo), hi);
+}
+
 /** The launch's state as the API names it: a FUNDING launch past its deadline is expired. */
 export type LaunchState = 'funding' | 'graduated' | 'expired' | 'cancelled';
 export function launchState(launch: Pick<LaunchAccount, 'status' | 'fundingDeadline'>, now: bigint | number): LaunchState {

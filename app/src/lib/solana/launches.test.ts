@@ -6,8 +6,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OwnedNote, PrivateSnapshot } from './engine';
 import {
-  claimLaunch, fundingLaunches, launchCard, launchHoldings, launchNote, pledgeLaunch, poolAfter, readFundingLaunches, readLaunch, type VenueLaunch,
+  AlreadyExistsError, claimLaunch, fundingLaunches, launchCard, launchHoldings, launchNote, pledgeLaunch, poolAfter, proposeLaunch, readFundingLaunches, readLaunch,
+  type VenueLaunch,
 } from './launches';
+import { DataError } from './errors';
 import { invalidateViews } from './rpc';
 
 const engine = vi.hoisted(() => ({ kind: 'sdk' as 'sdk' | 'mock', sync: vi.fn(), launch: vi.fn() }));
@@ -140,6 +142,64 @@ describe('reads', () => {
     expect((await readLaunch('4009151831334233383'))?.status).toBe('funding');
     vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 'launch_not_found', message: 'No launch at that address.' } }, 404)));
     expect(await readLaunch('1234')).toBeNull();
+  });
+});
+
+describe('proposeLaunch', () => {
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const req = { metadata_hash: '09'.repeat(32), close_ts: NOW + 3 * 86_400, resolution_deadline: NOW + 5 * 86_400, funding_deadline: NOW + 86_400, threshold: '100000000' };
+  const refused = (status: number, code: string, details?: unknown) => vi.fn(async () => json({ error: { code, message: `${code} message`, ...(details ? { details } : {}) } }, status));
+  beforeEach(() => invalidateViews());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('posts the terms to /v1/venue/launches and drops the cached launch reads, so the new one shows at once', async () => {
+    const answer = { signature: 'Sig111', explorer: 'https://explorer.solana.com/tx/Sig111?cluster=devnet', market_id: '4009151831334233383', launch: 'L', market: 'M', status: 'confirmed', slot: 9 };
+    vi.stubGlobal('fetch', vi.fn(async () => json(launch())));
+    await readLaunch('4009151831334233383');
+    const fetchMock = vi.fn(async (_u: unknown, _i?: RequestInit) => json(answer, 201));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await proposeLaunch(req)).toEqual(answer);
+    const [u, init] = fetchMock.mock.calls[0]!;
+    expect(new URL(String(u), 'http://x').pathname).toBe('/v1/venue/launches');
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual(req);
+    // The cached read is gone: the next read asks again.
+    const again = vi.fn(async () => json(launch()));
+    vi.stubGlobal('fetch', again);
+    await readLaunch('4009151831334233383');
+    expect(again).toHaveBeenCalledTimes(1);
+  });
+
+  it('a launch or a market of this text already: named, with its id to link to', async () => {
+    vi.stubGlobal('fetch', refused(409, 'launch_exists', { market_id: '42', launch: 'L' }));
+    const e1 = await proposeLaunch(req).catch((e: unknown) => e);
+    expect(e1).toBeInstanceOf(AlreadyExistsError);
+    expect(e1).toMatchObject({ kind: 'launch', marketId: '42' });
+    vi.stubGlobal('fetch', refused(409, 'launch_in_progress', { market_id: '42', launch: 'L' }));
+    expect(await proposeLaunch(req).catch((e: unknown) => e)).toMatchObject({ kind: 'launch', marketId: '42' });
+    vi.stubGlobal('fetch', refused(409, 'market_exists', { market_id: '43', market: 'M' }));
+    expect(await proposeLaunch(req).catch((e: unknown) => e)).toMatchObject({ kind: 'market', marketId: '43' });
+  });
+
+  it('every other refusal in plain words: the known codes, then the relayer for the rest', async () => {
+    const cases: [number, string, string, RegExp][] = [
+      [400, 'bad_launch_times', 'relayer-refused', /funding window/],
+      [400, 'bad_launch_threshold', 'relayer-refused', /funding target/],
+      [400, 'metadata_not_checked', 'relayer-refused', /market standards/],
+      [403, 'market_hidden', 'market-unlisted', /does not offer this market/],
+      [429, 'launch_rate_limited', 'rate-limited', /last hour/],
+      [429, 'launch_budget_exhausted', 'rate-limited', /in a day/],
+      [503, 'launch_proposals_disabled', 'relayer-down', /turned off/],
+      [422, 'simulation_failed', 'relayer-refused', /would not propose/],
+      [503, 'venue_not_initialized', 'relayer-down', /cannot propose launches right now/],
+    ];
+    for (const [status, code, kind, words] of cases) {
+      vi.stubGlobal('fetch', refused(status, code));
+      const e = (await proposeLaunch(req).catch((x: unknown) => x)) as DataError;
+      expect(e, code).toBeInstanceOf(DataError);
+      expect(e.code, code).toBe(kind);
+      expect(e.message, code).toMatch(words);
+    }
   });
 });
 

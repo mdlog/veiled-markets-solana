@@ -604,6 +604,41 @@ export interface VenueLaunchesResponse {
   launches: VenueLaunch[];
 }
 
+// ---- POST /v1/venue/launches ----
+/**
+ * A crowd-seeded launch of a stored Yes/No text (LAUNCH-DESIGN §1 step 1), proposed by the API's relayer: it signs and
+ * pays `propose_launch` (the Launch's rent), so the proposer's wallet never appears. The text is posted to
+ * `POST /v1/venue/metadata` first (and passes the market standards where they are enforced). Times are Unix seconds.
+ */
+export interface VenueLaunchProposeRequest {
+  /** The stored metadata's hash (64 hex): `POST /v1/venue/metadata`'s `hash`. */
+  metadata_hash: string;
+  /** When trading closes: at least 1 hour after `funding_deadline`, at most 366 days from now. */
+  close_ts: number;
+  /** Two vote windows plus a dispute window to 90 days after `close_ts`. */
+  resolution_deadline: number;
+  /** Pledges and graduation stop here: 1 hour (plus the API's land margin, 120 s) to 14 days from now. */
+  funding_deadline: number;
+  /** Gross micro-USDC the pledges must reach, decimal: at least 100 USDC and 20 × the venue's creation fee. */
+  threshold: string;
+}
+
+export interface VenueLaunchProposeResponse {
+  /** The `propose_launch` transaction, signed and paid by the relayer. */
+  signature: string;
+  /** The transaction on the Solana explorer, for this cluster. */
+  explorer: string;
+  /** The id its market gets (the metadata hash's), decimal: `/launch/<market_id>` in the app. */
+  market_id: string;
+  /** The Launch PDA `["launch", market_id]`. */
+  launch: string;
+  /** The Market PDA its graduation creates. */
+  market: string;
+  /** 'sent' = submitted but not confirmed in time; `GET /v1/venue/launches/:id` shows it once it lands. */
+  status: 'confirmed' | 'sent';
+  slot?: number;
+}
+
 export interface VenueTrade {
   signature: string;
   outcome: number;

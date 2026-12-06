@@ -23,6 +23,8 @@ export * as launchMath from '../../../packages/sdk/src/venue/launch.js';
 export {
   decodeLaunch, isLaunchAccount, LAUNCH_ACCOUNT_BYTES, launchAccountDiscriminator, LaunchError, marketLaunchLpRate, type LaunchAccount,
 } from '../../../packages/sdk/src/venue/launch.js';
+// `propose_launch`, which the relayer signs and pays for POST /v1/venue/launches (the SDK's builder, from the IDL).
+export { proposeLaunchIx } from '../../../packages/sdk/src/venue/instructions.js';
 // Turbo's pari-mutuel twin (fee, stake, payout) for quotes.
 export * as turboMath from '../../../packages/sdk/src/venue/turbo.js';
 export * as venueMath from '../../../packages/sdk/src/venue/math.js';

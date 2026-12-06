@@ -518,6 +518,19 @@ export class VenueState {
     return this.rent.get();
   }
 
+  /**
+   * Whether `propose_launch` would find its two PDAs taken (launch/instructions.rs), read now: the Market PDA holding
+   * data (an MKT_CREATE of the same text), the Launch PDA holding data or owned by another program. Lamports alone (a
+   * pre-funded PDA) do not count: the program creates over them.
+   */
+  async proposeTargets(market: PublicKey, launch: PublicKey): Promise<{ market: boolean; launch: boolean }> {
+    const [m, l] = (await this.read([market, launch], 'fresh')).infos;
+    return {
+      market: !!m && m.data.length > 0,
+      launch: !!l && (l.data.length > 0 || !l.owner.equals(SystemProgram.programId)),
+    };
+  }
+
   /** One market account: read now by default (the relayer and the quotes); 'view' for display. */
   async readMarket(address: PublicKey, mode: ReadMode = 'fresh'): Promise<MarketRead> {
     const info = (await this.read([address], mode)).infos[0] ?? null;

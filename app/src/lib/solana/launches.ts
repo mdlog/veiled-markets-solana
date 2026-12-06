@@ -9,7 +9,7 @@
 // so the client and its wire types come from the SDK sources, as lib/solana/venue-sdk.ts does for the venue modules.
 // Vite resolves both to the same module.
 import { VeiledApi } from '../../../../packages/sdk/src/api/client.ts';
-import type { VenueLaunch } from '../../../../packages/sdk/src/api/types.ts';
+import type { VenueLaunch, VenueLaunchProposeRequest, VenueLaunchProposeResponse } from '../../../../packages/sdk/src/api/types.ts';
 import { toDataError } from './api';
 import { API_URL, KIND } from './config';
 import { DataError } from './errors';
@@ -22,7 +22,7 @@ import { cachedView, invalidateViews } from './rpc';
 import { readVenueLive, readVenueMarket } from './venue';
 import { venueLaunch } from './venue-sdk';
 
-export type { VenueLaunch };
+export type { VenueLaunch, VenueLaunchProposeResponse };
 
 const api = new VeiledApi({ baseUrl: API_URL, timeoutMs: 15_000 });
 
@@ -83,6 +83,53 @@ export function readLaunch(key: string): Promise<VenueLaunch | null> {
       throw e;
     }
   });
+}
+
+/**
+ * The text proposed already has a launch (or one is being proposed right now), or is a market already: nothing was
+ * sent, and the page can link to it.
+ */
+export class AlreadyExistsError extends DataError {
+  constructor(
+    readonly kind: 'launch' | 'market',
+    readonly marketId: string | null,
+  ) {
+    super(
+      'relayer-refused',
+      kind === 'launch' ? 'A launch of this exact market already exists.' : 'A market with this exact text already exists.',
+      kind === 'launch' ? 'Nothing was spent. Open it and pledge to it instead.' : 'Nothing was spent. Trade that market, or change the text.',
+    );
+    this.name = 'AlreadyExistsError';
+  }
+}
+
+/**
+ * Proposes a crowd-seeded launch of a text already stored by POST /v1/venue/metadata (LAUNCH-DESIGN §1 step 1): the
+ * API's relayer signs and pays `propose_launch`, so no wallet signs and none is named. The cached launch reads are
+ * dropped, so the new launch shows at once.
+ */
+export async function proposeLaunch(req: VenueLaunchProposeRequest): Promise<VenueLaunchProposeResponse> {
+  if (isMockData()) throw new DataError('venue-unavailable', 'Crowd launches are not in the demo pool.', 'Nothing was sent.');
+  let r: VenueLaunchProposeResponse;
+  try {
+    r = await api.proposeLaunch(req);
+  } catch (e) {
+    const err = e as { code?: unknown; status?: unknown; message?: unknown; details?: { market_id?: unknown } } | null;
+    const id = typeof err?.details?.market_id === 'string' ? err.details.market_id : null;
+    if (err?.code === 'launch_exists' || err?.code === 'launch_in_progress') throw new AlreadyExistsError('launch', id);
+    if (err?.code === 'market_exists') throw new AlreadyExistsError('market', id);
+    const d = toDataError(e, '/v1/venue/launches');
+    // A refusal the app has no words for (simulation_failed, venue_not_initialized, …): the relayer's, not the network's.
+    const status = typeof err?.status === 'number' ? err.status : 0;
+    if (d.code === 'network' && status >= 400) {
+      throw status >= 500
+        ? new DataError('relayer-down', 'The relayer cannot propose launches right now.', 'Nothing was spent. Try again in a minute.')
+        : new DataError('relayer-refused', 'The relayer would not propose this launch.', typeof err?.message === 'string' ? err.message : undefined);
+    }
+    throw d;
+  }
+  invalidateViews('venue:launch');
+  return r;
 }
 
 /** What a Launching card shows. */

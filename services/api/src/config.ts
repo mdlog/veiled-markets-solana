@@ -115,6 +115,9 @@ const Env = z.object({
   RELAYER_ATA_CREATES_PER_HOUR: int(30, 0),
   // Market registrations the relayer pays for (record + 2 pool token accounts, ~0.0055 SOL each), all clients.
   RELAYER_REGISTRATIONS_PER_HOUR: int(30, 0),
+  // Crowd-seeded launches the relayer proposes (POST /v1/venue/launches: it pays the Launch's rent, ~0.0022 SOL), all
+  // clients per UTC day. 0 turns proposals off (503 launch_proposals_disabled).
+  RELAYER_LAUNCH_PROPOSALS_PER_DAY: int(20, 0),
   // Slippage band the relayer assumes when checking that a SELL's proceeds cover its fee.
   RELAYER_SELL_GUARD_BPS: int(100, 0, 5_000),
   ALERT_WEBHOOK_URL: optStr,
@@ -134,6 +137,9 @@ const Env = z.object({
   MARKET_STANDARDS_DAILY_CAP: int(100, 1),
   // POST /v1/evidence/:marketId/content, per client IP per hour (EVIDENCE-DESIGN §5).
   RATE_EVIDENCE_PER_HOUR: int(20, 1),
+  // POST /v1/venue/launches: proposals that pass every check (a refused one uses up nothing), per client IP per hour.
+  // Every request also takes RATE_REGISTER_PER_MIN, like the market registration.
+  RATE_LAUNCH_PROPOSE_PER_HOUR: int(3, 1),
 
   // Evidence pots (EVIDENCE-DESIGN §5): a file holding the token of the internal routes the AI judge and voter use
   // (GET /internal/evidence/…, POST /internal/receipts, header x-evidence-token). Unset = those routes answer 503.
@@ -209,6 +215,8 @@ export interface Config {
     refuseSol: number;
     ataCreatesPerHour: number;
     registrationsPerHour: number;
+    /** Launch proposals the relayer signs and pays, all clients per UTC day (0 = proposals off). */
+    launchProposalsPerDay: number;
     sellGuardBps: number;
     alertWebhookUrl?: string;
   };
@@ -221,6 +229,8 @@ export interface Config {
     registerPerMin: number;
     metadataPerMin: number;
     evidencePerHour: number;
+    /** POST /v1/venue/launches that pass every check, per client IP per hour. */
+    launchProposePerHour: number;
     /** Metadata POSTs checked against the market standards (model calls): per client IP per hour, all per UTC day. */
     standardsPerIpHour: number;
     standardsDailyCap: number;
@@ -344,6 +354,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       refuseSol: e.RELAYER_REFUSE_SOL,
       ataCreatesPerHour: e.RELAYER_ATA_CREATES_PER_HOUR,
       registrationsPerHour: e.RELAYER_REGISTRATIONS_PER_HOUR,
+      launchProposalsPerDay: e.RELAYER_LAUNCH_PROPOSALS_PER_DAY,
       sellGuardBps: e.RELAYER_SELL_GUARD_BPS,
       alertWebhookUrl: e.ALERT_WEBHOOK_URL,
     },
@@ -356,6 +367,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       registerPerMin: e.RATE_REGISTER_PER_MIN,
       metadataPerMin: e.RATE_METADATA_PER_MIN,
       evidencePerHour: e.RATE_EVIDENCE_PER_HOUR,
+      launchProposePerHour: e.RATE_LAUNCH_PROPOSE_PER_HOUR,
       standardsPerIpHour: e.MARKET_STANDARDS_PER_IP_HOUR,
       standardsDailyCap: e.MARKET_STANDARDS_DAILY_CAP,
     },

@@ -6,8 +6,8 @@
 // Laid out like the venue market page (pages/MarketDetail.tsx): back link, a 2/3 main column and a sticky 1/3 sidebar.
 // Reading needs no wallet. The launch is read from /v1/venue/launches/:id, again every 15 s while it funds.
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Clock, ExternalLink, Rocket, Shield, ShieldAlert, ShieldCheck, Users, Wallet } from 'lucide-react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock, ExternalLink, Loader2, Rocket, Shield, ShieldAlert, ShieldCheck, Users, Wallet, X } from 'lucide-react'
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
 import { ShareMenu } from '@/components/ShareMenu'
@@ -286,9 +286,53 @@ export function LaunchView({ launch, now, lock, rules, onChanged }: { launch: Ve
 
 type Loaded = { launch: VenueLaunch | null; error: string | null }
 
+/** What the create page passes when it has just proposed this launch (router state): its transaction. */
+export interface JustProposed {
+  signature: string
+  explorer: string
+  status: 'confirmed' | 'sent'
+}
+
+const proposedOf = (state: unknown): JustProposed | null => {
+  const p = (state as { proposed?: Partial<JustProposed> } | null)?.proposed
+  return p && typeof p.signature === 'string' && typeof p.explorer === 'string' && /^https:\/\/explorer\.solana\.com\//.test(p.explorer)
+    ? { signature: p.signature, explorer: p.explorer, status: p.status === 'sent' ? 'sent' : 'confirmed' }
+    : null
+}
+
+/**
+ * Shown on arrival from the create page: the launch was proposed (with its transaction), and an invitation to pledge
+ * first. `landed` false: the transaction is not on the API yet (sent but not confirmed in time); the page keeps reading.
+ */
+export function ProposedBanner({ proposed, landed, onClose }: { proposed: JustProposed; landed: boolean; onClose?: () => void }) {
+  return (
+    <div role="status" data-testid="launch-proposed" className="mb-6 flex items-start gap-3 rounded-xl border border-yes-400/20 bg-yes-400/[0.05] p-4">
+      {landed ? <CheckCircle2 aria-hidden className="mt-0.5 h-5 w-5 flex-shrink-0 text-yes-400" /> : <Loader2 aria-hidden className="mt-0.5 h-5 w-5 flex-shrink-0 animate-spin text-brand-400" />}
+      <div className="min-w-0 flex-1 text-sm">
+        <p className="font-medium text-white">{landed ? 'Your launch is proposed.' : 'Your launch was sent and is waiting for confirmation.'}</p>
+        <p className="mt-1 text-surface-400">
+          {landed
+            ? 'Be the first to pledge: your pledge sets the opening odds, and you can withdraw it in full until the market opens.'
+            : 'It shows here once the network confirms it, usually within a minute. Then you can pledge first.'}
+        </p>
+        <a href={proposed.explorer} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-brand-400 hover:text-brand-300">
+          View the transaction <ExternalLink aria-hidden className="h-3 w-3" />
+        </a>
+      </div>
+      {onClose && (
+        <button type="button" onClick={onClose} aria-label="Dismiss" className="rounded-md p-1 text-surface-500 transition-colors hover:bg-white/[0.04] hover:text-white">
+          <X aria-hidden className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function Launch() {
   const { marketId = '' } = useParams<{ marketId: string }>()
   const navigate = useNavigate()
+  const location = useLocation()
+  const [proposed, setProposed] = useState<JustProposed | null>(() => proposedOf(location.state))
   const [data, setData] = useState<Loaded | null>(null)
   const [now, setNow] = useState(nowSec)
   const [lock, setLock] = useState<RulesLock | null>(null)
@@ -311,11 +355,13 @@ export function Launch() {
   }, [read])
 
   const funding = data?.launch?.status === 'funding'
+  // Just proposed and not on the API yet (sent, not confirmed in time): read it again every 5 s until it shows.
+  const waiting = proposed !== null && data !== null && !data.launch
   useEffect(() => {
     // The totals, the pledge count and the time left move while it funds; afterwards only the clock does.
-    const t = setInterval(() => (funding ? void read() : setNow(nowSec())), funding ? 15_000 : 30_000)
+    const t = setInterval(() => (funding || waiting ? void read() : setNow(nowSec())), waiting ? 5_000 : funding ? 15_000 : 30_000)
     return () => clearInterval(t)
-  }, [funding, read])
+  }, [funding, waiting, read])
 
   const launch = data?.launch ?? null
   usePageTitle(launch?.metadata?.question)
@@ -354,7 +400,14 @@ export function Launch() {
               </div>
             </div>
           ) : launch ? (
-            <LaunchView launch={launch} now={now} lock={lock} rules={rules} onChanged={() => void read()} />
+            <>
+              {proposed && <ProposedBanner proposed={proposed} landed onClose={() => setProposed(null)} />}
+              <LaunchView launch={launch} now={now} lock={lock} rules={rules} onChanged={() => void read()} />
+            </>
+          ) : proposed ? (
+            <div className="mx-auto max-w-xl">
+              <ProposedBanner proposed={proposed} landed={false} />
+            </div>
           ) : (
             <div className="glass-card mx-auto max-w-xl p-8 text-center" data-testid="launch-missing">
               <h1 className="text-lg font-semibold text-white">{data.error ? 'Could not read this launch' : 'No launch here'}</h1>

@@ -565,6 +565,29 @@ export async function checkLaunchMetadata(deps: Pick<VenueRelayDeps, 'metadataOu
 }
 
 /**
+ * POST /v1/venue/launches (propose): MKT_CREATE's rule on the text, for a launch. The relayer proposes only a text it
+ * stores (and, with the market standards enforced, that passed them), whose market id is not hidden here, and that is
+ * a Yes/No question (a launch opens a two-outcome market). Nothing is signed before.
+ */
+export async function checkProposeMetadata(
+  deps: Pick<VenueRelayDeps, 'metadataOutcomes' | 'metadataChecked' | 'hidden'>,
+  hash: string,
+  marketId: bigint,
+): Promise<void> {
+  const outcomes = await deps.metadataOutcomes(hash);
+  if (outcomes === null) {
+    throw badRequest('metadata_unknown', 'post the market metadata to /v1/venue/metadata first: its hash is unknown here', { hash });
+  }
+  if (deps.metadataChecked && !(await deps.metadataChecked(hash))) throw badRequest('metadata_not_checked', METADATA_NOT_CHECKED, { hash });
+  if (deps.hidden?.has(marketId.toString())) {
+    throw new ApiError(403, 'market_hidden', 'this market is hidden on this server, so its launch is not proposed here', { market_id: marketId.toString() });
+  }
+  if (outcomes !== 2) {
+    throw badRequest('launch_not_binary', `a launch opens a Yes/No market, but this text has ${outcomes} outcome labels`, { outcomes, n: 2 });
+  }
+}
+
+/**
  * LAUNCH_EXIT (TURBO_CLAIM against a launched Market, §2.4): the market settled on use as the program does, final, the
  * winners-first window passed on a resolved market, and what `units` of the side's launch note pay now.
  */

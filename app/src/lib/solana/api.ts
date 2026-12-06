@@ -266,6 +266,17 @@ const CODES: Record<string, [DataError['code'], string] | [DataError['code'], st
   // Shared with MKT_CREATE (its metadata not posted first), so the words fit a market and a launch.
   metadata_unknown: ['relayer-refused', "This market's text is not stored on this server, so its relayer will not act on it.", 'Nothing was spent.'],
   metadata_outcome_mismatch: ['relayer-refused', "This launch's text is not a Yes or No question, so its relayer takes no pledge for it.", 'Nothing was spent.'],
+  // A market's or a launch's times and terms outside the venue's bounds (MKT_CREATE's relay, POST /v1/venue/launches).
+  bad_create_times: ['relayer-refused', "The market's times are outside the venue's limits.", 'Nothing was spent. Check the betting deadline and the resolution deadline, then try again.'],
+  market_exists: ['relayer-refused', 'A market with this exact text already exists.', 'Nothing was spent. Trade that market, or change the text.'],
+  // POST /v1/venue/launches (a crowd launch proposed by the relayer). Each is refused before anything is sent.
+  launch_proposals_disabled: ['relayer-down', 'Crowd launches are turned off on this server right now.', 'Nothing was spent. Fund the market yourself, or try again later.'],
+  market_hidden: ['market-unlisted', 'Veiled does not offer this market, so it cannot launch here.', 'Nothing was spent.'],
+  launch_not_binary: ['relayer-refused', 'A crowd launch opens a Yes or No market, and this text has other outcomes.', 'Nothing was spent.'],
+  bad_launch_times: ['relayer-refused', 'The funding window is outside the venue\'s limits: 1 hour to 14 days from now.', 'Nothing was spent. Check the funding window and try again.'],
+  bad_launch_threshold: ['relayer-refused', 'The funding target is below the venue\'s minimum.', 'Nothing was spent. Raise the funding target and try again.'],
+  launch_rate_limited: ['rate-limited', 'You have proposed several launches in the last hour.', 'Nothing was spent. Try again later.'],
+  launch_budget_exhausted: ['rate-limited', 'The relayer has proposed as many launches as it does in a day.', 'Nothing was spent. Try again tomorrow, or fund the market yourself.'],
 };
 
 /** The SDK's error shape: its class, or anything else carrying a status and a code. */
