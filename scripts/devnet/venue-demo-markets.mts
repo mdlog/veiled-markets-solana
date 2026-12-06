@@ -11,7 +11,7 @@
 //   node scripts/devnet/run.mjs venue-demo-markets --events --review  # the real-world event markets: the AI review only
 //   node scripts/devnet/run.mjs venue-demo-markets --events           # create those whose review is ready (all scores ≥ 7)
 //   node scripts/devnet/run.mjs venue-demo-markets --events --open    # move each untraded one to the AI forecast
-//   add --only=<key>,<key> to create or review just those specs
+//   add --only=<key>,<key> to create, review or open just those specs; --open --resume continues an interrupted open
 //
 // --open asks the resolver for the evidence judge's house forecast (POST /internal/judge with no item, the token in
 // $DEVNET_DIR/ai-internal-token read by path; the same prompt as the public POST /forecast) and makes the private buys
@@ -60,6 +60,8 @@ const FORCE = process.argv.includes('--force');
 const OPEN = process.argv.includes('--open');
 /** --only=key1,key2: limit the run to these specs (saves the review's hourly AI calls). */
 const ONLY = process.argv.find((a) => a.startsWith('--only='))?.slice('--only='.length).split(',').filter(Boolean) ?? null;
+/** --resume: with --open, keep moving a market this script already started to move (its only trades are ours). */
+const RESUME = process.argv.includes('--resume');
 const RESOLVER_URL = (process.env.RESOLVER_URL ?? 'http://127.0.0.1:18791').replace(/\/$/, '');
 const conn = patientConnection(RPC);
 const api = new VeiledApi({ baseUrl: API, timeoutMs: 180_000 });
@@ -68,7 +70,8 @@ const CLUSTER = 1;
 const ARTIFACTS = { wasmUrl: `${REPO}/circuits/build/spend_v2.wasm`, zkeyUrl: `${REPO}/circuits/build/spend_v2_final.zkey` };
 const USDC_CLASS = { kind: KIND.USDC, asset: USDC_ASSET, sub: 0 };
 const LIQUIDITY = 50_000_000n; // per market: deep enough for 25 % parlay leg caps (the live creation fee is spent on top)
-const DEPOSIT = 250_000_000n;
+/** --deposit=<mUSDC>: the private top-up made when the demo user's notes run short (default 250). */
+const DEPOSIT = BigInt(Math.round(Number(process.argv.find((a) => a.startsWith('--deposit='))?.slice('--deposit='.length) ?? '250') * 1e6));
 const OUT = EVENTS ? `${DIR}/venue-event-markets.json` : `${DIR}/venue-demo-markets.json`;
 const utc = (iso: string) => BigInt(Date.parse(iso) / 1000);
 const DAY = 86_400n;
@@ -348,6 +351,79 @@ const EVENT_SPECS: Spec[] = [
     resolutionDeadline: utc('2026-12-14T00:00:00Z'),
     category: 4,
   },
+
+  // Politics and culture, 6 Dec 2026: trading runs about 4 days (Sarawak, the Hot 100 of 19 December) or about 8 days
+  // (the Avengers: Doomsday opening). Each source passed /check-source on 6 Dec 2026.
+  {
+    key: 'sarawak-2026-gps-76',
+    question: 'Will Gabungan Parti Sarawak (GPS) win at least 76 of the 82 seats in the Sarawak state election of 12 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if candidates standing for Gabungan Parti Sarawak (GPS: PBB, SUPP, PRS and PDP) win 76 or more of the 82 seats of the Sarawak State Legislative Assembly in the 13th Sarawak state election, polling on 12 December 2026, else No. The 29 seats the Election Commission (SPR) declared GPS won unopposed on 28 November count. The party label the source gives each winner decides; a winner who joins GPS after polling day does not count. The deciding source is the summary of the BERNAMA Election Portal page for PRN Sarawak 2026, the national news agency's relay of SPR results: its official ("Rasmi") seat total for GPS; unofficial ("Tidak Rasmi") early counts do not count. Results are expected late on 12 December (about 10:00-16:00 UTC). If polling in a seat is deferred past 12 December, the market waits for it until the resolution deadline; if a seat is still undeclared then, the declared seats decide only if they already settle it (GPS at 76 or more: Yes; GPS unable to reach 76: No), else no outcome is voted and the market is cancelled, as it is if the whole election is postponed. Background: GPS won 76 of 82 seats in 2021; it now needs 47 of the 53 contested seats. Later court petitions are ignored. Trading closes at 07:00 UTC on 10 December 2026. ${TOY}`,
+    resolutionSource: 'https://election.bernama.com/prn/sarawak/2026/',
+    closeTs: utc('2026-12-10T07:00:00Z'),
+    resolutionDeadline: utc('2026-12-19T00:00:00Z'),
+    category: 1,
+  },
+  {
+    key: 'hot100-dec19-mariah',
+    question: 'Will Mariah Carey\'s "All I Want for Christmas Is You" be No. 1 on the Billboard Hot 100 dated 19 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if the song at No. 1 on the Billboard Hot 100 chart dated 19 December 2026 is "All I Want for Christmas Is You" by Mariah Carey, in any version Billboard credits to it, else No. The chart date decides, not the day the chart is published; the Hot 100 has one No. 1, so there are no ties. The deciding source is the English Wikipedia article "List of Billboard Hot 100 number ones of 2026": its table of number ones gives each chart date with its No. 1 song, and its lead names the latest chart date (today "December 5", with "Choosin' Texas" by Ella Langley). The row for December 19 is added when Billboard publishes that chart, expected 14-15 December 2026, and is read at least 24 hours after it first appears. If no Hot 100 dated 19 December 2026 is published by the resolution deadline, no outcome is voted and the market is cancelled. Trading closes at 07:00 UTC on 10 December 2026, before the chart's tracking week (4-10 December) ends and five days before Billboard reveals its top 10. Background: on the chart dated 5 December 2026 the song rose to No. 2, behind "Choosin' Texas"; the chart dated 12 December is published around 8 December. ${TOY}`,
+    resolutionSource: 'https://en.wikipedia.org/wiki/List_of_Billboard_Hot_100_number_ones_of_2026',
+    closeTs: utc('2026-12-10T07:00:00Z'),
+    resolutionDeadline: utc('2026-12-24T00:00:00Z'),
+    category: 4,
+  },
+  {
+    key: 'avengers-doomsday-record-opening',
+    question: "Will Avengers: Doomsday beat Spider-Man: Brand New Day's $360.1 million record for the biggest domestic opening weekend?",
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if Avengers: Doomsday (Marvel Studios / Disney), released in North America on Friday 18 December 2026, ranks No. 1 on Box Office Mojo's all-time domestic Top Opening Weekends chart with an opening above Spider-Man: Brand New Day's $360,091,572 (the record today, from 31 July 2026), else No. The opening is the Friday 18 - Sunday 20 December 2026 domestic (US and Canada) gross, Thursday previews included, as Box Office Mojo records it. The deciding source is that chart, read at or after 00:00 UTC on 22 December 2026, once Monday's actual figures replace Sunday's studio estimates; the actuals shown then decide, and later revisions are ignored. If the film's domestic release moves off 18 December 2026, no outcome is voted and the market is cancelled. Background: published tracking ranges from about $260 million to $450 million, with Box Office Pro at $370-400 million. Trading closes at 07:00 UTC on 14 December 2026, before previews begin. ${TOY}`,
+    resolutionSource: 'https://www.boxofficemojo.com/chart/top_opening_weekend/',
+    closeTs: utc('2026-12-14T07:00:00Z'),
+    resolutionDeadline: utc('2026-12-29T00:00:00Z'),
+    category: 4,
+  },
+  {
+    key: 'boxoffice-2026w50-no1',
+    question: 'Which film will be No. 1 at the domestic box office on the weekend of 11-13 December 2026?',
+    outcomeLabels: ['Sunrise on the Reaping', 'Zero A.D.', 'Hexed', 'Another film'],
+    description: `Resolves to the film ranked No. 1 on Box Office Mojo's domestic (US and Canada) weekend chart for 2026 weekend 50, Friday 11 - Sunday 13 December 2026, by three-day weekend gross. "Sunrise on the Reaping" is The Hunger Games: Sunrise on the Reaping (Lionsgate), "Zero A.D." is Zero A.D.: The Birth of Christ (Angel Studios, opening wide on 11 December), "Hexed" is Disney's Hexed; any other film is "Another film". The deciding source is that weekend chart (Rank 1), read at or after 00:00 UTC on 15 December 2026, once Monday's actual figures replace Sunday's studio estimates; the ranking shown then decides, and later revisions are ignored. The page shows "No data available" until the weekend's figures arrive; the chart for weekend 48 (boxofficemojo.com/weekend/2026W48/) shows the layout. If the chart has no data for that weekend by the resolution deadline, no outcome is voted and the market is cancelled. Background: on 27-29 November Sunrise on the Reaping was No. 1 for the third weekend with $56.2 million (down 52.9%), ahead of Focker In-Law ($25.6 million) and Hexed ($20.1 million); Box Office Pro tracks Zero A.D. at a $10-15 million opening. Trading closes at 07:00 UTC on 10 December 2026, before Thursday previews. ${TOY}`,
+    resolutionSource: 'https://www.boxofficemojo.com/weekend/2026W50/',
+    closeTs: utc('2026-12-10T07:00:00Z'),
+    resolutionDeadline: utc('2026-12-22T00:00:00Z'),
+    category: 4,
+  },
+  {
+    key: 'indonesia-vp-2026',
+    question: 'Who will the MPR elect Vice President of Indonesia at the plenary set for 11 December 2026: Sugiono or Amran Sulaiman?',
+    outcomeLabels: ['Sugiono', 'Amran Sulaiman'],
+    description: `Resolves to the candidate the People's Consultative Assembly (MPR) declares elected Vice President of Indonesia, for the rest of the 2024-2029 term, at its plenary session (Sidang Paripurna) set for Friday 11 December 2026, or at a postponed session held by 18 December 2026. The seat has been vacant since Gibran Rakabuming Raka resigned on 12 November 2026; on 2 December the MPR confirmed the two candidates President Prabowo Subianto proposed, Amran Sulaiman (No. 1) and Sugiono (No. 2). Election by consensus (musyawarah mufakat, the mechanism the MPR's ad hoc committee prefers) or by a vote of the 732 members both count, and the candidate declared elected decides, whether or not he is sworn in that day; if one candidate withdraws and the MPR elects the other, the market resolves to the other. The deciding source is the MPR's own news page (mpr.go.id/berita), the official record of the assembly: its headlines dated 11 to 18 December 2026 that say the MPR declared or determined a candidate elected Vice President (for example "MPR RI Tetapkan ... sebagai Wakil Presiden"), read at least 12 hours after the plenary ends. A headline that only reports the nomination, the candidates' speeches or the voting procedure does not count. If headlines conflict, the one reporting the plenary's formal decision decides. If the plenary is not held by 18 December 2026, or the MPR declares neither candidate elected, or no such headline appears by the resolution deadline, no outcome is voted and the market is cancelled. Background: on 3 December PDI-P signalled support for candidate No. 2; a Median survey on 4 December found 46.9% of respondents rated Amran fit for the post. Trading closes at 17:00 UTC on 10 December 2026 (00:00 WIB on 11 December). ${TOY}`,
+    resolutionSource: 'https://www.mpr.go.id/berita',
+    closeTs: utc('2026-12-10T17:00:00Z'),
+    resolutionDeadline: utc('2026-12-23T00:00:00Z'),
+    category: 1,
+  },
+  {
+    key: 'senate-fy27-funding-dec10-11',
+    question: 'Will the Senate pass a government funding bill in a roll call vote on 10 or 11 December 2026, as current funding runs out?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if the U.S. Senate's official list of roll call votes for the 119th Congress, 2nd session, shows a vote dated 10 or 11 December 2026 whose result is "Passed" or "Agreed to" on final Senate passage of a bill or joint resolution making appropriations for fiscal year 2027, either a stopgap (continuing appropriations) or full-year funding, else No; a passage dated before 10 December, or on 12 December or later, resolves No. Final passage means a vote "On Passage of the Bill", "On the Joint Resolution", "On the Motion to Concur in the House Amendment" or "On the Conference Report" whose description says the measure makes continuing or full-year appropriations for fiscal year 2027. Cloture votes, motions to proceed and votes on amendments do not count, and a measure passed by voice vote or unanimous consent has no roll call and does not count. The market is about Senate passage only, not enactment. Dates are as the list gives them (Washington time); the newest votes are listed first. The deciding source is that list, read at or after 06:00 UTC on 12 December 2026. If the list is unreachable until the resolution deadline, no outcome is voted and the market is cancelled. Background: a stopgap enacted in September 2026 funds the government through 11 December 2026; the newest vote on the list on 6 December is No. 293, of 3 December. Trading closes at 05:00 UTC on 10 December 2026 (midnight in Washington), when the window opens. ${TOY}`,
+    resolutionSource: 'https://www.senate.gov/legislative/LIS/roll_call_lists/vote_menu_119_2.htm',
+    closeTs: utc('2026-12-10T05:00:00Z'),
+    resolutionDeadline: utc('2026-12-19T00:00:00Z'),
+    category: 1,
+  },
+  {
+    key: 'senate-fy27-full-year-dec14-23',
+    question: 'Will the Senate pass full-year fiscal 2027 funding for the whole federal government in a roll call vote between 14 and 23 December 2026?',
+    outcomeLabels: ['Yes', 'No'],
+    description: `Resolves Yes if the U.S. Senate's official list of roll call votes for the 119th Congress, 2nd session, shows a vote dated 14 to 23 December 2026 whose result is "Passed" or "Agreed to" on final Senate passage of one bill or joint resolution that funds every federal agency through 30 September 2027, the end of fiscal year 2027, else No; a passage dated before 14 December resolves No. It may be an omnibus of all twelve regular appropriations bills, a full-year continuing resolution, or a package that combines full-year bills for some agencies with a full-year continuing resolution for the rest. A stopgap ending before 30 September 2027 or a minibus that leaves any agency unfunded for the full year does not count. Final passage means a vote "On Passage of the Bill", "On the Joint Resolution", "On the Motion to Concur in the House Amendment" or "On the Conference Report"; cloture votes, motions to proceed and votes on amendments do not count, and a measure passed by voice vote or unanimous consent has no roll call and does not count. The market is about Senate passage only, not enactment. Dates are as the list gives them (Washington time); the newest votes are listed first, and each links to its vote page with the measure's title. The deciding source is that list, read at or after 06:00 UTC on 24 December 2026. If the list is unreachable until the resolution deadline, no outcome is voted and the market is cancelled. Background: a stopgap enacted in September 2026 runs through 11 December 2026; Congress is in its lame-duck session after the 3 November midterms. Trading closes at 05:00 UTC on 14 December 2026 (midnight in Washington), when the window opens. ${TOY}`,
+    resolutionSource: 'https://www.senate.gov/legislative/LIS/roll_call_lists/vote_menu_119_2.htm',
+    closeTs: utc('2026-12-14T05:00:00Z'),
+    resolutionDeadline: utc('2027-01-02T00:00:00Z'),
+    category: 1,
+  },
 ];
 
 /** The latest BTC/USD price from its Pyth PriceUpdateV2 account (the turbo feed's), in whole dollars. */
@@ -530,13 +606,18 @@ async function existingMarkets(): Promise<{ id: string; question: string }[]> {
 async function review(spec: Spec): Promise<Review> {
   const iso = (t: bigint) => new Date(Number(t) * 1000).toISOString();
   const existing = await existingMarkets();
+  // POST /review takes at most 4 KB: shorten the open markets' questions, then send fewer of them, to fit.
+  const bodyOf = (list: { id: string; question: string }[]) => JSON.stringify({
+    question: spec.question, rules: spec.description, source: spec.resolutionSource, closes_at: iso(spec.closeTs), resolution_deadline_at: iso(spec.resolutionDeadline),
+    ...(list.length ? { existing: list } : {}),
+  });
+  let list = existing;
+  if (Buffer.byteLength(bodyOf(list)) > 4000) list = list.map((m) => ({ id: m.id, question: m.question.slice(0, 90) }));
+  while (list.length && Buffer.byteLength(bodyOf(list)) > 4000) list = list.slice(0, -1);
   const r = await fetch(`${RESOLVER_URL}/review`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      question: spec.question, rules: spec.description, source: spec.resolutionSource, closes_at: iso(spec.closeTs), resolution_deadline_at: iso(spec.resolutionDeadline),
-      ...(existing.length ? { existing } : {}),
-    }),
+    body: bodyOf(list),
   });
   const j = (await r.json()) as Review & { error?: string };
   if (!r.ok || !j.scores) throw new Error(`${spec.key}: review answered ${r.status}${j.error ? `: ${j.error}` : ''}`);
@@ -550,8 +631,26 @@ interface Forecast { bps: number[]; reasoning: string; model: string; promptSha2
 async function houseForecast(spec: Spec, marketId: string): Promise<Forecast> {
   const all: Record<string, Forecast> = existsSync(FORECASTS) ? JSON.parse(readFileSync(FORECASTS, 'utf8')) : {};
   if (all[spec.key]) return all[spec.key]!;
-  const token = readFileSync(`${DIR}/ai-internal-token`, 'utf8').trim();
   const at = new Date().toISOString();
+  if (/^https:/.test(RESOLVER_URL)) {
+    // The site's resolver (RESOLVER_URL=https://veiledmarkets.xyz/ai): its public POST /forecast, the same house
+    // forecast the judge refreshes from; /internal/judge is not reachable through the site.
+    const iso = (t: bigint) => new Date(Number(t) * 1000).toISOString();
+    const r = await fetch(`${RESOLVER_URL}/forecast`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        market_id: marketId, question: spec.question, outcomes: spec.outcomeLabels, rules: spec.description, source: spec.resolutionSource,
+        closes_at: iso(spec.closeTs), resolution_deadline_at: iso(spec.resolutionDeadline),
+      }),
+    });
+    const j = (await r.json()) as { bps?: number[]; reasoning?: string; model?: string; prompt_sha256?: string; error?: string };
+    if (!r.ok || !j.bps) throw new Error(`${spec.key}: forecast answered ${r.status}${j.error ? `: ${j.error}` : ''}`);
+    const f = { bps: j.bps, reasoning: j.reasoning ?? '', model: j.model ?? '', promptSha256: j.prompt_sha256 ?? '', at };
+    writeFileSync(FORECASTS, JSON.stringify({ ...all, [spec.key]: f }, null, 2));
+    return f;
+  }
+  const token = readFileSync(`${DIR}/ai-internal-token`, 'utf8').trim();
   const r = await fetch(`${RESOLVER_URL}/internal/judge`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-internal-token': token },
@@ -612,7 +711,7 @@ async function openAtForecast(m: { key: string; market: string; marketId: string
     });
     const first = plan.buys[0];
     if (!first) return void console.log(`${m.key}: at ${label(plan.prices)}, the forecast (target ${label(plan.target)})`);
-    if (i === 0 && BigInt(v.trades) > 0n) return void console.log(`${m.key}: already traded; not opened`);
+    if (i === 0 && BigInt(v.trades) > 0n && !RESUME) return void console.log(`${m.key}: already traded; not opened`);
     const sig = await privateBuy(m.key, new PublicKey(m.market), BigInt(m.marketId), first.outcome, first.amountIn);
     console.log(`${m.key}: buy ${spec.outcomeLabels[first.outcome - 1]} ${Number(first.amountIn) / 1e6} mUSDC (${plan.buys.length - 1} more planned): ${explorer(sig)}`);
     const before = v.reserves.join();
@@ -669,7 +768,11 @@ async function main() {
     created.push({ ...(await create(s)), ...(r ? { review: r } : {}) });
     writeFileSync(OUT, JSON.stringify({ at: new Date().toISOString(), markets: created }, null, 2));
   }
-  if (OPEN) for (const m of created as { key: string; market: string; marketId: string }[]) await openAtForecast(m);
+  if (OPEN) {
+    for (const m of created as { key: string; market: string; marketId: string }[]) {
+      if (!ONLY || ONLY.includes(m.key)) await openAtForecast(m);
+    }
+  }
   console.log(JSON.stringify({ venueDemoMarkets: 'done', report: OUT }));
 }
 
