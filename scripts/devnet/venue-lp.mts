@@ -7,6 +7,7 @@
 //   node scripts/devnet/run.mjs venue-lp add <market id> <mUSDC>     # LP_ADD to an open market (price unchanged)
 //   node scripts/devnet/run.mjs venue-lp status                      # finished markets, the user's LP and winning share notes
 //   node scripts/devnet/run.mjs venue-lp withdraw <market id>        # LP_WITHDRAW every LP note of that market
+//   node scripts/devnet/run.mjs venue-lp redeem <market id>          # MKT_REDEEM every winning share note of that market
 //
 // LP notes come in two classes (the note's sub): LP_ADD mints regular LP (sub 0), MKT_CREATE the creator's founder LP
 // (sub 1), which also takes the market's creator fee. LP_WITHDRAW names the class as its side; withdraw does both.
@@ -114,6 +115,41 @@ async function status() {
   }
 }
 
+/** Relays one private spend of `note` (LP_WITHDRAW or MKT_REDEEM) and checks it on chain. */
+async function spendNote(p: {
+  what: string; note: OwnedNote; trees: TreeSet; action: number; name: 'lp_withdraw' | 'mkt_redeem'; side: number;
+  market: PublicKey; marketId: bigint;
+}) {
+  const cfg = await again('config', () => api.config());
+  const q = await again('quote', () => api.quote({ action: p.name, amount: p.note.amount, market: p.market.toBase58(), side: p.side, slippageBps: 300 }));
+  console.log(`..  ${p.what}: expected ${usdc(q.expected_output)}, relayer fee ${usdc(q.relayer_fee)}`);
+  const plan = planTransact({
+    keys, tree: p.trees.get(p.note.tree), notes: [p.note], action: p.action, side: p.side, market: p.market, marketId: p.marketId,
+    outAmount: p.note.amount, fee: BigInt(q.relayer_fee), maxFee: BigInt(cfg.fees.max_fee!),
+    // A redeem pays the fixed 1 mUSDC a share: the program takes no minimum.
+    minOutput: p.action === ACTION.MKT_REDEEM ? 0n : BigInt(q.min_output),
+    recipient: null, programId: PROGRAM_ID, cluster: CLUSTER, feeRecipient: cfg.relayer.fee_account!,
+    validUntil: BigInt(q.valid_until_suggested), now: BigInt(await chainNow()),
+  });
+  const proof = await proveSpend(plan.built.inputs, ARTIFACTS);
+  const res = await again('relay', () => api.relay(toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, p.market)));
+  const label = p.name === 'mkt_redeem' ? 'MKT_REDEEM' : 'LP_WITHDRAW';
+  ok(res.status === 'confirmed', `${label} relayed`);
+  const tx = await waitFor(`transaction ${res.signature}`, () => conn.getTransaction(res.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }));
+  ok(!tx.meta?.err, `${label} succeeded on chain`);
+  const msg = tx.transaction.message;
+  const wire = Buffer.from(msg.serialize());
+  const loaded = [...(tx.meta?.loadedAddresses?.writable ?? []), ...(tx.meta?.loadedAddresses?.readonly ?? [])];
+  const has = (k: PublicKey) => [...msg.staticAccountKeys, ...loaded].some((a) => a.equals(k)) || wire.includes(Buffer.from(k.toBytes()));
+  ok(!has(user.publicKey) && !has(userUsdc), "relayer-signed; the user's key and mUSDC account appear nowhere in the transaction");
+  const leaves = eventsFromTransaction(tx).find((e): e is LeavesEvent => e.name === 'Leaves');
+  ok(leaves, 'Leaves event decoded');
+  await waitFor(`indexer at ${leaves.index + 2n} leaves`, async () => (await api.treeRoot()).next_index >= Number(leaves.index + 2n));
+  const events = parseVenueEvents(tx.meta?.logMessages ?? [], VENUE_PROGRAM_ID).map((e) => e.name);
+  console.log(`ok  ${explorer(res.signature)} [${events.join(', ')}]`);
+}
+const byAmount = (a: OwnedNote, b: OwnedNote) => (b.amount > a.amount ? 1 : -1);
+
 async function withdraw(id: string) {
   const m = await venueMarket(id);
   ok(m.status === 'resolved' || m.status === 'cancelled', `market ${id} is ${m.status}`);
@@ -123,7 +159,6 @@ async function withdraw(id: string) {
   for (;;) {
     const { trees, notes } = await sync();
     // Regular LP first, then the founder LP (side = the note's class).
-    const byAmount = (a: OwnedNote, b: OwnedNote) => (b.amount > a.amount ? 1 : -1);
     const note = [LP_CLASS.REGULAR, LP_CLASS.FOUNDER].map((sub) => unspent(notes, KIND.LP, marketId, sub).sort(byAmount)[0]).find((n) => n);
     if (!note) {
       console.log(`--  no LP note of market ${id} left in the demo user's wallet`);
@@ -131,30 +166,27 @@ async function withdraw(id: string) {
     }
     const side = note.sub;
     const what = side === LP_CLASS.FOUNDER ? 'creator (founder) LP units' : 'LP units';
-    const cfg = await again('config', () => api.config());
-    const q = await again('quote', () => api.quote({ action: 'lp_withdraw', amount: note.amount, market: market.toBase58(), side, slippageBps: 300 }));
-    console.log(`..  LP_WITHDRAW ${note.amount} ${what}: expected ${usdc(q.expected_output)}, relayer fee ${usdc(q.relayer_fee)}`);
-    const plan = planTransact({
-      keys, tree: trees.get(note.tree), notes: [note], action: ACTION.LP_WITHDRAW, side, market, marketId,
-      outAmount: note.amount, fee: BigInt(q.relayer_fee), maxFee: BigInt(cfg.fees.max_fee!), minOutput: BigInt(q.min_output),
-      recipient: null, programId: PROGRAM_ID, cluster: CLUSTER, feeRecipient: cfg.relayer.fee_account!,
-      validUntil: BigInt(q.valid_until_suggested), now: BigInt(await chainNow()),
-    });
-    const proof = await proveSpend(plan.built.inputs, ARTIFACTS);
-    const res = await again('relay', () => api.relay(toRelayRequest(withProof(plan, proof.proof128), plan.nf1, plan.nf2, market)));
-    ok(res.status === 'confirmed', `LP_WITHDRAW relayed`);
-    const tx = await waitFor(`transaction ${res.signature}`, () => conn.getTransaction(res.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }));
-    ok(!tx.meta?.err, 'LP_WITHDRAW succeeded on chain');
-    const msg = tx.transaction.message;
-    const wire = Buffer.from(msg.serialize());
-    const loaded = [...(tx.meta?.loadedAddresses?.writable ?? []), ...(tx.meta?.loadedAddresses?.readonly ?? [])];
-    const has = (k: PublicKey) => [...msg.staticAccountKeys, ...loaded].some((a) => a.equals(k)) || wire.includes(Buffer.from(k.toBytes()));
-    ok(!has(user.publicKey) && !has(userUsdc), "relayer-signed; the user's key and mUSDC account appear nowhere in the transaction");
-    const leaves = eventsFromTransaction(tx).find((e): e is LeavesEvent => e.name === 'Leaves');
-    ok(leaves, 'Leaves event decoded');
-    await waitFor(`indexer at ${leaves.index + 2n} leaves`, async () => (await api.treeRoot()).next_index >= Number(leaves.index + 2n));
-    const events = parseVenueEvents(tx.meta?.logMessages ?? [], VENUE_PROGRAM_ID).map((e) => e.name);
-    console.log(`ok  ${explorer(res.signature)} [${events.join(', ')}]`);
+    await spendNote({ what: `LP_WITHDRAW ${note.amount} ${what}`, note, trees, action: ACTION.LP_WITHDRAW, name: 'lp_withdraw', side, market, marketId });
+  }
+  const after = await venueMarket(id);
+  console.log(`market ${id}: pool LP ${after.total_lp}, collateral ${usdc(after.collateral)}`);
+}
+
+/** Redeems every winning share note the demo user holds in a resolved market (1 mUSDC a share, into a private note). */
+async function redeem(id: string) {
+  const m = await venueMarket(id);
+  ok(m.status === 'resolved' && m.winner != null, `market ${id} is resolved (winning outcome ${m.winner})`);
+  const winner = m.winner!;
+  const market = new PublicKey(m.market);
+  const marketId = BigInt(m.market_id);
+  for (;;) {
+    const { trees, notes } = await sync();
+    const note = unspent(notes, KIND.VENUE_SHARES, marketId, winner).sort(byAmount)[0];
+    if (!note) {
+      console.log(`--  no winning share note of market ${id} left in the demo user's wallet`);
+      break;
+    }
+    await spendNote({ what: `MKT_REDEEM ${note.amount} shares of outcome ${winner}`, note, trees, action: ACTION.MKT_REDEEM, name: 'mkt_redeem', side: winner, market, marketId });
   }
   const after = await venueMarket(id);
   console.log(`market ${id}: pool LP ${after.total_lp}, collateral ${usdc(after.collateral)}`);
@@ -235,8 +267,9 @@ const [cmd, id, arg] = process.argv.slice(2);
 (cmd === 'status' ? status()
   : cmd === 'balance' ? balance()
   : cmd === 'withdraw' && id ? withdraw(id)
+  : cmd === 'redeem' && id ? redeem(id)
   : cmd === 'add' && id && arg ? add(id, arg)
-  : Promise.reject(new Error('usage: venue-lp balance | add <market id> <mUSDC> | status | withdraw <market id>')))
+  : Promise.reject(new Error('usage: venue-lp balance | add <market id> <mUSDC> | status | withdraw <market id> | redeem <market id>')))
   .catch((e) => {
     console.error(e instanceof Error ? e.stack ?? e.message : e);
     process.exitCode = 1;
