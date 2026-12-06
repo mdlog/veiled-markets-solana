@@ -16,7 +16,7 @@ import type { HistoryEntry, OwnedNote, PositionView } from '@/lib/solana/engine'
 import { useRadarWallet } from '@/lib/solana/market-hooks'
 import type { Market } from '@/lib/solana/types'
 import { useVault } from '@/lib/solana/vault'
-import { FEATURES, KIND, LP_CLASS } from '@/lib/solana/config'
+import { FEATURES, KIND } from '@/lib/solana/config'
 import { CREATOR_LP_NOTE } from '@/lib/solana/lp-records'
 import { listVenueMarkets, venueDisplay } from '@/lib/solana/venue'
 import { claimTurbo, readTurboRound, sideName, turboDue, type TurboDue } from '@/lib/solana/turbo'
@@ -26,7 +26,6 @@ import {
 } from '@/lib/solana/evidence'
 import { usePrivateConfig } from '@/lib/solana/mode'
 import type { VenueMarketSummary } from '@/lib/solana/venue'
-import type { VenueStatus } from '@veiled/sdk/api/types'
 import { explainError } from '@/lib/solana/errors'
 import { claimVenuePosition } from '@/lib/solana/executor'
 import { readRefundLedger, refundOf } from '@/lib/solana/venue-refund'
@@ -41,6 +40,9 @@ import { positionType, type PositionFilter } from '@/lib/solana/position-type'
 import { useBetsStore } from '@/lib/store'
 import { isKnownTime } from '@/lib/solana/exact-time'
 import type { PositionTimes } from '@/lib/solana/position-times'
+import {
+  launchLabels, launchQuestion, launchSide, lpSide, isFounderLp, turboSide, venueMarketName, venueSide, type VenueName,
+} from '@/lib/solana/position-names'
 import { Dialog } from './Dialog'
 import { ExactTime } from './ExactTime'
 import { SideText } from './market-bits'
@@ -72,21 +74,17 @@ function Card({ title, children, className, label }: { title: string; children: 
   )
 }
 
-/** A venue market as Portfolio names it: its question, outcome labels, prices, and whether it is final. */
-export interface VenueName {
-  id: string
-  name: string
-  labels: string[]
-  prices: number[]
-  status: VenueStatus | null
-  winner: number | null
-  /** Unix seconds it resolved or was cancelled, when it is final. */
-  resolvedAt: number | null
-}
+/** A venue market as Portfolio names it (lib/solana/position-names): its question, outcome labels, prices, and whether it is final. */
+export type { VenueName }
 
-/** The venue markets by decimal id (empty while the venue flag is off); read again whenever `version` changes. */
-export function useVenueNames(version?: unknown): Map<string, VenueName> {
+/**
+ * The venue markets by decimal id, and whether the first read is done (`ready`: read, failed, or the venue flag is
+ * off, so a name missing from the map will not come); read again whenever `version` changes. The Dashboard's Your
+ * positions widget waits for `ready` before it names a venue position, so it never shows a placeholder name first.
+ */
+export function useVenueNameList(version?: unknown): { names: Map<string, VenueName>; ready: boolean } {
   const [names, setNames] = useState<Map<string, VenueName>>(new Map())
+  const [ready, setReady] = useState(!FEATURES.venueMarkets)
   useEffect(() => {
     if (!FEATURES.venueMarkets) return
     let live = true
@@ -95,18 +93,23 @@ export function useVenueNames(version?: unknown): Map<string, VenueName> {
         if (!live) return
         setNames(new Map(list.map((m) => {
           const d = venueDisplay(m)
-          return [m.market_id, { id: m.market_id, name: d.question, labels: d.labels, prices: m.prices, status: m.status, winner: m.winner, resolvedAt: m.resolved_at }]
+          return [m.market_id, {
+            id: m.market_id, name: d.question, labels: d.labels, prices: m.prices, status: m.status, winner: m.winner, resolvedAt: m.resolved_at,
+            category: d.category,
+          }]
         })))
       })
       .catch(() => undefined)
+      .finally(() => { if (live) setReady(true) })
     return () => { live = false }
   }, [version])
-  return names
+  return { names, ready }
 }
 
-/** "Outcome label" for a venue share note, "LP units" for an LP note. */
-const venueSide = (v: VenueName | undefined, outcome: number | undefined) =>
-  !outcome ? 'LP units' : (v?.labels[outcome - 1] ?? `Outcome ${outcome}`)
+/** The venue markets by decimal id (empty while the venue flag is off); read again whenever `version` changes. */
+export function useVenueNames(version?: unknown): Map<string, VenueName> {
+  return useVenueNameList(version).names
+}
 
 // ------------------------------------------------------------------ positions
 
@@ -316,7 +319,7 @@ function VenueRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | un
       hidden={hidden(state)}
       times={p.times}
       attrs={{ 'data-testid': 'venue-position', 'data-market': p.marketId, 'data-state': state }}
-      name={<Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{v?.name ?? `Venue market #${p.marketId}`}</Link>}
+      name={<Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{venueMarketName(v, p.marketId)}</Link>}
       detail={detail}
       tone={state === 'claim' || state === 'claimed' ? 'win' : state === 'refund' ? 'refund' : 'muted'}
       side={venueSide(v, outcome)}
@@ -338,15 +341,15 @@ function VenueRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | un
  */
 function LpRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | undefined; hidden: (s: RowState) => boolean; report: Report }) {
   useReport(report, positionKey(p), { state: 'open', value: null, claim: null })
-  const founder = p.kind === KIND.LP && p.outcome === LP_CLASS.FOUNDER
+  const founder = isFounderLp(p)
   return (
     <PositionRow
       hidden={hidden('open')}
       times={p.times}
       attrs={{ 'data-testid': 'lp-position', 'data-market': p.marketId, ...(founder ? { 'data-lp-class': 'creator' } : {}) }}
-      name={<Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{v?.name ?? `Venue market #${p.marketId}`}</Link>}
+      name={<Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{venueMarketName(v, p.marketId)}</Link>}
       detail={founder ? `${CREATOR_LP_NOTE} Withdraw it from the market's Liquidity tab.` : "Liquidity: withdraw it from the market's Liquidity tab."}
-      side={founder ? 'Creator LP' : 'LP units'}
+      side={lpSide(p)}
       size={formatShares(p.shares)}
       price="—"
       value="—"
@@ -416,8 +419,6 @@ function ParlayRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowStat
     />
   )
 }
-
-const turboSide = (outcome: number | undefined) => (outcome === 2 ? 'DOWN' : 'UP')
 
 /** What the row says a stake is owed, in words. */
 function dueText(due: TurboDue, closeTs: number | null): string {
@@ -495,10 +496,6 @@ function TurboRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowState
   )
 }
 
-/** The side of a launch pledge, by the launch's own labels when known. */
-const launchSide = (labels: readonly string[] | undefined, outcome: number | undefined) =>
-  (outcome === 2 ? labels?.[1] ?? 'No' : labels?.[0] ?? 'Yes')
-
 /**
  * A launch pledge (kind 4 through the turbo alias, LAUNCH-DESIGN §7). It never takes a turbo row, whose round read and
  * claim would not fit it. While the launch funds, after its deadline or once cancelled, the row withdraws it 1:1
@@ -533,8 +530,8 @@ function LaunchRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | u
     const r = await claimLaunch({ launch: l, action: act.action, side, on: (e) => on(stepOf(e.step)) })
     return r.result.signature
   })
-  const labels = l?.metadata?.outcomeLabels?.length === 2 ? l.metadata.outcomeLabels : v?.labels
-  const question = l?.metadata?.question || v?.name || `Launch #${p.marketId}`
+  const labels = launchLabels(l, v)
+  const question = launchQuestion(l, v, p.marketId)
   const opened = l?.status === 'graduated' && FEATURES.venueMarkets
   const state: RowState = c.claimed ? 'claimed' : launchPledgeState(due, l !== undefined)
   const amount = act?.amount ?? null
@@ -663,7 +660,7 @@ function EvidenceRow({ p, venues, hidden, report }: { p: PositionView; venues: M
     notice: isClaimable(state)
       ? {
           type: 'evidence', key, shares: p.shares, itemId, state, amount: receive,
-          question: v?.name ?? (marketId ? `Venue market #${marketId}` : `Evidence item ${itemId.slice(0, 8)}…`),
+          question: marketId ? venueMarketName(v, marketId) : `Evidence item ${itemId.slice(0, 8)}…`,
           time: v?.resolvedAt ?? null,
         }
       : null,
@@ -674,7 +671,7 @@ function EvidenceRow({ p, venues, hidden, report }: { p: PositionView; venues: M
       times={p.times}
       attrs={{ 'data-testid': 'evidence-position', 'data-item': itemId, 'data-state': c.claimed ? 'claimed' : (due?.state ?? 'unknown') }}
       name={marketId
-        ? <Link to={`/market/${marketId}`} className="hover:text-brand-300">{v?.name ?? `Venue market #${marketId}`}</Link>
+        ? <Link to={`/market/${marketId}`} className="hover:text-brand-300">{venueMarketName(v, marketId)}</Link>
         : <span>Evidence item {itemId.slice(0, 8)}…</span>}
       detail={
         <>
@@ -805,7 +802,7 @@ export function History({ history, byId, multiTree, venues }: { history: History
                 {(h.kind === 'deposit' || h.kind === 'withdraw') && formatUsdc(h.usdc)}
               </p>
               {m && <p className="truncate text-xs text-surface-500">{m.name}</p>}
-              {h.venue && <p className="truncate text-xs text-surface-500">{v?.name ?? `Venue market #${h.marketId}`}</p>}
+              {h.venue && <p className="truncate text-xs text-surface-500">{venueMarketName(v, String(h.marketId))}</p>}
               {h.turbo && h.market && (
                 <Link to={`/verify/turbo/${h.market}`} className="truncate text-xs text-surface-500 hover:text-brand-300">Turbo round {h.market.slice(0, 6)}…</Link>
               )}
@@ -814,7 +811,7 @@ export function History({ history, byId, multiTree, venues }: { history: History
               {h.evidence && h.marketId && (() => {
                 const id = evidenceMarketOf(h.marketId)
                 return id ? (
-                  <Link to={`/market/${id}`} className="block truncate text-xs text-surface-500 hover:text-brand-300">{venues.get(id)?.name ?? `Venue market #${id}`}</Link>
+                  <Link to={`/market/${id}`} className="block truncate text-xs text-surface-500 hover:text-brand-300">{venueMarketName(venues.get(id), id)}</Link>
                 ) : null
               })()}
             </div>

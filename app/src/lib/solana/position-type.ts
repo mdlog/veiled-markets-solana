@@ -12,6 +12,11 @@ export type PositionFilter = 'all' | PositionType;
 /** The types in the order the filter lists them. */
 export const POSITION_TYPES: readonly PositionType[] = ['markets', 'liquidity', 'turbo', 'launches', 'evidence', 'parlays'];
 
+/** One position's type in a word, as the Dashboard's Your positions widget tags its lines. */
+export const POSITION_TYPE_TAG: Record<PositionType, string> = {
+  markets: 'Market', liquidity: 'Liquidity', turbo: 'Turbo', launches: 'Launch', evidence: 'Evidence', parlays: 'Parlay',
+};
+
 /**
  * A position's type, by its note kind:
  *   markets    venue outcome shares (kind 6 with an outcome) and pm-AMM shares (kind 2, the default, and any other kind)

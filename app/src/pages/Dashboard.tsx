@@ -2,13 +2,13 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
     Search, TrendingUp, Clock, Flame, Activity, Bitcoin,
     DollarSign, Cpu, Vote, Loader2, Gavel, LayoutGrid, List, Film, FlaskConical,
-    Bookmark, ChevronRight, Trophy, SlidersHorizontal, Globe, Ticket,
+    Bookmark, Trophy, SlidersHorizontal, Globe, Ticket,
 } from 'lucide-react'
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { TokenIcon } from '@/components/TokenSelect'
 import { useMarketPath } from '@/lib/solana/market-tx'
-import { useWalletStore, useBetsStore, type Market, outcomeToIndex } from '@/lib/store'
+import { useWalletStore, useBetsStore, type Market } from '@/lib/store'
 import { useRealMarketsStore } from '@/lib/market-store'
 import { useWalletModal } from '@/lib/solana/wallet-react-ui'
 import { useParlayStore } from '@/lib/parlay-store'
@@ -19,9 +19,9 @@ import { Footer } from '@/components/Footer'
 import { EmptyState } from '@/components/EmptyState'
 import { DashboardHero, type TurboHeroMarket } from '@/components/DashboardHero'
 import { LaunchingSection } from '@/components/LaunchingSection'
-import { cn, formatCredits, getTokenSymbol } from '@/lib/utils'
-import { getMarketThumbnail, isContainThumbnail, thumbnailFallback } from '@/lib/market-thumbnails'
-import { getLeadingOutcome, getMarketOutcomeLabels } from '@/lib/market-outcomes'
+import { YourPositions } from '@/components/solana/YourPositions'
+import { cn, formatCredits } from '@/lib/utils'
+import { getLeadingOutcome } from '@/lib/market-outcomes'
 import { resolvePendingMarkets, hasPendingMarkets, getPendingMarketsInfo, clearPendingMarkets, type PendingMarketInfo } from '@/lib/solana/pending-markets'
 import { devWarn } from '../lib/logger'
 import { ENABLED_TOKEN_KEYS, FEATURES, tokenLabel } from '@/lib/solana/config'
@@ -78,7 +78,6 @@ export function Dashboard() {
     })
     const [marketTypeFilter, setMarketTypeFilter] = useState<'all' | 'binary' | 'multi' | 'scalar' | 'conditional'>('all')
     const [visibleCount, setVisibleCount] = useState(12)
-    const [expandPositions, setExpandPositions] = useState(false)
     const [activityFeed, setActivityFeed] = useState<ActivityItem[]>([])
     const [showFilters, setShowFilters] = useState(() => new URLSearchParams(window.location.search).has('token'))
     const [parlayMode, setParlayMode] = useState(false)
@@ -346,73 +345,8 @@ export function Dashboard() {
                         )
                     })()}
 
-                    {/* Your Positions */}
-                    {userBets.filter(b => b.status === 'active' && b.type !== 'sell').length > 0 && (() => {
-                        const allPositions = userBets.filter(b => b.status === 'active' && b.type !== 'sell')
-                        const displayed = expandPositions ? allPositions : allPositions.slice(0, 3)
-                        const hasMorePositions = allPositions.length > 3
-                        return (
-                        <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-                            className="mb-6 rounded-2xl p-5" style={{ background: 'linear-gradient(135deg, rgb(var(--panel-hi) / 0.08) 0%, rgb(var(--panel) / 0.12) 100%)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)', border: '1px solid rgba(201, 168, 76, 0.1)', boxShadow: '0 1px 0 0 rgb(var(--ov) / calc(0.02 * var(--ov-gain))) inset' }}>
-                            <div className="flex items-center justify-between mb-3">
-                                <div className="flex items-center gap-2">
-                                    <Activity className="w-4 h-4 text-brand-400" />
-                                    <h3 className="text-sm font-semibold text-white">Your Positions ({allPositions.length})</h3>
-                                </div>
-                                <button onClick={() => navigate('/portfolio')} className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1 transition-colors font-medium">
-                                    View All <ChevronRight className="w-3 h-3" />
-                                </button>
-                            </div>
-                            <div className="space-y-2">
-                                {displayed.map((bet) => {
-                                    const market = markets.find(m => m.id === bet.marketId)
-                                    return (
-                                        <div key={bet.id} onClick={() => market && handleMarketClick(market)}
-                                            className="flex items-center gap-3 p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.04] cursor-pointer transition-colors border border-white/[0.02]">
-                                            {(() => {
-                                                // The market's own logo (SOL, ETH, BTC…) or its category image, as the market cards show it.
-                                                const category = market?.category ?? 99
-                                                const url = getMarketThumbnail(bet.marketQuestion || market?.question || '', category, market?.thumbnailUrl)
-                                                const contain = isContainThumbnail(url)
-                                                return (
-                                                    <span className={cn('w-8 h-8 rounded-lg overflow-hidden shrink-0 bg-surface-800', contain && 'p-1 flex items-center justify-center')}>
-                                                        <img src={url} alt="" className={cn('w-full h-full', contain ? 'object-contain' : 'object-cover')} loading="lazy" onError={thumbnailFallback(category)} />
-                                                    </span>
-                                                )
-                                            })()}
-                                            <div className="flex-1 min-w-0">
-                                                <p className="text-xs text-white font-medium truncate">{bet.marketQuestion || market?.question || 'Unknown Market'}</p>
-                                                <div className="flex items-center gap-2 mt-0.5">
-                                                    {(() => {
-                                                        const idx = outcomeToIndex(bet.outcome)
-                                                        const label = market
-                                                            ? (getMarketOutcomeLabels(market)[idx - 1] || bet.outcome)
-                                                            : bet.outcome
-                                                        const colorMap = ['bg-yes-400/15 text-yes-400', 'bg-no-400/15 text-no-400', 'bg-purple-400/15 text-purple-400', 'bg-yellow-400/15 text-yellow-400']
-                                                        return <span className={cn('text-[10px] font-mono font-bold px-1.5 py-0.5 rounded', colorMap[idx - 1] || colorMap[0])}>{label}</span>
-                                                    })()}
-                                                    <span className="text-[10px] font-mono text-surface-500">{formatCredits(bet.amount)} {getTokenSymbol(bet.tokenType)}</span>
-                                                    {bet.status === 'pending' && <span className="text-[10px] font-mono text-brand-400">PENDING</span>}
-                                                </div>
-                                            </div>
-                                            <ChevronRight className="w-3.5 h-3.5 text-surface-500" />
-                                        </div>
-                                    )
-                                })}
-                            </div>
-                            {hasMorePositions && !expandPositions && (
-                                <button onClick={(e) => { e.stopPropagation(); setExpandPositions(true) }}
-                                    className="w-full mt-2 py-1.5 text-[10px] text-brand-400 hover:text-brand-300 transition-colors font-medium">
-                                    Show all ({allPositions.length - 3} more)
-                                </button>
-                            )}
-                            {hasMorePositions && expandPositions && (
-                                <button onClick={(e) => { e.stopPropagation(); setExpandPositions(false) }}
-                                    className="w-full mt-2 py-1.5 text-[10px] text-surface-500 hover:text-surface-300 transition-colors font-medium">Collapse</button>
-                            )}
-                        </motion.div>
-                        )
-                    })()}
+                    {/* Your positions: the private positions Portfolio lists (the unlocked vault's notes), named as Portfolio names them */}
+                    <YourPositions markets={markets} />
 
                     {/* Bookmarked Markets */}
                     {bookmarkedMarkets.length > 0 && (
