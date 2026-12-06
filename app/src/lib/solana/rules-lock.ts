@@ -11,7 +11,7 @@ import { isMockData } from './mode'
 import { mockVenue } from './mock/venue'
 import { rpc } from './rpc'
 import { decodeVenueAccount, type VenueParams } from './venue-accounts'
-import { venueIds } from './venue-sdk'
+import { venueIds, venueLaunch } from './venue-sdk'
 
 const LOW63 = (1n << 63n) - 1n
 const toHex = (b: Uint8Array | readonly number[]) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
@@ -102,4 +102,33 @@ export function resolutionSchedule(m: { close_ts: number; resolution_deadline: n
     },
     { step: 'Settlement deadline', at: m.resolution_deadline, text: 'If no outcome is settled by then, the market is cancelled and every position is refunded from what it paid in.' },
   ]
+}
+
+/**
+ * A launch's rules lock: the same check against the Launch account's metadata_hash (the Market it opens is created with
+ * that hash, so the market id commits to the same rules), in words for a pledge.
+ */
+export function checkLaunchRulesLock(metadata: VenueMetadata | null, onChain: string | null, marketId: string): RulesLock {
+  const lock = checkRulesLock(metadata, onChain, marketId)
+  const detail =
+    lock.state === 'locked'
+      ? 'The rules shown hash to the metadata hash stored on the Launch account, and to this market id. The market it opens keeps the same hash, so no one can change them.'
+      : lock.state === 'mismatch'
+        ? `${lock.detail.replace('Do not trade on them.', 'Do not pledge on them.')}`
+        : metadata
+          ? 'The rules hash to this market id; the Launch account could not be read from Solana to compare its stored hash.'
+          : 'No metadata was published for this launch, so its rules cannot be checked.'
+  return { ...lock, detail }
+}
+
+/** The Launch account's metadata_hash (hex), read from the Solana RPC; null when unreadable (there are none in the demo pool). */
+export async function readLaunchHashOnChain(pda: string): Promise<string | null> {
+  if (isMockData()) return null
+  try {
+    const r = await rpc<{ value: { data: [string, string] } | null }>({ url: RPC_URL, retries: 2 }, 'getAccountInfo', [pda, { encoding: 'base64', commitment: 'confirmed' }])
+    if (!r.value) return null
+    return toHex(venueLaunch.decodeLaunch(fromBase64(r.value.data[0])).metadataHash)
+  } catch {
+    return null
+  }
 }

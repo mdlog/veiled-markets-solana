@@ -30,7 +30,8 @@ import type { VenueStatus } from '@veiled/sdk/api/types'
 import { explainError } from '@/lib/solana/errors'
 import { claimVenuePosition } from '@/lib/solana/executor'
 import { readRefundLedger, refundOf } from '@/lib/solana/venue-refund'
-import { pledgeState, readLaunch, type VenueLaunch } from '@/lib/solana/launches'
+import { claimLaunch, readLaunch, readOpenedMarket, type VenueLaunch } from '@/lib/solana/launches'
+import { pledgeAction, pledgeDue, pledgeDueText, type OpenedMarket } from '@/lib/solana/launch'
 import type { PrivateStep } from '@/lib/solana/private'
 import { useBetsStore } from '@/lib/store'
 import { Dialog } from './Dialog'
@@ -158,13 +159,19 @@ function PositionRow({
   )
 }
 
-function ClaimButton({ label, onClick, step }: { label: string; onClick: () => void; step: PrivateStep | null }) {
+/** `quiet`: an action that is not a payout (a launch withdrawal while it still funds) gets the outline look. */
+function ClaimButton({ label, onClick, step, quiet }: { label: string; onClick: () => void; step: PrivateStep | null; quiet?: boolean }) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={step !== null}
-      className="whitespace-nowrap rounded-lg bg-yes-500 px-3 py-1.5 text-xs font-medium text-on-accent transition-colors hover:bg-yes-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yes-400 disabled:opacity-60"
+      className={cn(
+        'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60',
+        quiet
+          ? 'border border-white/[0.08] text-surface-200 hover:bg-white/[0.05] hover:text-white focus-visible:outline-brand-400'
+          : 'bg-yes-500 text-on-accent hover:bg-yes-400 focus-visible:outline-yes-400',
+      )}
     >
       {step ? CLAIM_STEP[step] : label}
     </button>
@@ -439,32 +446,72 @@ const launchSide = (labels: readonly string[] | undefined, outcome: number | und
   (outcome === 2 ? labels?.[1] ?? 'No' : labels?.[0] ?? 'Yes')
 
 /**
- * A launch pledge (kind 4 through the turbo alias, LAUNCH-DESIGN §7): read only. It never takes a turbo row, whose
- * round read and claim would not fit it; nothing is claimed here, since withdrawals and exits are script-driven in this
- * version. Its value is the pledge while it can come back 1:1, unknown once its market opened.
+ * A launch pledge (kind 4 through the turbo alias, LAUNCH-DESIGN §7). It never takes a turbo row, whose round read and
+ * claim would not fit it. While the launch funds, after its deadline or once cancelled, the row withdraws it 1:1
+ * (TURBO_CLAIM on the Launch); once its market is final, past the winners-first window, it exits for the twin's
+ * exitPayout (TURBO_CLAIM on the Market). Between the two it is read only, its value unknown.
  */
 function LaunchRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | undefined; hidden: (s: RowState) => boolean; report: Report }) {
   const [l, setL] = useState<VenueLaunch | null | undefined>(undefined)
+  const [m, setM] = useState<OpenedMarket | null>(null)
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000))
+  const side = p.outcome === 2 ? 2 : 1
   useEffect(() => {
     let live = true
-    readLaunch(p.marketId).then((x) => live && setL(x)).catch(() => live && setL(null))
+    readLaunch(p.marketId)
+      .then(async (x) => {
+        if (!live) return
+        setL(x)
+        const opened = x ? await readOpenedMarket(x).catch(() => null) : null
+        if (live) {
+          setM(opened)
+          setNow(Math.floor(Date.now() / 1000))
+        }
+      })
+      .catch(() => live && setL(null))
     return () => { live = false }
   }, [p.marketId])
-  const s = pledgeState(l ?? null)
+  const due = pledgeDue(l ?? null, m, side, p.shares, now)
+  const act = pledgeAction(due)
+  const exit = act?.action === 'exit'
+  const c = useClaim(async (on) => {
+    if (!l || !act) throw new Error('The launch is not read yet.')
+    const r = await claimLaunch({ launch: l, action: act.action, side, on: (e) => on(stepOf(e.step)) })
+    return r.result.signature
+  })
   const labels = l?.metadata?.outcomeLabels?.length === 2 ? l.metadata.outcomeLabels : v?.labels
   const question = l?.metadata?.question || v?.name || `Launch #${p.marketId}`
   const opened = l?.status === 'graduated' && FEATURES.venueMarkets
-  useReport(report, positionKey(p), { state: 'open', value: s.withdrawable ? Number(p.shares) : null, claim: null })
+  const state: RowState = c.claimed
+    ? 'claimed'
+    : act ? (exit ? 'claim' : act.refund ? 'refund' : 'open')
+      : due.state === 'nothing' ? 'lost'
+        : l === undefined ? 'unknown' : 'open'
+  const amount = act?.amount ?? null
+  useReport(report, positionKey(p), {
+    state,
+    value: state === 'claimed' || state === 'lost' ? 0 : amount === null ? null : Number(amount),
+    claim: isClaimable(state) && amount !== null ? Number(amount) : null,
+  })
   return (
     <PositionRow
-      hidden={hidden('open')}
-      attrs={{ 'data-testid': 'launch-position', 'data-market': p.marketId, 'data-state': l?.status ?? 'unknown' }}
-      name={opened ? <Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{question}</Link> : <span>{question}</span>}
-      detail={l === undefined ? 'Launch pledge' : s.text}
+      hidden={hidden(state)}
+      attrs={{ 'data-testid': 'launch-position', 'data-market': p.marketId, 'data-state': l?.status ?? 'unknown', 'data-due': c.claimed ? 'claimed' : due.state }}
+      name={
+        opened
+          ? <Link to={`/market/${p.marketId}`} className="hover:text-brand-300">{question}</Link>
+          : FEATURES.launches && l ? <Link to={`/launch/${p.marketId}`} className="hover:text-brand-300">{question}</Link> : <span>{question}</span>
+      }
+      detail={c.claimed
+        ? (exit ? 'Exited: the USDC is in your private balance.' : 'Withdrawn: the USDC is in your private balance.')
+        : l === undefined ? 'Launch pledge' : pledgeDueText(due, l)}
+      tone={c.claimed || exit ? 'win' : state === 'refund' ? 'refund' : 'muted'}
       side={<>Pledge on {launchSide(labels, p.outcome)}</>}
       size={formatUsdc(p.shares)}
       price="—"
-      value={s.withdrawable ? formatUsdc(p.shares) : '—'}
+      value={amount === null ? '—' : formatUsdc(amount)}
+      action={!c.claimed && act ? <ClaimButton label={act.label} onClick={() => void c.claim()} step={c.step} quiet={act.quiet} /> : null}
+      footer={<>{c.claimed && <ClaimedNote tx={c.claimed} label={exit ? 'View the relayed exit' : 'View the relayed withdrawal'} />}<RowError error={c.error} /></>}
     />
   )
 }

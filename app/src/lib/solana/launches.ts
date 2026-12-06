@@ -1,7 +1,9 @@
-// Crowd-seeded launches (LAUNCH-DESIGN §5 and §7, the minimal cut: read only). The Dashboard's Launching section
-// shows the launches still collecting pledges, from /v1/venue/launches?status=funding; Portfolio names a pledge's
-// launch from /v1/venue/launches/:id. Nothing here writes: pledging is script-driven in this version
-// (scripts/devnet). In demo mode (?source=mock) there are no launches.
+// Crowd-seeded launches (LAUNCH-DESIGN §5, on the minimal cut's turbo alias, §7). The Dashboard's Launching section
+// shows the launches still collecting pledges, from /v1/venue/launches?status=funding; the launch page and Portfolio
+// read one from /v1/venue/launches/:id. Pledges, withdrawals and exits are private actions through the engine
+// (SdkEngine.launch): TURBO_BET (12) with the Launch PDA as the venue account pledges, TURBO_CLAIM (13) on the Launch
+// withdraws, TURBO_CLAIM on the Market it opened exits. The wallet signs none of them. In demo mode (?source=mock)
+// there are no launches.
 //
 // The app's typecheck reads @veiled/sdk through declarations that predate the launch routes (scripts/sdk-types.mjs),
 // so the client and its wire types come from the SDK sources, as lib/solana/venue-sdk.ts does for the venue modules.
@@ -9,11 +11,15 @@
 import { VeiledApi } from '../../../../packages/sdk/src/api/client.ts';
 import type { VenueLaunch } from '../../../../packages/sdk/src/api/types.ts';
 import { toDataError } from './api';
-import { API_URL } from './config';
+import { API_URL, KIND } from './config';
 import { DataError } from './errors';
 import { countdown, formatUsdc } from './format';
+import { getEngine, type ActionResult, type OnStep, type PrivateSnapshot, type SdkEngine } from './engine';
+import { launchLabels, pledgeProblem, type LaunchSide, type OpenedMarket } from './launch';
 import { isMockData } from './mode';
-import { cachedView } from './rpc';
+import { noteKeys, refreshNotes, type NoteKeys } from './private';
+import { cachedView, invalidateViews } from './rpc';
+import { readVenueLive, readVenueMarket } from './venue';
 import { venueLaunch } from './venue-sdk';
 
 export type { VenueLaunch };
@@ -134,25 +140,174 @@ export function launchCard(l: VenueLaunch, now: number): LaunchCard {
   };
 }
 
+// ------------------------------------------------------------------ private actions
+
+const nowSec = () => Math.floor(Date.now() / 1000);
+
+/** Forget the cached launch reads (after a pledge, a withdrawal or an exit). */
+export function invalidateLaunches(): void {
+  invalidateViews('venue:launch');
+}
+
+/** The launch as the engine names it in a plan and a receipt. */
+export function launchRef(l: VenueLaunch): { marketId: string; address: string; market: string; question: string; labels: [string, string] } {
+  return { marketId: l.market_id, address: l.address, market: l.market, question: l.metadata?.question || `Launch #${l.market_id}`, labels: launchLabels(l) };
+}
+
+/** The SDK engine: launches are not in the demo pool. */
+async function sdkEngine(): Promise<SdkEngine> {
+  const engine = await getEngine();
+  if (engine.kind !== 'sdk') throw new DataError('venue-unavailable', 'Launches are not in the demo pool.', 'Nothing was spent.');
+  return engine;
+}
+
+/** Notes, and how many of them are spent: what changes once the indexer serves an action's leaves and nullifiers. */
+const counts = (s: PrivateSnapshot) => ({ notes: s.notes.length, spent: s.notes.filter((n) => n.status === 'spent').length });
+
 /**
- * What a pledge is, read only, by its launch's state: while funding, past its deadline or cancelled it comes back 1:1
- * (LAUNCH_WITHDRAW, `withdrawable`); once the launch opened its market it pays out through LAUNCH_EXIT when that
- * market is final. Withdrawals and exits are script-driven in this version. `l` null: the launch is not known here.
+ * The pool after the previous action: rescans until the indexer shows its new notes and its spent inputs (a few
+ * seconds after it confirms), so the next action does not pick a note that is already spent. Up to `timeoutMs`.
  */
-export function pledgeState(l: VenueLaunch | null): { text: string; withdrawable: boolean } {
-  const scripted = 'Withdrawals and exits are script-driven in this version.';
-  if (!l) return { text: `Launch pledge. ${scripted}`, withdrawable: false };
-  switch (l.status) {
-    case 'funding':
-      return {
-        text: `Funding: ${Math.floor(l.progress_bps / 100)}% of its ${formatUsdc(BigInt(l.threshold))} threshold pledged. Withdrawable in full until its market opens. ${scripted}`,
-        withdrawable: true,
-      };
-    case 'expired':
-      return { text: `Funding closed below its threshold: the pledge is withdrawable in full. ${scripted}`, withdrawable: true };
-    case 'cancelled':
-      return { text: `The launch was cancelled: the pledge is withdrawable in full. ${scripted}`, withdrawable: true };
-    default:
-      return { text: `Its market is open: the pledge pays its shares and liquidity once the market is final. ${scripted}`, withdrawable: false };
+export async function poolAfter(
+  engine: Pick<SdkEngine, 'sync'>,
+  keys: NoteKeys,
+  before: PrivateSnapshot,
+  o: { timeoutMs?: number; pollMs?: number } = {},
+): Promise<PrivateSnapshot> {
+  const was = counts(before);
+  const until = Date.now() + (o.timeoutMs ?? 90_000);
+  for (;;) {
+    const s = await engine.sync(keys, keys.wallet);
+    const is = counts(s);
+    if (is.notes > was.notes && is.spent > was.spent) return s;
+    if (Date.now() >= until) {
+      throw new DataError('relayer-down', 'The pool has not shown the first part of this pledge yet.', 'Your first part went through. Pledge the rest again in a minute.');
+    }
+    await new Promise((r) => setTimeout(r, o.pollMs ?? 2_000));
   }
+}
+
+/** One side of a pledge, once it went through. */
+export interface PledgeStep {
+  side: LaunchSide;
+  amount: bigint;
+  result: ActionResult & { fees: bigint };
+}
+
+/** A pledge: the sides that went through, and the side that did not when a split stopped after its first part. */
+export interface PledgeOutcome {
+  done: PledgeStep[];
+  failed: { side: LaunchSide; amount: bigint; error: unknown } | null;
+}
+
+/**
+ * Pledges `yes` and `no` USDC (micro) to a launch from the private balance: one private action per non-zero side, Yes
+ * first (a split is two, one after the other, the second once the pool shows the first). Each pledge is exactly its
+ * amount; its relayer fee comes on top. A failure of the first part throws (nothing was spent); a failure of the
+ * second comes back in `failed`, with the first part in `done`.
+ */
+export async function pledgeLaunch(p: {
+  launch: VenueLaunch;
+  yes: bigint;
+  no: bigint;
+  /** The relayer fee the form showed (the quote settles it). */
+  fee?: bigint;
+  on?: OnStep;
+  /** Called as each part starts: its index, the part count, its side and amount. */
+  onPart?: (index: number, count: number, side: LaunchSide, amount: bigint) => void;
+}): Promise<PledgeOutcome> {
+  const problem = pledgeProblem(p.launch, p.yes, p.no, nowSec());
+  if (problem) throw new DataError('relayer-refused', problem, 'Nothing was spent.');
+  const parts = ([[1, p.yes], [2, p.no]] as const).filter(([, a]) => a > 0n);
+  if (parts.length === 0) throw new DataError('unknown', 'Enter an amount to pledge.', 'Nothing was spent.');
+  const engine = await sdkEngine();
+  const keys = await noteKeys();
+  let snapshot = await engine.sync(keys, keys.wallet);
+  const out: PledgeOutcome = { done: [], failed: null };
+  try {
+    for (const [index, [side, amount]] of parts.entries()) {
+      p.onPart?.(index, parts.length, side, amount);
+      try {
+        if (index > 0) {
+          p.on?.({ step: 'select', detail: 'Waiting for the pool to show the first part.' });
+          snapshot = await poolAfter(engine, keys, snapshot);
+        }
+        const result = await engine.launch(
+          { keys, wallet: keys.wallet, snapshot, action: 'pledge', launch: launchRef(p.launch), side, amount, ...(p.fee !== undefined ? { fee: p.fee } : {}) },
+          (e) => p.on?.(e),
+        );
+        out.done.push({ side, amount, result });
+      } catch (e) {
+        if (index === 0) throw e;
+        out.failed = { side, amount, error: e };
+        break;
+      }
+    }
+  } finally {
+    invalidateLaunches();
+    void refreshNotes(false).catch(() => undefined);
+  }
+  return out;
+}
+
+/** The launch units this wallet holds on each side of a launch (its unspent kind-4 notes of the market id). */
+export function launchHoldings(notes: PrivateSnapshot['notes'], marketId: string): [bigint, bigint] {
+  const held: [bigint, bigint] = [0n, 0n];
+  for (const n of notes) {
+    if (n.kind !== KIND.TURBO || n.status === 'spent' || n.amount <= 0n || n.asset.toString() !== marketId || (n.sub !== 1 && n.sub !== 2)) continue;
+    held[n.sub - 1] += n.amount;
+  }
+  return held;
+}
+
+/**
+ * Withdraws (TURBO_CLAIM on the Launch: 1:1 while it funds, after its deadline, or once cancelled) or exits
+ * (TURBO_CLAIM on the Market it opened, once that is final) every launch unit this wallet holds on `side`, privately.
+ * What arrives is the USDC less the relayer fee.
+ */
+export async function claimLaunch(p: { launch: VenueLaunch; action: 'withdraw' | 'exit'; side: LaunchSide; on?: OnStep }): Promise<{ result: ActionResult & { fees: bigint }; units: bigint }> {
+  if (p.action === 'withdraw' && p.launch.status === 'graduated') {
+    throw new DataError('market-expired', 'This launch has opened its market, so its pledges no longer withdraw.', 'Nothing was spent. A pledge exits from Portfolio once the market is resolved or cancelled.');
+  }
+  if (p.action === 'exit' && p.launch.status !== 'graduated') {
+    throw new DataError('market-expired', 'This launch has not opened its market, so its pledges withdraw instead.', 'Nothing was spent.');
+  }
+  const engine = await sdkEngine();
+  p.on?.({ step: 'select' });
+  const keys = await noteKeys();
+  const snapshot = await engine.sync(keys, keys.wallet);
+  const units = launchHoldings(snapshot.notes, p.launch.market_id)[p.side - 1]!;
+  if (units === 0n) throw new DataError('insufficient-balance', 'This wallet holds no pledge on that side of this launch.', 'Nothing was spent.');
+  try {
+    const result = await engine.launch({ keys, wallet: keys.wallet, snapshot, action: p.action, launch: launchRef(p.launch), side: p.side, amount: units }, (e) => p.on?.(e));
+    return { result, units };
+  } finally {
+    invalidateLaunches();
+    void refreshNotes(false).catch(() => undefined);
+  }
+}
+
+/**
+ * The market a graduated launch opened, as its exit reads it: the books from /v1/venue/markets/:id and the status,
+ * winner and resolution time the program will see once it settles on use. Null before graduation or when unreadable.
+ */
+export async function readOpenedMarket(l: VenueLaunch): Promise<OpenedMarket | null> {
+  if (l.status !== 'graduated') return null;
+  const [d, live] = await Promise.all([readVenueMarket(l.market_id), readVenueLive(l.market_id)]);
+  if (!d || !live) return null;
+  const big = (v: string | null | undefined) => BigInt(v ?? '0');
+  return {
+    status: live.state.status,
+    winner: live.state.winner,
+    resolvedAt: live.state.resolvedAt,
+    winnerClaimPriority: d.venue?.winner_claim_priority ?? live.rules.winnerClaimPriority,
+    outcomeShares: d.outcome_shares.map(big),
+    outcomeCollateral: d.outcome_collateral.map(big),
+    marketCredits: big(d.collateral),
+    refundsOwed: big(d.refunds_owed),
+    totalLp: big(d.total_lp),
+    founderLp: big(d.founder_lp),
+    creatorFees: big(d.fees.creator),
+    creatorPaid: big(d.creator_paid),
+  };
 }

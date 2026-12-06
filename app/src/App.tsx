@@ -13,6 +13,7 @@ import { MyParlays } from './pages/MyParlays'
 import { VerifyTurbo } from './pages/VerifyTurbo'
 import { Turbo } from './pages/Turbo'
 import { TurboDetail } from './pages/TurboDetail'
+import { Launch } from './pages/Launch'
 import { useWalletStore } from './lib/store'
 import { initializeMarketIds } from './lib/solana/market-registry-client'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -146,6 +147,10 @@ function App() {
           path="/market/:marketId"
           element={<MarketRoute />}
         />
+
+        {/* A crowd-seeded launch: its terms, its pledges and the private pledge panel (FEATURES.launches). Public, like a
+            market page: reading needs no wallet, pledging unlocks the private balance in the panel. */}
+        {FEATURES.launches && <Route path="/launch/:marketId" element={<Launch />} />}
 
         {/* Radar, Trust and Verify, ported from web/ */}
         {FEATURES.pmamm && <Route path="/radar" element={<Radar />} />}

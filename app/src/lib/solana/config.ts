@@ -152,9 +152,10 @@ const DEFAULT_FEATURES = {
    */
   evidence: false,
   /**
-   * Crowd-seeded launches (LAUNCH-DESIGN §7, the minimal cut): the Dashboard's read-only Launching section from
-   * /v1/venue/launches. Pledging is script-driven in this version. Pledge notes (kind 4 through the turbo alias) are
-   * told apart from turbo stakes whatever this flag says (lib/solana/launch-notes).
+   * Crowd-seeded launches (LAUNCH-DESIGN §5, on the minimal cut's turbo alias, §7): the Dashboard's Launching section
+   * from /v1/venue/launches, the launch page (/launch/:id) with its private pledge panel, and Portfolio's withdrawal and
+   * exit of a pledge. Pledge notes (kind 4 through the turbo alias) are told apart from turbo stakes whatever this flag
+   * says (lib/solana/launch-notes).
    */
   launches: false,
 };

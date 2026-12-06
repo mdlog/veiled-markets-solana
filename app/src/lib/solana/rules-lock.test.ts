@@ -2,7 +2,7 @@
 // market (US payrolls, created 3 December 2026); and the schedule text from the venue's devnet parameters.
 import { describe, expect, it } from 'vitest'
 import { fromBase64 } from './hex'
-import { checkRulesLock, duration, resolutionSchedule } from './rules-lock'
+import { checkLaunchRulesLock, checkRulesLock, duration, resolutionSchedule } from './rules-lock'
 import { decodeVenueAccount, type VenueParams } from './venue-accounts'
 
 const METADATA = {
@@ -48,6 +48,16 @@ describe('checkRulesLock', () => {
 
   it('a market without published metadata cannot be checked', () => {
     expect(checkRulesLock(null, HASH, ID)).toMatchObject({ state: 'unchecked', computed: null })
+  })
+})
+
+describe('checkLaunchRulesLock', () => {
+  it('the same check against the Launch account, worded for a pledge', () => {
+    expect(checkLaunchRulesLock(METADATA, HASH, ID)).toMatchObject({ state: 'locked', detail: expect.stringMatching(/stored on the Launch account/) })
+    const edited = { ...METADATA, question: METADATA.question.replace('75,000', '70,000') }
+    expect(checkLaunchRulesLock(edited, HASH, ID)).toMatchObject({ state: 'mismatch', detail: expect.stringMatching(/Do not pledge on them\.$/) })
+    expect(checkLaunchRulesLock(METADATA, null, ID)).toMatchObject({ state: 'unchecked', detail: expect.stringMatching(/Launch account could not be read/) })
+    expect(checkLaunchRulesLock(null, HASH, ID).detail).toBe('No metadata was published for this launch, so its rules cannot be checked.')
   })
 })
 
