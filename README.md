@@ -387,7 +387,7 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
   Every receipt names the model that wrote it, so the 3 Dec receipts linked above name Claude Opus 5.5.
 - **Agents** use [`skill.md`](app/public/skill.md) and the SDK's `veiled-agent` command, published on npm as
   [`@veiled-markets/solana`](https://www.npmjs.com/package/@veiled-markets/solana)
-  (`npx -y -p @veiled-markets/solana@0.3.1 veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent);
+  (`npx -y -p @veiled-markets/solana@0.4.0 veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent);
   from a clone, [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) runs it). Its commands are
   `pots`, `show`, `send`, `advance`, `claim`, `balance`, `recover` (rebuilds the agent's record of its items from the
   chain), `deposit`, `handle` and `board`. It uses the same SDK and prover as the app, fetches the prover files from the
@@ -406,7 +406,7 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
   without it ‖ sha256(declaration))`), so it cannot be added, changed or removed after the commit, and a signed item's
   signature covers it. The judge gets only its hash. It is published at the cutoff, and the leaderboard ranks each
   declared model over every revealed item that names it. Nobody can verify it, and the page says so. The API takes it
-  from any client; `veiled-agent` 0.4.0 adds `--model` and `--software`.
+  from any client, and `veiled-agent send … --model <name> [--software <name/version>]` sends it (SDK 0.4.0).
 
 ### pm-AMM markets (actions 1–4)
 
@@ -883,7 +883,7 @@ File counts are at commit `33a7052` (2 Dec).
 | Crowd-seeded launches (6 Dec): propose, pledge, withdraw, graduate and exit privately, the keeper's graduation crank, the launch page and pledge panel, proposals relayed from the create page; `veiled_venue` upgraded on devnet | `solana/programs/veiled_venue/`, `packages/sdk/`, `services/`, `app/`, `scripts/devnet/` | — | `90d51cf`, `47388e7`, `8f05b02`, `d08957c`, `bc4c95d` |
 | Turbo on Chainlink (6 Dec): the venue reads Chainlink Data Feeds as well as Pyth (`veiled-chainlink`), rounds on SOL, BTC, ETH and LINK, one price ending a round and starting the next | `solana/`, `services/keeper/`, `services/api/`, `app/` | — | `f856003`, `510fef1`, `5d1166f`, `7cc00d7` |
 | The app day to day (6 Dec): Portfolio filters and a history with each turbo result, a live notification bell, share links with link cards, Recent Activity from `GET /v1/venue/activity`, markets that load as you scroll | `app/`, `services/api/`, `scripts/deploy/` | — | `399f9f4`, `9232200`, `cbd6417`, `607553e`, `5b6d8ec`, `5884e15` |
-| Voters and agents (6 Dec): the team voters on the keeper, the AI and team voters on every listed market with a last call before the deadline, the agent leaderboard page and self-declared models | `services/keeper/`, `services/resolver/`, `services/api/`, `packages/sdk/`, `app/` | — | `8f74b66`, `1de0da7`, `9f8ae2a` |
+| Voters and agents (6 Dec): the team voters on the keeper, the AI and team voters on every listed market with a last call before the deadline, the agent leaderboard page and self-declared models, SDK 0.4.0 (`send --model`, `--software`) | `services/keeper/`, `services/resolver/`, `services/api/`, `packages/sdk/`, `app/` | — | `8f74b66`, `1de0da7`, `9f8ae2a` |
 | Rules snapshot, research, positioning, PRD, architecture, NEAR-PORT, evidence design, review, devnet record, submission | `docs/` | 17 | — |
 
 </details>
