@@ -591,6 +591,7 @@ export function DashboardHero({
           compact
           lockedMode
           showGrid={false}
+          watermark
         />
         ) : activeMarkets[currentSlide] ? (
           // Turbo rounds are a venue feature (FEATURES.turbo is off): the hero slides through the live markets.

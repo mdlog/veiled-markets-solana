@@ -113,6 +113,8 @@ export interface TurboMarketPanelProps {
   hideBetUI?: boolean
   /** Draw faint grid lines across the chart at each price label (default true). The dashboard hero turns them off. */
   showGrid?: boolean
+  /** The Veiled Markets logo, faint, behind the price line (the dashboard hero turns it on). */
+  watermark?: boolean
 }
 
 interface PriceTick {
@@ -224,6 +226,7 @@ export function TurboMarketPanel({
   hideChart = false,
   hideBetUI = false,
   showGrid = true,
+  watermark = false,
 }: TurboMarketPanelProps) {
   const vault = useVault()
   const privateCfg = usePrivateConfig()
@@ -1061,9 +1064,20 @@ export function TurboMarketPanel({
       {/* Chart */}
       {!hideChart && (
         <div className="px-3 py-2 flex-1 min-h-0 relative">
+          {watermark && (
+            // Behind the canvas (which clears to transparent), centred in the plot, never caught by the pointer.
+            <img
+              src="/logo-watermark.webp"
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              data-testid="chart-watermark"
+              className="pointer-events-none select-none absolute left-1/2 top-1/2 h-[58%] max-h-60 w-auto -translate-x-1/2 -translate-y-1/2 opacity-[0.09] dark:opacity-[0.13]"
+            />
+          )}
           <canvas
             ref={canvasRef}
-            className="w-full h-full block"
+            className="relative w-full h-full block"
             style={{ width: '100%', minHeight: '180px' }}
           />
         </div>

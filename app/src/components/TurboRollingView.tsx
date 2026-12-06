@@ -64,9 +64,11 @@ export interface TurboRollingViewProps {
   hideBetUI?: boolean
   /** Pass-through to TurboMarketPanel — false leaves the grid lines out of the chart (dashboard hero). */
   showGrid?: boolean
+  /** Pass-through to TurboMarketPanel — the faint logo behind the chart (dashboard hero). */
+  watermark?: boolean
 }
 
-export function TurboRollingView({ symbol, className, compact: _compact, lockedMode, hideChart, hideBetUI, showGrid }: TurboRollingViewProps) {
+export function TurboRollingView({ symbol, className, compact: _compact, lockedMode, hideChart, hideBetUI, showGrid, watermark }: TurboRollingViewProps) {
   const navigate = useNavigate()
   const [phase, setPhase] = useState<Phase>('loading')
   const [market, setMarket] = useState<ChainedMarket | null>(null)
@@ -284,6 +286,7 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
         hideChart={hideChart}
         hideBetUI={hideBetUI}
         showGrid={showGrid}
+        watermark={watermark}
         className={cn('h-full', className)}
       />
       {showLiveMarketButton && (
