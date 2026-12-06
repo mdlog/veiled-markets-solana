@@ -188,8 +188,11 @@ export interface ApiScreenAttestation {
 
 // ------------------------------------------------------------------ client
 
-/** Server codes the UI has its own wording for. */
-const CODES: Record<string, [DataError['code'], string]> = {
+/**
+ * Server codes the UI has its own wording for: the error class, the sentence, and (when given) the next step, which
+ * then stands in for the server's own message (a sentence reads as the next step in explainError).
+ */
+const CODES: Record<string, [DataError['code'], string] | [DataError['code'], string, string]> = {
   screening_refused: ['screening-refused', 'Screening refused this address.'],
   deposits_paused: ['deposits-paused', 'Deposits are paused.'],
   fee_too_low: ['relayer-refused', 'The relayer fee went up while your proof was built.'],
@@ -241,6 +244,25 @@ const CODES: Record<string, [DataError['code'], string]> = {
   evidence_pot_swept: ['relayer-refused', 'This evidence pot was swept to the treasury, so its unclaimed items can no longer claim.'],
   market_not_final: ['market-expired', 'You can claim once the market is resolved.'],
   proceeds_below_fee: ['relayer-refused', 'This would pay no more than the relayer fee, so there is nothing to claim.'],
+  // Launches (turbo's codes 12–13 against a Launch or the Market it opened: services/api relayer/venue.ts). Each is a
+  // quote or relay refusal, before anything is sent on chain, so the next step says nothing was spent. venue_paused is
+  // also every other paused venue action's refusal.
+  venue_paused: ['relayer-refused', 'The venue has paused this for now.', 'Nothing was spent. Try again later.'],
+  launch_hidden: ['market-unlisted', 'This launch is not offered here.', 'Nothing was spent.'],
+  launch_not_funding: ['market-expired', 'This launch is not taking pledges any more.', 'Nothing was spent. Reload the launch to see where it stands.'],
+  launch_funding_closed: ['market-expired', 'This launch has reached its funding deadline, so it takes no more pledges.', 'Nothing was spent. Pledges already in can be withdrawn in full.'],
+  below_min_pledge: ['relayer-refused', 'Each side of a pledge must be at least 1 USDC.', 'Nothing was spent. Pledge more, or put the whole pledge on one side.'],
+  launch_graduated: ['market-expired', 'This launch has opened its market, so its pledges no longer withdraw.', 'Nothing was spent. A pledge exits from Portfolio once the market is resolved or cancelled.'],
+  launch_overclaim: ['relayer-refused', 'This is more than this side of the launch holds.', 'Nothing was spent. Reload and try again.'],
+  launch_exit_too_early: ['market-expired', 'Winners claim first: a pledge exits once the claim window after the result has passed.', 'Nothing was spent. Try again after the window.'],
+  launch_exit_refused: ['relayer-refused', 'The market would refuse this exit now.', 'Nothing was spent. Reload and try again.'],
+  not_a_launch: ['not-found', 'No launch at this address.', 'Nothing was spent.'],
+  // The account a turbo action names is neither a round nor a launch (or its market): shared with turbo.
+  not_a_turbo_round: ['not-found', 'The relayer does not know this round or launch.', 'Nothing was spent. Reload and try again.'],
+  round_not_found: ['not-found', 'The relayer does not know this round or launch.', 'Nothing was spent. Reload and try again.'],
+  // Shared with MKT_CREATE (its metadata not posted first), so the words fit a market and a launch.
+  metadata_unknown: ['relayer-refused', "This market's text is not stored on this server, so its relayer will not act on it.", 'Nothing was spent.'],
+  metadata_outcome_mismatch: ['relayer-refused', "This launch's text is not a Yes or No question, so its relayer takes no pledge for it.", 'Nothing was spent.'],
 };
 
 /** The SDK's error shape: its class, or anything else carrying a status and a code. */
@@ -264,7 +286,7 @@ export function toDataError(e: unknown, path = ''): DataError {
     }
     if (err.code === 'standards_unavailable') return new DataError('standards-unavailable', STANDARDS_UNAVAILABLE, err.message);
     const known = CODES[err.code];
-    if (known) return new DataError(known[0], known[1], err.message);
+    if (known) return new DataError(known[0], known[1], known[2] ?? err.message);
     if (err.status === 0) return new DataError('network', 'Could not reach the Veiled API.', err.message);
     if (err.status === 429) return new DataError('rate-limited', 'Too many requests right now.', err.message);
     if (err.status === 404) return new DataError('not-found', 'Not found.', `${path} ${err.message}`.trim());

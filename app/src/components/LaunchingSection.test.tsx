@@ -1,8 +1,9 @@
-// The Dashboard's Launching section (read only): a card per listed launch still funding, with its question, the
-// progress bar to its threshold, the odds its market would open at (Yes = Y / A) and the time left; nothing at all
-// when no launch is funding. It offers no action: pledging is script-driven in this version.
+// The Dashboard's Launching section: a card per listed launch still funding, with its question, the progress bar to
+// its threshold, the odds its market would open at (Yes = Y / A) and the time left; nothing at all when no launch is
+// funding. Each card links to the launch's page, where the pledge panel is.
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
 import type { VenueLaunch } from '@/lib/solana/launches';
 import { LaunchingCards } from './LaunchingSection';
 
@@ -39,7 +40,12 @@ const launch = (o: Partial<VenueLaunch> = {}): VenueLaunch => ({
   ...o,
 });
 
-const render = (launches: VenueLaunch[]) => renderToStaticMarkup(<LaunchingCards launches={launches} now={NOW} />);
+const render = (launches: VenueLaunch[]) =>
+  renderToStaticMarkup(
+    <MemoryRouter>
+      <LaunchingCards launches={launches} now={NOW} />
+    </MemoryRouter>,
+  );
 const text = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
 
 describe('LaunchingCards', () => {
@@ -56,7 +62,7 @@ describe('LaunchingCards', () => {
     expect(html.match(/data-testid="launch-card"/g)).toHaveLength(2);
     const t = text(html);
     expect(t).toContain('Launching');
-    expect(t).toContain('Pledging is script-driven in this version.');
+    expect(t).toContain('Pledge privately on a launch');
     // Closing soonest first.
     expect(t.indexOf('Will rain fall on the final?')).toBeLessThan(t.indexOf('Will the launch open its market?'));
     expect(t).toContain('Opens at Yes 47.6% · No 52.4%');
@@ -70,8 +76,11 @@ describe('LaunchingCards', () => {
     expect(html).toContain('role="progressbar"');
     expect(html).toContain('aria-valuenow="30"');
     expect(html).toContain('style="width:30%"');
-    // Read only: no button, no link.
-    expect(html).not.toMatch(/<button|<a /);
+    // Each card is one link, to its launch page; no button on the card itself.
+    expect(html.match(/<a /g)).toHaveLength(2);
+    expect(html).toContain('href="/launch/77"');
+    expect(html).toContain('href="/launch/4009151831334233383"');
+    expect(html).not.toMatch(/<button/);
   });
 
   it('a launch with no pledges yet says so instead of odds', () => {

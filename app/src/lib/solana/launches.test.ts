@@ -1,10 +1,22 @@
 // The Launching section's data: which launches get a card (funding, listed, before their deadline, closing soonest
 // first), what a card says (progress to the threshold, the opening odds Yes = Y / A, the time left, why it cannot open
-// yet), what a pledge row says by its launch's state, and the reads (/v1/venue/launches?status=funding, one launch
-// by id, null when there is none).
+// yet), and the reads (/v1/venue/launches?status=funding, one launch by id, null when there is none). Then the private
+// actions on a fake engine: a pledge is one action per side (Yes first, the second once the pool shows the first), a
+// withdrawal or an exit spends every launch unit of one side.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fundingLaunches, launchCard, launchNote, pledgeState, readFundingLaunches, readLaunch, type VenueLaunch } from './launches';
+import type { OwnedNote, PrivateSnapshot } from './engine';
+import {
+  claimLaunch, fundingLaunches, launchCard, launchHoldings, launchNote, pledgeLaunch, poolAfter, readFundingLaunches, readLaunch, type VenueLaunch,
+} from './launches';
 import { invalidateViews } from './rpc';
+
+const engine = vi.hoisted(() => ({ kind: 'sdk' as 'sdk' | 'mock', sync: vi.fn(), launch: vi.fn() }));
+vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), getEngine: async () => engine }));
+vi.mock('./private', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./private')>()),
+  noteKeys: async () => ({ wallet: 'Wallet1111111111111111111111111111111111111' }),
+  refreshNotes: async () => [],
+}));
 
 const NOW = 1_765_000_000;
 const U = 1_000_000;
@@ -106,19 +118,6 @@ describe('fundingLaunches', () => {
   });
 });
 
-describe('pledgeState', () => {
-  it('withdrawable in full while funding, past the deadline or cancelled; paid out through the market once it opened', () => {
-    expect(pledgeState(launch({ progress_bps: 3_050 }))).toEqual({
-      text: 'Funding: 30% of its 100.00 USDC threshold pledged. Withdrawable in full until its market opens. Withdrawals and exits are script-driven in this version.',
-      withdrawable: true,
-    });
-    expect(pledgeState(launch({ status: 'expired' }))).toMatchObject({ withdrawable: true, text: expect.stringContaining('Funding closed below its threshold') });
-    expect(pledgeState(launch({ status: 'cancelled' }))).toMatchObject({ withdrawable: true, text: expect.stringContaining('cancelled') });
-    expect(pledgeState(launch({ status: 'graduated' }))).toMatchObject({ withdrawable: false, text: expect.stringContaining('Its market is open') });
-    expect(pledgeState(null)).toMatchObject({ withdrawable: false, text: expect.stringContaining('Launch pledge') });
-  });
-});
-
 describe('reads', () => {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   beforeEach(() => invalidateViews());
@@ -141,5 +140,90 @@ describe('reads', () => {
     expect((await readLaunch('4009151831334233383'))?.status).toBe('funding');
     vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 'launch_not_found', message: 'No launch at that address.' } }, 404)));
     expect(await readLaunch('1234')).toBeNull();
+  });
+});
+
+describe('private actions', () => {
+  const note = (o: Partial<OwnedNote>): OwnedNote => ({ kind: 1, asset: 1n, sub: 0, amount: 0n, status: 'unspent', index: 0, tree: 0, action: 0, market: null, t: 0, ...o }) as OwnedNote;
+  const snap = (notes: OwnedNote[]): PrivateSnapshot => ({ notes, balance: 0n, positions: [], history: [], leafCount: 0, trees: [], treeCount: 1, syncedAt: 0 }) as unknown as PrivateSnapshot;
+  const result = (sig: string) => ({ signature: sig, signer: 'relayer', simulated: false, footprint: [], fees: 48_800n });
+  const before = snap([note({ amount: 100_000_000n, index: 0 })]);
+  // After the first part: its input spent, a launch note and the change minted.
+  const after = snap([note({ amount: 100_000_000n, index: 0, status: 'spent' }), note({ kind: 4, asset: 4009151831334233383n, sub: 1, amount: 10_000_000n, index: 2 }), note({ amount: 89_951_200n, index: 3 })]);
+  const live = () => launch({ funding_deadline: Math.floor(Date.now() / 1000) + 86_400 });
+
+  beforeEach(() => {
+    engine.kind = 'sdk';
+    engine.sync.mockReset();
+    engine.launch.mockReset();
+  });
+
+  it('a split is two private actions on the Launch, Yes first, the second on the pool the first left', async () => {
+    engine.sync.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
+    engine.launch.mockResolvedValueOnce(result('sigYes')).mockResolvedValueOnce(result('sigNo'));
+    const parts: unknown[] = [];
+    const o = await pledgeLaunch({ launch: live(), yes: 10_000_000n, no: 30_000_000n, fee: 48_800n, onPart: (...a) => parts.push(a) });
+    expect(parts).toEqual([[0, 2, 1, 10_000_000n], [1, 2, 2, 30_000_000n]]);
+    expect(engine.launch).toHaveBeenCalledTimes(2);
+    const [first, second] = engine.launch.mock.calls.map((c) => c[0]);
+    expect(first).toMatchObject({ action: 'pledge', side: 1, amount: 10_000_000n, fee: 48_800n, snapshot: before, launch: { marketId: '4009151831334233383', address: 'LaunchPda11111111111111111111111111111111111', market: 'MarketPda11111111111111111111111111111111111', labels: ['Yes', 'No'] } });
+    expect(second).toMatchObject({ action: 'pledge', side: 2, amount: 30_000_000n, snapshot: after });
+    expect(o.done.map((d) => [d.side, d.amount, d.result.signature])).toEqual([[1, 10_000_000n, 'sigYes'], [2, 30_000_000n, 'sigNo']]);
+    expect(o.failed).toBeNull();
+  });
+
+  it('one side is one action; a first part that fails throws (nothing was spent)', async () => {
+    engine.sync.mockResolvedValue(before);
+    engine.launch.mockResolvedValueOnce(result('sigNo'));
+    const o = await pledgeLaunch({ launch: live(), yes: 0n, no: 25_000_000n });
+    expect(engine.launch).toHaveBeenCalledTimes(1);
+    expect(o.done).toHaveLength(1);
+    engine.launch.mockRejectedValueOnce(new Error('proof failed'));
+    await expect(pledgeLaunch({ launch: live(), yes: 5_000_000n, no: 5_000_000n })).rejects.toThrow('proof failed');
+  });
+
+  it('a second part that fails comes back beside the first, which went through', async () => {
+    engine.sync.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
+    engine.launch.mockResolvedValueOnce(result('sigYes')).mockRejectedValueOnce(new Error('relayer busy'));
+    const o = await pledgeLaunch({ launch: live(), yes: 10_000_000n, no: 30_000_000n });
+    expect(o.done.map((d) => d.side)).toEqual([1]);
+    expect(o.failed).toMatchObject({ side: 2, amount: 30_000_000n, error: expect.objectContaining({ message: 'relayer busy' }) });
+  });
+
+  it('refuses before any proof: under 1 USDC a side, a closed launch, the demo pool', async () => {
+    await expect(pledgeLaunch({ launch: live(), yes: 500_000n, no: 0n })).rejects.toMatchObject({ message: 'A pledge is at least 1.00 USDC.' });
+    await expect(pledgeLaunch({ launch: launch({ status: 'graduated' }), yes: 5_000_000n, no: 0n })).rejects.toMatchObject({ message: expect.stringMatching(/opened its market/) });
+    engine.kind = 'mock';
+    await expect(pledgeLaunch({ launch: live(), yes: 5_000_000n, no: 0n })).rejects.toMatchObject({ message: 'Launches are not in the demo pool.' });
+    expect(engine.launch).not.toHaveBeenCalled();
+  });
+
+  it('waits for the pool to show the first part, up to its timeout', async () => {
+    engine.sync.mockResolvedValue(before);
+    await expect(poolAfter(engine as never, { wallet: 'w' } as never, before, { timeoutMs: 0, pollMs: 0 })).rejects.toMatchObject({ detail: expect.stringMatching(/first part went through/) });
+    engine.sync.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
+    expect(await poolAfter(engine as never, { wallet: 'w' } as never, before, { timeoutMs: 1_000, pollMs: 0 })).toBe(after);
+  });
+
+  it('withdraws or exits every unit this wallet holds on one side, on the right venue account', async () => {
+    const held = snap([
+      note({ kind: 4, asset: 4009151831334233383n, sub: 1, amount: 10_000_000n }),
+      note({ kind: 4, asset: 4009151831334233383n, sub: 1, amount: 30_000_000n, index: 4 }),
+      note({ kind: 4, asset: 4009151831334233383n, sub: 2, amount: 7_000_000n, index: 6 }),
+      note({ kind: 4, asset: 4009151831334233383n, sub: 1, amount: 5_000_000n, index: 8, status: 'spent' }),
+      note({ kind: 4, asset: 77n, sub: 1, amount: 9_000_000n, index: 10 }),
+    ]);
+    expect(launchHoldings(held.notes, '4009151831334233383')).toEqual([40_000_000n, 7_000_000n]);
+    engine.sync.mockResolvedValue(held);
+    engine.launch.mockResolvedValue(result('sigW'));
+    const w = await claimLaunch({ launch: live(), action: 'withdraw', side: 1 });
+    expect(w.units).toBe(40_000_000n);
+    expect(engine.launch.mock.calls[0]?.[0]).toMatchObject({ action: 'withdraw', side: 1, amount: 40_000_000n });
+    await claimLaunch({ launch: launch({ status: 'graduated' }), action: 'exit', side: 2 });
+    expect(engine.launch.mock.calls[1]?.[0]).toMatchObject({ action: 'exit', side: 2, amount: 7_000_000n });
+    await expect(claimLaunch({ launch: launch({ status: 'graduated' }), action: 'withdraw', side: 1 })).rejects.toMatchObject({ message: expect.stringMatching(/no longer withdraw/) });
+    await expect(claimLaunch({ launch: live(), action: 'exit', side: 1 })).rejects.toMatchObject({ message: expect.stringMatching(/withdraw instead/) });
+    engine.sync.mockResolvedValue(snap([]));
+    await expect(claimLaunch({ launch: live(), action: 'withdraw', side: 2 })).rejects.toMatchObject({ code: 'insufficient-balance' });
   });
 });

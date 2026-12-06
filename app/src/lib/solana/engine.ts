@@ -26,7 +26,7 @@ import { IncrementalTree } from '@veiled/sdk/tree';
 import { proof256To128, type SpendCircuitInputs } from '@veiled/sdk/spend';
 import { scanNotes as sdkScanNotes, type OwnedNote as SdkOwnedNote } from '@veiled/sdk/wallet';
 import type { Transaction } from '@solana/web3.js';
-import type { RelayRequest as WireRelayRequest } from '@veiled/sdk/api/types';
+import type { QuoteResponse, RelayRequest as WireRelayRequest } from '@veiled/sdk/api/types';
 import { readConfig, quote as readQuote, readScreen, createApi, toDataError, type ApiConfig, type ApiTreeLeaf } from './api';
 import { RPC_URL, USDC_MINT, VEILED_PROGRAM } from './config';
 import { DataError } from './errors';
@@ -223,6 +223,52 @@ export interface TurboInput {
   side: 1 | 2;
   /** bet: the USDC to spend (the relayer fee comes off first); claim: the stake to claim. */
   amount: bigint;
+}
+
+/**
+ * A private launch action through the turbo alias (LAUNCH-DESIGN §4): a pledge is TURBO_BET (12) with the Launch PDA
+ * as the venue account, spending USDC for the launch note `(4, market id, side)`; a withdrawal is TURBO_CLAIM (13) on
+ * the Launch, an exit TURBO_CLAIM on the Market it opened, each spending launch notes for USDC.
+ */
+export interface LaunchInput {
+  keys: NoteKeys;
+  wallet: string;
+  snapshot: PrivateSnapshot;
+  action: 'pledge' | 'withdraw' | 'exit';
+  /** The launch: its market id (the notes' asset), its Launch PDA, the Market PDA it opens, its question and labels. */
+  launch: { marketId: string; address: string; market: string; question: string; labels: readonly [string, string] };
+  /** 1 Yes, 2 No. */
+  side: 1 | 2;
+  /** pledge: the USDC that goes into the launch (the relayer fee comes on top); withdraw, exit: the launch units spent. */
+  amount: bigint;
+  /** pledge: the relayer fee the form showed; the quote settles it. */
+  fee?: bigint;
+}
+
+/** The venue account a launch action names: the Launch for a pledge or a withdrawal, the Market for an exit. */
+export const launchVenue = (a: Pick<LaunchInput, 'action' | 'launch'>): string => (a.action === 'exit' ? a.launch.market : a.launch.address);
+
+/**
+ * The relayer's TURBO_BET quote for a pledge of exactly `pledge` on the Launch: `amount = pledge + fee` (the fee comes
+ * off first, the rest is pledged). The fee does not depend on the amount, so when the first guess was off, the next
+ * quote settles it.
+ */
+export async function quoteLaunchPledge(
+  api: { quote(q: { action: 'turbo_bet'; amount: bigint; market: string; side: number }): Promise<QuoteResponse> },
+  launch: string,
+  side: 1 | 2,
+  pledge: bigint,
+  feeGuess: bigint,
+): Promise<QuoteResponse> {
+  let fee = feeGuess;
+  for (let i = 0; i < 3; i++) {
+    const q = await api.quote({ action: 'turbo_bet', amount: pledge + fee, market: launch, side }).catch((e: unknown) => {
+      throw toDataError(e, '/v1/quote');
+    });
+    if (BigInt(q.relayer_fee) === fee && BigInt(q.expected_output) === pledge) return q;
+    fee = BigInt(q.relayer_fee);
+  }
+  throw new DataError('relayer-refused', 'The relayer fee kept moving while this pledge was priced.', 'Nothing was spent. Try again in a moment.');
 }
 
 /** A private parlay action (actions 14–15). */
@@ -1074,6 +1120,83 @@ export class SdkEngine {
   }
 
   /**
+   * A launch action through the turbo alias (LAUNCH-DESIGN §4, §7): turbo's path above with the Launch (pledge,
+   * withdrawal) or the Market it opened (exit) as the venue account, and no round to bind. A pledge is exactly one
+   * private action: `out_amount` is the pledge plus the quoted fee, so the launch note holds exactly the pledge. A
+   * withdrawal or an exit spends launch notes `(4, market id, side)`, in as many actions as its notes need (F-02).
+   */
+  async launch(a: LaunchInput, on: OnStep): Promise<ActionResult & { fees: bigint }> {
+    const cfg = await readConfig();
+    const feeRecipient = cfg.relayerFeeAccount;
+    if (!feeRecipient) throw new DataError('relayer-down', 'The relayer has no fee account configured.', 'Nothing was spent. Try again later.');
+    const pledge = a.action === 'pledge';
+    const venue = launchVenue(a);
+    const marketId = BigInt(a.launch.marketId);
+    on({ step: 'select' });
+    const checkRecipient = (q: { fee_recipient: string | null }) => {
+      if (q.fee_recipient && q.fee_recipient !== feeRecipient) {
+        throw new DataError('relayer-refused', 'The relayer quoted a different fee account than its config.', 'Nothing was spent. Reload and try again.');
+      }
+    };
+    const send = async (part: Part<OwnedNote>, outAmount: bigint, q: { relayer_fee: string; max_fee: string | null; valid_until_suggested: number }, onPart: OnStep): Promise<Sent> => {
+      const fee = feeFor(BigInt(q.relayer_fee), 0n, q.max_fee != null ? { maxFee: Number(q.max_fee) } : cfg);
+      const tree = await this.latestTree(part.tree);
+      let plan: TransactPlan;
+      try {
+        plan = planTransact({
+          keys: a.keys,
+          tree,
+          notes: part.notes,
+          action: pledge ? ACTION.TURBO_BET : ACTION.TURBO_CLAIM,
+          side: a.side,
+          market: venue,
+          marketId,
+          outAmount,
+          fee,
+          minOutput: 0n,
+          recipient: null,
+          programId: cfg.programId,
+          cluster: cfg.clusterCode ?? CLUSTER[cfg.cluster],
+          feeRecipient,
+          validUntil: validUntilFor(q.valid_until_suggested, cfg),
+          maxFee: BigInt(Math.min(cfg.maxFee || 1_000_000, 1_000_000)),
+          now: BigInt(Math.floor(Date.now() / 1000)),
+        });
+      } catch (e) {
+        planError(e);
+      }
+      const r = await this.proveRelay(plan, (args, current) => ({ nf1: toHex(current.nf1), nf2: toHex(current.nf2), args: toRelayArgs(args), market: venue }), onPart);
+      return { ...r, relayer: cfg.relayer ?? 'the Veiled relayer', fee };
+    };
+    let sent: Sent[];
+    if (pledge) {
+      const q = await quoteLaunchPledge(this.api, venue, a.side, a.amount, a.fee ?? 0n);
+      checkRecipient(q);
+      const parts = partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, a.amount + BigInt(q.relayer_fee));
+      if (parts.length > 1) {
+        throw new DataError(
+          'note-fragmented',
+          'A pledge on one side is one private action, and your balance is split over more notes than one action can combine.',
+          'Nothing was spent. Pledge a smaller amount first, or deposit the pledge in one go.',
+        );
+      }
+      sent = [await send(parts[0] as Part<OwnedNote>, a.amount + BigInt(q.relayer_fee), q, on)];
+    } else {
+      const parts = partsFor(a.snapshot.notes, KIND.TURBO, marketId, a.side, a.amount);
+      sent = await runParts(parts, on, async (part, index, onPart) => {
+        if (index > 0) onPart({ step: 'select' });
+        const q = await this.api.quote({ action: 'turbo_claim', amount: part.amount, market: venue, side: a.side }).catch((e: unknown) => {
+          throw toDataError(e, '/v1/quote');
+        });
+        checkRecipient(q);
+        return send(part, part.amount, q, onPart);
+      });
+    }
+    const fees = sent.reduce((s, x) => s + x.fee, 0n);
+    return { ...this.result(sent, launchFootprint(a, (sent[0] as Sent).relayer)), fees };
+  }
+
+  /**
    * PARLAY_BUY (14) or PARLAY_CLAIM (15), in parlay-smoke's order: quote the slip (/v1/venue/parlay/quote), plan with
    * `parlay.legs` (the planner derives the ticket from the legs and nf1), prove, then relay with `market` = the ticket
    * and `legs` = the leg markets. A buy is one private action: the ticket is bound to its first note.
@@ -1351,6 +1474,23 @@ export function turboFootprint(a: Pick<TurboInput, 'action' | 'round' | 'side' |
   return [
     { label: 'Transaction', value: a.action === 'bet' ? `Veiled pool bet ${usdc(Number(a.amount - fees))} on ${side}` : `Veiled pool claimed a ${side} stake of ${usdc(Number(a.amount))}` },
     { label: 'Round', value: `${a.round.symbol}/USD, opened ${new Date(a.round.openTs * 1000).toISOString().slice(11, 19)} UTC` },
+    { label: 'Signed and paid by', value: `${relayer.length > 20 ? short(relayer) : relayer} (Veiled relayer)`, mono: true },
+    { label: 'Your wallet', value: 'Not in this transaction' },
+  ];
+}
+
+/** The footprint of a launch action: the relayer signs; the launch, the side and the amount are public, the wallet is not. */
+export function launchFootprint(a: Pick<LaunchInput, 'action' | 'launch' | 'side' | 'amount'>, relayer: string): FootprintLine[] {
+  const side = a.launch.labels[a.side - 1] ?? (a.side === 1 ? 'Yes' : 'No');
+  const what =
+    a.action === 'pledge'
+      ? `Veiled pool pledged ${usdc(Number(a.amount))} on ${side}`
+      : a.action === 'withdraw'
+        ? `Veiled pool withdrew a ${side} pledge of ${usdc(Number(a.amount))}`
+        : `Veiled pool exited a ${side} pledge of ${usdc(Number(a.amount))}`;
+  return [
+    { label: 'Transaction', value: what },
+    { label: 'Launch', value: a.launch.question },
     { label: 'Signed and paid by', value: `${relayer.length > 20 ? short(relayer) : relayer} (Veiled relayer)`, mono: true },
     { label: 'Your wallet', value: 'Not in this transaction' },
   ];

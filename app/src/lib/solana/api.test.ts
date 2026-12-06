@@ -71,6 +71,33 @@ describe('toDataError names the venue quote refusals', () => {
   });
 });
 
+describe('toDataError names the launch refusals', () => {
+  it('each launch code reads as a plain sentence, and the next step says nothing was spent', async () => {
+    const { toDataError } = await import('./api');
+    const { explainError } = await import('./errors');
+    const { ApiClientError } = await import('@veiled/sdk/api/client');
+    const codes = [
+      'venue_paused', 'launch_hidden', 'launch_not_funding', 'launch_funding_closed', 'below_min_pledge', 'launch_graduated', 'launch_overclaim',
+      'launch_exit_too_early', 'launch_exit_refused', 'not_a_launch', 'metadata_unknown', 'metadata_outcome_mismatch', 'not_a_turbo_round', 'round_not_found',
+    ];
+    for (const code of codes) {
+      const x = explainError(toDataError(new ApiClientError(400, code, `${code} (server words)`), '/v1/relay'));
+      expect(x.title, code).toMatch(/^[A-Z][^!]*\.$/);
+      expect(x.title, code).not.toMatch(/answered 400|launch_|_/);
+      expect(x.next, code).toMatch(/^Nothing was spent\./);
+      expect(x.detail, code).toBeUndefined();
+    }
+    const x = explainError(toDataError(new ApiClientError(400, 'below_min_pledge', 'pledge below 1000000'), '/v1/quote'));
+    expect(x).toMatchObject({ title: 'Each side of a pledge must be at least 1 USDC.', next: 'Nothing was spent. Pledge more, or put the whole pledge on one side.' });
+  });
+
+  it('codes the venue shares keep the server words as the detail', async () => {
+    const { toDataError } = await import('./api');
+    const { ApiClientError } = await import('@veiled/sdk/api/client');
+    expect(toDataError(new ApiClientError(400, 'proceeds_below_fee', 'out 100 <= fee 48800'), '/v1/relay').detail).toBe('out 100 <= fee 48800');
+  });
+});
+
 describe('toDataError and the market standards (POST /v1/venue/metadata)', () => {
   const violated = [{ id: 'S1', title: 'Death, injury or health of a named person', why: 'It asks whether a named singer dies before 2027.' }];
 

@@ -534,7 +534,7 @@ export function Docs() {
                       {
                         icon: Rocket,
                         title: 'Launching (devnet)',
-                        desc: 'A market can start as a launch that collects private pledges on Yes or No. Once the pledges reach its threshold, with each side at least 5%, it opens at the odds they imply (Yes = Yes pledges ÷ all pledges), and each pledger holds shares and liquidity in it. The dashboard lists the launches still funding. Pledging is script-driven in this version.',
+                        desc: 'A market can start as a launch that collects private pledges on Yes or No. Once the pledges reach its threshold, with each side at least 5%, it opens at the odds they imply (Yes = Yes pledges ÷ all pledges), and each pledger holds shares and liquidity in it. The dashboard lists the launches still funding; a launch\'s page takes a private pledge, split between Yes and No as you choose, and shows what it would pay either way. A pledge can be withdrawn in full until the market opens, and exits from Portfolio once the market is resolved or cancelled.',
                       },
                     ]
                   : []),

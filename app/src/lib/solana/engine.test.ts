@@ -1,6 +1,6 @@
 // Engine wiring: the private engine's pure helpers and its class are wired to the Solana config.
-import { describe, expect, it } from 'vitest';
-import { SdkEngine, feeFor, validUntilFor, toHex, shareOf, splitLine, venueSpend, USDC_MINT, VEILED_PROGRAM } from './engine';
+import { describe, expect, it, vi } from 'vitest';
+import { SdkEngine, feeFor, launchFootprint, launchVenue, quoteLaunchPledge, validUntilFor, toHex, shareOf, splitLine, venueSpend, USDC_MINT, VEILED_PROGRAM } from './engine';
 
 describe('sdk engine wiring', () => {
   it('exposes the engine class bound to the devnet program and mint', () => {
@@ -33,5 +33,61 @@ describe('sdk engine wiring', () => {
     expect(toHex(new Uint8Array([0, 15, 255]))).toBe('000fff');
     expect(shareOf(100n, 25n, 50n)).toBe(50n);
     expect(splitLine(3).length).toBeGreaterThan(0);
+  });
+});
+
+describe('launch actions through the turbo alias', () => {
+  const launch = { marketId: '5434802403434267666', address: 'LaunchPda', market: 'MarketPda', question: 'Will ETH-USD close at or above $1,350?', labels: ['Yes', 'No'] as const };
+  const quote = (relayerFee: bigint, amount: bigint) => ({
+    action: 'turbo_bet', amount: amount.toString(), expected_output: (amount - relayerFee).toString(), min_output: '0', relayer_fee: relayerFee.toString(),
+    max_fee: '1000000', fee_recipient: null, valid_until_suggested: 0,
+  });
+
+  it('names the Launch for a pledge or a withdrawal, the Market it opened for an exit', () => {
+    expect(launchVenue({ action: 'pledge', launch })).toBe('LaunchPda');
+    expect(launchVenue({ action: 'withdraw', launch })).toBe('LaunchPda');
+    expect(launchVenue({ action: 'exit', launch })).toBe('MarketPda');
+  });
+
+  it('quotes turbo_bet on the Launch for the pledge plus the fee, re-quoting until the fee settles', async () => {
+    const calls: unknown[] = [];
+    const api = { quote: vi.fn(async (q: { amount: bigint; market: string; side: number }) => { calls.push(q); return quote(48_800n, q.amount) as never; }) };
+    const q = await quoteLaunchPledge(api, 'LaunchPda', 2, 25_000_000n, 0n);
+    expect(q.expected_output).toBe('25000000');
+    expect(calls).toEqual([
+      { action: 'turbo_bet', amount: 25_000_000n, market: 'LaunchPda', side: 2 },
+      { action: 'turbo_bet', amount: 25_048_800n, market: 'LaunchPda', side: 2 },
+    ]);
+    // The form's fee was right: one quote.
+    api.quote.mockClear();
+    await quoteLaunchPledge(api, 'LaunchPda', 1, 1_000_000n, 48_800n);
+    expect(api.quote).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up when the fee keeps moving, before anything is proved', async () => {
+    let fee = 10_000n;
+    const api = { quote: vi.fn(async (q: { amount: bigint }) => quote((fee += 1_000n), q.amount) as never) };
+    await expect(quoteLaunchPledge(api, 'LaunchPda', 1, 5_000_000n, 0n)).rejects.toMatchObject({ code: 'relayer-refused', detail: expect.stringMatching(/Nothing was spent/) });
+    expect(api.quote).toHaveBeenCalledTimes(3);
+  });
+
+  it('a relayer refusal of the quote keeps its plain words', async () => {
+    const { ApiClientError } = await import('@veiled/sdk/api/client');
+    const api = { quote: vi.fn(async () => { throw new ApiClientError(400, 'launch_funding_closed', 'launch funding closed'); }) };
+    await expect(quoteLaunchPledge(api, 'LaunchPda', 1, 5_000_000n, 0n)).rejects.toMatchObject({
+      message: 'This launch has reached its funding deadline, so it takes no more pledges.',
+      detail: 'Nothing was spent. Pledges already in can be withdrawn in full.',
+    });
+  });
+
+  it('the footprint names the launch, the side and the relayer, never the wallet', () => {
+    const lines = launchFootprint({ action: 'pledge', launch, side: 2, amount: 25_000_000n }, 'WryP7sRelayer1111111111111111111111111111');
+    expect(lines.map((l) => [l.label, l.value])).toEqual([
+      ['Transaction', 'Veiled pool pledged 25.00 USDC on No'],
+      ['Launch', 'Will ETH-USD close at or above $1,350?'],
+      ['Signed and paid by', expect.stringMatching(/\(Veiled relayer\)$/)],
+      ['Your wallet', 'Not in this transaction'],
+    ]);
+    expect(launchFootprint({ action: 'exit', launch, side: 1, amount: 40_000_000n }, 'the Veiled relayer')[0]?.value).toBe('Veiled pool exited a Yes pledge of 40.00 USDC');
   });
 });
