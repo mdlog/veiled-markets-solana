@@ -18,7 +18,7 @@ const mode = vi.hoisted(() => ({ mock: true }));
 vi.mock('./mode', async (importOriginal) => ({ ...(await importOriginal<typeof import('./mode')>()), isMockData: () => mode.mock }));
 
 import type { TurboFeed } from '@veiled/sdk/api/types';
-import { chainedOf, currentTurboRound, invalidateTurbo, listTurboRounds, pythNumber, readTurboPrice, roundOracle, turboDisplayPrice, readTurboRound, sideName, sideNumber, turboClaimable, turboDue, turboNetStake, turboOdds, turboResult, turboSymbols } from './turbo';
+import { chainedOf, currentTurboRound, invalidateTurbo, listTurboRounds, pythNumber, readTurboPrice, roundOracle, turboDisplayPrice, readTurboRound, sideName, sideNumber, turboClaimable, turboClose, turboDue, turboNetStake, turboOdds, turboResult, turboSymbols } from './turbo';
 import { mockCancelTurboRound, mockTurboBet, mockTurboClaim, MOCK_TURBO_DURATION } from './mock/turbo';
 
 const price = (value: string, publish_time = 1_800_000_000) => ({ price: '0', conf: '0', expo: -8, value, publish_time });
@@ -110,6 +110,18 @@ describe('payouts (the program rules)', () => {
       state: 'refund',
       amount: 985_050n,
     });
+  });
+
+  it('says how an ended round closed: its baseline, its on-chain close and the side the close favours', () => {
+    expect(turboClose(null)).toBeNull();
+    expect(turboClose(round())).toBeNull(); // no close yet
+    const settled = round({ status: 'resolved', winner: 'down', close_price: price('186.35000000', 1_800_000_306) } as Partial<TurboRound>);
+    expect(turboClose(settled)).toEqual({ baseline: 186.4, closing: 186.35, direction: 'DOWN' });
+    // Settled with no stake on the winning side: cancelled, but it still closed on a price.
+    const empty = round({ status: 'cancelled', winner: 'up', close_price: price('186.50000000'), pools: { up: '0', down: '5' } } as Partial<TurboRound>);
+    expect(turboClose(empty)).toEqual({ baseline: 186.4, closing: 186.5, direction: 'UP' });
+    // A tie is DOWN's when the API names no winner.
+    expect(turboClose(round({ status: 'cancelled', close_price: price('186.40000000') } as Partial<TurboRound>))!.direction).toBe('DOWN');
   });
 
   it('says how a side ended, as History shows it: win, lose, refund or open', () => {

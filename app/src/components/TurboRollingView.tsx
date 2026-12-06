@@ -14,19 +14,21 @@
 //
 // NEAR-origin. On Solana the keeper opens a round every `duration` seconds
 // from the feed's price account (a Chainlink feed; Pyth before 6 Dec 2026; the
-// baseline is read on chain), and anyone settles it from the same account. The view polls the symbol's newest round from
-// /v1/venue/rounds (lib/solana/turbo.ts currentTurboRound) every 5 s.
+// baseline is read on chain), in the same transaction that settles the round ending then: both read one update, so
+// a round's price to beat is the previous round's close. The view polls the symbol's newest round from
+// /v1/venue/rounds (lib/solana/turbo.ts currentTurboRound) every 5 s; when a new one appears it reads the ended
+// round back and shows its close (and the new price to beat) before going live.
 // ============================================================================
 
 import { useEffect, useState, useCallback, useRef, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { TurboMarketPanel, type TurboSymbol } from './TurboMarketPanel'
 import { cn } from '@/lib/utils'
-import { currentTurboRound } from '@/lib/solana/turbo'
+import { currentTurboRound, readTurboRound, turboClose } from '@/lib/solana/turbo'
 import { formatTurboPrice } from '@/lib/turbo-price'
 import { TrendingUp, TrendingDown, Loader2, Radio } from 'lucide-react'
 
-const RESULT_DISPLAY_MS = 2000 // show result screen briefly before rotating to next round
+const RESULT_DISPLAY_MS = 3000 // show result screen briefly before rotating to next round
 
 interface ChainedMarket {
   market_id: string
@@ -79,7 +81,11 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
     baseline: number
     closing: number
     direction: 'UP' | 'DOWN'
+    /** The new round's price to beat (its on-chain baseline). */
+    next: number
   } | null>(null)
+  /** A transition (reading the ended round, then the result screen) is under way: later polls wait for it. */
+  const transitioning = useRef(false)
   const [deadlineMs, setDeadlineMs] = useState(0)
   const prevMarketId = useRef<string | null>(null)
   /**
@@ -127,24 +133,32 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
           return // ignore new market, stay locked on current
         }
 
-        // If previous market was resolved, show result first
-        if (prevMarketId.current && market?.status === 'resolved' && market.closing_price != null) {
-          setPrevResult({
-            baseline: market.baseline_price,
-            closing: market.closing_price,
-            direction: market.winner ?? (market.closing_price > market.baseline_price ? 'UP' : 'DOWN'),
-          })
-          setPhase('result')
-          // After RESULT_DISPLAY_MS, transition to the new market
-          setTimeout(() => {
-            if (cancelled) return
-            prevMarketId.current = m.market_id
-            setMarket(m)
-            computeDeadlineMs(m).then(setDeadlineMs)
-            setPhase('live')
-            setPrevResult(null)
-          }, RESULT_DISPLAY_MS)
-          return
+        // The round that just ended was settled on chain in the transaction that opened this one: read it back and
+        // show its close, which is this round's price to beat, before going live.
+        const endedId = prevMarketId.current
+        if (endedId) {
+          if (transitioning.current) return
+          transitioning.current = true
+          const endedRound = await readTurboRound(endedId).catch(() => null)
+          if (cancelled) return
+          // Only the same symbol's previous round (a page reused for another symbol has no result to show).
+          const ended = endedRound?.symbol === m.symbol ? turboClose(endedRound) : null
+          if (ended) {
+            setPrevResult({ ...ended, next: m.baseline_price })
+            setPhase('result')
+            // After RESULT_DISPLAY_MS, transition to the new market
+            setTimeout(() => {
+              transitioning.current = false
+              if (cancelled) return
+              prevMarketId.current = m.market_id
+              setMarket(m)
+              computeDeadlineMs(m).then(setDeadlineMs)
+              setPhase('live')
+              setPrevResult(null)
+            }, RESULT_DISPLAY_MS)
+            return
+          }
+          transitioning.current = false
         }
 
         // First load or no previous result to show
@@ -169,7 +183,7 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
 
     poll()
     const id = setInterval(poll, 5000)
-    return () => { cancelled = true; clearInterval(id) }
+    return () => { cancelled = true; transitioning.current = false; clearInterval(id) }
   }, [fetchChain, symbol]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function computeDeadlineMs(m: ChainedMarket): Promise<number> {
@@ -233,6 +247,10 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
           <span className={cn('ml-2 font-bold', isUp ? 'text-emerald-400' : 'text-rose-400')}>
             ({isUp ? '+' : ''}{pctChange.toFixed(3)}%)
           </span>
+        </div>
+        <div className="text-xs text-surface-400 tabular-nums" data-testid="next-price-to-beat">
+          Next round's price to beat:{' '}
+          <span className="font-semibold text-white">{formatTurboPrice(symbol, prevResult.next)}</span>
         </div>
         <div className="text-xs text-surface-500 animate-pulse">
           Next market starting…

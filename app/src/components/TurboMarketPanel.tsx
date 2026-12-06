@@ -356,18 +356,21 @@ export function TurboMarketPanel({
   //   minimal 2-point line (baseline → closing) so the chart shows the
   //   actual move instead of an empty canvas.
   //
-  // - In the normal flow (user watched the whole round), `currentPrice`
-  //   is already populated from the SSE stream and `frozenAtDeadline` is
-  //   captured at countdown=0. We leave both alone to preserve the dot
-  //   chart value the user saw.
+  // - In the normal flow (user watched the whole round), the live line ends at
+  //   the last price polled before countdown=0. The round closes on the first
+  //   oracle update at or after the close (and that same update is the next
+  //   round's price to beat), so the line gets that close as its last point
+  //   and "Final Price" shows it.
   useEffect(() => {
     if (closingPrice == null || closingPrice <= 0) return
     setFinalPrice(closingPrice)
     setFrozen(true)
-    // Late-join recovery: seed display state from the on-chain closing price
-    setCurrentPrice((prev) => prev ?? closingPrice)
+    setCurrentPrice(closingPrice)
     setTicks((prev) => {
-      if (prev.length > 0) return prev // already have live ticks, keep them
+      if (prev.length > 0) {
+        if (prev[prev.length - 1].price === closingPrice) return prev
+        return [...prev, { t: Math.max(Date.now(), prev[prev.length - 1].t + 1), price: closingPrice }]
+      }
       if (!baselinePrice || baselinePrice <= 0) {
         return [{ t: Date.now(), price: closingPrice }]
       }
@@ -1061,9 +1064,12 @@ export function TurboMarketPanel({
         <div>
           <div className="text-xs tracking-wider text-surface-400 flex items-center gap-1">
             {frozen ? 'Final Price' : 'Current Price'}
-            {frozen && (
+            {/* LOCKED only on the on-chain close; until it lands the number is the last live price. */}
+            {frozen && (closingPrice != null && closingPrice > 0 ? (
               <span className="text-amber-400 ml-1">LOCKED</span>
-            )}
+            ) : (
+              <span className="text-surface-500 ml-1 animate-pulse" data-testid="price-locking">LOCKING…</span>
+            ))}
           </div>
           <div
             className={cn(
@@ -1074,10 +1080,12 @@ export function TurboMarketPanel({
               direction == null && 'text-surface-500',
             )}
           >
-            {/* Price stays at the dot-chart value once frozen — same value
-                backend uses in the resolve tx, so no "waiting for oracle" UI. */}
+            {/* Once the on-chain close is known it is the final price (the next round's price to beat); before
+                that, the last live price. */}
             {(() => {
-              const displayPrice = ticks.length > 0 ? ticks[ticks.length - 1].price : currentPrice
+              const displayPrice = closingPrice != null && closingPrice > 0
+                ? closingPrice
+                : ticks.length > 0 ? ticks[ticks.length - 1].price : currentPrice
               const prevPrice = ticks.length > 1 ? ticks[ticks.length - 2].price : displayPrice
               if (displayPrice == null) return '—'
               const formatted = formatTurboPrice(symbol, displayPrice)

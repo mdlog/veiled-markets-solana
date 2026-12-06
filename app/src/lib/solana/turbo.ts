@@ -185,6 +185,20 @@ export async function currentTurboRound(symbol: string): Promise<ChainedMarket |
   return r ? chainedOf(r, at) : null;
 }
 
+/**
+ * How an ended round closed, for the result screen: its baseline, its on-chain close and the side the close favours
+ * (the API's winner; else close > baseline is UP, a tie DOWN). Null while it has no close (active, or cancelled
+ * unsettled). The keeper settles a round in the transaction that opens the next one, so this close is the next
+ * round's baseline.
+ */
+export function turboClose(r: TurboRound | null | undefined): { baseline: number; closing: number; direction: 'UP' | 'DOWN' } | null {
+  if (!r?.close_price) return null;
+  const baseline = pythNumber(r.open_price);
+  const closing = pythNumber(r.close_price);
+  const direction = r.winner === 'up' ? 'UP' : r.winner === 'down' ? 'DOWN' : closing > baseline ? 'UP' : 'DOWN';
+  return { baseline, closing, direction };
+}
+
 /** The symbol of a round (PDA or round id), or null when it is not a turbo round. */
 export async function turboSymbolOf(id: string): Promise<string | null> {
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$|^[0-9a-f]{64}$/.test(id)) return null;
