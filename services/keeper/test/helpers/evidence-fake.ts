@@ -94,6 +94,8 @@ export interface MarketFields {
 export const STATUS = { ACTIVE: 1, CLOSED: 2, RESOLVED: 3, CANCELLED: 4, PENDING_RESOLUTION: 5, PENDING_FINALIZATION: 6, DISPUTED: 7 } as const;
 
 export interface Content { note: string; links: string[]; salt: string; blind?: string }
+/** What the internal content route serves: the content, and for a declared item the declaration's hash (hex). */
+export type ServedContent = Content & { declared?: string };
 
 /** The fake cluster and Sender (its payer is the AI key). */
 export class FakeEvidenceChain implements EvidenceChain, Sender {
@@ -262,7 +264,7 @@ export class FakeEvidenceChain implements EvidenceChain, Sender {
 
 /** The fake API: internal content, receipts, market metadata and the public evidence view. */
 export class FakeApi implements EvidenceApi {
-  readonly contents = new Map<string, Content>();
+  readonly contents = new Map<string, ServedContent>();
   readonly receipts: ReceiptPost[] = [];
   readonly metadata_ = new Map<string, MarketMetadata>();
   readonly views = new Map<string, ApiEvidenceView>();
