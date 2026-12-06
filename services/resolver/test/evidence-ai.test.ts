@@ -206,6 +206,26 @@ describe('teamVoteDecision', () => {
   });
 });
 
+describe('the last call', () => {
+  test('within the keeper\'s last call both readings are told there is no later chance; otherwise not', async () => {
+    const market = { ...MARKET, resolutionDeadline: Date.parse('2026-12-20T00:00:00Z') / 1000 };
+    for (const run of [
+      (lastCall: boolean, model: ReturnType<typeof fakeModel>) => voteDecision({ market, evidence: [], now: NOW, ...(lastCall ? { lastCall } : {}) }, { model, read, modelName: 'm' }),
+      (lastCall: boolean, model: ReturnType<typeof fakeModel>) => teamVoteDecision({ market, now: NOW, ...(lastCall ? { lastCall } : {}) }, { model, read, modelName: 'm' }),
+    ]) {
+      const on = fakeModel([{ outcome: 2, confidence: 0.95, reasoning: 'r' }]);
+      await run(true, on);
+      assert.ok(on.calls[0]!.user.includes('This is the last call'));
+      assert.ok(on.calls[0]!.user.includes('2026-12-20T00:00:00.000Z'));
+      const off = fakeModel([{ outcome: 2, confidence: 0.95, reasoning: 'r' }]);
+      await run(false, off);
+      assert.ok(!off.calls[0]!.user.includes('last call'));
+    }
+    assert.equal(parseVoteRequest({ market: MARKET, evidence: [], now: NOW, lastCall: true }).lastCall, true);
+    assert.equal(parseVoteRequest({ market: MARKET, evidence: [], now: NOW, lastCall: 'yes' }).lastCall, undefined);
+  });
+});
+
 describe('request parsing', () => {
   test('judge and vote bodies are checked before any model call', () => {
     assert.doesNotThrow(() => parseJudgeRequest(judgeInput()));

@@ -93,6 +93,8 @@ export interface EvidenceApi {
   /** POST /internal/receipts; throws unless stored (created or already there). */
   postReceipt(r: ReceiptPost): Promise<void>;
   evidence(marketId: string): Promise<ApiEvidenceView>;
+  /** The ids of the venue markets the API lists (GET /v1/venue/markets: listed markets only, test markets left out). */
+  listedMarkets(): Promise<string[]>;
   /** null when no metadata was posted under this hash. */
   metadata(hash: string): Promise<MarketMetadata | null>;
 }
@@ -140,6 +142,8 @@ export interface VoteInput {
   market: AiMarket;
   evidence: Array<AiNote & { verdict: number }>;
   now: string;
+  /** Within LAST_CALL_SEC of the resolution deadline: the reading is told there is no later chance (ai-voter.ts). */
+  lastCall?: boolean;
 }
 export interface VoteDecision {
   model: string;
@@ -238,6 +242,13 @@ export class HttpEvidenceApi implements EvidenceApi {
     return r.body as ApiEvidenceView;
   }
 
+  async listedMarkets(): Promise<string[]> {
+    const r = await call(this.f, `${this.base}/v1/venue/markets?limit=200`, {}, TIMEOUT_MS);
+    if (r.status !== 200) throw new HttpError(r.status, why(r.status, r.body));
+    const list = (r.body as { markets?: Array<{ market_id?: unknown; listed?: unknown }> }).markets ?? [];
+    return list.filter((m) => m.listed !== false && typeof m.market_id === 'string').map((m) => m.market_id as string);
+  }
+
   async metadata(hash: string): Promise<MarketMetadata | null> {
     const r = await call(this.f, `${this.base}/v1/venue/metadata/${hash}`, {}, TIMEOUT_MS);
     if (r.status === 404) return null;
@@ -270,7 +281,7 @@ export class HttpEvidenceAi implements EvidenceAi {
   }
 
   /** The team voters' reading (team-voter.ts): the market and its source only. */
-  teamVoteDecision(input: { market: AiMarket; now: string }): Promise<VoteDecision> {
+  teamVoteDecision(input: { market: AiMarket; now: string; lastCall?: boolean }): Promise<VoteDecision> {
     return this.post('/internal/team-vote-decision', input);
   }
 }

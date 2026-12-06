@@ -137,7 +137,11 @@ and a fee; the scan costs one `getProgramAccounts` every 15 s.
 ### Team voters (devnet)
 
 Devnet keeps `min_voters = 3`, so a market the AI alone voted on is cancelled at its resolution deadline. The team
-voters bring the markets of the AI's pots to the quorum. On each market past close with the AI's vote present and fewer
+voters bring the AI voter's markets to the quorum: those of its pots and, since 7 Dec 2026, every market the API lists
+without a pot (launch, politics, culture; no evidence to read). Both follow `vote_outcome`'s own window: below the
+quorum the program takes votes until the resolution deadline, reopening a closed window. In the last 3 hours before the
+deadline (the last call) both readings are retried every 5 minutes instead of 30 and are told there is no later chance,
+so they decide on the source as it stands; a market still short of the quorum then is logged as a warning. On each market past close with the AI's vote present and fewer
 than three voters, they ask the resolver for a separate reading (`POST /internal/team-vote-decision`: the rules and the
 resolution source only; not the evidence, not the AI's vote) and vote only when it settles the market at confidence
 ≥ 0.9 **and** names the outcome the AI voted. A disagreement casts nothing; it is logged and listed under `team` in
@@ -240,9 +244,9 @@ account list and discriminator, so a drift fails the tests.
   scan or just before the send; refused at simulation; failed on chain; unconfirmed) logged once, never retried; a direct
   `MarketExists`; backoff of other failures; the pause, a low balance and an RPC outage in `/health`; missed
   launches; dry run; `KEEPER_GRADUATE=0`; the turbo keeper unchanged alongside.
-- `test/team-voter.test.ts` (10): the reading gets no evidence and no AI vote; votes only after the AI's and on its
+- `test/team-voter.test.ts` (12, with listed markets without a pot and the last call): the reading gets no evidence and no AI vote; votes only after the AI's and on its
   outcome at ≥ 0.9, just the votes the quorum needs (other voters counted, a team key that voted passed over), also
   after the window closed below the quorum; a disagreement or an unsure reading casts nothing and waits out the
   cool-down; finalize once the window closed with the quorum; bond claims once final, once; a failed send retried.
-- `test/config.test.ts` (23), `test/ai-voter.test.ts` (13), `test/evidence-judge.test.ts` (14),
+- `test/config.test.ts` (23), `test/ai-voter.test.ts` (17), `test/evidence-judge.test.ts` (14),
   `test/evidence-agent.test.ts` (4), `test/sender.test.ts` (8), `test/rpc.test.ts` (7), `test/health.test.ts` (2).

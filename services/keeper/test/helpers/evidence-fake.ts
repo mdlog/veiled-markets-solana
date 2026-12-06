@@ -295,6 +295,14 @@ export class FakeApi implements EvidenceApi {
   async metadata(hash: string): Promise<MarketMetadata | null> {
     return this.metadata_.get(hash) ?? null;
   }
+
+  /** The API's listed markets (ids); `failListed` makes the call fail. */
+  listed: string[] = [];
+  failListed = false;
+  async listedMarkets(): Promise<string[]> {
+    if (this.failListed) throw new Error('API down');
+    return this.listed;
+  }
 }
 
 /** The fake AI: answers from functions, records every input. */

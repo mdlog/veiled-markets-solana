@@ -93,26 +93,66 @@ describe('voteDue', () => {
     expect(ai.voteInputs).toHaveLength(1);
   });
 
-  it('only markets with an evidence pot, past close_ts, before the resolution deadline, and still open to votes', async () => {
+  it('only markets with an evidence pot (or listed without one), past close_ts, up to the resolution deadline, and still open to votes', async () => {
     // No pot.
     await chain.setMarket({ id: OTHER, n: 2, status: STATUS.CLOSED, closeTs: CLOSE, resolutionDeadline: DEADLINE, metadataHash: META_HASH });
     // The pot's market before close_ts.
     await chain.setMarket({ id: MARKET, n: 2, status: STATUS.ACTIVE, closeTs: T0 + 60, resolutionDeadline: DEADLINE, metadataHash: META_HASH });
     expect(await voteDue(deps())).toBe(0);
-    // Past the deadline.
-    await chain.setMarket({ id: MARKET, n: 2, status: STATUS.CLOSED, closeTs: CLOSE, resolutionDeadline: T0, metadataHash: META_HASH });
+    // Past the deadline (vote_outcome takes now ≤ resolution_deadline).
+    await chain.setMarket({ id: MARKET, n: 2, status: STATUS.CLOSED, closeTs: CLOSE, resolutionDeadline: T0 - 1, metadataHash: META_HASH });
     expect(await voteDue(deps())).toBe(0);
     // Resolved, cancelled, or past its voting window.
     for (const status of [STATUS.RESOLVED, STATUS.CANCELLED, STATUS.PENDING_FINALIZATION, STATUS.DISPUTED]) {
       await chain.setMarket({ id: MARKET, n: 2, status, closeTs: CLOSE, resolutionDeadline: DEADLINE, metadataHash: META_HASH });
       expect(await voteDue(deps())).toBe(0);
     }
-    await chain.setMarket({ id: MARKET, n: 2, status: STATUS.PENDING_RESOLUTION, closeTs: CLOSE, resolutionDeadline: DEADLINE, votingDeadline: T0, metadataHash: META_HASH });
+    // The window closed with the quorum (below it the program reopens the window: see the next test).
+    await chain.setMarket({ id: MARKET, n: 2, status: STATUS.PENDING_RESOLUTION, closeTs: CLOSE, resolutionDeadline: DEADLINE, votingDeadline: T0 - 1, metadataHash: META_HASH, totalVoters: 3 });
     expect(await voteDue(deps())).toBe(0);
     expect(ai.voteInputs).toHaveLength(0);
     // ACTIVE past close_ts (nobody closed it yet) and PENDING_RESOLUTION within its window are open to votes.
     await chain.setMarket({ id: MARKET, n: 2, status: STATUS.ACTIVE, closeTs: CLOSE, resolutionDeadline: DEADLINE, metadataHash: META_HASH });
     expect(await voteDue(deps())).toBe(1);
+  });
+
+  it('below the quorum it votes after the window closed: vote_outcome reopens it until the resolution deadline', async () => {
+    await chain.setMarket({ id: MARKET, n: 2, status: STATUS.PENDING_RESOLUTION, closeTs: CLOSE, resolutionDeadline: DEADLINE, votingDeadline: T0 - 600, metadataHash: META_HASH, totalVoters: 1 });
+    expect(await voteDue(deps())).toBe(1);
+  });
+
+  it('a market the API lists without a pot is voted on with no evidence (none read); another judge\'s pot stays out, even listed', async () => {
+    await chain.setMarket({ id: OTHER, n: 2, status: STATUS.CLOSED, closeTs: CLOSE, resolutionDeadline: DEADLINE, metadataHash: META_HASH });
+    chain.setPot({ marketId: MARKET, cutoff: CLOSE - 600, judge: Keypair.generate().publicKey });
+    api.listed = [MARKET.toString(), OTHER.toString(), 'not-a-number'];
+    expect(await voteDue(deps())).toBe(1);
+    expect(ai.voteInputs).toHaveLength(1);
+    expect(ai.voteInputs[0]!.market.id).toBe(OTHER.toString());
+    expect(ai.voteInputs[0]!.evidence).toEqual([]);
+  });
+
+  it('without the API list it still votes on its pots\' markets', async () => {
+    api.failListed = true;
+    expect(await voteDue(deps())).toBe(1);
+  });
+
+  it('the last call: within 3 h of the resolution deadline the reading is told so and is asked again after 5 minutes', async () => {
+    await chain.setMarket({ id: MARKET, n: 2, status: STATUS.CLOSED, closeTs: CLOSE, resolutionDeadline: T0 + 3_600, metadataHash: META_HASH });
+    ai.voteAnswer = () => voteDecision({ outcome: 0, confidence: 0.2 });
+    expect(await voteDue(deps())).toBe(0);
+    expect(ai.voteInputs[0]!.lastCall).toBe(true);
+    clock.t += 299;
+    await voteDue(deps());
+    expect(ai.voteInputs).toHaveLength(1);
+    clock.t += 1;
+    ai.voteAnswer = () => voteDecision();
+    expect(await voteDue(deps())).toBe(1);
+    // Earlier than that, no flag.
+    await chain.setMarket({ id: OTHER, n: 2, status: STATUS.CLOSED, closeTs: CLOSE, resolutionDeadline: DEADLINE, metadataHash: META_HASH });
+    chain.setPot({ marketId: OTHER, cutoff: CLOSE - 600 });
+    await voteDue(deps());
+    expect(ai.voteInputs.at(-1)!.market.id).toBe(OTHER.toString());
+    expect(ai.voteInputs.at(-1)!.lastCall).toBeUndefined();
   });
 
   it('only markets whose pot this key judges (it has read that evidence): another judge\'s pot is not voted on', async () => {

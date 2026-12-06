@@ -1,17 +1,21 @@
-// The AI resolver vote (EVIDENCE-DESIGN §5): for each venue market WITH an evidence pot judged by this key (so it has
-// read that pot's evidence; a pot with another judge is not its business), past close_ts, within its
-// resolution deadline and still open to votes, that this key has not voted on, ask the resolver
+// The AI resolver vote (EVIDENCE-DESIGN §5): for each venue market with an evidence pot judged by this key (so it has
+// read that pot's evidence; a pot with another judge is not its business) or listed by the API without any pot (since
+// 7 Dec 2026: the launch, politics and culture markets; there is no evidence to read), past close_ts, up to its
+// resolution deadline and still open to votes (vote_outcome's rule: below the quorum the program reopens a closed
+// window), that this key has not voted on, ask the resolver
 // (POST /internal/vote-decision: the resolution source and the revealed evidence) and cast an ordinary bonded
 // vote_outcome only at confidence ≥ VOTE_MIN_CONFIDENCE. The evidence string is the receipt's link
 // (RECEIPT_BASE_URL/v1/ai/receipts/<sha256>, ≤ 300 bytes); the receipt is stored before the vote is sent. Devnet keeps
 // min_voters = 3, so the AI is one bonded voter among three, never the resolver on its own.
 //
-// A market where the model is not sure (or a failure) is asked again only after VOTE_COOLDOWN_SEC.
+// A market where the model is not sure (or a failure) is asked again only after VOTE_COOLDOWN_SEC; within LAST_CALL_SEC
+// of the resolution deadline (no vote lands after it) after LAST_CALL_COOLDOWN_SEC, and the reading is told it is the
+// last call (it then decides on the source as it stands).
 import type { PublicKey } from '@solana/web3.js';
 import {
   type EvidenceAi, type EvidenceApi, type EvidenceChain, MARKET_STATUS, type MarketBrief, aiMarket, decodeMarket, receipt,
 } from './evidence-agent.js';
-import { POT_DISCRIMINATOR, POT_JUDGE_OFFSET } from './evidence-judge.js';
+import { POT_DISCRIMINATOR } from './evidence-judge.js';
 import type { Logger } from './log.js';
 import { MAX_EVIDENCE_BYTES, claimVoterBond, decodeEvidencePot, marketPda, voteOutcome, votePda } from './sdk.js';
 import type { Sender } from './sender.js';
@@ -21,6 +25,28 @@ import type { Venue } from './venue.js';
 export const RECEIPT_BASE_URL = 'https://veiledmarkets.xyz';
 export const VOTE_MIN_CONFIDENCE = 0.9;
 export const VOTE_COOLDOWN_SEC = 1_800;
+/** The last hours before a market's resolution deadline: votes are retried more often and the reading is told. */
+export const LAST_CALL_SEC = 3 * 3_600;
+export const LAST_CALL_COOLDOWN_SEC = 300;
+/** The venue's min_voters on devnet: a market resolves by vote only with this many bonded voters. */
+export const MIN_VOTERS = 3;
+
+/** A venue market as the voters read it: the brief and its voter count. */
+export interface VoterMarket extends MarketBrief {
+  totalVoters: number;
+}
+
+export function decodeVoterMarket(venue: Venue, data: Uint8Array): VoterMarket {
+  const raw = venue.coder.accounts.decode<Record<string, unknown>>('Market', Buffer.from(data));
+  return { ...decodeMarket(venue, data), totalVoters: Number(raw.total_voters) };
+}
+
+/** vote_outcome's own rule (votes.rs): past close, not past the resolution deadline, and below the quorum the window is open. */
+export const voteOpen = (m: VoterMarket, now: number) =>
+  now >= m.closeTs && now <= m.resolutionDeadline && VOTABLE.has(m.status) &&
+  (m.totalVoters === 0 || m.totalVoters < MIN_VOTERS || now <= m.votingDeadline);
+export const lastCall = (m: MarketBrief, now: number) => now >= m.resolutionDeadline - LAST_CALL_SEC;
+export const cooldownOf = (m: MarketBrief, now: number) => (lastCall(m, now) ? LAST_CALL_COOLDOWN_SEC : VOTE_COOLDOWN_SEC);
 /** Statuses in which vote_outcome is accepted (past close_ts): ACTIVE until someone closes it, CLOSED, PENDING_RESOLUTION. */
 const VOTABLE = new Set<number>([MARKET_STATUS.ACTIVE, MARKET_STATUS.CLOSED, MARKET_STATUS.PENDING_RESOLUTION]);
 
@@ -54,24 +80,23 @@ export async function voteDue(d: VoterDeps): Promise<number> {
   const now = d.now ? d.now() : Math.floor(Date.now() / 1000);
   const programId = d.venue.programId;
   const voter = d.sender.payer;
-  const list = await ownPotMarkets(d);
+  const { ids: list, withPot } = await voterMarkets(d.chain, d.api, programId, voter, d.log);
   if (!list.length) return 0;
   const accounts = await d.chain.getAccounts(list.map((id) => marketPda(id, programId)));
-  const due: MarketBrief[] = [];
+  const due: VoterMarket[] = [];
   for (const acc of accounts) {
     if (!acc) continue;
-    let m: MarketBrief;
+    let m: VoterMarket;
     try {
-      m = decodeMarket(d.venue, acc.data);
+      m = decodeVoterMarket(d.venue, acc.data);
     } catch {
       continue;
     }
     const id = m.id.toString();
-    if (now < m.closeTs || now >= m.resolutionDeadline || !VOTABLE.has(m.status)) continue;
-    if (m.votingDeadline > 0 && now >= m.votingDeadline) continue;
+    if (!voteOpen(m, now)) continue;
     if (d.state.done.has(id)) continue;
     const tried = d.state.tried.get(id);
-    if (tried !== undefined && now - tried < VOTE_COOLDOWN_SEC) continue;
+    if (tried !== undefined && now - tried < cooldownOf(m, now)) continue;
     due.push(m);
   }
   if (!due.length) return 0;
@@ -84,29 +109,37 @@ export async function voteDue(d: VoterDeps): Promise<number> {
       d.state.done.add(id);
       continue;
     }
-    if (await voteOne(d, m, now)) cast++;
+    if (await voteOne(d, m, now, withPot.has(id))) cast++;
   }
   return cast;
 }
 
-/** The venue market ids of the pots this key judges (filtered by the node, and checked again here), ascending. */
-async function ownPotMarkets(d: VoterDeps): Promise<bigint[]> {
-  return potMarketsJudgedBy(d.chain, d.venue.programId, d.sender.payer);
-}
-
-/** The venue market ids of the pots `judge` judges, ascending (the team voters use the AI key's). */
-export async function potMarketsJudgedBy(chain: EvidenceChain, programId: PublicKey, judge: PublicKey): Promise<bigint[]> {
-  const ids = new Set<bigint>();
-  const filters = [{ offset: 0, bytes: POT_DISCRIMINATOR }, { offset: POT_JUDGE_OFFSET, bytes: judge.toBytes() }];
-  for (const { account } of await chain.findAccounts(programId, filters)) {
+/**
+ * The markets the AI voter (and the team voters) look at, ascending: those of the pots `judge` judges, and those the API
+ * lists without any pot. A market whose pot names another judge is left out. If the API cannot be read, the pot
+ * markets alone. `withPot`: the ids of `judge`'s pots (their evidence is read).
+ */
+export async function voterMarkets(
+  chain: EvidenceChain, api: Pick<EvidenceApi, 'listedMarkets'>, programId: PublicKey, judge: PublicKey, log?: Logger,
+): Promise<{ ids: bigint[]; withPot: Set<string> }> {
+  const judges = new Map<string, PublicKey>();
+  for (const { account } of await chain.findAccounts(programId, [{ offset: 0, bytes: POT_DISCRIMINATOR }])) {
     try {
       const pot = decodeEvidencePot(account.data);
-      if (pot.judge.equals(judge)) ids.add(pot.marketId);
+      judges.set(pot.marketId.toString(), pot.judge);
     } catch {
       // Not this layout.
     }
   }
-  return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const withPot = new Set([...judges].filter(([, j]) => j.equals(judge)).map(([id]) => id));
+  const ids = new Set(withPot);
+  try {
+    for (const id of await api.listedMarkets()) if (!judges.has(id)) ids.add(id);
+  } catch (e) {
+    log?.warn('could not read the listed markets; voting on the pot markets only', { error: (e as Error).message });
+  }
+  const out = [...ids].filter((id) => /^\d+$/.test(id)).map((id) => BigInt(id));
+  return { ids: out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), withPot };
 }
 
 /**
@@ -119,7 +152,7 @@ export async function claimBondsDue(d: VoterDeps): Promise<number> {
   const now = d.now ? d.now() : Math.floor(Date.now() / 1000);
   const programId = d.venue.programId;
   const voter = d.sender.payer;
-  const list = (await ownPotMarkets(d)).filter((id) => !d.state.claimed.has(id.toString()));
+  const list = (await voterMarkets(d.chain, d.api, programId, voter, d.log)).ids.filter((id) => !d.state.claimed.has(id.toString()));
   if (!list.length) return 0;
   const accounts = await d.chain.getAccounts(list.map((id) => marketPda(id, programId)));
   const final: MarketBrief[] = [];
@@ -168,24 +201,27 @@ export async function claimBondsDue(d: VoterDeps): Promise<number> {
   return sent;
 }
 
-async function voteOne(d: VoterDeps, m: MarketBrief, now: number): Promise<boolean> {
+async function voteOne(d: VoterDeps, m: MarketBrief, now: number, hasPot: boolean): Promise<boolean> {
   const id = m.id.toString();
   const ctx = { market: id };
   d.state.tried.set(id, now);
   try {
     const meta = await d.api.metadata(m.metadataHash);
     if (!meta) {
-      d.log.warn('no metadata for a market with an evidence pot; not voting', ctx);
+      d.log.warn('no metadata for the market; not voting', ctx);
       return false;
     }
-    const view = await d.api.evidence(id);
+    // A market without a pot has no evidence to read.
+    const view = hasPot ? await d.api.evidence(id) : { pot: null, items: [] };
     const evidence = view.items
       .filter((it) => it.content)
       .map((it) => ({ index: it.index, note: it.content!.note, links: it.content!.links, verdict: it.verdict }));
 
     let decision;
     try {
-      decision = await d.ai.voteDecision({ market: aiMarket(m, meta), evidence, now: new Date(now * 1000).toISOString() });
+      decision = await d.ai.voteDecision({
+        market: aiMarket(m, meta), evidence, now: new Date(now * 1000).toISOString(), ...(lastCall(m, now) ? { lastCall: true } : {}),
+      });
     } catch (e) {
       d.state.counts.failed++;
       d.log.warn('the AI vote decision failed', { ...ctx, error: (e as Error).message });

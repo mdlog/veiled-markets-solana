@@ -17,7 +17,9 @@ Internal routes (header `x-internal-token`, one shared limiter; 503 without a to
 
 - `POST /internal/judge`, `POST /internal/vote-decision` — the keeper's AI judge and voter (`src/evidence-ai.ts`)
 - `POST /internal/team-vote-decision` — the keeper's team voters: `{ market, now }` (evidence, if sent, is dropped),
-  read with a prompt of its own that answers 0 while the result can still change before the times the rules name
+  read with a prompt of its own that answers 0 while the result can still change before the times the rules name.
+  With `lastCall: true` (the keeper's last 3 hours before the resolution deadline) both vote routes add a note: no later
+  reading, decide on the source as it stands
 - `POST /internal/standards` — the API's market standards check, `{ question, rules, source, outcomes }` →
   `{ ok, violated: [{ id, title, why }], model, checked_at }` (`src/standards-ai.ts`, docs/solana/MARKET-STANDARDS.md)
 

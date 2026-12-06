@@ -9,7 +9,7 @@ import type { VoteDecision } from '../src/evidence-agent.js';
 import { memoryLogger } from '../src/log.js';
 import { marketPda, votePda } from '../src/sdk.js';
 import type { Sender } from '../src/sender.js';
-import { MIN_VOTERS, TEAM_COOLDOWN_SEC, TEAM_RECEIPT_BASE_URL, TeamState, teamRound, type TeamAi, type TeamDeps } from '../src/team-voter.js';
+import { LAST_CALL_COOLDOWN_SEC, MIN_VOTERS, TEAM_COOLDOWN_SEC, TEAM_RECEIPT_BASE_URL, TeamState, teamRound, type TeamAi, type TeamDeps } from '../src/team-voter.js';
 import { FakeApi, FakeEvidenceChain, hex, META_HASH, METADATA, PROGRAM, STATUS, venue, voteDecision } from './helpers/evidence-fake.js';
 
 const MARKET = 424_242n;
@@ -139,6 +139,30 @@ describe('team votes', () => {
 
   it('below the quorum it votes after the window closed too: the program reopens it until the resolution deadline', async () => {
     await market({ votingDeadline: T0 - 3_600 });
+    expect(await teamRound(deps())).toMatchObject({ voted: 2 });
+  });
+
+  it('a market the API lists without a pot: the same votes once the AI voted on it', async () => {
+    await chain.setMarket({ id: OTHER, n: 2, status: STATUS.PENDING_RESOLUTION, closeTs: CLOSE, resolutionDeadline: DEADLINE, votingDeadline: T0 + 1_800, metadataHash: META_HASH, totalVoters: 1 });
+    await chain.setVote(OTHER, aiKey(), 2);
+    ai.answer = () => voteDecision({ outcome: 2 });
+    expect(await teamRound(deps())).toMatchObject({ voted: 0 });
+    api.listed = [OTHER.toString()];
+    expect(await teamRound(deps())).toMatchObject({ voted: 2 });
+    expect(Number(chain.market(OTHER).total_voters)).toBe(MIN_VOTERS);
+  });
+
+  it('the last call: within 3 h of the deadline the reading is told so, retried after 5 minutes, and a market still short is warned about', async () => {
+    await market({ resolutionDeadline: T0 + 3_600 });
+    ai.answer = () => voteDecision({ outcome: 0, confidence: 0.2 });
+    expect(await teamRound(deps())).toMatchObject({ voted: 0 });
+    expect(ai.inputs[0]!.lastCall).toBe(true);
+    expect(log.entries.some((e) => e.level === 'warn' && /last call/.test(e.msg))).toBe(true);
+    clock.t += LAST_CALL_COOLDOWN_SEC - 1;
+    await teamRound(deps());
+    expect(ai.inputs).toHaveLength(1);
+    clock.t += 1;
+    ai.answer = () => voteDecision();
     expect(await teamRound(deps())).toMatchObject({ voted: 2 });
   });
 
