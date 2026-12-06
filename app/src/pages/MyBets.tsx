@@ -4,7 +4,9 @@
 //   tabs      Positions (every position, one action a row), Claimable (the rows owed something), History, Privacy
 //   ?type=    Positions and Claimable filter by type of position (markets, liquidity, turbo, launches, evidence,
 //             parlays: lib/solana/position-type), a chip per type held; the other rows are hidden, never unmounted,
-//             so each still reports its claim
+//             so each still reports its claim. History filters by the same types and Cash (deposits and withdrawals:
+//             lib/solana/history-type). One value for every tab: a type stays picked on the tab you switch to while its
+//             list has some, else that tab shows All (and the type's empty state); Positions reads cash as All
 //
 // The claimable rows are also published, in memory, to the header's notifications (lib/solana/portfolio-claims): each
 // row reads its own round, launch or item, where the bell reads whole lists only, so a claim found here is listed
@@ -26,12 +28,18 @@ import { PrivateBalancePanel, type PortfolioTotals } from '@/components/PrivateB
 import {
   Disclosure, History, isClaimable, PositionsTable, positionKey, PublicFootprint, useVenueNames, type RowReport,
 } from '@/components/solana/PrivateAccount'
-import { PositionTypeEmpty, PositionTypeFilter } from '@/components/solana/PositionTypeFilter'
+import { HistoryTypeEmpty, HistoryTypeFilter, PositionTypeEmpty, PositionTypeFilter } from '@/components/solana/PositionTypeFilter'
 import { cn } from '@/lib/utils'
 import { FEATURES } from '@/lib/solana/config'
 import { useMarkets } from '@/lib/solana/market-hooks'
 import { claimSig, usePortfolioClaims } from '@/lib/solana/portfolio-claims'
-import { countPositionTypes, readPositionType, selectedFilter, type PositionFilter } from '@/lib/solana/position-type'
+import { countPositionTypes, readPositionType, selectedFilter } from '@/lib/solana/position-type'
+import {
+  countHistoryTypes, filterHistory, readHistoryType, selectedHistoryFilter, withTypeParam, type HistoryFilter,
+} from '@/lib/solana/history-type'
+import type { HistoryEntry } from '@/lib/solana/engine'
+import type { Market } from '@/lib/solana/types'
+import type { VenueName } from '@/lib/solana/position-names'
 import { FILTER_NAV, isFilterNav } from '@/lib/nav-state'
 import { useVault } from '@/lib/solana/vault'
 
@@ -101,11 +109,9 @@ export function MyBets() {
   const wanted = readPositionType(typeParam)
   const missingType = wanted && filter === 'all' ? wanted : null
   // In the URL, so a link or Back keeps it; replaced, not pushed, so Back leaves the page instead of undoing a chip.
-  const pickFilter = (f: PositionFilter) => {
-    const q = new URLSearchParams(search)
-    if (f === 'all') q.delete('type')
-    else q.set('type', f)
-    const next = q.toString() ? `?${q}` : ''
+  // History's chips write the same value (with Cash, which Positions reads as All).
+  const pickFilter = (f: HistoryFilter) => {
+    const next = withTypeParam(search, f)
     if (next !== search) navigate({ pathname, search: next, hash }, { replace: true, state: FILTER_NAV })
   }
 
@@ -238,11 +244,7 @@ export function MyBets() {
                 </section>
 
                 {tab === 'history' && snap && (
-                  <section aria-label="Private history" className="glass-card px-6 py-2">
-                    <div className="py-3">
-                      <History history={snap.history} byId={byId} multiTree={multiTree} venues={venues} />
-                    </div>
-                  </section>
+                  <HistoryPanel history={snap.history} typeParam={typeParam} onPick={pickFilter} byId={byId} multiTree={multiTree} venues={venues} />
                 )}
 
                 {tab === 'privacy' && snap && (
@@ -266,6 +268,39 @@ export function MyBets() {
 
       <Footer />
     </div>
+  )
+}
+
+/**
+ * The History tab: a chip per type of entry the history has (Cash first, then the position types), over the entries of
+ * the type ?type= names. A type it has none of (picked on Positions, say, or unknown) shows every entry, a known one
+ * with its empty state. The list itself is the same (components/solana/PrivateAccount History), given fewer entries;
+ * with no entries at all it says so, without chips.
+ */
+export function HistoryPanel({ history, typeParam, onPick, byId, multiTree, venues }: {
+  history: HistoryEntry[]
+  typeParam: string | null
+  onPick: (f: HistoryFilter) => void
+  byId: Map<string, Market>
+  multiTree: boolean
+  venues: Map<string, VenueName>
+}) {
+  const counts = useMemo(() => countHistoryTypes(history), [history])
+  const filter = selectedHistoryFilter(typeParam, counts)
+  const wanted = readHistoryType(typeParam)
+  const shown = useMemo(() => filterHistory(history, filter), [history, filter])
+  return (
+    <section aria-label="Private history" className="glass-card px-6 py-2">
+      {history.length > 0 && (
+        <div className="pb-2 pt-4">
+          <HistoryTypeFilter counts={counts} value={filter} onChange={onPick} />
+          <HistoryTypeEmpty type={wanted && filter === 'all' ? wanted : null} />
+        </div>
+      )}
+      <div className="py-3">
+        <History history={shown} byId={byId} multiTree={multiTree} venues={venues} />
+      </div>
+    </section>
   )
 }
 
