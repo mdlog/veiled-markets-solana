@@ -153,7 +153,7 @@ describe('turboDisplayPrice', () => {
     feed_id: '78f57ae1195e8c497a8be054ad52adf4c8976f8436732309e22af7067724ad96',
     close_window: 30,
     price: { price: '5831903208', conf: '0', expo: -8, value: '58.31903208', publish_time: 1796541035, age_sec: 2, verification: null },
-    oracle: 'chainlink',
+    oracle: 'chainlink' as const,
     ...over,
   });
 
