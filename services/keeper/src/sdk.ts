@@ -16,3 +16,11 @@ export {
   type EvidenceItem, type EvidencePot,
 } from '../../../packages/sdk/src/venue/evidence.js';
 export { judgeEvidenceIx } from '../../../packages/sdk/src/venue/instructions.js';
+// Crowd-seeded launches (the graduation crank, launches.ts): the account's decoder and the graduation gate, its PDA
+// and the permissionless instruction.
+export {
+  LAUNCH_ACCOUNT_BYTES, LAUNCH_CANCELLED, LAUNCH_FUNDING, LAUNCH_GRADUATED, PAUSE_CREATE, canGraduate, decodeLaunch,
+  launchAccountDiscriminator, type GraduateBlock, type LaunchAccount,
+} from '../../../packages/sdk/src/venue/launch.js';
+export { launchPda } from '../../../packages/sdk/src/venue/ids.js';
+export { graduateLaunchIx } from '../../../packages/sdk/src/venue/instructions.js';

@@ -8,7 +8,7 @@ project, `veiled-markets`, with four services in the `production` environment:
 | `web` | the built app and `scripts/deploy/serve-web.mjs`, which proxies `/v1` to `api` and `/ai` to `resolver` | public: the custom domains | none |
 | `api` | `services/api`: indexer, relayer, venue and evidence reads | private (`api.railway.internal:8080`) | volume `/data` (SQLite `api.db`) |
 | `resolver` | `services/resolver`: AI drafting, review, source check, and the AI judge's model calls | private (`resolver.railway.internal:8081`) | none |
-| `keeper` | `services/keeper`: turbo rounds, the AI judge and the AI voter (`AI_AGENT=1`) | none | none (rereads the chain) |
+| `keeper` | `services/keeper`: turbo rounds, launch graduation (`KEEPER_GRADUATE`, on by default), the AI judge and the AI voter (`AI_AGENT=1`) | none | none (rereads the chain) |
 
 Each service is built from a small folder that `stage.mjs` writes, not from the repository, so an image holds only the
 bundle, its lockfile, `start.sh` and a Dockerfile:

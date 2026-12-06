@@ -4,6 +4,8 @@
 // With AI_AGENT=1 it also runs the AI judge (evidence-judge.ts, every 20 s) and the AI voter (ai-voter.ts, every
 // minute), signed by the AI key (AI_JUDGE_KEYPAIR), asking the resolver (AI_RESOLVER_URL) and storing receipts in the
 // API (VEILED_API_URL), both with the token in AI_INTERNAL_TOKEN_FILE.
+// Unless KEEPER_GRADUATE=0 it also runs the launch graduation crank (launches.ts, every KEEPER_GRADUATE_EVERY_S),
+// signed and paid by the keeper key.
 import http from 'node:http';
 import { Keypair } from '@solana/web3.js';
 import { VoterState, claimBondsDue, voteDue } from './ai-voter.js';
@@ -13,6 +15,7 @@ import { HttpEvidenceAi, HttpEvidenceApi } from './evidence-agent.js';
 import { JudgeState, judgeNext } from './evidence-judge.js';
 import { healthHandler } from './health.js';
 import { Keeper } from './keeper.js';
+import { createGraduator, withGraduation } from './launches.js';
 import { jsonLogger, parseLevel } from './log.js';
 import { RequestBudget, createConnection } from './rpc.js';
 import { RpcSender, errorNames } from './sender.js';
@@ -68,6 +71,7 @@ async function main(): Promise<void> {
   });
   const chain = new RpcChain(conn);
   const keeper = new Keeper({ chain, sender, venue, log, symbols: cfg.symbols, dryRun: cfg.dryRun });
+  const graduator = createGraduator(cfg.graduate, { chain, sender, venue, log });
 
   // ---- the AI judge and voter (AI_AGENT=1) ----
   const judgeState = new JudgeState();
@@ -120,11 +124,12 @@ async function main(): Promise<void> {
   log.info('keeper starting', {
     keeper: payer.publicKey, program: cfg.programId, rpc: rpcHost, dryRun: cfg.dryRun, symbols: cfg.symbols,
     priorityFeeMicroLamports: cfg.priorityFeeMicroLamports, rpcRequestsPer10s: cfg.rpcRequestsPer10s, port: cfg.port,
+    graduate: graduator ? { everySec: cfg.graduate.everySec } : false,
     aiAgent: aiKey ? { key: aiKey.publicKey, api: new URL(cfg.ai.enabled ? cfg.ai.apiUrl : 'http://x').host, resolver: new URL(cfg.ai.enabled ? cfg.ai.resolverUrl : 'http://x').host } : false,
   });
 
   const server = http.createServer(healthHandler(() => ({
-    ...keeper.health(),
+    ...withGraduation(keeper.health(), graduator?.health() ?? null),
     rpc: { host: rpcHost, requestsLast10s: budget.used(), budgetPer10s: budget.max, rateLimited },
     ai: aiKey ? { key: aiKey.publicKey.toBase58(), judge: judgeState.counts, voter: voterState.counts } : { enabled: false },
   })));
@@ -142,7 +147,7 @@ async function main(): Promise<void> {
   const discover = setInterval(() => {
     keeper.discover().catch((e: unknown) => log.error('discovery failed', { error: (e as Error).message }));
   }, DISCOVERY_MS);
-  const aiTimers: NodeJS.Timeout[] = [];
+  const timers: NodeJS.Timeout[] = [];
   if (judgeRound && voterRound) {
     const runJudge = judgeRound;
     const runVoter = voterRound;
@@ -150,7 +155,12 @@ async function main(): Promise<void> {
     const voterTick = () => track(runVoter().catch((e: unknown) => log.error('AI voter round failed', { error: (e as Error).message })));
     judgeTick();
     voterTick();
-    aiTimers.push(setInterval(judgeTick, JUDGE_MS), setInterval(voterTick, VOTER_MS));
+    timers.push(setInterval(judgeTick, JUDGE_MS), setInterval(voterTick, VOTER_MS));
+  }
+  if (graduator) {
+    const graduateTick = () => track(graduator.round().catch((e: unknown) => log.error('launch round failed', { error: (e as Error).message })));
+    graduateTick();
+    timers.push(setInterval(graduateTick, cfg.graduate.everySec * 1_000));
   }
 
   let stopping = false;
@@ -160,12 +170,13 @@ async function main(): Promise<void> {
     log.info('keeper stopping', { signal });
     clearInterval(tick);
     clearInterval(discover);
-    for (const t of aiTimers) clearInterval(t);
+    for (const t of timers) clearInterval(t);
     keeper.stop();
+    graduator?.stop();
     server.close();
     const grace = new Promise<void>((r) => setTimeout(r, SHUTDOWN_GRACE_MS).unref());
     void Promise.race([Promise.all([keeper.idle(), ...inflight]), grace]).then(() => {
-      log.info('keeper stopped', { counts: keeper.counts, ai: aiKey ? { judge: judgeState.counts, voter: voterState.counts } : undefined });
+      log.info('keeper stopped', { counts: keeper.counts, launches: graduator?.counts, ai: aiKey ? { judge: judgeState.counts, voter: voterState.counts } : undefined });
       process.exit(0);
     });
   };

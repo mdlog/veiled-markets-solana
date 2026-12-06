@@ -1,13 +1,16 @@
 // A fake chain for the scheduler tests: in-memory accounts (encoded with the venue IDL's coder, so the keeper's real
-// decoders run), subscriptions the test fires by hand, and a Sender that applies the four turbo instructions with
-// the program's rules (solana/programs/veiled_venue/src/turbo/instructions.rs), so "another keeper acted first" and
-// on-chain refusals behave as on devnet. No network.
+// decoders run), subscriptions the test fires by hand, and a Sender that applies the four turbo instructions and
+// `graduate_launch` with the program's rules (solana/programs/veiled_venue/src/turbo/instructions.rs,
+// launch/instructions.rs), so "another keeper acted first" and on-chain refusals behave as on devnet. No network.
 import anchor from '@anchor-lang/core';
 import { Keypair, PublicKey, type TransactionInstruction } from '@solana/web3.js';
 import type { AccountData, Chain } from '../../src/chain.js';
 import { PYTH_RECEIVER, decodePriceUpdate, moveRailOk, priceRailsOk } from '../../src/pyth.js';
 import type { Action, SendRequest, SendResult, Sender } from '../../src/sender.js';
-import { TURBO_ACTIVE, TURBO_CANCELLED, TURBO_DOWN, TURBO_RESOLVED, TURBO_UP, assetIdFromHash, roundId } from '../../src/sdk.js';
+import {
+  LAUNCH_FUNDING, LAUNCH_GRADUATED, type LaunchAccount, PAUSE_CREATE, TURBO_ACTIVE, TURBO_CANCELLED, TURBO_DOWN, TURBO_RESOLVED,
+  TURBO_UP, assetIdFromHash, decodeLaunch, launchPda, marketPda, roundId,
+} from '../../src/sdk.js';
 import { CLAIM_TIMEOUT, PAUSE_TURBO, type TurboRoundView, type Venue, outstanding } from '../../src/venue.js';
 import { type PriceSpec, encodePriceUpdate } from './pyth.js';
 
@@ -30,6 +33,11 @@ export class FakeClock {
 /** A program error, as the simulation would report it. */
 class ProgramError extends Error {}
 
+const u64le = (v: bigint) => {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64LE(v);
+  return b;
+};
 const sym16 = (s: string) => {
   const b = new Array<number>(16).fill(0);
   Buffer.from(s, 'latin1').forEach((x, i) => (b[i] = x));
@@ -54,8 +62,8 @@ export class FakeChain implements Chain, Sender {
   readonly accounts = new Map<string, AccountData>();
   readonly subs = new Map<string, Set<(a: AccountData) => void>>();
   readonly sent: SentTx[] = [];
-  /** Failures to return from the next sends, in order (before the program runs). */
-  readonly failNext: Array<{ stage: 'simulate' | 'send' | 'confirm'; error: string }> = [];
+  /** Failures to return from the next sends, in order (before the program runs); `code` as a confirmed on-chain error. */
+  readonly failNext: Array<{ stage: 'simulate' | 'send' | 'confirm'; error: string; code?: string }> = [];
   /** Runs just before each send is applied: another keeper acting in between. */
   beforeSend: ((req: SendRequest, name: string) => Promise<void> | void) | null = null;
   dryRun = false;
@@ -192,6 +200,42 @@ export class FakeChain implements Chain, Sender {
     return a ? this.venue.decodeRound(address, a.data) : null;
   }
 
+  /** A Launch as `propose_launch` and the pledges would have left it (funding, threshold met 60/40, an hour left). */
+  async putLaunch(p: Partial<LaunchAccount> & { marketId: bigint }): Promise<PublicKey> {
+    const now = BigInt(this.clock.now());
+    const [address, bump] = PublicKey.findProgramAddressSync([Buffer.from('launch'), u64le(p.marketId)], this.venue.programId);
+    await this.writeLaunch(address, {
+      bump, status: LAUNCH_FUNDING, metadataHash: new Uint8Array(32).fill(7), closeTs: now + 86_400n, resolutionDeadline: now + 172_800n,
+      fundingDeadline: now + 3_600n, threshold: 100_000_000n, pledged: [60_000_000n, 40_000_000n], pledgeCount: 2,
+      proposer: this.admin, createdAt: now - 600n, graduatedAt: 0n, launchFee: 0n, ...p,
+    });
+    return address;
+  }
+
+  async writeLaunch(address: PublicKey, l: LaunchAccount): Promise<void> {
+    const data = await this.venue.coder.accounts.encode('Launch', {
+      market_id: bn(l.marketId), bump: l.bump, status: l.status, metadata_hash: [...l.metadataHash], close_ts: bn(l.closeTs),
+      resolution_deadline: bn(l.resolutionDeadline), funding_deadline: bn(l.fundingDeadline), threshold: bn(l.threshold),
+      pledged: l.pledged.map(bn), pledge_count: l.pledgeCount, proposer: l.proposer, created_at: bn(l.createdAt),
+      graduated_at: bn(l.graduatedAt), launch_fee: bn(l.launchFee), reserved: new Array(32).fill(0),
+    });
+    this.accounts.set(address.toBase58(), { owner: this.venue.programId, data: Uint8Array.from(data), lamports: 2_212_320 });
+  }
+
+  launch(address: PublicKey): LaunchAccount | null {
+    const a = this.accounts.get(address.toBase58());
+    return a ? decodeLaunch(a.data) : null;
+  }
+
+  /** A Market at the id's PDA (472 B, the Market discriminator): only its existence matters to the keeper. */
+  putMarket(marketId: bigint): PublicKey {
+    const address = marketPda(marketId, this.venue.programId);
+    const data = new Uint8Array(472);
+    data.set(this.venue.coder.accounts.accountDiscriminator('Market'));
+    this.accounts.set(address.toBase58(), { owner: this.venue.programId, data, lamports: 4_176_000 });
+    return address;
+  }
+
   /** Sends of one instruction. */
   sentOf(name: string): SentTx[] {
     return this.sent.filter((s) => s.name === name);
@@ -208,7 +252,7 @@ export class FakeChain implements Chain, Sender {
     };
     if (this.beforeSend) await this.beforeSend(req, decoded.name);
     const fail = this.failNext.shift();
-    if (fail) return record({ ok: false, stage: fail.stage, error: fail.error, code: null, signature: null });
+    if (fail) return record({ ok: false, stage: fail.stage, error: fail.error, code: fail.code ?? null, signature: fail.code ? `sig-${this.sent.length + 1}` : null });
     if (this.dryRun) return record({ ok: true, dryRun: true, computeUnitLimit: 25_000, simulationError: null });
     try {
       await this.apply(decoded.name, decoded.data as Record<string, unknown>, req.ix, req.ix.keys[0]!.pubkey);
@@ -228,6 +272,23 @@ export class FakeChain implements Chain, Sender {
     const keyAt = (i: number) => ix.keys[i]!.pubkey;
     const cfgAcc = this.accounts.get(this.venue.config.toBase58());
     const cfg = cfgAcc ? this.venue.decodeConfig(cfgAcc.data) : no('AccountNotInitialized');
+    if (name === 'graduate_launch') {
+      // payer, config, launch, market, system_program
+      if (cfg.paused & PAUSE_CREATE) no('Paused');
+      const l = this.launch(keyAt(2)) ?? no('AccountNotInitialized');
+      if (!keyAt(2).equals(launchPda(l.marketId, this.venue.programId))) no('ConstraintSeeds');
+      if (l.status !== LAUNCH_FUNDING) no('LaunchNotFunding');
+      if (!(BigInt(now) < l.fundingDeadline)) no('LaunchExpired');
+      const total = l.pledged[0] + l.pledged[1];
+      if (total < l.threshold) no('LaunchBelowThreshold');
+      if (l.pledged.some((s) => s * 10_000n < total * 500n)) no('LaunchSideTooSmall');
+      if (!keyAt(3).equals(marketPda(l.marketId, this.venue.programId))) no('BadMarketId');
+      if (this.accounts.get(keyAt(3).toBase58())?.data.length) no('MarketExists');
+      this.putMarket(l.marketId);
+      const fee = (l.pledged[0] * 500n) / 10_000n + (l.pledged[1] * 500n) / 10_000n;
+      await this.writeLaunch(keyAt(2), { ...l, status: LAUNCH_GRADUATED, graduatedAt: BigInt(now), launchFee: fee });
+      return;
+    }
     if (name === 'open_round') {
       const symbol = String(args.symbol);
       const openTs = Number(String(args.open_ts));

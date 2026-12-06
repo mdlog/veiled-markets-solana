@@ -18,6 +18,8 @@ export const DEFAULT_RPC_BUDGET = 40;
 /** The AI agent's defaults: the API (services/api PORT) and the resolver (services/resolver PORT) on this host. */
 export const DEFAULT_API_URL = 'http://127.0.0.1:8787';
 export const DEFAULT_RESOLVER_URL = 'http://127.0.0.1:18791';
+/** The launch graduation crank's period (KEEPER_GRADUATE_EVERY_S), seconds. */
+export const DEFAULT_GRADUATE_EVERY_S = 15;
 
 /**
  * The AI judge and voter (EVIDENCE-DESIGN §5), behind AI_AGENT=1. The key (AI_JUDGE_KEYPAIR, the judge the pots name
@@ -42,6 +44,8 @@ export interface KeeperConfig {
   rpcRequestsPer10s: number;
   logLevel: Level;
   ai: AiAgentConfig;
+  /** The launch graduation crank (launches.ts): on unless KEEPER_GRADUATE=0, every KEEPER_GRADUATE_EVERY_S. */
+  graduate: { enabled: boolean; everySec: number };
 }
 
 export class ConfigError extends Error {
@@ -74,9 +78,10 @@ function url(env: NodeJS.ProcessEnv, name: string, protocols: string[]): string 
   return v;
 }
 
-function flag(env: NodeJS.ProcessEnv, name: string): boolean {
+function flag(env: NodeJS.ProcessEnv, name: string, fallback = false): boolean {
   const v = env[name]?.trim().toLowerCase();
-  if (v === undefined || v === '' || v === '0' || v === 'false' || v === 'no') return false;
+  if (v === undefined || v === '') return fallback;
+  if (v === '0' || v === 'false' || v === 'no') return false;
   if (v === '1' || v === 'true' || v === 'yes') return true;
   throw new ConfigError(`${name} must be 1 or 0`);
 }
@@ -126,6 +131,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     rpcRequestsPer10s: intIn(env, 'KEEPER_RPC_PER_10S', DEFAULT_RPC_BUDGET, 5, 100),
     logLevel: parseLevel(env.LOG_LEVEL),
     ai,
+    graduate: {
+      enabled: flag(env, 'KEEPER_GRADUATE', true),
+      everySec: intIn(env, 'KEEPER_GRADUATE_EVERY_S', DEFAULT_GRADUATE_EVERY_S, 5, 600),
+    },
   };
 }
 

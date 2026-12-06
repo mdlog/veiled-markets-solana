@@ -1,7 +1,8 @@
 # @veiled/keeper
 
 The turbo keeper: a Node 22 TypeScript service that opens, settles, cancels and closes `veiled_venue`'s turbo
-rounds (5-minute UP/DOWN rounds settled from Pyth push-oracle accounts, `solana/programs/veiled_venue/src/turbo/`).
+rounds (5-minute UP/DOWN rounds settled from Pyth push-oracle accounts, `solana/programs/veiled_venue/src/turbo/`),
+and graduates crowd-seeded launches once their pledges reach the threshold (`docs/solana/LAUNCH-DESIGN.md`).
 
 Every rule is enforced on chain (`REPORT.md`, "Turbo"). The keeper only has to be timely: open on every boundary,
 settle on the **first** qualifying update, cancel missed rounds, close finished ones. Anyone may do each of these; the
@@ -39,6 +40,27 @@ A failed discovery keeps the previous view and is reported in `/health`.
    the round's opener (the keeper, for its rounds), the fee pot and rounding (and, at 30 days, unclaimed stake) to
    `veiled`'s Treasury USDC. The keeper also closes rounds others opened (their rent goes to them).
 
+**Launch graduation** (`src/launches.ts`, every `KEEPER_GRADUATE_EVERY_S`, default 15 s; `KEEPER_GRADUATE=0` turns
+it off):
+1. Reads every `Launch` from the chain (`getProgramAccounts` on its account discriminator and its 190 bytes), not
+   from the API, so an API outage never holds a graduation back. Graduated and cancelled launches are skipped, and so
+   are launches past their funding deadline (pledgers withdraw).
+2. Reads the config and each funding launch with its Market PDA in one `getMultipleAccounts`.
+3. Sends `graduate_launch` (signed and paid by the keeper key, which pays the Market's rent, ~0.0042 SOL) for each
+   launch that passes the program's gate (`canGraduate` from the SDK: funding, before its deadline, `PAUSE_CREATE`
+   off, the threshold met, each side at least 5 % of the total), whose Market PDA holds no account, and whose funding
+   deadline is more than 10 s away (a later send could land after it: refused, with the fee spent). The launch, its
+   Market PDA and the config are read again just before each send.
+4. Graduation is permissionless, so the app's relayer route, the devnet script or another keeper may get there
+   first. A launch found graduated before the send, or after a refused one (`LaunchNotFunding`, or a transaction that
+   failed on chain), is a lost race: logged once, counted in `/health`, never retried. A Market of the same text
+   created directly (`MarketExists`) is logged once and left to the pledgers' withdrawals and the admin's
+   `cancel_launch`. Any other failure is retried after 15 s, then twice as long each time, capped at 5 min, while
+   the deadline allows.
+5. Nothing is sent while the venue has `PAUSE_CREATE` set, or while the keeper holds less than 0.01 SOL (the
+   Market's rent and the fee, with room to spare); both show in `/health`. Why a launch waits is logged once per
+   change (still below its threshold at `debug`).
+
 **Sending** (`src/sender.ts`): every send fetches a fresh blockhash, simulates with a 1.4M CU limit, then sends with
 `setComputeUnitLimit(1.2 × consumed + 1,000)` and `setComputeUnitPrice(KEEPER_PRIORITY_FEE)`, waits for `confirmed`
 (never past the action's deadline + 15 s, at most 60 s), and logs the signature. A failed simulation sends nothing
@@ -51,7 +73,7 @@ network errors are retried up to 6 times with exponential backoff (0.5 s → 8 s
 
 **Dry run** (`KEEPER_DRY_RUN=1`): everything above, except that each action is simulated and logged
 (`dry run: would send`, with accounts, data, compute limit and the simulation result) instead of sent, once per
-boundary or round. No keypair is needed: a throwaway key is used, so simulations report an unfunded payer.
+boundary, round or launch. No keypair is needed: a throwaway key is used, so simulations report an unfunded payer.
 
 The keeper keeps no state on disk: a restart rebuilds everything from the chain.
 
@@ -79,7 +101,8 @@ kill "$(cat "$DEVNET_DIR/keeper.pid")"
 
 Cost: an open, a settle and a close are each about 5,000 lamports in fees plus ~250 lamports of priority fee, so SOL
 and BTC every 5 minutes spend about 0.01 SOL a day; each open also locks the round's rent (~0.0012 SOL) until its
-close, normally a few minutes later.
+close, normally a few minutes later. Each graduation pays the new Market's rent (~0.0042 SOL, kept by the Market)
+and a fee; the scan costs one `getProgramAccounts` every 15 s.
 
 ## Env
 
@@ -95,6 +118,8 @@ close, normally a few minutes later.
 | `KEEPER_PRIORITY_FEE` | `10000` | Micro-lamports per compute unit (0–1,000,000) |
 | `KEEPER_RPC_PER_10S` | `40` | RPC requests the keeper allows itself per 10 s (5–100) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `KEEPER_GRADUATE` | `1` | `0` turns the launch graduation crank off |
+| `KEEPER_GRADUATE_EVERY_S` | `15` | Seconds between launch scans (5–600) |
 | `AI_AGENT` | `0` | `1` runs the AI judge (`src/evidence-judge.ts`, every 20 s) and the AI voter (`src/ai-voter.ts`, every minute) of the evidence pots |
 | `AI_JUDGE_KEYPAIR` | (required with `AI_AGENT=1`) | Path to the AI key: the judge the pots name and the voter (bonds in mUSDC). Read by path, never printed |
 | `AI_INTERNAL_TOKEN_FILE` | (required with `AI_AGENT=1`) | File holding the token sent as `x-evidence-token` to the API and `x-internal-token` to the resolver |
@@ -109,7 +134,7 @@ Every value is validated at start; a bad one exits with code 2 and a message nam
 
 | Field | Meaning |
 |---|---|
-| `ok`, `warnings` | `ok` is false when any warning is present: a stale feed, balance below 0.2 SOL, a failed discovery, a stuck round, turbo paused, or no enabled feed |
+| `ok`, `warnings` | `ok` is false when any warning is present: a stale feed, balance below 0.2 SOL, a failed discovery, a stuck round, turbo paused, or no enabled feed; and from the graduation crank, launches held for a balance below 0.01 SOL, a failed launch scan, or `PAUSE_CREATE` set while launches are funding |
 | `feeds[]` | Per enabled feed: `symbol`, `status` (`ok` or `stale`: no usable update, or older than 120 s), `lastUpdateAge` (s), `lastPublishTime`, `verification` (`full`/`partial`), `price`, `error` (wrong owner, wrong feed id, undecodable, missing), `lastOpenError` (the last failed open, by Anchor error name), `lastOpenedRound` (`openTs`, `round`, `signature`, `by`: `keeper` or `other`), `boundary` (the current boundary: `pending`, `opened`, `skipped` or `dry-run`, attempts, what it waits for), `priceAccount`, `duration`, `closeWindow` |
 | `counts` | `opened`, `settled`, `cancelled`, `closed` (transactions this process confirmed), `failed` (send attempts that did not land: simulation, send or confirmation errors), `skipped` (boundaries given up at B + 50) |
 | `balance` | `lamports`, `sol`, `low` (below 0.2 SOL) and a `warning` |
@@ -118,6 +143,7 @@ Every value is validated at start; a bad one exits with code 2 and a message nam
 | `lastDiscovery`, `lastTick`, `startedAt`, `now` | Unix seconds; `lastDiscovery.error` when it failed |
 | `dryRun`, `keeper`, `program`, `symbols`, `subscriptions` | Mode, the keeper's public key, the venue, the allowlist, open `onAccountChange` subscriptions |
 | `rpc` | `host`, `requestsLast10s`, `budgetPer10s`, `rateLimited` (429s seen) |
+| `launches` | The graduation crank (`{ "enabled": false }` with `KEEPER_GRADUATE=0`): `everySec`, `lastRound` (`at`, `ok`, `error`), `funding` (launches funding before their deadline) and `eligible` (passing every check) at the last scan, `paused` (`PAUSE_CREATE`), `balance` (`lamports`, `low`: read when a launch is due), `lastGraduation` (`marketId`, `launch`, `market`, `at`, `signature`, `by`: `keeper`, `other` when someone else was first, `unknown` when an unconfirmed send found it graduated), `lastError` (the last send that did not land: `stage`, `error`, Anchor `code`), `counts` (`graduated`, `lostRace`, `failed`, `missed`: launches this process had due that expired ungraduated), `warnings` |
 
 ## Failure modes, and what happens to bettors
 
@@ -137,6 +163,9 @@ Every value is validated at start; a bad one exits with code 2 and a message nam
 | WebSocket subscription down | The 2 s poll still sees each update | Settles at most ~2 s later |
 | Wall clock vs chain `Clock` skew | A simulation refused for timing (`TurboRoundNotEnded`, `TurboWindowOpen`) is retried: a settle after 2 s, a cancel with the backoff | None |
 | Process restart | Rebuilds everything from the chain on start | None |
+| Launch graduated first by someone else (relayer route, script, another keeper) | Nothing sent, or a refused send: logged once, `lostRace` counted | None |
+| Keeper down, out of SOL (< 0.01 SOL) or failing through a launch's funding window | No graduation; `/health` warns about the balance, `missed` counts the launches that expire | Pledgers withdraw in full (§2.6); anyone else may still graduate it before the deadline |
+| Creation paused (`PAUSE_CREATE`) | No graduation; `/health` warns while launches are funding | Pledges wait; withdrawals are never paused |
 
 The residual risk in `REPORT.md` ("Choice of update inside the window") is the reason the keeper settles on the first
 qualifying update as soon as it is seen, from the subscription as well as the poll.
@@ -145,14 +174,15 @@ qualifying update as soon as it is seen, from the subscription as well as the po
 
 - `src/main.ts`: entry; config, keypair, connection, loops, `/health`, shutdown (waits up to 15 s for sends in flight)
 - `src/keeper.ts`: the scheduler (discovery, tick, open/settle/cancel/close, `/health` snapshot)
+- `src/launches.ts`: the launch graduation crank (scan, checks, `graduate_launch`, its `/health` section)
 - `src/venue.ts`: the venue IDL (`solana/idl/veiled_venue.json`, bundled), `@anchor-lang/core`'s `BorshCoder`, the four
   instructions built in IDL order, `TurboFeed`/`TurboRound`/`VenueConfig` decoders, `outstanding()` and the close rule
 - `src/pyth.ts`: `PriceUpdateV2` decoder and the price rails
 - `src/sender.ts`: simulate, size compute, priority fee, sign, send, confirm; dry run
 - `src/chain.ts`: the read interface and its web3.js implementation
 - `src/rpc.ts`: request budget and 429 backoff
-- `src/config.ts`, `src/log.ts`, `src/health.ts`, `src/sdk.ts` (the SDK's `roundId`, PDAs and turbo constants, by
-  relative path)
+- `src/config.ts`, `src/log.ts`, `src/health.ts`, `src/sdk.ts` (the SDK's `roundId`, PDAs, turbo constants, and the
+  launch decoder, gate and `graduateLaunchIx`, by relative path)
 
 Regenerate the IDL after a program change (from `solana/`, with `scripts/env.sh` sourced):
 `anchor idl build -p veiled_venue -o idl/veiled_venue.json -t idl/veiled_venue.ts`; `test/venue.test.ts` pins every
@@ -160,7 +190,7 @@ account list and discriminator, so a drift fails the tests.
 
 ## Tests
 
-`npm test`: **88 tests in 7 files**, no network (vitest):
+`npm test`: **153 tests in 11 files**, no network (vitest):
 
 - `test/keeper.test.ts` (24): the scheduler on a fake clock and a fake chain that applies the program's turbo rules:
   opens at the boundary (once); waits for a Full update ≤ 55 s old; skips a boundary after B + 50 and opens the next;
@@ -175,4 +205,13 @@ account list and discriminator, so a drift fails the tests.
   coder and decoded, refusals, and the close rule.
 - `test/pyth.test.ts` (11): the three devnet captures in `solana/crates/veiled-pyth/fixtures/` (exact SOL, BTC and ETH
   fields), the Partial layout, lengths, bad discriminator and tag, extremes, rails.
-- `test/config.test.ts` (17), `test/sender.test.ts` (8), `test/rpc.test.ts` (7), `test/health.test.ts` (2).
+- `test/launches.test.ts` (28): the graduation crank on the fake chain (which applies `graduate_launch`'s rules): the
+  SDK builder's discriminator and accounts against the IDL, the IDL coder's Launch decoded by the SDK; an eligible
+  launch gets one send, signed and paid by the keeper key, and nothing after; several launches in one pass; the 10 s
+  deadline margin; nothing sent below the threshold, with a side under 5 %, near or past the deadline, paused,
+  cancelled, already graduated, or with its Market existing (each reason logged once); races (graduated after the
+  scan or just before the send; refused at simulation; failed on chain; unconfirmed) logged once, never retried; a direct
+  `MarketExists`; backoff of other failures; the pause, a low balance and an RPC outage in `/health`; missed
+  launches; dry run; `KEEPER_GRADUATE=0`; the turbo keeper unchanged alongside.
+- `test/config.test.ts` (23), `test/ai-voter.test.ts` (13), `test/evidence-judge.test.ts` (14),
+  `test/evidence-agent.test.ts` (4), `test/sender.test.ts` (8), `test/rpc.test.ts` (7), `test/health.test.ts` (2).
