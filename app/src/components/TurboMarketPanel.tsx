@@ -23,7 +23,7 @@
 // ============================================================================
 
 import { explorerTx } from '@/lib/solana/explorer'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { TrendingUp, TrendingDown, Loader2, CheckCircle2, ShoppingCart } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -133,6 +133,11 @@ export interface TurboMarketPanelProps {
   showGrid?: boolean
   /** The Veiled Markets logo, faint, behind the price line (default true: every turbo chart carries it). */
   watermark?: boolean
+  /**
+   * Shown in the header row, right-aligned before the countdown (the dashboard hero's coin switcher). On a narrow
+   * card the group wraps under the title instead of running into it.
+   */
+  headerAccessory?: ReactNode
 }
 
 interface PriceTick {
@@ -245,6 +250,7 @@ export function TurboMarketPanel({
   hideBetUI = false,
   showGrid = true,
   watermark = true,
+  headerAccessory,
 }: TurboMarketPanelProps) {
   const vault = useVault()
   const privateCfg = usePrivateConfig()
@@ -944,8 +950,8 @@ export function TurboMarketPanel({
     >
       {/* Header + Price bar — hidden in sidebar mode since info already visible in chart */}
       {!hideChart && (
-      <div className="px-4 py-3 border-b border-surface-700/30 flex items-center justify-between">
-        <div className="flex items-center gap-2">
+      <div className="px-4 py-3 border-b border-surface-700/30 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 items-center gap-2">
           <img
             src={SYMBOL_LOGOS[symbol]}
             alt={symbol}
@@ -960,6 +966,8 @@ export function TurboMarketPanel({
           </button>
         </div>
 
+        <div className="ml-auto flex items-center gap-4">
+        {headerAccessory}
         {isActive && (
           <div className="flex items-baseline gap-1 tabular-nums">
             <FlipNumber value={String(mins).padStart(2, '0')} className="text-2xl font-black text-rose-400" />
@@ -985,6 +993,7 @@ export function TurboMarketPanel({
             CANCELLED · REFUND
           </div>
         )}
+        </div>
       </div>
       )}
 

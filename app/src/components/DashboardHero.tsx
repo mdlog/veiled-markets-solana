@@ -16,7 +16,7 @@ import { useLiveCountdown } from '@/hooks/useGlobalTicker'
 import { getMarketThumbnail, isContainThumbnail } from '@/lib/market-thumbnails'
 import { getMarketOutcomeSummaries } from '@/lib/market-outcomes'
 import { TurboRollingView } from './TurboRollingView'
-import type { TurboSymbol } from './TurboMarketPanel'
+import { SYMBOL_LOGOS, SYMBOL_NAMES, type TurboSymbol } from './TurboMarketPanel'
 
 const CATEGORY_GRADIENTS: Record<number, string> = {
   1: 'linear-gradient(135deg, rgba(99, 102, 241, 0.16) 0%, rgba(139, 92, 246, 0.06) 100%)',
@@ -556,30 +556,6 @@ export function DashboardHero({
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(201,168,76,0.06),transparent_42%),radial-gradient(circle_at_bottom_left,rgba(0,220,130,0.05),transparent_30%)]" />
         </div>
 
-        {/* Symbol tabs — switch between BTC/ETH/SOL */}
-        {FEATURES.turbo && turboSymbols && turboSymbols.length > 1 && (
-          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20 flex gap-1.5">
-            {turboSymbols.map((sym) => {
-              const isActive = sym === (activeHeroSymbol || 'BTC')
-              const hasMarket = !!(turboMarkets?.[sym])
-              return (
-                <button
-                  key={sym}
-                  onClick={() => onHeroSymbolChange?.(sym)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
-                    isActive
-                      ? 'bg-brand-400/20 text-brand-300 border border-brand-400/30'
-                      : 'bg-white/[0.04] text-surface-400 border border-white/[0.06] hover:bg-white/[0.08] hover:text-surface-200'
-                  }`}
-                >
-                  {sym}
-                  {hasMarket && <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-yes-400" />}
-                </button>
-              )
-            })}
-          </div>
-        )}
-
         {/* Hero always shows Turbo rolling market — locked mode keeps the
             current round visible and shows a "Live Market" button when it
             resolves, instead of auto-rotating to the next round. */}
@@ -592,6 +568,14 @@ export function DashboardHero({
           lockedMode
           showGrid={false}
           watermark
+          headerAccessory={turboSymbols && turboSymbols.length > 1 ? (
+            <HeroCoinSwitch
+              symbols={turboSymbols}
+              active={activeHeroSymbol || 'BTC'}
+              open={(sym) => !!turboMarkets?.[sym]}
+              onPick={(sym) => onHeroSymbolChange?.(sym)}
+            />
+          ) : null}
         />
         ) : activeMarkets[currentSlide] ? (
           // Turbo rounds are a venue feature (FEATURES.turbo is off): the hero slides through the live markets.
@@ -728,6 +712,51 @@ export function DashboardHero({
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * The hero's coin switcher: each turbo coin's own logo, the one shown ringed in gold. It sits in the turbo panel's
+ * header row (TurboMarketPanel `headerAccessory`), so it never runs into the market title.
+ */
+export function HeroCoinSwitch({ symbols, active, open, onPick }: {
+  symbols: readonly string[]
+  active: string
+  /** Whether the coin has a round open now (its tooltip says so when not). */
+  open: (symbol: string) => boolean
+  onPick: (symbol: string) => void
+}) {
+  return (
+    <div role="group" aria-label="Turbo coin" className="flex items-center gap-1.5" data-testid="hero-coin-switch">
+      {symbols.map((sym) => {
+        const isActive = sym === active
+        const name = SYMBOL_NAMES[sym] ?? sym
+        return (
+          <button
+            key={sym}
+            type="button"
+            onClick={() => onPick(sym)}
+            aria-pressed={isActive}
+            aria-label={name}
+            title={open(sym) ? name : `${name}: no round open right now`}
+            data-symbol={sym}
+            className={cn(
+              'flex h-8 w-8 items-center justify-center rounded-full transition-all duration-200',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70',
+              isActive
+                ? 'bg-brand-400/15 ring-2 ring-brand-400/70'
+                : 'opacity-75 hover:bg-white/[0.06] hover:opacity-100',
+            )}
+          >
+            {SYMBOL_LOGOS[sym] ? (
+              <img src={SYMBOL_LOGOS[sym]} alt="" className="h-6 w-6 rounded-full" loading="lazy" draggable={false} />
+            ) : (
+              <span className="text-[10px] font-semibold text-surface-300">{sym}</span>
+            )}
+          </button>
+        )
+      })}
     </div>
   )
 }

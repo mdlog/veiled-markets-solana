@@ -18,7 +18,7 @@
 // /v1/venue/rounds (lib/solana/turbo.ts currentTurboRound) every 5 s.
 // ============================================================================
 
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback, useRef, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { TurboMarketPanel, type TurboSymbol } from './TurboMarketPanel'
 import { cn } from '@/lib/utils'
@@ -67,9 +67,11 @@ export interface TurboRollingViewProps {
   showGrid?: boolean
   /** Pass-through to TurboMarketPanel — the faint logo behind the chart (on by default). */
   watermark?: boolean
+  /** Pass-through to TurboMarketPanel's header row; top right while no round is shown (loading, a result). */
+  headerAccessory?: ReactNode
 }
 
-export function TurboRollingView({ symbol, className, compact: _compact, lockedMode, hideChart, hideBetUI, showGrid, watermark }: TurboRollingViewProps) {
+export function TurboRollingView({ symbol, className, compact: _compact, lockedMode, hideChart, hideBetUI, showGrid, watermark, headerAccessory }: TurboRollingViewProps) {
   const navigate = useNavigate()
   const [phase, setPhase] = useState<Phase>('loading')
   const [market, setMarket] = useState<ChainedMarket | null>(null)
@@ -188,7 +190,8 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
   // ── LOADING phase ──
   if (phase === 'loading') {
     return (
-      <div className={cn('flex items-center justify-center h-full min-h-[300px]', className)}>
+      <div className={cn('relative flex items-center justify-center h-full min-h-[300px]', className)}>
+        {headerAccessory && <div className="absolute right-4 top-3">{headerAccessory}</div>}
         <div className="text-center space-y-3">
           <Loader2 className="w-8 h-8 text-amber-400 animate-spin mx-auto" />
           <div className="text-sm text-surface-400">Waiting for next turbo market…</div>
@@ -203,10 +206,11 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
     const isUp = prevResult.direction === 'UP'
     return (
       <div className={cn(
-        'flex flex-col items-center justify-center h-full min-h-[300px] gap-4',
+        'relative flex flex-col items-center justify-center h-full min-h-[300px] gap-4',
         isUp ? 'bg-emerald-500/5' : 'bg-rose-500/5',
         className,
       )}>
+        {headerAccessory && <div className="absolute right-4 top-3">{headerAccessory}</div>}
         <div className={cn(
           'w-20 h-20 rounded-full flex items-center justify-center',
           isUp ? 'bg-emerald-500/15' : 'bg-rose-500/15',
@@ -238,7 +242,13 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
   }
 
   // ── LIVE / RESOLVING phase — render TurboMarketPanel ──
-  if (!market) return null
+  if (!market) {
+    return headerAccessory ? (
+      <div className={cn('relative', className)}>
+        <div className="absolute right-4 top-3">{headerAccessory}</div>
+      </div>
+    ) : null
+  }
 
   // For the deadline, we need actual ms. The backend gives us block height.
   // We'll fetch current block once and compute. TurboMarketPanel's own
@@ -288,6 +298,7 @@ export function TurboRollingView({ symbol, className, compact: _compact, lockedM
         hideBetUI={hideBetUI}
         showGrid={showGrid}
         watermark={watermark}
+        headerAccessory={headerAccessory}
         className={cn('h-full', className)}
       />
       {showLiveMarketButton && (
