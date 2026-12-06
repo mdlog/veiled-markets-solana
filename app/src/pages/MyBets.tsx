@@ -11,7 +11,7 @@
 import { RefreshCw } from 'lucide-react'
 import { PAGE_CONTAINER } from '@/lib/layout'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { useWalletStore } from '@/lib/store'
 import { DashboardHeader } from '@/components/DashboardHeader'
 import { Footer } from '@/components/Footer'
@@ -40,7 +40,12 @@ export function MyBets() {
     return () => clearInterval(t)
   }, [])
   const venues = useVenueNames(venueTick)
-  const [tab, setTab] = useState<Tab>('positions')
+  const { hash, key: visit } = useLocation()
+  const [tab, setTab] = useState<Tab>(() => (hash === '#claimable' ? 'claimable' : 'positions'))
+  // /portfolio#claimable (the header's notifications link there) opens the Claimable tab, also from this page.
+  useEffect(() => {
+    if (hash === '#claimable') setTab('claimable')
+  }, [hash, visit])
   const [refreshing, setRefreshing] = useState(false)
 
   // Each row reports its state, value and claim; the summary and the Claimable tab add them up.
@@ -133,6 +138,7 @@ export function MyBets() {
 
           {unlocked && (
             <>
+              <span id="claimable" aria-hidden className="block scroll-mt-24" />
               <div role="tablist" aria-label="Portfolio" className="mb-4 flex gap-6 overflow-x-auto border-b border-white/[0.06]">
                 {TABS.map((t) => (
                   <button

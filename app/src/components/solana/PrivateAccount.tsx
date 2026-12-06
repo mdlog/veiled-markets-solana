@@ -33,6 +33,9 @@ import { readRefundLedger, refundOf } from '@/lib/solana/venue-refund'
 import { claimLaunch, readLaunch, readOpenedMarket, type VenueLaunch } from '@/lib/solana/launches'
 import { pledgeAction, pledgeDue, pledgeDueText, type OpenedMarket } from '@/lib/solana/launch'
 import type { PrivateStep } from '@/lib/solana/private'
+import {
+  isClaimable, launchPledgeState, pmAmmShareState, turboStakeState, TURBO_ASSET, venueShareState, type RowState,
+} from '@/lib/solana/position-state'
 import { useBetsStore } from '@/lib/store'
 import { Dialog } from './Dialog'
 import { SideText } from './market-bits'
@@ -99,9 +102,8 @@ const venueSide = (v: VenueName | undefined, outcome: number | undefined) =>
 
 // ------------------------------------------------------------------ positions
 
-/** Where a position stands: open, owed (a claim or a refund), lost, or already claimed in this tab. */
-export type RowState = 'open' | 'claim' | 'refund' | 'lost' | 'claimed' | 'unknown'
-export const isClaimable = (s: RowState) => s === 'claim' || s === 'refund'
+// Where a position stands (lib/solana/position-state): the rows and the header's notifications share it.
+export { isClaimable, type RowState }
 
 /** A position's key: the table's row key, and the key its row reports under. */
 export const positionKey = (p: PositionView) => `${p.kind ?? 2}:${p.marketId}:${p.outcome ?? p.side}`
@@ -253,7 +255,7 @@ function useVenueRefund(marketId: string, outcome: number, shares: bigint, cance
 function VenueRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | undefined; hidden: (s: RowState) => boolean; report: Report }) {
   const outcome = p.outcome ?? 0
   const resolved = v?.status === 'resolved' && v.winner !== null
-  const state0: RowState = !v ? 'unknown' : v.status === 'cancelled' ? 'refund' : resolved ? (v.winner === outcome ? 'claim' : 'lost') : 'open'
+  const state0 = venueShareState(v, outcome)
   const c = useClaim(async (on) => (await claimVenuePosition(p.marketId, outcome, state0 === 'refund' ? 'refund' : 'redeem', on)).transactionId)
   const state: RowState = c.claimed ? 'claimed' : state0
   const refund = useVenueRefund(p.marketId, outcome, p.shares, state0 === 'refund')
@@ -317,13 +319,14 @@ function PmAmmRow({ p, m, hidden, report }: { p: PositionView; m: Market | undef
   const vault = useVault()
   const cfg = usePrivateConfig()
   const settled = !!m?.resolved
-  const won = settled && ((m.winningSide === 1 && p.side === 'yes') || (m.winningSide === 2 && p.side === 'no'))
+  const state0 = pmAmmShareState(m, p.side)
+  const won = state0 === 'claim'
   const c = useClaim(async (on) => {
     if (!m) throw new Error('This market is not listed any more.')
     const r = await vault.redeem({ market: tradeMarket(m), side: p.side, fee: BigInt(cfg?.minFee ?? 0) }, (e) => on(stepOf(e.step)))
     return r.signature
   })
-  const state: RowState = c.claimed ? 'claimed' : !m ? 'unknown' : won ? 'claim' : settled ? 'lost' : 'open'
+  const state: RowState = c.claimed ? 'claimed' : state0
   const price = settled ? (won ? 1 : 0) : priceOf(m, p.side)
   const value = state === 'claimed' || state === 'lost' ? 0 : price === null ? null : Number(p.shares) * price
   useReport(report, positionKey(p), { state, value, claim: state === 'claim' ? Number(p.shares) : null })
@@ -367,9 +370,6 @@ function ParlayRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowStat
 
 const turboSide = (outcome: number | undefined) => (outcome === 2 ? 'DOWN' : 'UP')
 
-/** The turbo feeds' assets by symbol, as the turbo pages name them. */
-const TURBO_ASSET: Record<string, string> = { BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana' }
-
 /** What the row says a stake is owed, in words. */
 function dueText(due: TurboDue, closeTs: number | null): string {
   switch (due.state) {
@@ -410,7 +410,7 @@ function TurboRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowState
       }
     },
   )
-  const state: RowState = c.claimed ? 'claimed' : due.state === 'won' ? 'claim' : due.state === 'refund' ? 'refund' : due.state === 'lost' ? 'lost' : due.state === 'open' ? 'open' : 'unknown'
+  const state: RowState = c.claimed ? 'claimed' : turboStakeState(due)
   const amount = due.amount === null ? null : Number(due.amount)
   useReport(report, positionKey(p), {
     state,
@@ -482,11 +482,7 @@ function LaunchRow({ p, v, hidden, report }: { p: PositionView; v: VenueName | u
   const labels = l?.metadata?.outcomeLabels?.length === 2 ? l.metadata.outcomeLabels : v?.labels
   const question = l?.metadata?.question || v?.name || `Launch #${p.marketId}`
   const opened = l?.status === 'graduated' && FEATURES.venueMarkets
-  const state: RowState = c.claimed
-    ? 'claimed'
-    : act ? (exit ? 'claim' : act.refund ? 'refund' : 'open')
-      : due.state === 'nothing' ? 'lost'
-        : l === undefined ? 'unknown' : 'open'
+  const state: RowState = c.claimed ? 'claimed' : launchPledgeState(due, l !== undefined)
   const amount = act?.amount ?? null
   useReport(report, positionKey(p), {
     state,

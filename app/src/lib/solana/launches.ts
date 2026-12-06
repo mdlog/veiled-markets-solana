@@ -53,6 +53,25 @@ export function readFundingLaunches(): Promise<VenueLaunch[]> {
   });
 }
 
+/**
+ * Every listed launch, whatever its status (funding, graduated, expired, cancelled), newest first: up to 1,000 in
+ * pages of 200 (the API's cap), cached for 5 s. The header's notifications read this one list and match a wallet's
+ * pledges to it in the browser, so no request names a launch the wallet holds.
+ */
+export function readAllLaunches(): Promise<VenueLaunch[]> {
+  if (isMockData()) return Promise.resolve([]);
+  return cachedView('venue:launches:all', 5000, async () => {
+    const out: VenueLaunch[] = [];
+    const limit = 200;
+    for (let offset = 0; offset < 1000; offset += limit) {
+      const page = await call('/v1/venue/launches', () => api.venueLaunches({ offset, limit }));
+      out.push(...page.launches);
+      if (out.length >= page.count || page.launches.length < limit) break;
+    }
+    return out;
+  });
+}
+
 /** One launch by its decimal market id or its PDA, or null when there is none. */
 export function readLaunch(key: string): Promise<VenueLaunch | null> {
   if (isMockData()) return Promise.resolve(null);
