@@ -47,6 +47,7 @@ import type {
   VenueQuoteResponse,
   VenueSettings,
   VenueTradesResponse,
+  VenueActivityResponse,
   VenueVoterResponse,
   VenueVotesResponse,
   WalletBalancesResponse,
@@ -74,7 +75,7 @@ import {
 } from './venue/standards.js';
 import {
   LAUNCH_STATUS_FILTERS, launchOpeningPrices, launchRef, launchView,
-  marketRef, metadataMatches, parlayLegView, parseActivityCursor, VENUE_PHASES, venueActivityView, venuePhase, venueSettingsView, voterView, parlayPoolView, parlayTicketView, parseSlip, ROUND_STATUS_FILTERS, roundRef, ticketRef,
+  marketRef, metadataMatches, parlayLegView, parseActivityCursor, VENUE_PHASES, venueActivityView, venuePhase, venueRecentTradeView, venueSettingsView, voterView, parlayPoolView, parlayTicketView, parseSlip, ROUND_STATUS_FILTERS, roundRef, ticketRef,
   turboFeedView, turboRoundView, VENUE_STATUS_FILTERS, venueChange, venueDetail, venuePricePoint, venueQuoteView, venueResolution,
   venueSummary,
 } from './venue/view.js';
@@ -823,6 +824,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const rows = await repo.venueActivity(market, { limit, before });
     const last = rows.length === limit ? rows[rows.length - 1] : undefined;
     return { market, trades: rows.map(venueActivityView), next: last ? `${last.slot}:${last.signature}:${last.ord}` : null };
+  });
+
+  // The newest buys and sells across every venue market, newest first (the dashboard's activity). Relayed, as on each
+  // market's trades route: no row names a wallet.
+  app.get('/v1/venue/activity', async (req): Promise<VenueActivityResponse> => {
+    venueOf();
+    const limit = intParam(q(req).limit, 'limit', 20, 1, 100);
+    return { trades: (await repo.venueRecentTrades(limit)).map(venueRecentTradeView) };
   });
 
   // A wallet's votes, disputes and committee votes: public, wallet-signed resolution actions (nothing about trades,

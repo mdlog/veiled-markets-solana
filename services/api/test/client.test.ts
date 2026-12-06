@@ -58,7 +58,7 @@ describe('SDK api client ↔ services/api', () => {
     const c = await api.config();
     expect(c).toMatchObject({ active_tree: 0, max_valid_for: 3600, fees: { max_fee: '1000000' } });
     expect(c.relayer.fee_account).toBe(program.treasuryUsdcPda.toBase58());
-    expect(await api.allNullifiers()).toEqual({ nullifiers: [], next: 0 });
+    expect(await api.allNullifiers()).toEqual({ nullifiers: [], next: 0, spentBy: [] });
     expect((await api.markets({ status: 'live' })).count).toBe(0);
   });
 

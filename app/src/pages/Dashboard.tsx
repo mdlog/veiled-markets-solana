@@ -28,6 +28,8 @@ import { ENABLED_TOKEN_KEYS, FEATURES, tokenLabel } from '@/lib/solana/config'
 import { currentTurboRound, turboSymbols } from '@/lib/solana/turbo'
 import { TURBO_SYMBOL_ORDER } from '@/lib/solana/turbo-oracle'
 import { useLoadMoreOnScroll } from '@/hooks/useLoadMoreOnScroll'
+import { activityItems, readVenueActivity } from '@/lib/solana/activity'
+import type { VenueRecentTrade } from '@veiled/sdk/api/types'
 
 // ── localStorage helpers ──
 const BOOKMARKS_KEY = 'veiled_bookmarks'
@@ -35,7 +37,6 @@ function getBookmarks(): string[] {
     try { return JSON.parse(localStorage.getItem(BOOKMARKS_KEY) || '[]') } catch { return [] }
 }
 
-interface ActivityItem { id: string; message: string; time: number; marketId: string }
 
 const categories = [
     { id: 0, name: 'All Markets', icon: Flame, emoji: '◉' },
@@ -79,7 +80,7 @@ export function Dashboard() {
     })
     const [marketTypeFilter, setMarketTypeFilter] = useState<'all' | 'binary' | 'multi' | 'scalar' | 'conditional'>('all')
     const [visibleCount, setVisibleCount] = useState(12)
-    const [activityFeed, setActivityFeed] = useState<ActivityItem[]>([])
+    const [venueTrades, setVenueTrades] = useState<VenueRecentTrade[]>([])
     const [showFilters, setShowFilters] = useState(() => new URLSearchParams(window.location.search).has('token'))
     const [parlayMode, setParlayMode] = useState(false)
     // The enabled turbo feeds, in the turbo pages' order (SOL, BTC, ETH and LINK on devnet, on Chainlink feeds).
@@ -173,36 +174,19 @@ export function Dashboard() {
         return () => { clearInterval(pendingInterval); clearInterval(refreshInterval); clearInterval(syncInterval) }
     }, [fetchMarkets, fetchUserBets, addMarket, syncBetStatuses])
 
+    // Recent Activity: the newest public venue trades (relayed, no wallet), read again every 30 s while the page is
+    // visible, and this browser's own turbo bets; every amount in USDC (lib/solana/activity).
     useEffect(() => {
-        const feed: ActivityItem[] = []
-        // Standard market activity
-        for (const m of markets) {
-            if (m.totalBets > 0 && m.status === 1) {
-                feed.push({
-                    id: `act-${m.id}`,
-                    message: `${m.totalBets} bet${m.totalBets > 1 ? 's' : ''} on "${m.question.slice(0, 30)}..."`,
-                    time: m.deadlineTimestamp ? m.deadlineTimestamp - Number(m.deadline) * 1000 : Date.now(),
-                    marketId: m.id,
-                })
-            }
+        let live = true
+        const read = () => {
+            if (document.hidden) return
+            void readVenueActivity(20).then((t) => { if (live) setVenueTrades(t) })
         }
-        // Turbo market bets — recent UP/DOWN bets from user's portfolio
-        const turboBets = userBets
-            .filter(b => (b.outcome === 'up' || b.outcome === 'down') && b.type !== 'sell')
-            .slice(0, 10)
-        for (const bet of turboBets) {
-            const sym = bet.marketQuestion?.match(/^(\w+)\s+Up or Down/)?.[1] || 'BTC'
-            const direction = bet.outcome === 'up' ? '↑ UP' : '↓ DOWN'
-            const amount = (Number(bet.amount) / 1_000_000).toFixed(2)
-            feed.push({
-                id: `turbo-${bet.id}`,
-                message: `${amount} NEAR on ${sym} ${direction}`,
-                time: bet.placedAt,
-                marketId: bet.marketId,
-            })
-        }
-        setActivityFeed(feed.sort((a, b) => b.time - a.time).slice(0, 5))
-    }, [markets, userBets])
+        read()
+        const t = setInterval(read, 30_000)
+        return () => { live = false; clearInterval(t) }
+    }, [])
+    const activityFeed = useMemo(() => activityItems(venueTrades, markets, userBets), [venueTrades, markets, userBets])
 
     const marketHref = useMarketPath()
     const handleMarketClick = useCallback((market: Market) => navigate(marketHref(market.id)), [navigate, marketHref])
@@ -308,6 +292,7 @@ export function Dashboard() {
                         markets={markets}
                         onCreateMarket={() => navigate('/create')}
                         activityFeed={activityFeed}
+                        onOpenPath={navigate}
                         onMarketClick={handleMarketClick}
                         turboMarket={turboMarket}
                         turboSymbols={[...heroSymbols]}

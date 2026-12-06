@@ -45,6 +45,7 @@ import type {
   VenueQuoteResponse,
   VenueStatus,
   VenueTradesResponse,
+  VenueActivityResponse,
   VenueVoterResponse,
   VenueVotesResponse,
   WalletBalancesResponse,
@@ -292,6 +293,11 @@ export class VeiledApi {
   /** A market's trades and LP changes, newest first; `before` is the previous page's `next`. */
   venueTrades(idOrAddress: string | bigint, f: { limit?: number; before?: string } = {}): Promise<VenueTradesResponse> {
     return this.request('GET', `/v1/venue/markets/${encodeURIComponent(idOrAddress.toString())}/trades`, { limit: f.limit, before: f.before });
+  }
+
+  /** The newest buys and sells across every venue market, newest first (relayed: no wallet). */
+  venueActivity(f: { limit?: number } = {}): Promise<VenueActivityResponse> {
+    return this.request('GET', '/v1/venue/activity', { limit: f.limit });
   }
 
   /** A wallet's votes, disputes and committee votes, each bond with what it can do now. */

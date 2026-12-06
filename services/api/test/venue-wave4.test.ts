@@ -251,6 +251,27 @@ describe('market resolution: the bond bookkeeping', () => {
   });
 });
 
+describe('GET /v1/venue/activity', () => {
+  it('the newest buys and sells across every market, each with its market and id; no LP rows, nothing names a wallet', async () => {
+    const r = await get('/v1/venue/activity');
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body.trades.map((t: { kind: string; slot: number; market: string }) => `${t.kind}@${t.slot}:${t.market === TRADED ? 'A' : 'B'}`)).toEqual([
+      'buy@14:B', 'buy@13:A', 'sell@12:A', 'buy@10:A',
+    ]);
+    expect(body.trades[2]).toEqual({
+      // No venue_markets row in this fixture (the markets are read from their accounts): the id is null, the PDA names it.
+      market: TRADED, market_id: null, kind: 'sell', outcome: 2, usdc: '3000000', shares: '6000000', signature: sig(3), slot: 12, block_time: NOW - 1_000 + 12,
+    });
+    for (const k of [VOTER, OTHER, ...MEMBERS]) expect(r.body).not.toContain(k.toBase58());
+    expect((await api.venueActivity({ limit: 2 })).trades.map((t) => t.slot)).toEqual([14, 13]);
+  });
+
+  it('refuses a bad limit', async () => {
+    for (const q of ['limit=-1', 'limit=x']) expect((await get(`/v1/venue/activity?${q}`)).statusCode).toBe(400);
+  });
+});
+
 describe('GET /v1/venue/markets/:id/trades', () => {
   it('trades and LP changes, newest first, with fees and reserves after; nothing names a wallet', async () => {
     const r = await get('/v1/venue/markets/7001/trades');

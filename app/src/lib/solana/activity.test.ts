@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest'
+import type { VenueRecentTrade } from '@veiled/sdk/api/types'
+import { activityItems, activityUsdc } from './activity'
+
+const NOW = 1_796_550_000
+const trade = (o: Partial<VenueRecentTrade>): VenueRecentTrade => ({
+  market: 'MarketPdaA', market_id: '7060815467330854122', kind: 'buy', outcome: 2, usdc: '4696379', shares: '5201038',
+  signature: 'sigA', slot: 1, block_time: NOW, ...o,
+})
+const MARKETS = [
+  { id: '7060815467330854122', address: 'MarketPdaA', question: 'Will the Senate pass full-year fiscal 2027 funding?', outcomeLabels: ['Yes', 'No'] },
+  { id: '4261845406805031778', address: 'MarketPdaB', question: 'Which film will be No. 1 at the box office?', outcomeLabels: ['Sunrise', 'Zero A.D.', 'Hexed', 'Another'] },
+]
+
+describe('Recent Activity', () => {
+  it('names each public trade by its side, outcome, USDC and market, newest first', () => {
+    const items = activityItems(
+      [trade({ signature: 'old', block_time: NOW - 600 }), trade({ market: 'MarketPdaB', market_id: null, outcome: 3, kind: 'sell', usdc: '1250000', signature: 'new', block_time: NOW })],
+      MARKETS,
+      [],
+    )
+    expect(items.map((i) => i.message)).toEqual([
+      'Sold Hexed · 1.25 USDC · Which film will be No. 1 at the box office?',
+      'Bought No · 4.70 USDC · Will the Senate pass full-year fiscal 2027 funding?',
+    ])
+    // A trade with no market id is matched by its PDA; each opens its market.
+    expect(items.map((i) => i.marketId)).toEqual(['4261845406805031778', '7060815467330854122'])
+    expect(items[0]!.time).toBe(NOW * 1000)
+  })
+
+  it('shows a turbo bet of this browser in USDC (never NEAR), linking to its round', () => {
+    const [item] = activityItems([], MARKETS, [
+      { id: 'b1', marketId: 'RoundPda1', amount: 1_000_000n, outcome: 'up', placedAt: NOW * 1000, marketQuestion: 'Solana Up or Down' },
+    ])
+    expect(item).toMatchObject({ message: 'Your bet · 1.00 USDC on Solana ↑ UP', href: '/verify/turbo/RoundPda1' })
+    expect(item!.message).not.toMatch(/NEAR/)
+  })
+
+  it('leaves out trades on markets the list does not show, and non-turbo bets; keeps the newest five', () => {
+    const many = Array.from({ length: 8 }, (_, i) => trade({ signature: `s${i}`, block_time: NOW - i }))
+    const items = activityItems([...many, trade({ market: 'Hidden', market_id: '999', signature: 'h' })], MARKETS, [
+      { id: 'yes', marketId: 'x', amount: 1n, outcome: 'yes', placedAt: NOW * 1000 + 5 },
+    ])
+    expect(items).toHaveLength(5)
+    expect(items.every((i) => i.marketId === '7060815467330854122')).toBe(true)
+  })
+
+  it('formats micro-USDC with two decimals', () => {
+    expect(activityUsdc('985050')).toBe('0.99 USDC')
+    expect(activityUsdc(25_050_000n)).toBe('25.05 USDC')
+  })
+})

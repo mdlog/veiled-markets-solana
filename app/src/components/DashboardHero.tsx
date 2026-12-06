@@ -16,6 +16,7 @@ import { useLiveCountdown } from '@/hooks/useGlobalTicker'
 import { getMarketThumbnail, isContainThumbnail } from '@/lib/market-thumbnails'
 import { getMarketOutcomeSummaries } from '@/lib/market-outcomes'
 import { TurboRollingView } from './TurboRollingView'
+import { relativeTime } from '@/lib/solana/format'
 import { SYMBOL_LOGOS, SYMBOL_NAMES, type TurboSymbol } from './TurboMarketPanel'
 
 const CATEGORY_GRADIENTS: Record<number, string> = {
@@ -335,7 +336,7 @@ export const slideVariants = {
   },
 }
 
-interface ActivityItem { id: string; message: string; time: number; marketId: string }
+import type { ActivityItem } from '@/lib/solana/activity'
 
 // Re-export for backward compat (Dashboard.tsx imports this type)
 export interface TurboHeroMarket {
@@ -348,6 +349,8 @@ export interface TurboHeroMarket {
 interface DashboardHeroProps {
   markets: Market[]
   activityFeed: ActivityItem[]
+  /** Opens an app path (an activity item's link, such as a turbo round's verify page). */
+  onOpenPath?: (path: string) => void
   onCreateMarket: () => void
   onMarketClick: (market: Market) => void
   /** If provided (non-null), renders TurboRollingView as the hero left panel */
@@ -363,7 +366,7 @@ interface DashboardHeroProps {
 }
 
 export function DashboardHero({
-  markets, activityFeed, onCreateMarket, onMarketClick, turboMarket,
+  markets, activityFeed, onCreateMarket, onMarketClick, onOpenPath, turboMarket,
   turboSymbols, turboMarkets, activeHeroSymbol, onHeroSymbolChange,
 }: DashboardHeroProps) {
   const [currentSlide, setCurrentSlide] = useState(0)
@@ -683,6 +686,7 @@ export function DashboardHero({
                   <button
                     key={`${item.id}-${index}`}
                     onClick={() => {
+                      if (item.href) return onOpenPath?.(item.href)
                       const market = markets.find(entry => entry.id === item.marketId)
                       if (market) onMarketClick(market)
                     }}
@@ -690,9 +694,12 @@ export function DashboardHero({
                     style={{ height: activityItemHeight }}
                   >
                     <div className="h-1 w-1 shrink-0 rounded-full bg-brand-400" />
-                    <p className="flex-1 truncate text-[11px] text-surface-400">
+                    <p className="flex-1 truncate text-[11px] text-surface-400" title={item.message}>
                       {item.message}
                     </p>
+                    {item.time > 0 && (
+                      <span className="shrink-0 text-[10px] tabular-nums text-surface-500">{relativeTime(item.time / 1000)}</span>
+                    )}
                     <ChevronRight className="h-3 w-3 shrink-0 text-surface-600" />
                   </button>
                 ))}

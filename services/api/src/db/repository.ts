@@ -198,6 +198,25 @@ export interface IndexedRound {
   blockTime: number | null;
 }
 
+/** A venue_trades row as the repository returns it. */
+function tradeRow(r: Record<string, unknown>): VenueTradeRow {
+  return {
+    signature: String(r.signature),
+    ord: n(r.ord),
+    market: String(r.market),
+    outcome: n(r.outcome),
+    direction: n(r.direction),
+    usdc: String(r.usdc),
+    shares: String(r.shares),
+    reserves: JSON.parse(String(r.reserves)) as string[],
+    feeProtocol: String(r.fee_protocol),
+    feeCreator: String(r.fee_creator),
+    feeLp: String(r.fee_lp),
+    slot: n(r.slot),
+    blockTime: nn(r.block_time),
+  };
+}
+
 export interface VenueTradeRow {
   signature: string;
   ord: number;
@@ -966,21 +985,20 @@ export class Repository {
   /** Most recent trades of a venue market, newest first. */
   async venueTrades(market: string, limit: number): Promise<VenueTradeRow[]> {
     const rows = await this.db.all('SELECT * FROM venue_trades WHERE market = $1 ORDER BY slot DESC, signature DESC, ord DESC LIMIT $2', [market, limit]);
-    return rows.map((r) => ({
-      signature: String(r.signature),
-      ord: n(r.ord),
-      market: String(r.market),
-      outcome: n(r.outcome),
-      direction: n(r.direction),
-      usdc: String(r.usdc),
-      shares: String(r.shares),
-      reserves: JSON.parse(String(r.reserves)) as string[],
-      feeProtocol: String(r.fee_protocol),
-      feeCreator: String(r.fee_creator),
-      feeLp: String(r.fee_lp),
-      slot: n(r.slot),
-      blockTime: nn(r.block_time),
-    }));
+    return rows.map(tradeRow);
+  }
+
+  /**
+   * The newest trades across every venue market, newest first, each with its market's decimal id (null while the
+   * market row is not indexed): the dashboard's activity. The trades are relayed: no row names a wallet.
+   */
+  async venueRecentTrades(limit: number): Promise<(VenueTradeRow & { marketId: string | null })[]> {
+    const rows = await this.db.all(
+      `SELECT t.*, m.market_id AS m_market_id FROM venue_trades t LEFT JOIN venue_markets m ON m.market = t.market
+        ORDER BY t.slot DESC, t.signature DESC, t.ord DESC LIMIT $1`,
+      [limit],
+    );
+    return rows.map((r) => ({ ...tradeRow(r), marketId: r.m_market_id == null ? null : String(r.m_market_id) }));
   }
 
   /**

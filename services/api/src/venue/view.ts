@@ -12,7 +12,7 @@ import {
   venueMath,
   type ParlayLeg, type ParlayPoolResponse, type ParlayTicketResponse, type TurboFeed, type TurboPrice, type TurboRound, type VenueMarketChange,
   type VenueMarketDetailResponse, type VenueMarketStandards, type VenueMarketSummary, type VenueMetadata, type VenuePricePoint, type VenueQuoteResponse,
-  type VenueResolution, type VenueActivity, type VenueBondState, type VenueSettings, type VenueStatus, type VenueTrade, type VenueVoterMarket, type VenueVoterResponse,
+  type VenueResolution, type VenueActivity, type VenueBondState, type VenueSettings, type VenueStatus, type VenueTrade, type VenueRecentTrade, type VenueVoterMarket, type VenueVoterResponse,
   type VenueLaunch, type VenueLaunchBlock, type VenueLaunchStatus,
 } from '../sdk.js';
 import { badRequest } from '../util/errors.js';
@@ -145,6 +145,21 @@ export function venueActivityView(r: VenueActivityRow): VenueActivity {
     total_lp: r.totalLp,
     fees: r.fees,
     reserves_after: r.reserves,
+    signature: r.signature,
+    slot: r.slot,
+    block_time: r.blockTime,
+  };
+}
+
+/** One row of GET /v1/venue/activity. */
+export function venueRecentTradeView(r: VenueTradeRow & { marketId: string | null }): VenueRecentTrade {
+  return {
+    market: r.market,
+    market_id: r.marketId,
+    kind: r.direction === 2 ? 'sell' : 'buy',
+    outcome: r.outcome,
+    usdc: r.usdc,
+    shares: r.shares,
     signature: r.signature,
     slot: r.slot,
     block_time: r.blockTime,

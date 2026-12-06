@@ -781,6 +781,29 @@ export interface VenueTradesResponse {
   next: string | null;
 }
 
+// ---- GET /v1/venue/activity (additive: the newest trades across every venue market) ----
+
+/** A buy or a sell on a venue market. Relayed: it names no wallet. */
+export interface VenueRecentTrade {
+  /** The market PDA, and its decimal id (null if the market row is not indexed yet). */
+  market: string;
+  market_id: string | null;
+  kind: 'buy' | 'sell';
+  /** The outcome traded, 1..n. */
+  outcome: number;
+  /** Buy: USDC in; sell: USDC released before fees. Micro-USDC. */
+  usdc: string;
+  shares: string;
+  signature: string;
+  slot: number;
+  block_time: number | null;
+}
+
+export interface VenueActivityResponse {
+  /** Newest first. */
+  trades: VenueRecentTrade[];
+}
+
 // ---- GET /v1/venue/votes?voter= ----
 /**
  * What a bond can do now, on the market moved with the clock: locked (not final yet), claimable (a claim pays it back,
