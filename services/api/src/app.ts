@@ -1298,6 +1298,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return ev.internalContent(parseMarketId(p.marketId), parseHash(p.hash));
   });
 
+  // A judge receipt whole, before the cutoff too (the judge's own, read back after a restart).
+  app.get('/internal/receipts/:hash', async (req) => {
+    const ev = evidenceOf();
+    requireEvidenceToken(req);
+    return ev.internalReceipt(parseHash((req.params as { hash: string }).hash));
+  });
+
   app.post('/internal/receipts', { bodyLimit: 80 * 1024 }, async (req, reply) => {
     const ev = evidenceOf();
     requireEvidenceToken(req);

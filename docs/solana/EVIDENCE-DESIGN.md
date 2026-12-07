@@ -321,9 +321,12 @@ and `POST /internal/team-vote-decision`. The keeper runs them with `AI_AGENT=1`.
      - Call 1 says in `source_now` what the source shows before it decides anything, and the keeper sends back, as
        `sourceThen`, what the house said at the judgement before: the house compares the two and takes in what the
        source shows now. That move is the house's own, credited to nobody. The keeper holds `sourceThen` in memory
-       only (the receipt that carries it is hidden until the cutoff, and it may name hidden items); after a restart
-       it is "not on record" and the house goes by the dates: a figure from after the forecast was posted is taken
-       in, an older one is in the forecast already.
+       and, after a restart, reads it back from the last judgement's receipt on the API's internal route
+       (`GET /internal/receipts/:hash`, the judge's token; the public route hides a receipt until the cutoff, and
+       these words may name hidden items). Without that step the first judgement after a deploy worked a live
+       figure out afresh (48 → 42 on a price that had not moved). Only when no receipt holds it (a judgement from
+       before this rule) is it "not on record", and the house goes by the dates: a figure from after the forecast
+       was posted is taken in, an older one is in the forecast already.
      - A "new" answer whose support stands in the text of the market's source, as the judge read it before the
        item, is a duplicate of that source (`ofSource` in the receipt): checked in code.
      - Call 2 says in `adds` what the claim tells that neither the market's source nor an earlier item tells,

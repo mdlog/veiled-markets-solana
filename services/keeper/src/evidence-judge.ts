@@ -68,6 +68,19 @@ export interface CheckedContent {
   files: EvidenceFile[];
 }
 
+/**
+ * What a stored judge receipt says the market's source showed (`answer.house.sourceNow`), when the receipt is of this
+ * market and left the forecast that is on chain now (its `answer.pAfter`); else undefined.
+ */
+export function sourceNowIn(body: Record<string, unknown> | null, marketId: string, onChain: readonly number[]): string | undefined {
+  if (!body || body.market !== marketId) return undefined;
+  const answer = body.answer as { pAfter?: unknown; house?: { sourceNow?: unknown } } | undefined;
+  const after = answer?.pAfter;
+  if (!Array.isArray(after) || after.length < onChain.length || !onChain.every((x, k) => after[k] === x)) return undefined;
+  const said = answer?.house?.sourceNow;
+  return typeof said === 'string' && said.trim() ? said.trim().slice(0, 400) : undefined;
+}
+
 /** In-memory bookkeeping of one judge process (the chain is the source of truth; this only bounds cost and retries). */
 export class JudgeState {
   /** Pot → times of model calls (unix s) in the last hour. */
@@ -310,21 +323,33 @@ async function judgePot(
     const onChain = index > 0 ? pot.forecast.slice(0, pot.n) : null;
     let forecastAt: string | undefined;
     // What the house said the market's source showed at that judgement: the next house forecast compares the source
-    // as it reads now with it. Known only for a judgement this process sent (the receipt that holds it is hidden
-    // until the cutoff); without it the house checks the forecast against the source as it reads now.
+    // as it reads now with it. This process knows it for a judgement it sent itself; after a restart it reads it
+    // back from that judgement's receipt (whole on the API's internal route; the public one hides it until the
+    // cutoff). Without it the house goes by the dates, which works a live figure out afresh (8 Dec 2026: 48 to 42
+    // on a price that had not moved, at the first judgement after a deploy).
     let sourceThen: string | undefined;
     const mine = d.state.judgedAt.get(potKey);
     if (onChain && mine?.judged === index) {
       forecastAt = new Date(mine.at * 1000).toISOString();
       sourceThen = mine.sourceNow;
     } else if (onChain) {
+      let before: string | null | undefined;
       try {
-        const last = (await d.api.evidence(marketId)).forecast?.at(-1);
+        const view = await d.api.evidence(marketId);
+        const last = view.forecast?.at(-1);
         if (last && Number.isInteger(last.t) && last.t > 0 && last.t <= now && last.p.length === onChain.length && last.p.every((x, k) => x === onChain[k])) {
           forecastAt = new Date(last.t * 1000).toISOString();
         }
+        before = view.items.find((i) => i.index === index - 1)?.receiptHash;
       } catch {
         // Judged without the time.
+      }
+      if (typeof before === 'string' && /^[0-9a-f]{64}$/.test(before)) {
+        try {
+          sourceThen = sourceNowIn(await d.api.judgeReceipt(before), marketId, onChain);
+        } catch {
+          // Judged without it: the house goes by the dates.
+        }
       }
     }
     const held = d.state.unread.get(itemKey);

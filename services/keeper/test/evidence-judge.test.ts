@@ -335,6 +335,53 @@ describe('the house forecast starts from the forecast on chain', () => {
     expect(ai.judgeInputs[2]).not.toHaveProperty('sourceThen');
   });
 
+  it("after a restart it reads what the source showed back from the last judgement's receipt", async () => {
+    two();
+    ai.judgeAnswer = (input) => judgeDecision(input, { house: { changed: true, sourceNow: 'Newest row 59.21.' } });
+    expect(await judgeNext(deps())).toBe('judged');
+    const first = api.receipts[0]!;
+    const view = (receiptHash: string | null) => ({ pot: { cutoff: CUTOFF }, items: [{ index: 0, verdict: 1, judged: true, receiptHash }], forecast: [{ t: T0 - 30, p: [7500, 2500] }] });
+
+    state = new JudgeState();
+    api.views.set(MARKET.toString(), view(first.hash));
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[1]).toMatchObject({ forecast: [7500, 2500], forecastAt: new Date((T0 - 30) * 1000).toISOString(), sourceThen: 'Newest row 59.21.' });
+  });
+
+  it('a receipt that cannot be read, is not stored, or is of another forecast gives nothing, and holds nothing up', async () => {
+    for (const i of [0, 1, 2, 3]) {
+      chain.addItem(MARKET, i, content(i), T0 - 600);
+      api.addContent(MARKET, content(i));
+    }
+    ai.judgeAnswer = (input) => judgeDecision(input, { house: { changed: true, sourceNow: 'Newest row 59.21.' } });
+    expect(await judgeNext(deps())).toBe('judged');
+    const first = api.receipts[0]!;
+    const view = (index: number, receiptHash: string | null) => ({ pot: { cutoff: CUTOFF }, items: [{ index, verdict: 1, judged: true, receiptHash }] });
+
+    // The API fails on the receipt.
+    state = new JudgeState();
+    api.views.set(MARKET.toString(), view(0, first.hash));
+    api.failJudgeReceipt = true;
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[1]!.forecast).toEqual([7500, 2500]);
+    expect(ai.judgeInputs[1]).not.toHaveProperty('sourceThen');
+    api.failJudgeReceipt = false;
+
+    // No receipt under the hash the view names, and a view that names none.
+    state = new JudgeState();
+    api.views.set(MARKET.toString(), view(1, 'ee'.repeat(32)));
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[2]).not.toHaveProperty('sourceThen');
+
+    // A receipt that left another forecast than the one on chain (not the last judgement's) is not it.
+    state = new JudgeState();
+    api.views.set(MARKET.toString(), view(2, first.hash));
+    chain.setPot({ ...chain.pot(MARKET), forecast: [5000, 5000] });
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[3]!.forecast).toEqual([5000, 5000]);
+    expect(ai.judgeInputs[3]).not.toHaveProperty('sourceThen');
+  });
+
   it('a house that said nothing of the source leaves nothing to send', async () => {
     two();
     expect(await judgeNext(deps())).toBe('judged');

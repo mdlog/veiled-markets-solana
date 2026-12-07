@@ -104,7 +104,7 @@ export interface RevealedContent {
 /** The part of GET /v1/evidence/:marketId the voter reads (content appears once the cutoff passed). */
 export interface ApiEvidenceView {
   pot: { cutoff: number } | null;
-  items: Array<{ index: number; verdict: number; judged: boolean; content?: RevealedContent }>;
+  items: Array<{ index: number; verdict: number; judged: boolean; receiptHash?: string | null; content?: RevealedContent }>;
   /** The forecast after every move, oldest first (bps over the n outcomes, and when: Unix seconds). The judge reads the last one's time. */
   forecast?: Array<{ t: number; p: number[] }>;
 }
@@ -120,6 +120,8 @@ export interface ReceiptPost {
 export interface EvidenceApi {
   /** GET /internal/evidence/:marketId/content/:hash; null when none was posted. */
   content(marketId: string, hash: string): Promise<ApiContent | null>;
+  /** GET /internal/receipts/:hash: a judge receipt's body whole (before the cutoff too); null when none is stored. */
+  judgeReceipt(hash: string): Promise<Record<string, unknown> | null>;
   /** POST /internal/receipts; throws unless stored (created or already there). */
   postReceipt(r: ReceiptPost): Promise<void>;
   evidence(marketId: string): Promise<ApiEvidenceView>;
@@ -373,6 +375,14 @@ export class HttpEvidenceApi implements EvidenceApi {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-evidence-token': this.token }, body: JSON.stringify(rec),
     }, TIMEOUT_MS);
     if (r.status !== 200 && r.status !== 201) throw new HttpError(r.status, why(r.status, r.body));
+  }
+
+  async judgeReceipt(hash: string): Promise<Record<string, unknown> | null> {
+    const r = await call(this.f, `${this.base}/internal/receipts/${hash}`, { headers: { 'x-evidence-token': this.token } }, TIMEOUT_MS);
+    if (r.status === 404) return null;
+    if (r.status !== 200) throw new HttpError(r.status, why(r.status, r.body));
+    const body = (r.body as { receipt?: unknown }).receipt;
+    return typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
   }
 
   async evidence(marketId: string): Promise<ApiEvidenceView> {

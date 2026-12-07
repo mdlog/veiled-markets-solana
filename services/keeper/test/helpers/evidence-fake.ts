@@ -323,6 +323,14 @@ export class FakeApi implements EvidenceApi {
     return this.contents.get(`${marketId}:${hash}`) ?? null;
   }
 
+  /** Set to fail GET /internal/receipts/:hash. */
+  failJudgeReceipt = false;
+  async judgeReceipt(hash: string): Promise<Record<string, unknown> | null> {
+    if (this.failJudgeReceipt) throw new Error('API down');
+    const r = this.receipts.find((x) => x.hash === hash && x.kind === 'evidence');
+    return r ? (JSON.parse(r.body) as Record<string, unknown>) : null;
+  }
+
   async postReceipt(r: ReceiptPost): Promise<void> {
     if (this.failReceipts) throw new Error('API down');
     this.events.push(`receipt:${r.kind}`);

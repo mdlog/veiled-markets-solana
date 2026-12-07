@@ -236,6 +236,7 @@ describe('internal routes (x-evidence-token)', () => {
     for (const headers of cases) {
       expect((await get(`/internal/evidence/${MARKET_ID}/content/${HASH}`, headers)).statusCode).toBe(401);
       expect((await post('/internal/receipts', receipt(), '127.0.0.1', headers)).statusCode).toBe(401);
+      expect((await get(`/internal/receipts/${receipt().hash}`, headers)).statusCode).toBe(401);
     }
   });
 
@@ -283,6 +284,24 @@ describe('internal routes (x-evidence-token)', () => {
     expect(after.json()).toMatchObject({ hash: good.hash, kind: 'evidence', redacted: false, receipt: JSON.parse(good.body) });
     // Not a vote receipt.
     expect((await get(`/v1/ai/receipts/${good.hash}`)).statusCode).toBe(404);
+  });
+
+  it('gives the judge its own receipt whole before the reveal time, on the internal route only', async () => {
+    const good = receipt();
+    const h = { 'x-evidence-token': TOKEN };
+    expect((await get(`/internal/receipts/${good.hash}`, h)).statusCode).toBe(404);
+    await post('/internal/receipts', good, '127.0.0.1', h);
+    const r = await get(`/internal/receipts/${good.hash}`, h);
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ hash: good.hash, kind: 'evidence', marketId: MARKET_ID.toString(), revealAt: CUTOFF, receipt: JSON.parse(good.body) });
+    // The public route still redacts it.
+    expect((await get(`/v1/evidence/receipts/${good.hash}`)).json().redacted).toBe(true);
+    expect((await get(`/internal/receipts/not-a-hash`, h)).statusCode).toBe(400);
+    // A vote receipt is public as it is: not served here.
+    const body = JSON.stringify({ v: 1, kind: 'vote', market: MARKET_ID.toString(), model: 'm', promptSha256: [], sources: [], answer: { outcome: 1, confidence: 0.95, reasoning: 'r' }, revealAt: now });
+    const v = { hash: sha(body), kind: 'vote', marketId: MARKET_ID.toString(), revealAt: now + 10_000, body };
+    await post('/internal/receipts', v, '127.0.0.1', h);
+    expect((await get(`/internal/receipts/${v.hash}`, h)).statusCode).toBe(404);
   });
 
   it('serves vote receipts whole at /v1/ai/receipts/:hash, never redacted', async () => {

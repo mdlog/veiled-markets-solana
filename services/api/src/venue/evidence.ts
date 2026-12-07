@@ -999,6 +999,16 @@ export class EvidenceService {
     return { hash: r.hash, created: await this.d.repo.putEvidenceReceipt(r) };
   }
 
+  /**
+   * GET /internal/receipts/:hash: a judge receipt whole, before its reveal time too. The judge reads back what its own
+   * last judgement of a pot said the market's source showed (`answer.house.sourceNow`), which it keeps in memory only.
+   */
+  async internalReceipt(hash: string) {
+    const row = await this.d.repo.evidenceReceipt(hash);
+    if (!row || row.kind !== 'evidence') throw notFound('receipt_not_found', 'no judge receipt under this hash');
+    return { hash: row.hash, kind: row.kind, marketId: row.marketId, revealAt: row.revealAt, receipt: JSON.parse(row.body) as Record<string, unknown> };
+  }
+
   /** GET /v1/evidence/receipts/:hash (judge receipts) and GET /v1/ai/receipts/:hash (vote receipts). */
   async receipt(hash: string, kind: ReceiptKind) {
     const row = await this.d.repo.evidenceReceipt(hash);
