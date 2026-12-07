@@ -237,5 +237,26 @@ for (const [name, url] of targets) {
       await expect(fresh.putEvidenceContent(broken)).rejects.toThrow();
       expect(await fresh.evidenceContent('7', broken.hash)).toBeNull();
     });
+
+    it('poolDeposits lists the deposits since a time, newest first, with the depositor and the amount', async () => {
+      // tx() gives each transaction the block time 1 800 000 000 + its slot.
+      const deposit = (sig: string, slot: number, depositor: string, amount: bigint): IndexedTx => ({
+        ...tx(sig, slot, slot * 2),
+        events: [{ name: 'Deposited', data: { tree: 0, index: BigInt(slot * 2), amount, depositor } }],
+      });
+      await repo.applyTx(deposit('d1', 100, 'WalletA', 25_000_000n));
+      await repo.applyTx(deposit('d2', 200, 'WalletB', 10_000_000n));
+      await repo.applyTx(deposit('d3', 300, 'WalletA', 25_000_000n));
+      await repo.applyTx(tx('t1', 400, 800)); // a relayed action: a Leaves event, no deposit
+      await repo.applyTx({ ...deposit('d4', 500, 'WalletC', 5_000_000n), blockTime: null }); // no block time yet: left out
+      expect(await repo.poolDeposits(1_800_000_000, 10)).toEqual([
+        { blockTime: 1_800_000_300, depositor: 'WalletA', amount: '25000000' },
+        { blockTime: 1_800_000_200, depositor: 'WalletB', amount: '10000000' },
+        { blockTime: 1_800_000_100, depositor: 'WalletA', amount: '25000000' },
+      ]);
+      expect((await repo.poolDeposits(1_800_000_200, 10)).map((d) => d.blockTime)).toEqual([1_800_000_300, 1_800_000_200]);
+      expect((await repo.poolDeposits(1_800_000_000, 2)).map((d) => d.blockTime)).toEqual([1_800_000_300, 1_800_000_200]);
+      expect(await repo.poolDeposits(1_800_000_301, 10)).toEqual([]);
+    });
   });
 }

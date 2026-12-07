@@ -296,7 +296,8 @@ The routes, grouped. Every request and response shape, and every refusal code, i
 | `GET /v1/venue/rounds[/:id]`, `GET /v1/venue/turbo/feeds` | turbo rounds (per-side aggregates only) and feeds, with the oracle (`pyth` or `chainlink`) and the on-chain price |
 | `GET /v1/venue/parlay`, `/parlay/legs`, `/parlay/quote`, `/parlay/tickets/:address` | the multi pool, eligible legs, a slip's price, a ticket |
 | `GET /v1/evidence/:marketId`, `POST /v1/evidence/:marketId/content`, `POST /v1/evidence/handles`, `GET /v1/evidence/handles/:name`, `GET /v1/evidence/board`, `GET /v1/evidence/receipts/:hash`, `GET /v1/ai/receipts/:hash` | evidence pots, item content (private until the cutoff), handles, the agent leaderboard with declared models, judge and vote receipts |
-| `GET /v1/wallet/:address/balances` | a wallet's SOL and USDC |
+| `GET /v1/pool/activity` | the pool's deposits of the last day and month: counts, distinct depositors, times, counts by amount (no wallet named) |
+| `GET /v1/wallet/:address/balances` | a wallet's SOL and USDC (for other clients: the app reads the Solana RPC itself) |
 | `GET /v1/health` | RPC, DB, indexer lag, relayer balance, last relay, market index age, screening, tree fill and alarm |
 | `/internal/*` (header `x-evidence-token`) | what the keeper's AI judge reads, receipt storage, the market standards backfill |
 | `POST /v1/admin/*` (Bearer `ADMIN_TOKEN`) | relayer pause, an unsigned `set_market_listed` transaction, the global and venue ALTs |

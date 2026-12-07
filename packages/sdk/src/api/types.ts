@@ -988,6 +988,29 @@ export interface TurboFeedsResponse {
   feeds: TurboFeed[];
 }
 
+// ---- GET /v1/pool/activity ----
+/** The pool's deposits in one window: how many, and from how many distinct wallets. */
+export interface PoolActivityWindow {
+  /** The window's length in seconds; it ends at `as_of`. */
+  window_s: number;
+  deposits: number;
+  depositors: number;
+}
+
+/**
+ * How busy the pool's public side is. A deposit hides only among other deposits, so the app shows this before one:
+ * few wallets depositing, or an amount nobody else uses, make a private action easy to trace back to its deposit.
+ * All of it is public chain data (the `Deposited` events); the request names no wallet.
+ */
+export interface PoolActivityResponse {
+  /** Unix seconds of the read (answers are cached 30 s). */
+  as_of: number;
+  /** The last 24 hours, with the block time (unix seconds) of each deposit, newest first (at most 500). */
+  day: PoolActivityWindow & { times: number[] };
+  /** The last 30 days (the newest 5,000 deposits), by amount in micro-USDC, the most used first (at most 100). */
+  month: PoolActivityWindow & { amounts: { amount: string; deposits: number; depositors: number }[] };
+}
+
 // ---- GET /v1/wallet/:address/balances ----
 export interface WalletBalancesResponse {
   address: string;

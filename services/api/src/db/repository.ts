@@ -24,6 +24,15 @@ export interface LeafRow {
   finalized: boolean;
 }
 
+/** A public deposit as its `Deposited` event gives it. */
+export interface PoolDepositRow {
+  /** Unix seconds of its block. */
+  blockTime: number;
+  depositor: string;
+  /** Micro-USDC. */
+  amount: string;
+}
+
 export interface IndexedTx {
   signature: string;
   slot: number;
@@ -893,6 +902,21 @@ export class Repository {
   async eventCount(): Promise<number> {
     const [r] = await this.db.all('SELECT COUNT(*) AS c FROM events');
     return n(r?.c);
+  }
+
+  /**
+   * The pool's deposits whose block time is `since` (unix seconds) or later, newest first: when each landed, the wallet
+   * that made it and the amount, as its `Deposited` event says. A deposit is public and signed by that wallet.
+   */
+  async poolDeposits(since: number, limit: number): Promise<PoolDepositRow[]> {
+    const rows = await this.db.all(
+      "SELECT e.data AS data, t.block_time AS block_time FROM events e JOIN txs t ON t.signature = e.signature WHERE e.name = 'Deposited' AND t.block_time >= $1 ORDER BY t.block_time DESC, e.signature DESC LIMIT $2",
+      [since, limit],
+    );
+    return rows.map((r) => {
+      const d = JSON.parse(String(r.data)) as { depositor?: unknown; amount?: unknown };
+      return { blockTime: n(r.block_time), depositor: String(d.depositor ?? ''), amount: String(d.amount ?? '0') };
+    });
   }
 
   async lastEventAt(): Promise<number | null> {

@@ -48,6 +48,7 @@ import type {
   VenueActivityResponse,
   VenueVoterResponse,
   VenueVotesResponse,
+  PoolActivityResponse,
   WalletBalancesResponse,
 } from './types.js';
 
@@ -345,6 +346,11 @@ export class VeiledApi {
   /** One ticket by its PDA (base58) or its 64-hex ticket id, with what a claim would pay now. */
   parlayTicket(idOrAddress: string): Promise<ParlayTicketResponse> {
     return this.request('GET', `/v1/venue/parlay/tickets/${encodeURIComponent(idOrAddress)}`);
+  }
+
+  /** The pool's deposits of the last day and month: counts, distinct depositors, times and amounts (public data). */
+  poolActivity(): Promise<PoolActivityResponse> {
+    return this.request('GET', '/v1/pool/activity');
   }
 
   /** SOL and the cluster's USDC of a wallet, read by the server (cached 10 s). */

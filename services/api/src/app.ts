@@ -11,6 +11,7 @@ import type { Indexer } from './indexer/indexer.js';
 import type { SwapHistory } from './markets/history.js';
 import type { MarketIndex } from './markets/market-index.js';
 import { NotAMarket, type Radar } from './markets/radar.js';
+import { MAX_DEPOSITS, MONTH_S, poolActivity } from './pool/activity.js';
 import type { RelayService } from './relayer/relayer.js';
 import { parseRelayBody } from './relayer/request.js';
 import type { RpcStatus } from './chain/rpc.js';
@@ -50,6 +51,7 @@ import type {
   VenueActivityResponse,
   VenueVoterResponse,
   VenueVotesResponse,
+  PoolActivityResponse,
   WalletBalancesResponse,
 } from './sdk.js';
 import { launchMath } from './sdk.js';
@@ -595,6 +597,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const limit = intParam(q(req).limit, 'limit', 5000, 1, 20_000);
     const rows = await repo.nullifiersFrom(from, limit);
     return { from, nullifiers: rows, next: rows.length ? rows[rows.length - 1].seq + 1 : from };
+  });
+
+  // How busy the pool's public side is: the deposits and distinct depositors of the last day and month (pool/activity.ts),
+  // which the app's deposit dialog shows. Public chain data only, cached 30 s; neither the request nor the answer names
+  // a wallet.
+  let activity: { at: number; value: PoolActivityResponse } | null = null;
+  app.get('/v1/pool/activity', async (): Promise<PoolActivityResponse> => {
+    const now = Math.floor(Date.now() / 1000);
+    if (activity && now - activity.at < 30) return activity.value;
+    const value = poolActivity(await repo.poolDeposits(now - MONTH_S, MAX_DEPOSITS), now);
+    activity = { at: now, value };
+    return value;
   });
 
   // ---- markets ----

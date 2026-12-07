@@ -313,6 +313,36 @@ describe('tree, root, nullifiers', () => {
   });
 });
 
+describe('pool activity', () => {
+  it('GET /v1/pool/activity: the deposits and distinct depositors of the last day and month, with no wallet named', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const deposit = (signature: string, ago: number, depositor: PublicKey, amount: bigint) =>
+      env.repo.applyTx({
+        signature, slot: 20, blockTime: now - ago, finalized: true, nullifiers: [], registered: [], leaves: [], roots: [],
+        events: [{ name: 'Deposited', data: { amount, depositor: depositor.toBase58() } }],
+      });
+    await deposit('PA1', 120, WALLET, 25_000_000n);
+    await deposit('PA2', 3600, DENIED, 25_000_000n);
+    await deposit('PA3', 5 * 86_400, WALLET, 10_000_000n);
+    await deposit('PA4', 40 * 86_400, DENIED, 10_000_000n); // older than the month
+    const r = await get('/v1/pool/activity');
+    expect(r.statusCode).toBe(200);
+    const b = r.json();
+    expect(b.day).toMatchObject({ window_s: 86_400, deposits: 2, depositors: 2 });
+    expect(b.day.times).toEqual([now - 120, now - 3600]);
+    expect(b.month).toMatchObject({ window_s: 30 * 86_400, deposits: 3, depositors: 2 });
+    expect(b.month.amounts).toEqual([
+      { amount: '25000000', deposits: 2, depositors: 2 },
+      { amount: '10000000', deposits: 1, depositors: 1 },
+    ]);
+    expect(r.body).not.toContain(WALLET.toBase58());
+    expect(r.body).not.toContain(DENIED.toBase58());
+    // Cached for 30 s: a deposit that lands right after is in the next answer, not this one.
+    await deposit('PA5', 10, WALLET, 50_000_000n);
+    expect((await get('/v1/pool/activity')).json().day.deposits).toBe(2);
+  });
+});
+
 describe('markets and Radar', () => {
   it('GET /v1/markets lists every recorded market, live first, with filters', async () => {
     const all = (await get('/v1/markets')).json();
