@@ -778,12 +778,12 @@ source, so run `cd packages/sdk && npm ci` before their tests.
 
 | Suite | Command | Tests | Source |
 |---|---|--:|---|
-| App, unit (and the web build) | `cd app && npm ci && npm test` | 807 | CI |
-| App, end to end (Playwright): `npm run e2e` runs the flow and smoke specs; 92 tests exist, 11 of them in the opt-in devnet specs | `cd app && npm run e2e` | 45 | `npx playwright test --list` |
-| SDK (and the npm pack) | `cd packages/sdk && npm ci && npm test` | 308 | CI |
-| Services API (10 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 534 | CI |
-| Keeper | `cd services/keeper && npm ci && npm test` | 195 | CI |
-| Resolver | `cd services/resolver && npm ci && npm test` | 106 | CI |
+| App, unit (and the web build) | `cd app && npm ci && npm test` | 880 | CI |
+| App, end to end (Playwright): `npm run e2e` runs the flow and smoke specs; 69 tests exist, 11 of them in the opt-in devnet specs | `cd app && npm run e2e` | 45 | `npx playwright test --list` |
+| SDK (and the npm pack) | `cd packages/sdk && npm ci && npm test` | 328 | CI |
+| Services API (12 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 556 | CI |
+| Keeper | `cd services/keeper && npm ci && npm test` | 235 | CI |
+| Resolver | `cd services/resolver && npm ci && npm test` | 145 | CI |
 | Both programs, LiteSVM with the real pm-AMM, p-token and Metaplex binaries (from a clean clone, as CI runs it) | `(cd circuits && npm ci) && ./solana/scripts/fetch-programs.sh && ./solana/scripts/build.sh && ./solana/scripts/test.sh` | 270 | CI |
 | Program crates, unit (`veiled-venue`, `veiled-fpmm`, `veiled-pyth`) | `cd solana && cargo test -p veiled-venue -p veiled-fpmm -p veiled-pyth --lib` | 37 | CI |
 | Circuit | `cd circuits && npm ci && npm test` | 32 | CI |

@@ -30,7 +30,7 @@ curl localhost:8787/v1/health
 With only `RPC_URL` set, the service runs the market index, Radar, screening (only if a key is set) and the indexer
 for the Veiled program. The relayer is off by default.
 
-`npm test` runs vitest (534 tests in 31 files; 10 more, the Postgres repository tests, run when `PG_TEST_URL` is set).
+`npm test` runs vitest (556 tests in 33 files; 12 more, the Postgres repository tests, run when `PG_TEST_URL` is set).
 `npm run typecheck` runs tsc.
 
 Local Postgres for the tests (throwaway, data in tmpfs):

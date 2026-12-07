@@ -359,7 +359,7 @@ await terminateProver();   // stops snarkjs worker threads so the process can ex
 ```sh
 npm ci            # node_modules is a symlink into the build cache
 npm run typecheck # strict; the SDK core also builds with noUncheckedIndexedAccess (tsconfig.core.json)
-npm test          # vitest: 308 tests in 19 files (incl. the 2,400 FPMM vectors)
+npm test          # vitest: 328 tests in 20 files (incl. the 2,400 FPMM vectors)
 npm run build     # dist/ (ESM + .d.ts)
 ```
 
