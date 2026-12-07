@@ -91,11 +91,12 @@ README's "Built with", but the app no longer lists pm-AMM markets.
 
 **Sources for each line of the text fields.**
 - README: the overview, "The problem", "What works today", "How it works", "Why Solana", "Why the pm-AMM, and why
-  the app sunset it", "What's new during the hackathon", "Traction", "Security", "Known limits and open risks".
+  the app sunset it", "What's new during the hackathon", "Security", "Known limits and open risks".
 - `docs/solana/DEVNET.md`: "Real-event markets, opened at the AI forecast" (the 14 markets, the refused specs), the
   evidence and resolution runs (the AI's vote at 0.97), and "Service" (the Helius RPC).
-- The traction counts are the README's "Traction" counts: `/v1/tree` on 4 Dec about 16:15 UTC (one per signature
-  and action), and the depositing wallets read from each deposit transaction. Recount on the day.
+- The traction counts come from `/v1/tree` (one per signature and action) and the depositing wallets read from each
+  deposit transaction. The form's line holds the counts of 4 Dec about 16:15 UTC; the last recount, of 6 Dec, is
+  below. The README does not carry them. Recount on the day.
 
 **Traction, stated honestly.** Every action so far is ours. Before submitting, recount the traction line, and never
 round up:
@@ -104,6 +105,32 @@ round up:
 - private actions = `/v1/tree` leaves by action, one per signature: venue trades (actions 5–8), turbo bets (12),
   parlay buys (14) and evidence commits (16);
 - venue volume = `/v1/venue/markets` `volume`, summed.
+
+**The last recount**, from the live indexer (`/v1/tree`, `/v1/venue/*`) on 6 Dec 2026 at about 23:13 UTC, devnet only
+and nearly all of it our own testing:
+
+| What | Count |
+|---|--:|
+| Wallets that deposited | 11: the 6 of 4 Dec, all the team's (3 test keys, the team lead's wallet and 2 wallets for agent tests), and 5 that first deposited between 5 Dec 10:08 and 6 Dec 09:13 UTC (`ATR5Zk9z…`, `AtwmxLU7…`, `CnMafYog…`, `B653We6X…`, `AJMKs5Gi…`), none of them one of the team's test keys |
+| Screened deposits into the pool | 68 |
+| Relayed private actions | 234 |
+| … venue MKT_CREATE / MKT_BUY / MKT_SELL | 32 / 48 / 7 |
+| … venue LP_ADD / LP_WITHDRAW / MKT_REDEEM | 21 / 6 / 3 |
+| … EVIDENCE_COMMIT / EVIDENCE_CLAIM (claims include advances) | 33 / 8 |
+| … TURBO_BET / TURBO_CLAIM on rounds | 16 / 9 |
+| … launch pledges / withdrawals and exits (TURBO_BET / TURBO_CLAIM on a launch) | 13 / 1 |
+| … PARLAY_BUY | 4 |
+| … pm-AMM BUY / SELL / REDEEM | 13 / 7 / 1 |
+| … WITHDRAW to the origin wallet | 12 |
+| Venue markets on the public list | 26 Yes/No: 18 trading, 3 closed and awaiting resolution, 5 resolved |
+| Venue trades and volume on the public list | 44 trades, 263.15 mUSDC |
+| Crowd launches | 3 proposed, all 3 graduated into markets |
+| Evidence | 33 items in 19 pots, all judged: 20 new information, 2 duplicate, 10 unverifiable, 1 irrelevant |
+| Turbo rounds opened by the keeper (since 2 Dec 22:20 UTC) | 2,561: 1,821 from Pyth (976 SOL, 845 BTC) until 6 Dec 07:50 UTC, then 185 each on SOL, BTC, ETH and LINK from Chainlink. 11 took bets (16 bets): 9 settled, and 2 were cancelled and refunded because the winning side had no stake. Every other round had no bet and was cancelled |
+| Parlay pool | 308.5 mUSDC; open exposure 38.07 mUSDC on 4 tickets |
+
+The 6 wallets of 4 Dec are the team's, so we count no users from them. Turbo rounds open and settle every 5 minutes
+from Chainlink whether or not anyone bets.
 
 ---
 

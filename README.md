@@ -593,7 +593,7 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
   from the cutoff. The AI's vote counts as one of the three required voters, and the committee path is unchanged.
 - **The team voters are our keys too.** On devnet the AI's vote and up to two of the team's three voter keys make the
   three voters a market needs, and the team keys vote only when a second reading by the same model agrees with the
-  AI. Until other people vote, an undisputed devnet market is decided by keys we hold, and a disputed one by a
+  AI. When no one else votes, an undisputed devnet market is decided by keys we hold, and a disputed one by a
   committee whose keys we hold.
 - **Unaudited**, and the setup comes from **a one-party ceremony** (above).
 
@@ -664,8 +664,8 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
 - **Each action's nullifier rent (2 × 350,200 lamports on devnet, 2 × 690,880 on mainnet) is not recovered.**
 
 **Privacy and product**
-- **The anonymity set is small.** A position hides among the pool's other users, and today they are all our own
-  test wallets. Timing gives things away: a deposit followed by a trade a minute later can be linked. Deposits and
+- **The anonymity set is the pool.** A position hides only among the pool's other users, so a small pool hides
+  little. Timing gives things away: a deposit followed by a trade a minute later can be linked. Deposits and
   withdrawals are public, so the net result of each deposit-to-exit is visible.
 - **Pooled pm-AMM settlement is all-or-nothing per market.** If pm-AMM's claim fails for a market, no private winner
   of that market can redeem until it succeeds. An expired market that is never resolved locks its shares.
@@ -887,37 +887,6 @@ File counts are at commit `33a7052` (2 Dec).
 | Rules snapshot, research, positioning, PRD, architecture, NEAR-PORT, evidence design, review, devnet record, submission | `docs/` | 17 | — |
 
 </details>
-
-### Traction
-
-**Devnet only, no real money, and nearly all of it our own testing.** Read from the live indexer
-(`/v1/tree`, `/v1/venue/*`) on 6 Dec 2026 at about 23:13 UTC; the depositing wallets come from each deposit
-transaction.
-
-| What | Count |
-|---|--:|
-| Wallets that deposited | 11: the 6 of 4 Dec, all the team's (3 test keys, the team lead's wallet and 2 wallets for agent tests), and 5 that first deposited between 5 Dec 10:08 and 6 Dec 09:13 UTC (`ATR5Zk9z…`, `AtwmxLU7…`, `CnMafYog…`, `B653We6X…`, `AJMKs5Gi…`), none of them one of the team's test keys |
-| Screened deposits into the pool | 68 |
-| Relayed private actions | 234 |
-| … venue MKT_CREATE / MKT_BUY / MKT_SELL | 32 / 48 / 7 |
-| … venue LP_ADD / LP_WITHDRAW / MKT_REDEEM | 21 / 6 / 3 |
-| … EVIDENCE_COMMIT / EVIDENCE_CLAIM (claims include advances) | 33 / 8 |
-| … TURBO_BET / TURBO_CLAIM on rounds | 16 / 9 |
-| … launch pledges / withdrawals and exits (TURBO_BET / TURBO_CLAIM on a launch) | 13 / 1 |
-| … PARLAY_BUY | 4 |
-| … pm-AMM BUY / SELL / REDEEM | 13 / 7 / 1 |
-| … WITHDRAW to the origin wallet | 12 |
-| Venue markets on the public list | 26 Yes/No: 18 trading, 3 closed and awaiting resolution, 5 resolved |
-| Venue trades and volume on the public list | 44 trades, 263.15 mUSDC |
-| Crowd launches | 3 proposed, all 3 graduated into markets |
-| Evidence | 33 items in 19 pots, all judged: 20 new information, 2 duplicate, 10 unverifiable, 1 irrelevant |
-| Turbo rounds opened by the keeper (since 2 Dec 22:20 UTC) | 2,561: 1,821 from Pyth (976 SOL, 845 BTC) until 6 Dec 07:50 UTC, then 185 each on SOL, BTC, ETH and LINK from Chainlink. 11 took bets (16 bets): 9 settled, and 2 were cancelled and refunded because the winning side had no stake. Every other round had no bet and was cancelled |
-| Parlay pool | 308.5 mUSDC; open exposure 38.07 mUSDC on 4 tickets |
-
-The 6 wallets of 4 Dec are the team's, so we count no users from them. Turbo rounds open and settle every 5 minutes
-from Chainlink whether or not anyone bets.
-
-<!-- TODO(traction): final counts at submission. -->
 
 ## Roadmap
 

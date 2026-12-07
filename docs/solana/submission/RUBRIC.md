@@ -45,7 +45,7 @@ Impact 1–10 is how many rubric points the fix lifts, counting what it unblocks
 | Rank | Gap | Fix | Lifts | Hours | Impact |
 |:-:|---|---|---|--:|--:|
 | 1 | **No videos** | Record `PITCH_VIDEO.md` (≤ 3:00) and `TECH_VIDEO.md` (≤ 5:00) | How most judges first see the project; the demo line | 5 | 8 |
-| 2 | **No outside traction** | Invite traders and agent builders to devnet (the event's channels; the For agents page). Counts are published (README "Traction", 4 Dec): all 6 depositing wallets are the team's | Real user and problem 3 → 3.5; real product | 6 | 5 |
+| 2 | **No outside traction** | Invite traders and agent builders to devnet (the event's channels; the For agents page). Counts are in `FORM.md` (recounted 6 Dec; the README no longer carries them): all 6 depositing wallets of 4 Dec are the team's | Real user and problem 3 → 3.5; real product | 6 | 5 |
 | 3 | **The real-event markets close during judging** | Ten close between 4 and 9 Dec; judging runs to 15 Dec (DEVNET.md, RULES). Resolve each closed one (the AI casts one vote; a market needs three voters) so its settlement report is complete. Done on 3 Dec: four more (SOL, ETH, BTC closes and a Kp storm window) close between 19 and 31 Dec | E2E demo; real product | 3 | 5 |
 | 4 | **MKT_REFUND not run on devnet** | Run one cancelled market end to end (create, buy, cancel, refund from Portfolio) and record the signatures in DEVNET.md | E2E demo; JUDGE_QA Q8 | 1 | 4 |
 | 5 | **Venue stages unreviewed** | The independent review planned in NEAR-PORT R-2 of `veiled_venue` (resolution, turbo, parlays, evidence) and the `veiled` venue-action diff, with fixes | Quality; Q12 | 6 | 4 |

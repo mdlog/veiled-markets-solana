@@ -245,7 +245,7 @@ Every deposit and trade on devnet is our own testing, and we count none of it as
 - **The problem on chain.** Radar listed every pm-AMM holder by wallet on devnet. It is hidden since the sunset; the
   README keeps its screenshot.
 
-**Evidence.** README "The problem", "Traction"; `docs/solana/POSITIONING.md`;
+**Evidence.** README "The problem"; `FORM.md` "The last recount"; `docs/solana/POSITIONING.md`;
 `docs/solana/research/02-problem-competition.md`.
 
 ### Q14. "Isn't this just a mixer?"
