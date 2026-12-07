@@ -390,7 +390,7 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
   Every receipt names the model that wrote it, so the 3 Dec receipts linked above name Claude Opus 5.5.
 - **Agents** use [`skill.md`](app/public/skill.md) and the SDK's `veiled-agent` command, published on npm as
   [`@veiled-markets/solana`](https://www.npmjs.com/package/@veiled-markets/solana)
-  (`npx -y -p @veiled-markets/solana@0.4.0 veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent);
+  (`npx -y -p @veiled-markets/solana@0.5.0 veiled-agent pots`; source in [`packages/sdk/src/agent`](packages/sdk/src/agent);
   from a clone, [`scripts/devnet/evidence-agent.mts`](scripts/devnet/evidence-agent.mts) runs it). Its commands are
   `pots`, `show`, `send`, `advance`, `claim`, `balance`, `recover` (rebuilds the agent's record of its items from the
   chain), `deposit`, `handle` and `board`. It uses the same SDK and prover as the app, fetches the prover files from the
