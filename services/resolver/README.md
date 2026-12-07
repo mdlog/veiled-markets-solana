@@ -32,9 +32,21 @@ Internal routes (header `x-internal-token`, one shared limiter; 503 without a to
   the files read (`files: [{ name, type, sha256 }]`, empty without any), and the item call's prompt hash then covers
   each file: sha256 of the system prompt, `\n\n`, the user text, and `\n\nfile <sha256>` per file in the item's
   order (without files the form is unchanged). Body limits: 4 MiB for `/internal/judge`, 2 MiB for the vote routes.
-  The item call's schema limits `duplicate_of` to -1 and the earlier items' indexes, and leaves "duplicate" out when
-  there is no earlier item; an answer that still calls the item a duplicate of no earlier item is asked once more,
-  saying so (the receipt hashes that second prompt), and only a second such answer is a model failure.
+  The request may carry `forecast` (the pot's forecast on chain, n bps summing to 10,000; from a pot's second
+  judgement on), `forecastAt`, `earlierOmitted` and `lastTry`. With `forecast`, call 1 starts from it and must say
+  what changed (`what_changed`, `changed`); when nothing did, `pRefresh` is that forecast exactly. Both calls are shown
+  the market's resolution source as read just now (20,000 characters; `marketSource` in the decision). A linked page
+  is shown whole up to 20,000 characters, a longer one by its start, its end and the stretches that mention the
+  note's figures (`src/page-excerpt.ts`; `sources[].chars` and `.shown`). The item call writes `claim` and `support`
+  before its verdict: a "new" verdict stands only when `support` is found in a linked page's whole text (spacing
+  aside); otherwise it is asked once more, then made "unverifiable" (`unsupported: true`), and with no page read the
+  schema offers no "new". `duplicate_of` is an earlier item's index, or -1 for a duplicate of the market's own rules
+  or source (`duplicateOf: null`). When a linked page failed for a reason that may pass (a timeout, HTTP 408, 425,
+  429, a 5xx, a DNS lookup that failed for now) and the request has no `lastTry`, the answer is
+  `{ model, unread: true, held, sources }` and no model is asked. An item call the model declines (`ModelRefusal`) is
+  answered as "unverifiable" with `declined: true`; an API error on it stays an error. Every prompt is sent with
+  lone surrogate halves replaced by U+FFFD (`wellFormed`), and a page of more than 1 MB is marked
+  `sources[].truncated` and introduced as its first part.
   When the model API refuses the item call with a 4xx other than 408 and 429 (a PDF it cannot read, too many pages, an
   image too large), the call is asked once more without the PDFs and images; its prompt names them as unopened (a claim
   resting only on one is unverifiable unless the links or the public record support it), the decision lists them with

@@ -97,7 +97,7 @@ export function buildDeps(cfg: ResolverConfig): RouteDeps {
     review: model
       ? (input) => reviewMarket(input, { model, read: async (url) => (await readSource(url)).sourceText, now: () => new Date() })
       : undefined,
-    forecast: model ? (input) => openingForecast(input, { model, modelName: cfg.model, now: () => new Date() }) : undefined,
+    forecast: model ? (input) => openingForecast(input, { model, modelName: cfg.model, read: (url) => readSource(url), now: () => new Date() }) : undefined,
     origins: cfg.origins,
     checkLimiter: new RateLimiter({ perClient: DEFAULT_CHECK_PER_MIN, clientWindowMs: 60_000 }),
     aiLimiter: new RateLimiter({ perClient: cfg.aiPerHour, clientWindowMs: 3_600_000, globalPerUtcDay: cfg.aiDailyCap }),

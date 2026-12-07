@@ -84,6 +84,18 @@ const ATTACHMENTS = [
   { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/png' as const, data: 'iVBORw0KGgo=' } },
 ];
 
+test('a surrogate half without its partner is sent as U+FFFD: the API refuses a request that carries one', () => {
+  for (const baseURL of [undefined, 'https://api.meta.ai']) {
+    const p = buildMessageParams({ ...REQ, system: 'sys \ud83d', user: 'note \ude00 end 😀' }, 'm', baseURL);
+    assert.equal(p.system, 'sys \ufffd');
+    assert.deepEqual(p.messages, [{ role: 'user', content: 'note \ufffd end 😀' }]);
+    const withFiles = buildMessageParams({ ...REQ, user: 'x\ud83d', attachments: ATTACHMENTS }, 'm', baseURL);
+    assert.deepEqual(withFiles.messages, [{ role: 'user', content: [...ATTACHMENTS, { type: 'text', text: 'x\ufffd' }] }]);
+    assert.doesNotThrow(() => JSON.parse(JSON.stringify(p)));
+    assert.ok(!/\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f])/i.test(JSON.stringify(p)), 'no lone escape in the request body');
+  }
+});
+
 test('attachments become document and image blocks before the text block; without them the content is the plain string', () => {
   for (const baseURL of [undefined, 'https://api.meta.ai']) {
     const plain = buildMessageParams(REQ, 'm', baseURL);

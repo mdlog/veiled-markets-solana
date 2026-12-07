@@ -13,6 +13,7 @@
 // an API error, an answer cut off at the token limit, or one that is not JSON is ModelFailure.
 import Anthropic, { APIError } from '@anthropic-ai/sdk';
 import { ModelFailure, ModelRefusal, type ModelCall, type ModelRequest } from './market-ai.js';
+import { wellFormed } from './source-reader.js';
 
 export const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 /** The Anthropic API base URL the official SDK uses when no other base URL is given. */
@@ -35,8 +36,11 @@ export function isAnthropicBaseUrl(baseURL: string | undefined): boolean {
  * PDFs and images); then those content blocks, in order, followed by the text block.
  */
 function userContent(req: Pick<ModelRequest, 'user' | 'attachments'>): string | Anthropic.Beta.BetaContentBlockParam[] {
-  if (!req.attachments?.length) return req.user;
-  return [...req.attachments, { type: 'text', text: req.user }];
+  // A surrogate half without its partner (in a note, a page, a file, a market's text) is sent as U+FFFD: the API
+  // refuses a request that carries one, which would fail the same call every time it is tried.
+  const user = wellFormed(req.user);
+  if (!req.attachments?.length) return user;
+  return [...req.attachments, { type: 'text', text: user }];
 }
 
 /** The beta.messages.create params for `req`, without the Anthropic-only options when the host is not Anthropic's. */
@@ -52,7 +56,7 @@ export function buildMessageParams(
       max_tokens: MAX_TOKENS,
       betas: [FALLBACK_BETA as Anthropic.Beta.AnthropicBeta],
       fallbacks: 'default',
-      system: req.system,
+      system: wellFormed(req.system),
       messages: [{ role: 'user', content: userContent(req) }],
       output_config: { effort: 'medium', format },
     };
@@ -64,7 +68,7 @@ export function buildMessageParams(
   return {
     model,
     max_tokens: MAX_TOKENS,
-    system: req.system,
+    system: wellFormed(req.system),
     messages: [{ role: 'user', content: userContent(req) }],
     output_config: { format },
   };

@@ -31,6 +31,24 @@ export const defaultReaderDeps: ReaderDeps = {
   allowAddress: ip => !isPrivateAddress(ip),
 };
 
+/**
+ * `text` with every surrogate half that has no partner replaced by U+FFFD. A lone half is not text: JSON carries it as
+ * an escape the model API refuses (HTTP 400), so one in a page, a note or a file would fail every call that shows it.
+ */
+export function wellFormed(text: string): string {
+  return text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
+}
+
+/** The first `max` characters of `text`, never ending inside a surrogate pair. */
+export function cutChars(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const code = text.charCodeAt(max - 1);
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
+}
+
+/** DNS answers that say the name does not exist; any other lookup failure may pass. */
+const NO_SUCH_HOST = new Set(['ENOTFOUND', 'ENODATA', 'EAI_NONAME', 'EAI_NODATA']);
+
 export class SourceFetchError extends Error {
   constructor(readonly problem: 'private_address' | 'fetch_failed', message: string) {
     super(message);
@@ -101,7 +119,7 @@ export async function fetchSource(
   deps: ReaderDeps = defaultReaderDeps,
   hops = 0,
   deadline = Date.now() + TOTAL_MS,
-): Promise<{ final: URL; status: number; body: Buffer }> {
+): Promise<{ final: URL; status: number; body: Buffer; truncated?: true }> {
   if (Date.now() >= deadline) throw new SourceFetchError('fetch_failed', TOO_SLOW);
   const host = url.hostname.replace(/^\[|\]$/g, '');
   let addresses: string[];
@@ -112,6 +130,11 @@ export async function fetchSource(
       addresses = await beforeDeadline(deps.resolveHost(host), deadline);
     } catch (e) {
       if (e instanceof SourceFetchError) throw e;
+      // "Could not be found" is final (mayReadLater); a resolver that did not answer or failed for now is not.
+      const code = (e as NodeJS.ErrnoException | null)?.code;
+      if (typeof code === 'string' && !NO_SUCH_HOST.has(code)) {
+        throw new SourceFetchError('fetch_failed', `the source's host ${host} could not be looked up just now (${code.slice(0, 24)})`);
+      }
       throw new SourceFetchError('fetch_failed', `the source's host ${host} could not be found`);
     }
   }
@@ -144,16 +167,20 @@ export async function fetchSource(
     }
     const chunks: Buffer[] = [];
     let size = 0;
+    let truncated = false;
     try {
       for await (const chunk of res.body ?? []) {
         size += chunk.length;
-        if (size > SOURCE_BYTES) break;
+        if (size > SOURCE_BYTES) {
+          truncated = true;
+          break;
+        }
         chunks.push(Buffer.from(chunk));
       }
     } catch (e) {
       throw new SourceFetchError('fetch_failed', describe(e));
     }
-    return { final: url, status: res.status, body: Buffer.concat(chunks) };
+    return { final: url, status: res.status, body: Buffer.concat(chunks), ...(truncated ? { truncated: true as const } : {}) };
   } finally {
     agent.destroy().catch(() => {});
   }
@@ -187,21 +214,40 @@ export interface Source {
 }
 
 /** The text the model is given: the body without markup, first 20,000 characters. */
-export const sourceTextOf = (body: Buffer): string => htmlToText(body.toString('utf8')).slice(0, SOURCE_CHARS);
+export const sourceTextOf = (body: Buffer): string => cutChars(wellFormed(htmlToText(body.toString('utf8'))), SOURCE_CHARS);
 
+/**
+ * Whether a read that failed may succeed when tried again soon: no answer in time, a network error, or HTTP 408, 425,
+ * 429 or 5xx. Anything else will not change by waiting: another 4xx (the site refuses the reader), a host that does
+ * not exist, a private address, a redirect out of bounds, or text that is not a public URL at all (`source` null).
+ */
+export function mayReadLater(source: Source | null): boolean {
+  if (!source || source.error === undefined) return false;
+  const status = source.status ?? Number(/^HTTP (\d{3})$/.exec(source.error)?.[1]);
+  if (!Number.isNaN(status)) return status === 408 || status === 425 || status === 429 || status >= 500;
+  return !/private address|redirects somewhere|could not be found/.test(source.error);
+}
+
+/**
+ * Reads a public page. `sourceText` is what a vote or a review is given (the first 20,000 characters without markup);
+ * `fullText` is the whole of it (of at most 1 MB of body), which the evidence judge cuts its own excerpt from
+ * (page-excerpt.ts). Both are absent when the page could not be read. `truncated`: the page is longer than that 1 MB,
+ * so the end of `fullText` is not the page's end.
+ */
 export async function readSource(
   text: string,
   deps: ReaderDeps = defaultReaderDeps,
   fetchImpl: typeof fetchSource = fetchSource,
-): Promise<{ source: Source | null; sourceText: string | null }> {
+): Promise<{ source: Source | null; sourceText: string | null; fullText?: string; truncated?: true }> {
   const url = sourceUrl(text);
   if (!url) return { source: null, sourceText: null };
   const fetched_at = new Date().toISOString();
   try {
-    const { final, status, body } = await fetchImpl(url, deps);
+    const { final, status, body, truncated } = await fetchImpl(url, deps);
     const source: Source = { url: url.toString(), final_url: final.toString(), status, sha256: sha256Hex(body), bytes: body.length, fetched_at };
     if (status >= 400) return { source: { ...source, error: `HTTP ${status}` }, sourceText: null };
-    return { source, sourceText: sourceTextOf(body) };
+    const fullText = wellFormed(htmlToText(body.toString('utf8')));
+    return { source, sourceText: cutChars(fullText, SOURCE_CHARS), fullText, ...(truncated ? { truncated: true as const } : {}) };
   } catch (e) {
     return { source: { url: url.toString(), fetched_at, error: (e as Error).message }, sourceText: null };
   }
