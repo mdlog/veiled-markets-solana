@@ -54,3 +54,6 @@ node_modules
 # Background-shell tool state
 .bg-shell/
 packages/sdk/dist-npm/
+
+# deploy/railway/stage.mjs output
+.railway-stage/

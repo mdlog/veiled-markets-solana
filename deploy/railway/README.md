@@ -14,8 +14,9 @@ Each service is built from a small folder that `stage.mjs` writes, not from the 
 bundle, its lockfile, `start.sh` and a Dockerfile:
 
 ```
-node deploy/railway/stage.mjs                       # all four, from this checkout; the web from web-releases/current
-railway up <stage>/api --path-as-root -p <project> -e production -s api -d
+(cd app && npm run build)                           # the web bundle, in app/dist
+node deploy/railway/stage.mjs                       # all four, from this checkout, into .railway-stage/
+railway up .railway-stage/api --path-as-root -p <project> -e production -s api -d
 ```
 
 **Secrets.** Keys and tokens reach the containers as Railway variables, never through an image or the repository.

@@ -5,13 +5,17 @@
 //
 //   node deploy/railway/stage.mjs [--out <dir>] [--web <built app dir>] [--seed <api.db>] [--only api,web]
 //
+// --out defaults to $RAILWAY_STAGE_DIR, else .railway-stage/ in this checkout (git-ignored). --web defaults to
+// $WEB_RELEASE_DIR, else app/dist (`npm run build` in app/). When the web dir is a symlink into a folder of releases
+// (releases/current -> releases/app-<sha>), the last 3 releases' assets are kept beside the new ones.
+//
 // --seed bakes a snapshot of the API's SQLite database (taken with VACUUM INTO, so a live WAL database is read
 // consistently) into the api image; start.sh copies it onto the volume once per snapshot id. Use it for the cutover
 // only: an api image without a seed leaves the volume alone.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
@@ -20,8 +24,8 @@ const flag = (n, d) => {
   const i = args.indexOf(n);
   return i >= 0 && args[i + 1] ? args[i + 1] : d;
 };
-const OUT = flag('--out', '/media/mdlog/mdlog/build-cache/veiled-solana/railway-stage');
-const WEB = flag('--web', '/media/mdlog/mdlog/build-cache/veiled-solana/web-releases/current');
+const OUT = resolve(flag('--out', process.env.RAILWAY_STAGE_DIR || join(REPO, '.railway-stage')));
+const WEB = resolve(flag('--web', process.env.WEB_RELEASE_DIR || join(REPO, 'app/dist')));
 const SEED = flag('--seed', '');
 const ONLY = new Set(flag('--only', 'api,resolver,keeper,web').split(','));
 
@@ -87,9 +91,13 @@ if (ONLY.has('web')) {
 }
 console.log(`staged in ${OUT}: ${done.join(', ')}`);
 
-/** Copies the assets of the `n` newest releases beside WEB's (by mtime, not WEB's own) into `assets`, never overwriting. */
+/**
+ * Copies the assets of the `n` newest releases beside WEB's (by mtime, not WEB's own) into `assets`, never overwriting.
+ * Only when WEB is a symlink into a folder of releases: a plain build folder (app/dist) has no earlier releases beside it.
+ */
 function keepOlderAssets(assets, n) {
   const cur = realpathSync(WEB);
+  if (cur === WEB) return 0;
   const root = dirname(cur);
   const older = readdirSync(root)
     .map((d) => join(root, d))
