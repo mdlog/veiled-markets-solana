@@ -7,7 +7,7 @@ import { KIND, LP_CLASS } from './config';
 import type { PositionView } from './engine';
 import type { VenueLaunch } from './launches';
 import {
-  lineReads, newestFirst, POSITIONS_SHOWN, positionLine, positionsWidget, positionTime, turboName, type LineSources,
+  lineReads, lineStatus, newestFirst, POSITIONS_SHOWN, positionLine, positionsWidget, positionTime, turboName, type LineSources,
 } from './position-lines';
 import type { VenueName } from './position-names';
 import type { TurboRound } from './turbo';
@@ -273,5 +273,54 @@ describe('lineReads: what the shown lines need read', () => {
       rounds: ['RoundPda1111111111111111111111111111111111'], launches: ['31'], evidence: ['987654321'],
     });
     expect(lineReads([{ ...TURBO, market: null }])).toEqual({ rounds: [], launches: [], evidence: [] });
+  });
+});
+
+describe('only open positions are listed: a finished round or a resolved market leaves the list', () => {
+  const R_OPEN = 'RoundOpen111111111111111111111111111111111';
+  const R_UP = 'RoundUpWon11111111111111111111111111111111';
+  const R_CANCEL = 'RoundCancel1111111111111111111111111111111';
+  const rounds = new Map<string, TurboRound | null>([
+    [R_OPEN, round()],
+    [R_UP, round({ status: 'resolved', winner: 'up' } as Partial<TurboRound>)],
+    [R_CANCEL, round({ status: 'cancelled' } as Partial<TurboRound>)],
+  ]);
+  const src = { venues: VENUES, pmamm: PMAMM, rounds };
+  const stake = (market: string, outcome: number, opened: number) => pos({ kind: KIND.TURBO, marketId: market, market, outcome, times: { opened, lastAdded: null } });
+
+  it('a turbo stake: open while its round runs or is unread; owed once won or refunded; over once lost', () => {
+    expect(lineStatus(stake(R_OPEN, 1, 1), src)).toBe('open');
+    expect(lineStatus(stake('RoundNotRead1111111111111111111111111111111', 1, 1), src)).toBe('open');
+    expect(lineStatus(stake(R_UP, 1, 1), src)).toBe('owed');
+    expect(lineStatus(stake(R_UP, 2, 1), src)).toBe('over');
+    expect(lineStatus(stake(R_CANCEL, 2, 1), src)).toBe('owed');
+  });
+
+  it('venue and pm-AMM shares: open while trading, owed when they won or the market was cancelled, over when they lost', () => {
+    expect(lineStatus(VENUE_SHARE, src)).toBe('open');
+    expect(lineStatus(pos({ kind: KIND.VENUE_SHARE, marketId: '51', outcome: 2 }), src)).toBe('owed');
+    expect(lineStatus(pos({ kind: KIND.VENUE_SHARE, marketId: '51', outcome: 1 }), src)).toBe('over');
+    expect(lineStatus(pos({ kind: KIND.VENUE_SHARE, marketId: '52', outcome: 1 }), src)).toBe('owed');
+    expect(lineStatus(VENUE_SHARE, { ...src, venues: null })).toBe('open');
+    expect(lineStatus(PMAMM_SHARE, src)).toBe('open');
+    const settledPm = new Map([['11', { ...PMAMM.get('11')!, resolved: true, winningSide: 1 } as Market]]);
+    expect(lineStatus(PMAMM_SHARE, { ...src, pmamm: settledPm })).toBe('over');
+    expect(lineStatus({ ...PMAMM_SHARE, side: 'yes' }, { ...src, pmamm: settledPm })).toBe('owed');
+  });
+
+  it('launch pledges, LP, evidence stakes and parlay tickets stay listed', () => {
+    for (const p of [LAUNCH, LP, EVIDENCE, PARLAY]) expect(lineStatus(p, src)).toBe('open');
+  });
+
+  it('the widget lists the open ones, counts the owed ones and leaves the lost ones out', () => {
+    const positions = [stake(R_OPEN, 1, 50), stake(R_UP, 2, 40), stake(R_UP, 1, 30), stake(R_CANCEL, 1, 20), pos({ kind: KIND.VENUE_SHARE, marketId: '51', outcome: 1, times: { opened: 10, lastAdded: null } })];
+    const w = positionsWidget({ status: 'ready', snapshot: { positions } }, false, (p) => lineStatus(p, src));
+    expect(w.view === 'list' && [w.total, w.more, w.owed, w.shown.map((p) => p.market)]).toEqual([1, 0, 2, [R_OPEN]]);
+  });
+
+  it('nothing open but a claim waiting: the list with no lines and the owed count; nothing at all: hidden', () => {
+    const w = positionsWidget({ status: 'ready', snapshot: { positions: [stake(R_UP, 1, 1)] } }, false, (p) => lineStatus(p, src));
+    expect(w).toEqual({ view: 'list', total: 0, shown: [], more: 0, owed: 1 });
+    expect(positionsWidget({ status: 'ready', snapshot: { positions: [stake(R_UP, 2, 1)] } }, false, (p) => lineStatus(p, src))).toEqual({ view: 'hidden' });
   });
 });

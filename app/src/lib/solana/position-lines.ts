@@ -15,7 +15,7 @@ import type { VenueLaunch } from './launches';
 import {
   launchLabels, launchQuestion, launchSide, lpSide, turboSide, venueMarketName, venueSide, type VenueName,
 } from './position-names';
-import { pmAmmShareState, positionKey, venueShareState } from './position-state';
+import { pmAmmShareState, positionKey, turboStakeState, venueShareState, type RowState } from './position-state';
 import { POSITION_TYPE_TAG, positionType, type PositionType } from './position-type';
 import { turboDue, type TurboRound } from './turbo';
 import type { Market } from './types';
@@ -83,31 +83,70 @@ export function newestFirst(positions: readonly PositionView[]): PositionView[] 
     .map((x) => x.p);
 }
 
+/**
+ * Where a position stands for the widget: `open` (its market or round still runs, or it is not read yet), `owed`
+ * (settled for it: a claim or a refund waits in Portfolio), or `over` (settled against it: worth nothing). A losing
+ * turbo stake or outcome share is never spent, so its note stays in the vault for good; the widget lists open positions
+ * only, counts the owed ones in one line, and leaves the lost ones to Portfolio's History.
+ */
+export type LineStatus = 'open' | 'owed' | 'over';
+
+const statusOf = (s: RowState): LineStatus => (s === 'claim' || s === 'refund' ? 'owed' : s === 'lost' ? 'over' : 'open');
+
+/** A position's LineStatus from what the widget has read (turbo rounds, venue markets, pm-AMM markets). */
+export function lineStatus(p: PositionView, src: Pick<LineSources, 'venues' | 'pmamm' | 'rounds'>): LineStatus {
+  switch (positionType(p)) {
+    case 'turbo': {
+      const round = p.market;
+      if (!round || !src.rounds.has(round)) return 'open';
+      return statusOf(turboStakeState(turboDue(src.rounds.get(round) ?? null, p.outcome === 2 ? 2 : 1, p.shares)));
+    }
+    case 'markets':
+      if (p.kind === KIND.VENUE_SHARE) return src.venues ? statusOf(venueShareState(src.venues.get(p.marketId), p.outcome ?? 0)) : 'open';
+      return src.pmamm ? statusOf(pmAmmShareState(src.pmamm.get(p.marketId), p.side)) : 'open';
+    default:
+      return 'open';
+  }
+}
+
 /** What the widget shows: nothing, the locked line (with the vault's step while it unlocks), or the lines. */
 export type PositionsWidget =
   | { view: 'hidden' }
   | { view: 'locked'; busy: 'unlocking' | 'syncing' | null }
-  | { view: 'list'; total: number; shown: PositionView[]; more: number };
+  /** `total` open positions, `shown` of them, `more` behind Show all; `owed`: settled positions waiting for a claim. */
+  | { view: 'list'; total: number; shown: PositionView[]; more: number; owed: number };
 
 /**
- * The widget for the vault as it is: hidden with no wallet, or unlocked with no position; the locked line until the
- * private balance is unlocked and read; else the positions, newest first, the first POSITIONS_SHOWN unless expanded.
+ * The widget for the vault as it is: hidden with no wallet; the locked line until the private balance is unlocked and
+ * read; else the open positions, newest first, the first POSITIONS_SHOWN unless expanded, and how many settled ones
+ * wait for a claim. Hidden when there is neither (lost positions are never listed). `status` defaults to open.
  */
 export function positionsWidget(
   vault: { status: VaultStatus; snapshot: { positions: readonly PositionView[] } | null },
   expanded: boolean,
+  status: (p: PositionView) => LineStatus = () => 'open',
 ): PositionsWidget {
   if (vault.status === 'no-wallet') return { view: 'hidden' };
   if (vault.status !== 'ready' || !vault.snapshot) {
     return { view: 'locked', busy: vault.status === 'unlocking' || vault.status === 'syncing' ? vault.status : null };
   }
   const all = newestFirst(vault.snapshot.positions);
-  if (all.length === 0) return { view: 'hidden' };
-  const shown = expanded ? all : all.slice(0, POSITIONS_SHOWN);
-  return { view: 'list', total: all.length, shown, more: Math.max(0, all.length - POSITIONS_SHOWN) };
+  const open: PositionView[] = [];
+  let owed = 0;
+  for (const p of all) {
+    const s = status(p);
+    if (s === 'open') open.push(p);
+    else if (s === 'owed') owed += 1;
+  }
+  if (open.length === 0 && owed === 0) return { view: 'hidden' };
+  const shown = expanded ? open : open.slice(0, POSITIONS_SHOWN);
+  return { view: 'list', total: open.length, shown, more: Math.max(0, open.length - POSITIONS_SHOWN), owed };
 }
 
-/** What the shown lines need read to be named: turbo rounds (PDA), launches (market id) and evidence items (item id). */
+/**
+ * What lines need read to be named: turbo rounds (PDA), launches (market id) and evidence items (item id). The widget
+ * reads every held round (to leave settled ones out) and only the shown lines' launches and items.
+ */
 export function lineReads(shown: readonly PositionView[]): { rounds: string[]; launches: string[]; evidence: string[] } {
   const rounds = new Set<string>();
   const launches = new Set<string>();

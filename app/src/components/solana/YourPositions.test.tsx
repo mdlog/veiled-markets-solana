@@ -10,7 +10,7 @@ import type { PositionLine } from '@/lib/solana/position-lines';
 const state = vi.hoisted(() => ({ vault: { status: 'locked', snapshot: null, error: null } as Record<string, unknown> }));
 vi.mock('@/lib/solana/vault', () => ({ useVault: () => ({ ...state.vault, unlock: async () => undefined }) }));
 
-import { LockedLine, PositionLineList, YourPositions } from './YourPositions';
+import { LockedLine, OwedLine, PositionLineList, YourPositions } from './YourPositions';
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<MemoryRouter>{node}</MemoryRouter>);
 const pos = (o: Partial<PositionView>): PositionView => ({ marketId: '1', market: null, side: 'yes', shares: 5_000_000n, notes: [], ...o });
@@ -48,6 +48,14 @@ describe('YourPositions', () => {
     expect(html).toContain('Your positions<span class="tabular-nums"> (5)</span>');
     expect(html.match(/data-testid="your-position"/g)).toHaveLength(3);
     expect(html).toContain('Show all (2 more)');
+  });
+
+  it('settled positions waiting for a claim: one line to Portfolio\'s Claimable tab', () => {
+    const one = render(<OwedLine count={1} first />);
+    expect(one).toContain('href="/portfolio#claimable"');
+    expect(one).toContain('1 settled position to claim');
+    expect(one).toContain('Claim in Portfolio');
+    expect(render(<OwedLine count={3} first={false} />)).toContain('3 settled positions to claim');
   });
 
   it('the busy steps of an unlock in progress', () => {
