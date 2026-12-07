@@ -34,6 +34,32 @@ export async function requireAccount(): Promise<string> {
 let session: NoteKeys | null = null;
 const deterministic = new Set<string>();
 
+// What a later unlock in this browser compares its keys with, so it needs one signature instead of two: the key id
+// (12 hex characters of a hash of the derived public key; never the key, the signature or the memo key), per wallet
+// and per key message. 7 Dec 2026: every reload asked for two signatures, because the check lived only in memory.
+const CHECK_PREFIX = 'veiled:key-check:v1:';
+
+async function checkName(wallet: string, message: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', message as BufferSource));
+  return `${CHECK_PREFIX}${wallet}:${Array.from(digest.slice(0, 8), (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function readCheck(name: string): string | null {
+  try {
+    return globalThis.localStorage?.getItem(name) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCheck(name: string, keyId: string): void {
+  try {
+    globalThis.localStorage?.setItem(name, keyId);
+  } catch {
+    // Storage full or blocked: the next unlock asks for the second signature again.
+  }
+}
+
 /** Forgets the keys and zeroes the memo key (called on lock, disconnect and account change). */
 export function lockKeys(): void {
   if (!session) return;
@@ -50,8 +76,10 @@ const refuse = (detail: string) =>
   new DataError('wallet-missing-feature', 'Your wallet returned a signature Veiled cannot use to recover your balance.', detail);
 
 /**
- * Unlocks the note keys from one wallet signature (the first time for a wallet, a second signature proves the wallet
- * signs deterministically: a wallet that does not would derive different keys next time and lose the balance).
+ * Unlocks the note keys from one wallet signature. The first time for a wallet in this browser, a second signature
+ * proves the wallet signs deterministically (a wallet that does not would derive different keys next time and lose the
+ * balance), and the key id is kept; later unlocks, after a reload too, compare their key id with it instead of asking
+ * again, and refuse when it differs.
  */
 export async function unlockKeys(wallet: string, sign: (m: Uint8Array) => Promise<Uint8Array>): Promise<NoteKeys> {
   if (session && session.wallet === wallet) return session;
@@ -61,23 +89,42 @@ export async function unlockKeys(wallet: string, sign: (m: Uint8Array) => Promis
   if (signature.length !== 64 || !verifyKeySignature(wallet, signature)) {
     throw refuse('Use a wallet that signs plain messages (Phantom, Solflare, Backpack or MetaMask). Hardware wallets often cannot.');
   }
-  if (!deterministic.has(wallet)) {
-    const second = await sign(message);
-    if (second.length !== 64 || !verifyKeySignature(wallet, second)) throw refuse('The second signature did not verify.');
-    if (!signature.every((b, i) => b === second[i])) {
-      throw new DataError(
-        'wallet-missing-feature',
-        'This wallet signs the same message differently each time, so a private balance made with it could not be recovered later.',
-        'Nothing was unlocked. Use Phantom, Solflare or Backpack, which sign deterministically. Some MPC or threshold wallets do not.',
-      );
-    }
-    second.fill(0);
-    deterministic.add(wallet);
-  }
   const k = deriveKeys(signature);
-  signature.fill(0);
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`veiled-key-id:${k.pk.toString()}`)));
   const keyId = Array.from(digest.slice(0, 6), (b) => b.toString(16).padStart(2, '0')).join('');
+  if (!deterministic.has(wallet)) {
+    const name = await checkName(wallet, message);
+    const kept = readCheck(name);
+    try {
+      if (kept !== null && kept !== keyId) {
+        throw new DataError(
+          'wallet-missing-feature',
+          'This wallet signed the key message differently from the last time in this browser, so it would open a different private balance.',
+          'Nothing was unlocked. A wallet that signs differently each time cannot recover a private balance; use Phantom, Solflare or Backpack. Some MPC or threshold wallets do not sign the same way twice.',
+        );
+      }
+      if (kept === null) {
+        const second = await sign(message);
+        if (second.length !== 64 || !verifyKeySignature(wallet, second)) throw refuse('The second signature did not verify.');
+        const same = signature.every((b, i) => b === second[i]);
+        second.fill(0);
+        if (!same) {
+          throw new DataError(
+            'wallet-missing-feature',
+            'This wallet signs the same message differently each time, so a private balance made with it could not be recovered later.',
+            'Nothing was unlocked. Use Phantom, Solflare or Backpack, which sign deterministically. Some MPC or threshold wallets do not.',
+          );
+        }
+        writeCheck(name, keyId);
+      }
+    } catch (e) {
+      signature.fill(0);
+      k.memoKey.fill(0);
+      throw e;
+    }
+    deterministic.add(wallet);
+  }
+  signature.fill(0);
   session = { sk: k.sk, pk: k.pk, memoKey: k.memoKey, origin: originOf(wallet), wallet, keyId };
   return session;
 }

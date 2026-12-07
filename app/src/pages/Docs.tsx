@@ -607,8 +607,9 @@ export function Docs() {
                       <Link to="/portfolio" className="text-brand-400 hover:text-brand-300">Portfolio</Link> →{' '}
                       <B>Unlock private balance</B>. Your wallet signs a fixed message (no transaction, no
                       fee). Your note keys are derived from that signature, so the same wallet finds its notes on any
-                      device; a wallet that signs the same message differently each time is refused. The keys stay in this
-                      tab&apos;s memory.
+                      device; a wallet that signs the same message differently each time is refused. The first time in a browser
+                      your wallet asks twice for the same message, to check it signs it the same way each time; after
+                      that, once. The keys stay in this tab&apos;s memory.
                     </>
                   ),
                 },
