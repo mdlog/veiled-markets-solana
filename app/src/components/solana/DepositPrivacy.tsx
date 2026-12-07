@@ -2,7 +2,7 @@
 // other deposits, so the dialog offers the standard amounts first, shows how many deposits the amount typed matches
 // and how busy the pool was in the last day, and, once the deposit landed, tells the user to wait before acting.
 import type { PoolActivityResponse } from '@veiled/sdk/api/types';
-import { amountLine, dayLine, isStandardDeposit } from '@/lib/solana/deposit-privacy';
+import { amountLine, dayLine, isStandardDeposit, type OwnDeposit } from '@/lib/solana/deposit-privacy';
 import { formatUsdc, fromMicro } from '@/lib/solana/format';
 import { cn } from '@/lib/utils';
 import { Notice } from './primitives';
@@ -37,9 +37,12 @@ export function StandardAmounts({ amounts, selected, onPick }: { amounts: readon
   );
 }
 
-/** What the deposit hides among: the deposits of the same amount (30 days) and all deposits (24 hours). */
-export function DepositCrowd({ amount, activity }: { amount: bigint | null; activity: PoolActivityResponse | null }) {
-  const lines = [amountLine(amount, activity), dayLine(activity)].filter((l): l is NonNullable<typeof l> => l !== null);
+/**
+ * What the deposit hides among: the deposits of the same amount (30 days) and all deposits (24 hours), with which of
+ * them are this wallet's own (`own`: its deposits from its notes, null while the balance is locked).
+ */
+export function DepositCrowd({ amount, activity, own }: { amount: bigint | null; activity: PoolActivityResponse | null; own: readonly OwnDeposit[] | null }) {
+  const lines = [amountLine(amount, activity, own), dayLine(activity, own)].filter((l): l is NonNullable<typeof l> => l !== null);
   const odd = amount !== null && amount > 0n && !isStandardDeposit(amount);
   return (
     <div data-testid="deposit-crowd" className="rounded-xl border border-white/10 bg-surface-950/50 px-3 py-2.5 text-sm">

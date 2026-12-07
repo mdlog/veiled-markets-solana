@@ -32,28 +32,59 @@ export function amountCrowd(activity: PoolActivityResponse, amount: bigint): { d
   return { deposits: row?.deposits ?? 0, depositors: row?.depositors ?? 0 };
 }
 
-const from = (deposits: number, wallets: number) => `${deposits} from ${wallets} ${wallets === 1 ? 'wallet' : 'wallets'}`;
+/** A deposit of this wallet, from its own notes: when it landed (unix seconds, 0 when unknown) and its amount. */
+export interface OwnDeposit {
+  t: number;
+  amount: bigint;
+}
 
 /**
- * The dialog's line about the amount typed: how many deposits of the last 30 days it matches. The counts are of the
- * whole pool, so they include this wallet's own deposits (the request names no wallet, so the server cannot leave
- * them out). Null without an amount or while the activity is unknown.
+ * How many of this wallet's own deposits fall in the `windowS` seconds before `now` (and are of `amount`, when given).
+ * One whose time is unknown counts: better to call a deposit the wallet's own than to count it as someone else's.
  */
-export function amountLine(amount: bigint | null, activity: PoolActivityResponse | null): { standard: boolean; label: string; value: string } | null {
+export function ownShare(own: readonly OwnDeposit[], now: number, windowS: number, amount?: bigint): number {
+  return own.filter((d) => (d.t === 0 || (d.t >= now - windowS && d.t <= now)) && (amount === undefined || d.amount === amount)).length;
+}
+
+/**
+ * "9 from 5 wallets", and which of them are this wallet's own. The counts are of the whole pool (the request names no
+ * wallet, so the server cannot leave this wallet's deposits out): the app says so from the wallet's notes, because a
+ * crowd of one's own deposits hides nothing. `own` null: the balance is locked and the notes are unread.
+ */
+function crowdText(deposits: number, wallets: number, own: number | null): string {
+  const base = `${deposits} from ${wallets} ${wallets === 1 ? 'wallet' : 'wallets'}`;
+  if (own === null) return `${base} (your own count too)`;
+  if (own <= 0) return base;
+  if (own >= deposits) return `${base}, ${deposits === 1 ? 'yours' : 'all yours'}`;
+  return `${base}, ${own} of them yours`;
+}
+
+/**
+ * The dialog's line about the amount typed: how many deposits of the last 30 days it matches, and which of them are
+ * this wallet's own (`own`: its deposits from its notes, null while the balance is locked). Null without an amount or
+ * while the activity is unknown.
+ */
+export function amountLine(
+  amount: bigint | null,
+  activity: PoolActivityResponse | null,
+  own: readonly OwnDeposit[] | null,
+): { standard: boolean; label: string; value: string } | null {
   if (amount === null || amount <= 0n || !activity) return null;
   const crowd = amountCrowd(activity, amount);
+  const mine = own === null ? null : ownShare(own, activity.as_of, activity.month.window_s, amount);
   return {
     standard: isStandardDeposit(amount),
     label: `Deposits of ${formatUsdc(amount)}, last 30 days`,
-    value: crowd.deposits === 0 ? 'none yet' : `${from(crowd.deposits, crowd.depositors)}, yours included`,
+    value: crowd.deposits === 0 ? 'none yet' : crowdText(crowd.deposits, crowd.depositors, mine),
   };
 }
 
-/** The dialog's line about the last 24 hours: how many deposits, from how many wallets. */
-export function dayLine(activity: PoolActivityResponse | null): { label: string; value: string } | null {
+/** The dialog's line about the last 24 hours: how many deposits, from how many wallets, and which are this wallet's. */
+export function dayLine(activity: PoolActivityResponse | null, own: readonly OwnDeposit[] | null): { label: string; value: string } | null {
   if (!activity) return null;
-  const { deposits, depositors } = activity.day;
-  return { label: 'All deposits, last 24 hours', value: deposits === 0 ? 'none' : from(deposits, depositors) };
+  const { deposits, depositors, window_s } = activity.day;
+  const mine = own === null ? null : ownShare(own, activity.as_of, window_s);
+  return { label: 'All deposits, last 24 hours', value: deposits === 0 ? 'none' : crowdText(deposits, depositors, mine) };
 }
 
 const DAY_S = 86_400;

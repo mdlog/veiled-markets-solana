@@ -3,7 +3,7 @@
 // it, points back at the wallet (devnet, 7 Dec 2026: a median of 14 s from a deposit to the next private action).
 import { describe, expect, it } from 'vitest';
 import type { PoolActivityResponse } from '@veiled/sdk/api/types';
-import { activityOf, amountCrowd, amountLine, dayLine, isStandardDeposit, STANDARD_DEPOSITS, standardDepositFor, standardDeposits } from './deposit-privacy';
+import { activityOf, amountCrowd, amountLine, dayLine, isStandardDeposit, ownShare, STANDARD_DEPOSITS, standardDepositFor, standardDeposits } from './deposit-privacy';
 
 const USDC = 1_000_000n;
 const ACTIVITY: PoolActivityResponse = {
@@ -75,30 +75,55 @@ describe('the pool\'s activity in words', () => {
     expect(amountCrowd(ACTIVITY, 50n * USDC)).toEqual({ deposits: 0, depositors: 0 });
   });
 
-  it('says how many deposits match a standard amount, the user\'s own included', () => {
-    expect(amountLine(25n * USDC, ACTIVITY)).toEqual({
-      standard: true,
-      label: 'Deposits of 25.00 USDC, last 30 days',
-      value: '3 from 2 wallets, yours included',
-    });
-    expect(amountLine(10n * USDC, ACTIVITY)?.value).toBe('1 from 1 wallet, yours included');
-    expect(amountLine(50n * USDC, ACTIVITY)?.value).toBe('none yet');
+  it('says how many deposits match a standard amount', () => {
+    expect(amountLine(25n * USDC, ACTIVITY, [])).toEqual({ standard: true, label: 'Deposits of 25.00 USDC, last 30 days', value: '3 from 2 wallets' });
+    expect(amountLine(10n * USDC, ACTIVITY, [])?.value).toBe('1 from 1 wallet');
+    expect(amountLine(50n * USDC, ACTIVITY, [])?.value).toBe('none yet');
+  });
+
+  // The counts are of the whole pool (the request names no wallet), so the app says which of them are this wallet's
+  // own, from its notes: a crowd of one's own deposits hides nothing. A wallet that never deposited is told nothing
+  // of the kind (the first wording said "yours included" to everyone).
+  it('says which of the matching deposits are the wallet\'s own', () => {
+    const now = ACTIVITY.as_of;
+    const own = [
+      { t: now - 3600, amount: 25n * USDC },
+      { t: now - 5 * 86_400, amount: 25n * USDC },
+      { t: now - 40 * 86_400, amount: 25n * USDC }, // older than the 30 days
+      { t: now - 60, amount: 10n * USDC },
+    ];
+    expect(amountLine(25n * USDC, ACTIVITY, own)?.value).toBe('3 from 2 wallets, 2 of them yours');
+    expect(amountLine(10n * USDC, ACTIVITY, own)?.value).toBe('1 from 1 wallet, yours');
+    expect(amountLine(25n * USDC, ACTIVITY, [{ t: now - 60, amount: 25n * USDC }])?.value).toBe('3 from 2 wallets, 1 of them yours');
+    expect(dayLine(ACTIVITY, own)?.value).toBe('9 from 5 wallets, 2 of them yours');
+    expect(dayLine({ ...ACTIVITY, day: { ...ACTIVITY.day, deposits: 2, depositors: 1 } }, own)?.value).toBe('2 from 1 wallet, all yours');
+  });
+
+  it('says the counts include the wallet\'s own while its balance is locked (its notes are unread)', () => {
+    expect(amountLine(25n * USDC, ACTIVITY, null)?.value).toBe('3 from 2 wallets (your own count too)');
+    expect(dayLine(ACTIVITY, null)?.value).toBe('9 from 5 wallets (your own count too)');
+    expect(amountLine(50n * USDC, ACTIVITY, null)?.value).toBe('none yet');
+  });
+
+  it('counts a deposit whose time is unknown as the wallet\'s own in both windows', () => {
+    expect(ownShare([{ t: 0, amount: 25n * USDC }], ACTIVITY.as_of, 86_400)).toBe(1);
+    expect(ownShare([{ t: 0, amount: 25n * USDC }], ACTIVITY.as_of, 86_400, 10n * USDC)).toBe(0);
   });
 
   it('marks an amount that is not standard', () => {
-    expect(amountLine(37_500_000n, ACTIVITY)).toEqual({ standard: false, label: 'Deposits of 37.50 USDC, last 30 days', value: 'none yet' });
+    expect(amountLine(37_500_000n, ACTIVITY, [])).toEqual({ standard: false, label: 'Deposits of 37.50 USDC, last 30 days', value: 'none yet' });
   });
 
   it('has no amount line without an amount or without the activity', () => {
-    expect(amountLine(null, ACTIVITY)).toBeNull();
-    expect(amountLine(0n, ACTIVITY)).toBeNull();
-    expect(amountLine(25n * USDC, null)).toBeNull();
+    expect(amountLine(null, ACTIVITY, [])).toBeNull();
+    expect(amountLine(0n, ACTIVITY, [])).toBeNull();
+    expect(amountLine(25n * USDC, null, [])).toBeNull();
   });
 
   it('says how busy the last 24 hours were', () => {
-    expect(dayLine(ACTIVITY)).toEqual({ label: 'All deposits, last 24 hours', value: '9 from 5 wallets' });
-    expect(dayLine({ ...ACTIVITY, day: { ...ACTIVITY.day, deposits: 1, depositors: 1 } })?.value).toBe('1 from 1 wallet');
-    expect(dayLine({ ...ACTIVITY, day: { ...ACTIVITY.day, deposits: 0, depositors: 0 } })?.value).toBe('none');
-    expect(dayLine(null)).toBeNull();
+    expect(dayLine(ACTIVITY, [])).toEqual({ label: 'All deposits, last 24 hours', value: '9 from 5 wallets' });
+    expect(dayLine({ ...ACTIVITY, day: { ...ACTIVITY.day, deposits: 1, depositors: 1 } }, [])?.value).toBe('1 from 1 wallet');
+    expect(dayLine({ ...ACTIVITY, day: { ...ACTIVITY.day, deposits: 0, depositors: 0 } }, [])?.value).toBe('none');
+    expect(dayLine(null, [])).toBeNull();
   });
 });

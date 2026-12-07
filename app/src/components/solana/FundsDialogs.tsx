@@ -154,6 +154,9 @@ export function DepositDialog({
   // Privacy: the standard amounts the pool's bounds allow, and how busy the pool is (public counts, no wallet sent).
   const presets = useMemo(() => (cfg ? standardDeposits(BigInt(cfg.minDeposit), BigInt(cfg.maxDeposit)) : []), [cfg]);
   const activity = usePoolActivity(open);
+  // This wallet's own deposits, from its notes (null while the balance is locked): the pool's counts include them.
+  const history = vault.snapshot?.history;
+  const ownDeposits = useMemo(() => (history ? history.filter((h) => h.kind === 'deposit').map((h) => ({ t: h.t, amount: h.usdc })) : null), [history]);
   const getTestUsdc = async () => {
     if (!wallet) return;
     setFaucet('busy');
@@ -262,7 +265,7 @@ export function DepositDialog({
             {faucet !== 'idle' && faucet !== 'busy' && faucet !== 'done' && faucet !== 'blocked' && <span className="text-no-400">{faucet}</span>}
           </div>
         )}
-        {!result && <DepositCrowd amount={amount ? BigInt(amount) : null} activity={activity} />}
+        {!result && <DepositCrowd amount={amount ? BigInt(amount) : null} activity={activity} own={ownDeposits} />}
         <TwoSides
           chain={<>Your wallet deposited {amount ? formatUsdc(amount) : 'this amount'} into the Veiled pool. Deposits are public.</>}
           mine={<>A private note for {amount ? formatUsdc(amount) : 'the amount'}, readable only with your keys.</>}

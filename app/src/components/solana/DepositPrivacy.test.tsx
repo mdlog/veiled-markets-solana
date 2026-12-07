@@ -29,30 +29,38 @@ describe('StandardAmounts', () => {
 
 describe('DepositCrowd', () => {
   it('says how many deposits match the amount and how busy the last day was', () => {
-    const html = renderToStaticMarkup(<DepositCrowd amount={25n * USDC} activity={ACTIVITY} />);
+    const html = renderToStaticMarkup(<DepositCrowd amount={25n * USDC} activity={ACTIVITY} own={[]} />);
     expect(html).toContain('Deposits are public.');
     expect(html).toContain('Deposits of 25.00 USDC, last 30 days');
-    expect(html).toContain('3 from 2 wallets, yours included');
+    expect(html).toContain('3 from 2 wallets');
     expect(html).toContain('All deposits, last 24 hours');
     expect(html).toContain('9 from 5 wallets');
+    expect(html).not.toContain('yours');
     expect(html).not.toContain('is not a standard amount');
   });
 
+  it('says which of the counted deposits are the wallet\'s own', () => {
+    const own = [{ t: ACTIVITY.as_of - 60, amount: 25n * USDC }];
+    const html = renderToStaticMarkup(<DepositCrowd amount={25n * USDC} activity={ACTIVITY} own={own} />);
+    expect(html).toContain('3 from 2 wallets, 1 of them yours');
+    expect(html).toContain('9 from 5 wallets, 1 of them yours');
+  });
+
   it('warns about an amount that is not standard', () => {
-    const html = renderToStaticMarkup(<DepositCrowd amount={37_500_000n} activity={ACTIVITY} />);
+    const html = renderToStaticMarkup(<DepositCrowd amount={37_500_000n} activity={ACTIVITY} own={[]} />);
     expect(html).toContain('none yet');
     expect(html).toContain('37.50 USDC is not a standard amount.');
   });
 
   it('keeps the advice and drops the counts when the pool\'s activity is unknown', () => {
-    const html = renderToStaticMarkup(<DepositCrowd amount={25n * USDC} activity={null} />);
+    const html = renderToStaticMarkup(<DepositCrowd amount={25n * USDC} activity={null} own={[]} />);
     expect(html).toContain('wait before your first private action');
     expect(html).not.toContain('last 30 days');
     expect(html).not.toContain('last 24 hours');
   });
 
   it('has no amount line before an amount is typed', () => {
-    const html = renderToStaticMarkup(<DepositCrowd amount={null} activity={ACTIVITY} />);
+    const html = renderToStaticMarkup(<DepositCrowd amount={null} activity={ACTIVITY} own={[]} />);
     expect(html).not.toContain('last 30 days');
     expect(html).toContain('9 from 5 wallets');
   });
