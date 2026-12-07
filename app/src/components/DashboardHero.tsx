@@ -13,7 +13,7 @@ import {
 import { type Market } from '@/lib/store'
 import { cn, formatCredits, formatPercentage, getCategoryEmoji, getCategoryName, getTokenSymbol } from '@/lib/utils'
 import { useLiveCountdown } from '@/hooks/useGlobalTicker'
-import { getMarketThumbnail, isContainThumbnail } from '@/lib/market-thumbnails'
+import { getMarketThumbnail, isContainThumbnail, thumbnailFallback } from '@/lib/market-thumbnails'
 import { getMarketOutcomeSummaries } from '@/lib/market-outcomes'
 import { TurboRollingView } from './TurboRollingView'
 import { shortAgo } from '@/lib/solana/activity'
@@ -693,7 +693,7 @@ export function DashboardHero({
                     className="flex w-full items-center gap-2 px-2.5 text-left transition-colors hover:bg-white/[0.03]"
                     style={{ height: activityItemHeight }}
                   >
-                    <div className="h-1 w-1 shrink-0 rounded-full bg-brand-400" />
+                    <ActivityThumb thumb={item.thumb} />
                     <div className="min-w-0 flex-1" title={`${item.title}\n${item.detail}`}>
                       <p className="truncate text-[11px] text-surface-300">{item.title}</p>
                       <p className="truncate text-[10px] text-surface-500">
@@ -720,6 +720,31 @@ export function DashboardHero({
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * A Recent Activity row's picture: the market's image as its card shows it (a coin logo fitted inside, a photo
+ * filling the square), falling back to the category's image, then hidden, when the image host fails.
+ */
+export function ActivityThumb({ thumb }: { thumb: ActivityItem['thumb'] }) {
+  const contain = isContainThumbnail(thumb.url)
+  return (
+    <div
+      className={cn(
+        'h-7 w-7 shrink-0 overflow-hidden rounded-lg bg-surface-800',
+        contain && 'flex items-center justify-center p-1',
+      )}
+      data-testid="activity-thumb"
+    >
+      <img
+        src={thumb.url}
+        alt=""
+        decoding="async"
+        className={cn('h-full w-full', contain ? 'object-contain' : 'object-cover')}
+        onError={thumbnailFallback(thumb.category)}
+      />
     </div>
   )
 }

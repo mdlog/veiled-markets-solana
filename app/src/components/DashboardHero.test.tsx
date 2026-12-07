@@ -111,4 +111,27 @@ describe('DashboardHero Turbo chart', () => {
   it('prints no square grid behind the hero card', () => {
     expect(renderHero()).not.toContain('background-size:48px 48px');
   });
+
+  it('shows each Recent Activity row with its market\'s picture: a coin logo fitted inside, a photo filling the square', () => {
+    const html = renderToStaticMarkup(
+      <DashboardHero
+        markets={[]}
+        activityFeed={[
+          { id: 'a', title: 'Will Bitcoin close above $100,000?', detail: 'Bought Yes · 1.00 USDC', time: 0, marketId: '1', thumb: { url: 'https://assets.coingecko.com/coins/images/1/small/bitcoin.png', category: 3 } },
+          { id: 'b', title: 'Will the Senate pass the bill?', detail: 'Sold No · 2.00 USDC', time: 0, marketId: '2', thumb: { url: 'https://example.org/senate.jpg', category: 1 } },
+        ]}
+        onCreateMarket={() => {}}
+        onMarketClick={() => {}}
+      />,
+    );
+    // Two rows, shown twice for the endless scroll: four pictures, in the feed's order.
+    const imgs = [...html.matchAll(/data-testid="activity-thumb"[^>]*><img src="([^"]+)"[^>]*class="([^"]+)"/g)].map((m) => [m[1], m[2]]);
+    expect(imgs.map(([src]) => src)).toEqual([
+      'https://assets.coingecko.com/coins/images/1/small/bitcoin.png', 'https://example.org/senate.jpg',
+      'https://assets.coingecko.com/coins/images/1/small/bitcoin.png', 'https://example.org/senate.jpg',
+    ]);
+    expect(imgs[0]![1]).toContain('object-contain');
+    expect(imgs[1]![1]).toContain('object-cover');
+    expect(html).not.toContain('h-1 w-1 shrink-0 rounded-full bg-brand-400');
+  });
 });

@@ -36,6 +36,28 @@ describe('Recent Activity', () => {
     expect(`${item!.title} ${item!.detail}`).not.toMatch(/NEAR/)
   })
 
+  it('gives each row the picture its market card shows: the creator\'s image, a matched logo, the category\'s; a turbo bet its coin', () => {
+    const items = activityItems(
+      [
+        trade({ signature: 'a', block_time: NOW }),
+        trade({ market: 'MarketPdaB', market_id: null, signature: 'b', block_time: NOW - 1 }),
+        trade({ market: 'MarketPdaC', market_id: null, signature: 'c', block_time: NOW - 2 }),
+      ],
+      [
+        { ...MARKETS[0]!, category: 1, thumbnailUrl: 'https://example.org/senate.jpg' },
+        { ...MARKETS[1]!, category: 4 },
+        { id: '1', address: 'MarketPdaC', question: 'Will Bitcoin close above $100,000 on 31 December 2026?', category: 3 },
+      ],
+      [{ id: 't', marketId: 'RoundPda1', amount: 1_000_000n, outcome: 'down', placedAt: (NOW - 3) * 1000, marketQuestion: 'Ethereum Up or Down' }],
+    )
+    expect(items.map((i) => i.thumb)).toEqual([
+      { url: 'https://example.org/senate.jpg', category: 1 },
+      { url: expect.stringContaining('images.unsplash.com'), category: 4 },
+      { url: 'https://assets.coingecko.com/coins/images/1/small/bitcoin.png', category: 3 },
+      { url: 'https://assets.coingecko.com/coins/images/279/small/ethereum.png', category: 3 },
+    ])
+  })
+
   it('leaves out trades on markets the list does not show, and non-turbo bets; keeps the newest five', () => {
     const many = Array.from({ length: 8 }, (_, i) => trade({ signature: `s${i}`, block_time: NOW - i }))
     const items = activityItems([...many, trade({ market: 'Hidden', market_id: '999', signature: 'h' })], MARKETS, [
