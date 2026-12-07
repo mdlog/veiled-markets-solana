@@ -184,5 +184,58 @@ for (const [name, url] of targets) {
       expect(await repo.snapshotPrice('devnet', 'M', 140, 0.6)).toBe(true);
       expect(await repo.priceSnapshots('devnet', 'M', 0)).toEqual([{ ts: 100, priceYes: 0.5 }, { ts: 140, priceYes: 0.6 }]);
     });
+
+    it('migration 12 adds evidence files to a store with content; an item and its files are stored together, once', async () => {
+      if (name === 'postgres') {
+        const r = await Repository.open(url!, { migrate: false });
+        await r.db.exec('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+        await r.close();
+      }
+      const fresh = name === 'sqlite' ? await Repository.open('sqlite::memory:', { migrate: false }) : await Repository.open(url!, { migrate: false });
+      opened.push(fresh);
+      const { MIGRATIONS, migrate } = await import('../src/db/migrations.js');
+      const all = MIGRATIONS.splice(0);
+      const old = { hash: 'aa'.repeat(32), marketId: '7', item: 'I0', itemId: '70', index: 0, note: 'no files', links: [], salt: '01'.repeat(32) };
+      try {
+        MIGRATIONS.push(...all.filter((m) => m.id < 12));
+        await migrate(fresh.db);
+        expect(await fresh.putEvidenceContent(old)).toBe(true);
+        MIGRATIONS.splice(0, MIGRATIONS.length, ...all);
+        expect(await migrate(fresh.db)).toEqual([12]);
+        expect(await migrate(fresh.db)).toEqual([]);
+      } finally {
+        MIGRATIONS.splice(0, MIGRATIONS.length, ...all);
+      }
+      expect(all.at(-1)).toMatchObject({ id: 12, name: 'evidence_files' });
+      // Content stored before the migration reads as before: no files.
+      expect((await fresh.evidenceContent('7', old.hash))?.files).toBeUndefined();
+
+      const csv = new Uint8Array(Buffer.from('date,close\n2026-12-06,61.15\n'));
+      const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 255, 128]);
+      const f0 = { name: 'close.csv', type: 'text/csv', bytes: csv.length, sha256: 'c0'.repeat(32), data: csv };
+      const f1 = { name: 'chart.png', type: 'image/png', bytes: png.length, sha256: 'c1'.repeat(32), data: png };
+      const row = { ...old, hash: 'bb'.repeat(32), item: 'I1', itemId: '71', index: 1, note: 'two files', files: [f0, f1] };
+      expect(await fresh.putEvidenceContent(row)).toBe(true);
+      // A repeat stores nothing (the hash commits the files).
+      expect(await fresh.putEvidenceContent(row)).toBe(false);
+      const meta = (f: typeof f0) => ({ name: f.name, type: f.type, bytes: f.bytes, sha256: f.sha256 });
+      expect((await fresh.evidenceContent('7', row.hash))?.files).toEqual([meta(f0), meta(f1)]);
+      const contents = await fresh.evidenceContents('7');
+      expect(contents.get(row.hash)?.files).toEqual([meta(f0), meta(f1)]);
+      expect(contents.get(old.hash)?.files).toBeUndefined();
+      const stored = await fresh.evidenceFilesOf('7', row.hash);
+      expect(stored.map((f) => [f.position, f.name, f.bytes, Buffer.from(f.data).equals(Buffer.from(f.name === 'close.csv' ? csv : png))])).toEqual([
+        [0, 'close.csv', csv.length, true], [1, 'chart.png', png.length, true],
+      ]);
+      expect(await fresh.evidenceFilesOf('7', old.hash)).toEqual([]);
+      expect(await fresh.evidenceFile('7', f1.sha256)).toMatchObject({ contentHash: row.hash, position: 1, marketId: '7', name: 'chart.png', type: 'image/png', bytes: png.length });
+      expect(Buffer.from((await fresh.evidenceFile('7', f1.sha256))!.data).equals(Buffer.from(png))).toBe(true);
+      // By market: the same sha256 under another market is not this market's file.
+      expect(await fresh.evidenceFile('8', f1.sha256)).toBeNull();
+      // The content and its files go in one transaction: a file that cannot be stored leaves no content either.
+      const broken = { ...old, hash: 'cc'.repeat(32), index: 2, files: [{ ...f0, name: null as unknown as string }] };
+      await expect(fresh.putEvidenceContent(broken)).rejects.toThrow();
+      expect(await fresh.evidenceContent('7', broken.hash)).toBeNull();
+    });
   });
 }

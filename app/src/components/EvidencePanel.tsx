@@ -1,15 +1,17 @@
 // "AI forecast and evidence" on a venue market's page (EVIDENCE-DESIGN §5, App): the AI judge's forecast path next to
 // the market price, the evidence queue with each item's verdict and forecast move, and "Send evidence" while the
 // pot is open. Sending is a private action (EVIDENCE_COMMIT): the stake and the relayer fee come from the private
-// balance, the wallet signs nothing, and the text stays hidden until the pot's cutoff.
+// balance, the wallet signs nothing, and the text stays hidden until the pot's cutoff. An item is a note of up to 6,000
+// characters, up to 2 links and up to 2 attached files (CSV, text, JSON, PDF, PNG or JPEG, 1 MiB each); from the cutoff
+// each file opens from the API in a new tab.
 //
 // Colours follow the rest of the app: the market's public price is "day" blue (as on the price chart), the AI's
 // forecast is the brand gold, moves toward an outcome are yes-green and away from it no-red.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { forecastTickGap, forecastTickLabel } from '@/lib/forecast-axis'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { ExternalLink, FileSearch, Loader2, Send } from 'lucide-react'
+import { ExternalLink, FileSearch, FileText, Loader2, Paperclip, Send, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useThemeInk } from '@/lib/theme-colors'
 import { OUTCOME_STYLE_TOKENS } from '@/lib/market-outcomes'
@@ -22,22 +24,33 @@ import type { PrivateStep } from '@/lib/solana/private'
 import { useVault } from '@/lib/solana/vault'
 import { useOneActionFunding } from '@/lib/solana/funding'
 import {
+  EVIDENCE_FILE_ACCEPT,
+  EVIDENCE_FILES_MAX,
   EVIDENCE_LINKS_MAX,
   EVIDENCE_NOTE_MAX,
   VERDICT_HELP,
   VERDICT_LABEL,
   authorLabel,
+  checkEvidenceFileList,
   checkEvidenceInput,
   duplicateOfReceipt,
+  evidenceFileHref,
+  evidenceFileLabel,
+  evidenceFileName,
   evidenceOpen,
   evidenceReceiptUrl,
+  formatFileSize,
+  isEvidenceImage,
   itemGains,
   ownEvidence,
+  ownEvidenceStatus,
   ownItemIds,
   readEvidenceFee,
+  readEvidenceFiles,
   readEvidenceReceipt,
   sendEvidence,
   useEvidence,
+  type EvidenceFileInfo,
   type EvidenceItem,
   type EvidencePot,
   type EvidenceView,
@@ -193,9 +206,89 @@ function ItemPayout({ item, pot, labels }: { item: EvidenceItem; pot: EvidencePo
   )
 }
 
-function ItemRow({ item, pot, labels, outcome, label, mine, revealed }: { item: EvidenceItem; pot: EvidencePot; labels: string[]; outcome: number; label: string; mine: boolean; revealed: boolean }) {
+/**
+ * An item's attached files by name, type and size. Once public (from the cutoff) each opens from the API in a new tab,
+ * an image with a small thumbnail; this browser's own item before the cutoff lists them without links.
+ */
+function ItemFiles({ files }: { files: EvidenceFileInfo[] }) {
+  return (
+    <ul className="mt-2 space-y-1" aria-label="Attached files" data-testid="evidence-files">
+      {files.map((f) => {
+        const href = evidenceFileHref(f)
+        const inner = (
+          <>
+            {href && isEvidenceImage(f.type) ? (
+              <img src={href} alt="" loading="lazy" className="h-8 w-8 shrink-0 rounded border border-white/[0.06] object-cover" />
+            ) : (
+              <FileText aria-hidden className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span className="break-all">{f.name}</span>
+            <span className="shrink-0 text-surface-500">{evidenceFileLabel(f.type)} · {formatFileSize(f.bytes)}</span>
+            {href && <ExternalLink aria-hidden className="h-3 w-3 shrink-0" />}
+          </>
+        )
+        return (
+          <li key={`${f.sha256}:${f.name}`} data-testid="evidence-file">
+            {href ? (
+              <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-xs text-brand-300 hover:text-brand-200" title={`sha256 ${f.sha256}`}>
+                {inner}
+              </a>
+            ) : (
+              <span className="inline-flex items-center gap-2 text-xs text-surface-300" title={`sha256 ${f.sha256}`}>{inner}</span>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+export interface EvidenceItemRowProps {
+  item: EvidenceItem
+  pot: EvidencePot
+  labels: string[]
+  outcome: number
+  label: string
+  mine: boolean
+  revealed: boolean
+}
+
+/** A note longer than this shows its start, with a button for the rest (notes run to 6,000 characters). */
+export const NOTE_PREVIEW_CHARS = 600
+
+/** An item's note: whole when short; otherwise its first lines, cut at a line or word end, and "Show the whole note". */
+export function EvidenceNote({ note }: { note: string }) {
+  const [open, setOpen] = useState(false)
+  const long = note.length > NOTE_PREVIEW_CHARS + 100
+  let shown = note
+  if (long && !open) {
+    const cut = note.slice(0, NOTE_PREVIEW_CHARS)
+    const end = Math.max(cut.lastIndexOf('\n'), cut.lastIndexOf(' '))
+    shown = `${(end > NOTE_PREVIEW_CHARS / 2 ? cut.slice(0, end) : cut).trimEnd()}…`
+  }
+  return (
+    <>
+      <p className="whitespace-pre-wrap break-words text-sm text-surface-200" data-testid="evidence-note">{shown}</p>
+      {long && (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="mt-1 text-xs text-brand-400 hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/60 rounded"
+          data-testid="evidence-note-toggle"
+        >
+          {open ? 'Show less' : `Show the whole note (${note.length.toLocaleString('en-US')} characters)`}
+        </button>
+      )}
+    </>
+  )
+}
+
+export function EvidenceItemRow({ item, pot, labels, outcome, label, mine, revealed }: EvidenceItemRowProps) {
   const own = mine ? ownEvidence(item.itemId) : null
   const content = item.content ?? own
+  // This browser's own content the API has not stored: it is sent again on the next visit, unless its files are gone.
+  const status = mine && !item.content && !item.judged ? ownEvidenceStatus(item.itemId) : null
   const before = item.pRefresh?.[outcome]
   const after = item.pAfter?.[outcome]
   const moved = before !== undefined && after !== undefined
@@ -272,7 +365,7 @@ function ItemRow({ item, pot, labels, outcome, label, mine, revealed }: { item: 
       {content ? (
         <div className="mt-2 ml-11 rounded-lg border border-white/[0.04] bg-white/[0.02] px-3 py-2.5" data-testid="evidence-content">
           {!item.content && <p className="mb-1 text-2xs text-surface-500">Only you see this until the cutoff.</p>}
-          <p className="whitespace-pre-wrap break-words text-sm text-surface-200">{content.note}</p>
+          <EvidenceNote note={content.note} />
           {content.links.length > 0 && (
             <ul className="mt-1.5 space-y-0.5">
               {content.links.map((l) => (
@@ -284,9 +377,17 @@ function ItemRow({ item, pot, labels, outcome, label, mine, revealed }: { item: 
               ))}
             </ul>
           )}
+          {content.files && content.files.length > 0 && <ItemFiles files={content.files} />}
         </div>
       ) : (
         !revealed && <p className="mt-1 pl-11 text-xs text-surface-600">The text is hidden until the cutoff.</p>
+      )}
+      {(status === 'pending' || status === 'files-lost') && (
+        <p className="mt-1.5 pl-11 text-xs text-amber-200" data-testid="evidence-content-status" data-status={status}>
+          {status === 'files-lost'
+            ? 'Content not stored: this browser no longer has the attached files, so it cannot send them. Content that never reaches the judge is ruled “could not be checked” and the stake comes back.'
+            : 'Content not stored yet: this browser sends it again when you come back to this market. Content that never arrives gets the stake back.'}
+        </p>
       )}
     </li>
   )
@@ -294,16 +395,27 @@ function ItemRow({ item, pot, labels, outcome, label, mine, revealed }: { item: 
 
 // ------------------------------------------------------------------ sending
 
-function SendForm({ marketId, stake, onSent }: { marketId: string; stake: bigint; onSent: (r: SentEvidence) => void }) {
+export interface EvidenceSendFormProps {
+  marketId: string
+  stake: bigint
+  onSent: (r: SentEvidence) => void
+  /** The form's starting note and files (the server-rendered tests set them). */
+  initial?: { note?: string; files?: File[] }
+}
+
+export function EvidenceSendForm({ marketId, stake, onSent, initial }: EvidenceSendFormProps) {
   const vault = useVault()
   const cfg = usePrivateConfig()
-  const [note, setNote] = useState('')
+  const [note, setNote] = useState(initial?.note ?? '')
   const [links, setLinks] = useState<string[]>(['', ''])
+  const [files, setFiles] = useState<File[]>(initial?.files ?? [])
+  const [fileError, setFileError] = useState<string | null>(null)
   const [fee, setFee] = useState<bigint | null>(null)
   const [feeError, setFeeError] = useState<string | null>(null)
   const [feeTry, setFeeTry] = useState(0)
   const [step, setStep] = useState<PrivateStep | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const attach = useRef<HTMLInputElement>(null)
   useEffect(() => {
     let live = true
     setFeeError(null)
@@ -314,20 +426,32 @@ function SendForm({ marketId, stake, onSent }: { marketId: string; stake: bigint
     )
     return () => { live = false }
   }, [marketId, stake, feeTry])
+  // The bytes are read as soon as files are picked, so a file the API would refuse is named before the send.
+  useEffect(() => {
+    setFileError(null)
+    if (!files.length || checkEvidenceFileList(files)) return
+    let live = true
+    readEvidenceFiles(files).then(
+      () => undefined,
+      (e) => live && setFileError(explainError(e).title),
+    )
+    return () => { live = false }
+  }, [files])
   const need = fee === null ? 0n : stake + fee
   const funding = useOneActionFunding(need, vault.snapshot, vault.wallet, BigInt(cfg?.minDeposit ?? 0))
   const short = funding !== null && funding.status !== 'ok'
   const filled = links.map((l) => l.trim()).filter(Boolean)
-  const problem = note.trim() ? checkEvidenceInput({ note, links: filled }) : null
+  const problem = (note.trim() ? checkEvidenceInput({ note, links: filled }) : null) ?? checkEvidenceFileList(files) ?? fileError
   const ready = vault.status === 'ready'
 
   const send = async () => {
     setError(null)
     setStep('unlocking')
     try {
-      const r = await sendEvidence({ marketId, note, links: filled, onStep: setStep })
+      const r = await sendEvidence({ marketId, note, links: filled, files, onStep: setStep })
       setNote('')
       setLinks(['', ''])
+      setFiles([])
       void vault.refresh()
       onSent(r)
     } catch (e) {
@@ -336,6 +460,12 @@ function SendForm({ marketId, stake, onSent }: { marketId: string; stake: bigint
     } finally {
       setStep(null)
     }
+  }
+
+  const remove = (i: number) => {
+    setFiles((prev) => prev.filter((_, j) => j !== i))
+    // The remove button goes with its row: keyboard focus moves on to the picker.
+    requestAnimationFrame(() => attach.current?.focus())
   }
 
   return (
@@ -354,12 +484,16 @@ function SendForm({ marketId, stake, onSent }: { marketId: string; stake: bigint
           value={note}
           onChange={(e) => setNote(e.target.value)}
           maxLength={EVIDENCE_NOTE_MAX}
-          rows={4}
-          placeholder="A fact the forecast may not know yet, and where it comes from."
+          rows={6}
+          placeholder="Dated facts the forecast may not know yet, where each comes from, and your own arithmetic."
           className="input-field min-h-[96px] resize-y text-sm"
+          aria-describedby="evidence-note-count"
           disabled={step !== null}
         />
-        <p className="mt-1 text-right font-mono text-2xs tabular-nums text-surface-500">{note.length.toLocaleString('en-US')} / {EVIDENCE_NOTE_MAX.toLocaleString('en-US')}</p>
+        <p id="evidence-note-count" className="mt-1 text-right font-mono text-2xs tabular-nums text-surface-500" data-testid="evidence-note-count">
+          {note.length.toLocaleString('en-US')} / {EVIDENCE_NOTE_MAX.toLocaleString('en-US')}
+          <span className="sr-only"> characters</span>
+        </p>
       </div>
       <div className="space-y-2">
         {Array.from({ length: EVIDENCE_LINKS_MAX }, (_, i) => (
@@ -377,6 +511,64 @@ function SendForm({ marketId, stake, onSent }: { marketId: string; stake: bigint
             />
           </div>
         ))}
+      </div>
+      <div data-testid="evidence-attach">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-sm font-medium text-white">Files <span className="font-normal text-surface-500">(optional)</span></p>
+          <p className="font-mono text-2xs tabular-nums text-surface-500" data-testid="evidence-file-count">
+            {files.length} / {EVIDENCE_FILES_MAX}
+            <span className="sr-only"> files</span>
+          </p>
+        </div>
+        <p id="evidence-files-help" className="mt-0.5 text-xs text-surface-500">
+          Up to {EVIDENCE_FILES_MAX} files of 1 MiB each: CSV, text, JSON, PDF, PNG or JPEG. The judge reads them as your
+          own material and checks them against your links and the public record. Hidden until the cutoff, like the note.
+        </p>
+        {files.length > 0 && (
+          <ul className="mt-2 space-y-1.5" aria-label="Files to attach" data-testid="evidence-file-list">
+            {files.map((f, i) => (
+              <li key={`${i}:${f.name}`} className="flex items-center gap-2 rounded-lg border border-white/[0.04] bg-white/[0.02] px-3 py-1.5 text-xs" data-testid="evidence-file">
+                <FileText aria-hidden className="h-3.5 w-3.5 shrink-0 text-surface-400" />
+                <span className="min-w-0 flex-1 truncate text-surface-200" title={f.name}>{evidenceFileName(f.name)}</span>
+                <span className="shrink-0 font-mono tabular-nums text-surface-500">{formatFileSize(f.size)}</span>
+                <button
+                  type="button"
+                  onClick={() => remove(i)}
+                  disabled={step !== null}
+                  aria-label={`Remove ${f.name}`}
+                  className="shrink-0 rounded p-0.5 text-surface-500 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/40 disabled:opacity-50"
+                >
+                  <X aria-hidden className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {files.length < EVIDENCE_FILES_MAX && (
+          <label
+            className={cn(
+              'mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] px-3 py-1.5 text-xs font-medium text-surface-200 transition-colors hover:bg-white/[0.04] hover:text-white focus-within:ring-2 focus-within:ring-brand-400/40',
+              step !== null && 'pointer-events-none opacity-50',
+            )}
+          >
+            <Paperclip aria-hidden className="h-3.5 w-3.5" /> Attach files
+            <input
+              ref={attach}
+              type="file"
+              multiple
+              accept={EVIDENCE_FILE_ACCEPT}
+              className="sr-only"
+              aria-describedby="evidence-files-help"
+              disabled={step !== null}
+              onChange={(e) => {
+                const picked = Array.from(e.target.files ?? [])
+                if (picked.length) setFiles((prev) => [...prev, ...picked])
+                // Cleared, so the same file can be picked again after it is removed.
+                e.target.value = ''
+              }}
+            />
+          </label>
+        )}
       </div>
 
       <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm" data-testid="evidence-cost">
@@ -548,6 +740,7 @@ export function EvidencePanel({ marketId, labels, prices }: { marketId: string; 
               <p className="mt-1 text-xs text-amber-200">
                 The text has not reached the judge yet. This browser sends it again when you come back to this market; text
                 that never arrives gets the stake back.
+                {!sent.filesKept && ' This browser could not save the attached files for later, so only this tab can send them again: keep it open.'}
               </p>
             )}
           </div>
@@ -555,7 +748,7 @@ export function EvidencePanel({ marketId, labels, prices }: { marketId: string; 
 
         {open && sending && (
           <div className="mt-4">
-            <SendForm
+            <EvidenceSendForm
               marketId={marketId}
               stake={pot.stake}
               onSent={(r) => {
@@ -571,7 +764,7 @@ export function EvidencePanel({ marketId, labels, prices }: { marketId: string; 
         {items.length > 0 ? (
           <ol className="mt-2 divide-y divide-white/[0.04]" aria-label="Evidence, newest first">
             {items.map((it) => (
-              <ItemRow key={it.index} item={it} pot={pot} labels={labels} outcome={outcome} label={label} mine={mine.has(it.itemId)} revealed={revealed} />
+              <EvidenceItemRow key={it.index} item={it} pot={pot} labels={labels} outcome={outcome} label={label} mine={mine.has(it.itemId)} revealed={revealed} />
             ))}
           </ol>
         ) : (

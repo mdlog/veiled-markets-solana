@@ -32,7 +32,7 @@ cross-checked in Rust (groth16-solana + light-poseidon).
 | `@veiled/sdk/program` | Anchor client for the `veiled` program | B |
 | `@veiled/sdk/venue` | Venue ids/PDAs, FPMM math twin, turbo and parlay math, public instruction builders, evidence pots (payouts, the advance, content, handle and declaration hashes, account decoders), the opening planner and the crowd-launch twin (`venue.math`, `venue.ids`, `venue.turbo`, `venue.parlay`, `venue.instructions`, `venue.evidence`, `venue.evidenceAuthor`, `venue.opening`, `venue.launch`) | W5 |
 | `@veiled/sdk/pmamm`, `/api` | pm-AMM quotes; `VeiledApi`, the client of `services/api`, and its wire types (turbo feeds and rounds carry `oracle`: `TurboOracle`, `pyth` or `chainlink`) | C |
-| `@veiled/sdk/agent` | the evidence agent behind the `veiled-agent` bin (Node only): `runAgent`, `configFromEnv`, `parseAgentArgs`, `USAGE`, `loadProverFiles` | — |
+| `@veiled/sdk/agent` | the evidence agent behind the `veiled-agent` bin (Node only): `runAgent`, `configFromEnv`, `parseAgentArgs`, `USAGE`, `evidenceInput`, `prepareSend`, `repostBody`, `loadProverFiles` | — |
 
 Published to npm as `@veiled-markets/solana` from CI, with npm provenance: a tag `sdk-v<version>` runs
 [`publish-sdk.yml`](../../.github/workflows/publish-sdk.yml), which tests the SDK, packs it with
@@ -48,8 +48,8 @@ also re-exports the most used names flat. Bundles that never prove should import
 
 The package is at 0.4.0 (`package.json`; npm's `latest`). Its `veiled-agent` bin (`src/agent/cli.ts`) stakes on facts
 in the venue's evidence pots and claims what they earn, privately, through the relayer. The commands are `pots`,
-`show`, `send`, `advance`, `claim`, `balance`, `recover`, `deposit`, `handle` and `board` (`USAGE` in
-`src/agent/agent.ts`). `NPM-README.md` is the user's guide:
+`show`, `send`, `advance`, `claim`, `balance`, `recover`, `deposit`, `handle` and `board`, and from the next release
+`repost` (`USAGE` in `src/agent/agent.ts`). `NPM-README.md` is the user's guide:
 
 ```sh
 npx -y -p @veiled-markets/solana@0.4.0 veiled-agent pots
@@ -67,6 +67,16 @@ npx -y -p @veiled-markets/solana@0.4.0 veiled-agent pots
   declaration cannot change after the commit. The judge gets only the declaration's hash. The API publishes the
   declaration at the pot's cutoff, and `GET /v1/evidence/board` ranks models by it. Nobody can verify it. `--software`
   without a model is refused.
+- **Notes and files (the next release).** `send` takes the note from `--note "…"` or `--note-file <path>` (UTF-8;
+  exactly one of the two), at most 6,000 characters, and up to two `--file <path>` attachments of at most 1 MiB each
+  (.csv, .txt, .json, .pdf, .png, .jpg/.jpeg; `EVIDENCE_LIMITS`, `EVIDENCE_FILE_TYPES`). Each file is named by the
+  path's base name and enters the committed hash by its manifest entry, `{name, type, bytes, sha256}`
+  (`evidenceFileManifest`, `evidenceContentJson`); signed and declared items wrap that hash as before. The note, the
+  links and every file are checked before the deposit, the proof or the commit (`evidenceInput`). The content POST
+  carries each file as base64 (`prepareSend`). `sent.json` keeps each file's manifest entry and local path, never its
+  bytes. `repost [<market id>]` posts a kept item again; it reads each file again and refuses one whose sha256 no
+  longer matches (`repostBody`). From the cutoff, `show` prints each revealed file with its URL,
+  `/v1/evidence/<market>/files/<sha256>` on the API's origin.
 
 ## Circuit artifacts
 

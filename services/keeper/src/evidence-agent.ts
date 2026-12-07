@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import type { PublicKey } from '@solana/web3.js';
 import type { AccountData } from './chain.js';
+import type { EvidenceFile } from './sdk.js';
 import type { Venue } from './venue.js';
 
 // ---------------------------------------------------------------- chain
@@ -54,10 +55,20 @@ export function decodeMarket(venue: Venue, data: Uint8Array): MarketBrief {
 
 // ---------------------------------------------------------------- API
 
+/** An attached file as the internal content route serves it: its manifest entry and its bytes (base64). */
+export interface ApiContentFile extends EvidenceFile {
+  data: string;
+}
+
 export interface ApiContent {
   note: string;
   links: string[];
   salt: string;
+  /**
+   * The item's attached files, when it has any: each one's manifest entry (committed in the hash) and its bytes. The
+   * judge checks every byte against the manifest and the manifest against the hash before it reads any of it.
+   */
+  files?: ApiContentFile[];
   /**
    * For an item its sender signed with a handle: sha256(key ‖ salt), so the hash can be checked. The API never sends the
    * key, and the judge never sees who sent the item.
@@ -78,10 +89,17 @@ export interface MarketMetadata {
   resolutionSource?: string;
 }
 
+/** An item's content as GET /v1/evidence/:marketId reveals it from the cutoff: files by manifest and URL, no bytes. */
+export interface RevealedContent {
+  note: string;
+  links: string[];
+  files?: Array<{ name: string; type: string; bytes?: number; sha256: string; url?: string }>;
+}
+
 /** The part of GET /v1/evidence/:marketId the voter reads (content appears once the cutoff passed). */
 export interface ApiEvidenceView {
   pot: { cutoff: number } | null;
-  items: Array<{ index: number; verdict: number; judged: boolean; content?: ApiContent }>;
+  items: Array<{ index: number; verdict: number; judged: boolean; content?: RevealedContent }>;
 }
 
 export interface ReceiptPost {
@@ -115,15 +133,27 @@ export interface AiMarket {
   closeTs: number;
   resolutionDeadline?: number;
 }
+/** A file named to the resolver: an earlier item's or a vote's evidence's (no bytes). */
+export interface AiFile {
+  name: string;
+  type: string;
+  sha256: string;
+}
 export interface AiNote {
   index: number;
   note: string;
   links: string[];
+  /** Absent when the item has no files. */
+  files?: AiFile[];
+}
+/** The item to judge: its files carry their bytes (base64). */
+export interface AiItem extends AiNote {
+  files?: Array<AiFile & { data: string }>;
 }
 export interface JudgeInput {
   market: AiMarket;
   earlier: AiNote[];
-  item: AiNote | null;
+  item: AiItem | null;
   now: string;
 }
 export interface SourceRead {
@@ -142,6 +172,11 @@ export interface JudgeDecision {
   item: { reasoning: string } | null;
   promptSha256: string[];
   sources: SourceRead[];
+  /**
+   * The item's files, each with whether the model read it (false: a PDF or an image the model API refused, so the
+   * resolver asked without it). A resolver from before attached files leaves it out.
+   */
+  files?: Array<AiFile & { read: boolean }>;
 }
 export interface VoteInput {
   market: AiMarket;
@@ -175,6 +210,15 @@ export function aiMarket(m: MarketBrief, meta: MarketMetadata): AiMarket {
     resolutionDeadline: m.resolutionDeadline,
   };
 }
+
+/** A file as the resolver names it: the manifest's name, type and sha256 (never the bytes, nor the URL). */
+export const aiFile = (f: { name: string; type: string; sha256: string }): AiFile => ({ name: f.name, type: f.type, sha256: f.sha256 });
+
+/**
+ * The resolver reads the last 40 earlier items, or the last 40 entries of a vote's evidence (evidence-ai.ts
+ * MAX_EARLIER); the loops send no more, which keeps each request within the resolver's body limit.
+ */
+export const MAX_AI_NOTES = 40;
 
 // ---------------------------------------------------------------- receipts
 
@@ -234,6 +278,8 @@ export class HttpEvidenceApi implements EvidenceApi {
     return {
       note: b.note, links: b.links, salt: b.salt, ...(typeof b.blind === 'string' ? { blind: b.blind } : {}),
       ...(typeof b.declared === 'string' ? { declared: b.declared } : {}),
+      // Passed on as served: evidence-judge.ts checks every file before reading it.
+      ...(b.files !== undefined ? { files: b.files } : {}),
     };
   }
 

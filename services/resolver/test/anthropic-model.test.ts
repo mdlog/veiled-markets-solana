@@ -108,6 +108,18 @@ test('an answer cut off at max_tokens, without text, or not JSON is a ModelFailu
   }
 });
 
+test('a ModelFailure from an APIError carries its HTTP status; a connection timeout has none', async () => {
+  const bad = new APIError(400, { type: 'error', error: { type: 'invalid_request_error', message: 'Could not process PDF' } }, 'Could not process PDF', new Headers());
+  for (const [error, status] of [[bad, 400], [new APIConnectionTimeoutError(), undefined]] as const) {
+    const { client } = fakeClient(() => {
+      throw error;
+    });
+    const e = await anthropicModel({ apiKey: 'k', model: 'claude-sonnet-5-5' }, client)(REQ).catch((x: unknown) => x);
+    assert.ok(e instanceof ModelFailure);
+    assert.equal(e.status, status);
+  }
+});
+
 test('an APIError becomes ModelFailure', async () => {
   const overloaded = new APIError(529, { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }, 'Overloaded', new Headers());
   for (const error of [overloaded, new APIConnectionTimeoutError()]) {

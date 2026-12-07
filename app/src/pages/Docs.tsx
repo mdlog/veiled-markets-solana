@@ -1074,13 +1074,19 @@ sell outcome i, releasing t (gross) for the shares offered:
                 price and every item with its verdict. Send evidence commits an item from your private balance; your
                 wallet signs nothing. Portfolio takes the advance and claims the payout.
               </P>
+              <P>
+                An item is a note of up to 6,000 characters, up to 2 https links and up to 2 attached files (CSV, text,
+                JSON, PDF, PNG or JPEG, 1 MiB each). The judge reads the files as the sender&apos;s own material, its
+                tables or a scanned page, and checks them against the links and the public record; a claim that rests on a
+                file alone, with nothing to check it by, is unverifiable.
+              </P>
               <Table
                 head={['Step', 'What happens']}
                 rows={[
                   ['Pot', <>The admin opens at most one per market with <C>open_evidence_pot</C>: the judge&apos;s key, a stake per item, a subsidy, a cutoff no later than the close, and the starting forecast. On devnet each pot has a 5 mUSDC stake and a 50 mUSDC subsidy.</>],
-                  ['Commit (16)', <>Private and relayed: <C>EVIDENCE_COMMIT</C> spends the stake from a note and puts only the sha256 of <C>{'{market, note, links, salt}'}</C> on chain. The slot fixes the item&apos;s place in the queue. The text goes to the API only after the commit is on chain, and the API refuses text for a hash that is not.</>],
+                  ['Commit (16)', <>Private and relayed: <C>EVIDENCE_COMMIT</C> spends the stake from a note and puts only the sha256 of <C>{'{market, note, links, salt, files?}'}</C> on chain, each attached file by its name, type, size and sha256. The slot fixes the item&apos;s place in the queue. The text goes to the API only after the commit is on chain, and the API refuses text for a hash that is not.</>],
                   ['Judge', <>In commit order, before the close: the judge writes a refresh on public information (credited to nobody) and its forecast after reading the item, both on chain with the hash of a receipt. A verdict is new information, duplicate (naming the earlier item), unverifiable or irrelevant; only new information may move the forecast. Text still missing 3 minutes after its commit is judged unverifiable.</>],
-                  ['Reveal', 'From the cutoff the API serves every text with its salt and the full receipts (reasoning and sources read), so anyone can check each hash. Before it, only the verdicts and the numbers.'],
+                  ['Reveal', <>From the cutoff the API serves every text with its salt, its files (<C>/v1/evidence/:marketId/files/:sha256</C>) and the full receipts (reasoning, sources and files read), so anyone can check each hash. Before it, only the verdicts and the numbers.</>],
                   ['Advance (17)', <>Before the result, an item judged new information can take a tenth of its stake, once, never more than it is paid whatever wins (the stake less its worst loss, fixed at the verdict). It is <C>EVIDENCE_CLAIM</C> of exactly that amount; the proof&apos;s change note keeps the rest of the stake.</>],
                   ['Claim (17)', <>Private and relayed: <C>EVIDENCE_CLAIM</C> spends what the item&apos;s note holds once the market is resolved or cancelled and returns the payout, less any advance, as a USDC note. Claims stay open until the pot is swept (below).</>],
                 ]}

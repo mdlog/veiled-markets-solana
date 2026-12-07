@@ -1492,7 +1492,7 @@ export function evidenceFootprint(action: 'commit' | 'claim' | 'advance', relaye
     {
       label: 'Visible to anyone',
       value: action === 'commit'
-        ? 'The hash of your evidence and the stake. The text stays hidden until the cutoff.'
+        ? 'The hash of your evidence and the stake. The text and any files stay hidden until the cutoff.'
         : action === 'advance' ? 'The evidence item and its advance' : 'The evidence item and its payout',
     },
     { label: 'Signed and paid by', value: `${relayer.length > 20 ? short(relayer) : relayer} (Veiled relayer)`, mono: true },

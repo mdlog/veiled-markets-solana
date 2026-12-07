@@ -6,12 +6,13 @@
 //   gains owed    = ceil(min(S·P_w, B·1e8) / 1e8)             (what the funder's close leaves in the pot)
 //   advance       = min(S·10 %, min over outcomes of the floored loss payout)   (design §3.5; NEW items, before final)
 //   item id       = low 63 bits of sha256("veiled-evidence" ‖ market_id u64 LE ‖ nf1)[24..32]
-//   content hash  = sha256(UTF-8 JSON {"v":1,"market":"<id>","note":…,"links":[…],"salt":"<hex>"}, keys in that order)
+//   content hash  = sha256(UTF-8 JSON {"v":1,"market":"<id>","note":…,"links":[…],"salt":"<hex>"}, keys in that order;
+//                   an item with files adds "files":[{"name","type","bytes","sha256"},…] after "salt")
 //                   signed: sha256("veiled-evidence-author-v1" ‖ that ‖ sha256(author key ‖ salt))
 //                   declared: sha256("veiled-evidence-declared-v1" ‖ the hash above ‖ sha256(declaration JSON))
 import { sha256 } from '@noble/hashes/sha256';
 import { PublicKey } from '@solana/web3.js';
-import { type PublicKeyLike, bytesToBigInt, concatBytes, equalBytes, hexToBytes, pubkeyBytes, u64ToLeBytes } from '../bytes.js';
+import { type PublicKeyLike, bytesToBigInt, bytesToHex, concatBytes, equalBytes, hexToBytes, pubkeyBytes, u64ToLeBytes } from '../bytes.js';
 import { VENUE_PROGRAM_ID } from '../constants.js';
 import { Reader } from '../program/borsh.js';
 
@@ -100,6 +101,122 @@ export function evidenceItemId(marketId: bigint, nf1: Uint8Array): bigint {
   return bytesToBigInt(h.subarray(24, 32)) & LOW63;
 }
 
+/**
+ * What one item may carry. The note and the links are read by the AI judge (the linked pages up to 8,000 characters
+ * each); files are sent with the content and committed by their sha256 in the hash, so a file cannot be swapped after
+ * the commit. All of it stays private until the pot's cutoff.
+ */
+export const EVIDENCE_LIMITS = {
+  /** Characters of the note. */
+  NOTE_CHARS: 6_000,
+  LINKS: 2,
+  /** Characters of one link. */
+  LINK_CHARS: 500,
+  FILES: 2,
+  /** Bytes of one file (1 MiB). */
+  FILE_BYTES: 1_048_576,
+  /** Characters of a file's name. */
+  FILE_NAME_CHARS: 100,
+} as const;
+
+/** The file types an item may attach, with the extensions each name may end in. */
+export const EVIDENCE_FILE_TYPES: Readonly<Record<string, readonly string[]>> = {
+  'text/csv': ['.csv'],
+  'text/plain': ['.txt'],
+  'application/json': ['.json'],
+  'application/pdf': ['.pdf'],
+  'image/png': ['.png'],
+  'image/jpeg': ['.jpg', '.jpeg'],
+};
+
+/** A file name: a letter or digit first, then letters, digits, dots, hyphens and underscores; at most 100 characters. */
+export const EVIDENCE_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+/** An attached file as the hash commits it: its name, type, size and sha256 (lowercase hex), never its bytes. */
+export interface EvidenceFile {
+  name: string;
+  /** One of EVIDENCE_FILE_TYPES. */
+  type: string;
+  /** Size in bytes, 1..EVIDENCE_LIMITS.FILE_BYTES. */
+  bytes: number;
+  /** sha256 of the bytes, lowercase hex. */
+  sha256: string;
+}
+
+/** The type a file name's extension stands for (case-insensitive), or null for a type an item cannot attach. */
+export function evidenceFileType(name: string): string | null {
+  const lower = name.toLowerCase();
+  for (const [type, exts] of Object.entries(EVIDENCE_FILE_TYPES)) if (exts.some((e) => lower.endsWith(e))) return type;
+  return null;
+}
+
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const startsWith = (b: Uint8Array, magic: readonly number[]) => b.length >= magic.length && magic.every((m, i) => b[i] === m);
+
+/**
+ * Throws unless `data` is a file of `type` as an item may attach it: a PDF starts with "%PDF-", a PNG and a JPEG with
+ * their signatures, and a CSV, text or JSON file is UTF-8 with no NUL (JSON must also parse).
+ */
+export function checkEvidenceFileBytes(type: string, data: Uint8Array): void {
+  if (!EVIDENCE_FILE_TYPES[type]) throw new Error(`file type ${type} cannot be attached (${Object.keys(EVIDENCE_FILE_TYPES).join(', ')})`);
+  if (data.length < 1 || data.length > EVIDENCE_LIMITS.FILE_BYTES) throw new Error(`a file is 1 to ${EVIDENCE_LIMITS.FILE_BYTES} bytes`);
+  if (type === 'application/pdf') {
+    if (!startsWith(data, [0x25, 0x50, 0x44, 0x46, 0x2d])) throw new Error('not a PDF: it does not start with %PDF-');
+    return;
+  }
+  if (type === 'image/png') {
+    if (!startsWith(data, PNG_MAGIC)) throw new Error('not a PNG image');
+    return;
+  }
+  if (type === 'image/jpeg') {
+    if (!startsWith(data, [0xff, 0xd8, 0xff])) throw new Error('not a JPEG image');
+    return;
+  }
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+  } catch {
+    throw new Error('a CSV, text or JSON file must be UTF-8');
+  }
+  if (text.includes('\u0000')) throw new Error('a CSV, text or JSON file cannot hold a NUL character');
+  if (type === 'application/json') {
+    try {
+      JSON.parse(text);
+    } catch {
+      throw new Error('the JSON file does not parse');
+    }
+  }
+}
+
+/** The manifest entry of a file to attach: its type from the name's extension, after checkEvidenceFileBytes. */
+export function evidenceFileManifest(name: string, data: Uint8Array): EvidenceFile {
+  if (!EVIDENCE_FILE_NAME.test(name)) throw new Error(`file name "${name}": a letter or digit first, then letters, digits, . _ -; at most ${EVIDENCE_LIMITS.FILE_NAME_CHARS} characters`);
+  const type = evidenceFileType(name);
+  if (!type) throw new Error(`file "${name}": attach ${Object.values(EVIDENCE_FILE_TYPES).flat().join(', ')} files only`);
+  checkEvidenceFileBytes(type, data);
+  return { name, type, bytes: data.length, sha256: bytesToHex(sha256(data)) };
+}
+
+/** Throws unless `files` is a manifest an item may commit: at most 2 entries, distinct names, each well formed. */
+export function checkEvidenceFiles(files: unknown): asserts files is EvidenceFile[] {
+  if (!Array.isArray(files)) throw new Error('files must be a list');
+  if (files.length > EVIDENCE_LIMITS.FILES) throw new Error(`at most ${EVIDENCE_LIMITS.FILES} files`);
+  const names = new Set<string>();
+  for (const [i, f] of files.entries()) {
+    if (!f || typeof f !== 'object' || Array.isArray(f)) throw new Error(`files[${i}] must be {"name", "type", "bytes", "sha256"}`);
+    const o = f as Record<string, unknown>;
+    for (const k of Object.keys(o)) if (!['name', 'type', 'bytes', 'sha256'].includes(k)) throw new Error(`files[${i}] has an unknown field "${k}"`);
+    if (typeof o.name !== 'string' || !EVIDENCE_FILE_NAME.test(o.name)) throw new Error(`files[${i}].name is not a file name an item may use`);
+    if (names.has(o.name.toLowerCase())) throw new Error(`files[${i}].name repeats "${o.name}"`);
+    names.add(o.name.toLowerCase());
+    if (typeof o.type !== 'string' || evidenceFileType(o.name) !== o.type) throw new Error(`files[${i}].type must be the type of its name's extension`);
+    if (typeof o.bytes !== 'number' || !Number.isSafeInteger(o.bytes) || o.bytes < 1 || o.bytes > EVIDENCE_LIMITS.FILE_BYTES) {
+      throw new Error(`files[${i}].bytes must be 1 to ${EVIDENCE_LIMITS.FILE_BYTES}`);
+    }
+    if (typeof o.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(o.sha256)) throw new Error(`files[${i}].sha256 must be 32 bytes as lowercase hex`);
+  }
+}
+
 /** One item's content, as the sender writes it and the API publishes it at the cutoff. */
 export interface EvidenceContent {
   /** The venue market id, decimal. */
@@ -108,6 +225,11 @@ export interface EvidenceContent {
   links: string[];
   /** 32 random bytes, lowercase hex. */
   salt: string;
+  /**
+   * Attached files, by their manifest entries (at most EVIDENCE_LIMITS.FILES). They are part of the canonical JSON, so
+   * the commit fixes each file's bytes by its sha256. Absent or empty: the JSON is the plain five keys.
+   */
+  files?: EvidenceFile[];
   /**
    * An evidence handle's ed25519 public key (base58), for an item its sender chose to sign; absent for an anonymous
    * item. It changes the committed hash (`evidenceAuthoredHash`), so a handle cannot be added to an item later, nor
@@ -166,9 +288,14 @@ export function evidenceDeclaredHash(inner: Uint8Array, declaration: Uint8Array)
   return sha256(concatBytes(new TextEncoder().encode(EVIDENCE_DECLARED_DOMAIN), inner, declaration));
 }
 
-/** The canonical JSON whose sha256 is committed (EVIDENCE_COMMIT's `recipient`) for an anonymous item. */
+/**
+ * The canonical JSON whose sha256 is committed (EVIDENCE_COMMIT's `recipient`) for an anonymous item: the five keys
+ * in order, and "files" (each entry's keys in order) only when the item attaches files.
+ */
 export function evidenceContentJson(c: EvidenceContent): string {
-  return JSON.stringify({ v: 1, market: c.market, note: c.note, links: [...c.links], salt: c.salt });
+  const base = { v: 1, market: c.market, note: c.note, links: [...c.links], salt: c.salt };
+  if (!c.files || c.files.length === 0) return JSON.stringify(base);
+  return JSON.stringify({ ...base, files: c.files.map((f) => ({ name: f.name, type: f.type, bytes: f.bytes, sha256: f.sha256 })) });
 }
 
 /** The domain of an authored item's committed hash. */

@@ -16,7 +16,23 @@ shapes as the pre-hackathon NEAR AI resolver (`backend/src/`), so the app's `mar
 Internal routes (header `x-internal-token`, one shared limiter; 503 without a token file or a key):
 
 - `POST /internal/judge`, `POST /internal/vote-decision` — the keeper's AI judge and voter (`src/evidence-ai.ts`). A
-  judged item is its note and links only: the keeper sends neither its handle nor the model it declared
+  judged item is its note (at most 6,000 characters), its links (at most 2) and its attached files (at most 2 of
+  1 MiB, `item.files: [{ name, type, sha256, data }]`, data in base64): the keeper sends neither its handle nor the
+  model it declared. The route checks each file again (name, type from the extension, size, the bytes' signature or
+  UTF-8 and JSON, sha256; the SDK's rules, repeated in `src/evidence-ai.ts` because the resolver bundles no SDK). A
+  CSV, text or JSON file goes into the item's prompt fenced as data (at most 20,000 characters; the prompt says when
+  it is cut); a PDF goes to the model as a base64 `document` block and a PNG or JPEG as an `image` block, before the
+  text. The task tells the model the files are the sender's own material: check them against the links and what is
+  public, and judge "unverifiable" when the claim rests only on a file. Earlier items (`earlier[].files`) and a
+  vote's evidence (`evidence[].files`) name their files as `{ name, type, sha256 }`, without data. The decision lists
+  the files read (`files: [{ name, type, sha256 }]`, empty without any), and the item call's prompt hash then covers
+  each file: sha256 of the system prompt, `\n\n`, the user text, and `\n\nfile <sha256>` per file in the item's
+  order (without files the form is unchanged). Body limits: 4 MiB for `/internal/judge`, 2 MiB for the vote routes.
+  When the model API refuses the item call with a 4xx other than 408 and 429 (a PDF it cannot read, too many pages, an
+  image too large), the call is asked once more without the PDFs and images; its prompt names them as unopened (a claim
+  resting only on one is unverifiable unless the links or the public record support it), the decision lists them with
+  `read: false` (the others `read: true`), and the prompt hash adds ` unread` after their sha256. A 408, 429, 5xx or
+  network failure is not retried this way
 - `POST /internal/team-vote-decision` — the keeper's team voters: `{ market, now }` (evidence, if sent, is dropped),
   read with a prompt of its own that answers 0 while the result can still change before the times the rules name.
   With `lastCall: true` (the keeper's last 3 hours before the resolution deadline) both vote routes add a note: no later
@@ -74,6 +90,10 @@ for passes and 5 s for failures.
 - **Any other host**: those three Anthropic-only options are left out. The `json_schema` format stays, because the
   callers parse the answer against `DRAFT_SCHEMA`/`REVIEW_SCHEMA` and compatible `muse-*` endpoints serve it.
 
+On either host the user message is the plain text, except for a judge call on an item with a PDF or an image: its
+content is then those `document` and `image` blocks (base64), in the item's order, followed by the text block. A
+compatible host that cannot read them answers an error (a 502 to the keeper, which tries the item again later).
+
 ## Behind the proxy
 
 The client address for rate limits comes from `X-Forwarded-For`. The site's proxy is Cloudflare Tunnel into the
@@ -92,7 +112,7 @@ local Node proxy (`scripts/deploy/serve-web.mjs`), which overwrites that header 
 
 ## Scripts
 
-- `npm test` — vitest (106 tests in 11 files, no network: the model and the source reader are stubbed)
+- `npm test` — vitest (117 tests in 11 files, no network: the model and the source reader are stubbed)
 - `npm run typecheck` — `tsc --noEmit`
 - `npm run build` — esbuild bundle to `dist/server.js`
 - `npm start` — run the built server

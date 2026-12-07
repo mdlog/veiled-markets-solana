@@ -1,27 +1,31 @@
 // The AI judge (EVIDENCE-DESIGN §3.3 and §5): for each open pot this key judges, the next unjudged item, strictly at
 // `pot.judged` (the program refuses any other index). One item per call:
 //
-// 1. The item's content from the API (internal route), checked against the committed hash. Missing or not matching:
-//    wait until CONTENT_GRACE_SEC after its commit, then judge it without content (verdict 3, p_after == p_refresh).
-// 2. The resolver's decision (POST /internal/judge): p_refresh from the market and the earlier accepted items, then
-//    p_after and a verdict once item i is read. Anything but "new" keeps p_after == p_refresh.
-// 3. The receipt (the exact JSON) is stored in the API, then the pot is read again (still at this index?), then
-//    judge_evidence carries the receipt's sha256.
+// 1. The item's content from the API (internal route), checked against the committed hash: its attached files too
+//    (each one's bytes against its manifest entry: size, sha256 and type; the manifest is part of the hash). Missing
+//    or not matching: wait until CONTENT_GRACE_SEC after its commit, then judge it without content (verdict 3,
+//    p_after == p_refresh).
+// 2. The resolver's decision (POST /internal/judge): p_refresh from the market and the earlier accepted items (their
+//    files named, not sent), then p_after and a verdict once item i is read, with its files' bytes. Anything but
+//    "new" keeps p_after == p_refresh.
+// 3. The receipt (the exact JSON; an item's files by their manifest, no bytes) is stored in the API, then the pot is
+//    read again (still at this index?), then judge_evidence carries the receipt's sha256.
 //
 // Bounds: at most MAX_PER_POT_PER_HOUR model calls per pot per rolling hour; a failure (model, API, refused
 // simulation) puts the pot on a cooldown that doubles up to an hour, so a broken pot never costs a model call per
 // tick; a send whose outcome is unknown (confirmation timed out) leaves that item alone for PENDING_SEC, after which
 // the chain says whether it landed. A restart starts from `pot.judged` on chain, so it never posts an item twice. A
 // pending item at close_ts is left alone (the program refunds it).
+import { createHash } from 'node:crypto';
 import type { PublicKey } from '@solana/web3.js';
 import {
-  type ApiContent, type EvidenceAi, type EvidenceApi, type EvidenceChain, type MarketBrief, type MarketMetadata, aiMarket, decodeMarket,
-  receipt,
+  type ApiContent, type EvidenceAi, type EvidenceApi, type EvidenceChain, MAX_AI_NOTES, type MarketBrief, type MarketMetadata, aiFile, aiMarket,
+  decodeMarket, receipt,
 } from './evidence-agent.js';
 import type { Logger } from './log.js';
 import {
-  type EvidenceItem, type EvidencePot, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceAuthoredHash, evidenceContentHash, evidenceDeclaredHash, judgeEvidenceIx,
-  marketPda,
+  type EvidenceFile, type EvidenceItem, type EvidencePot, checkEvidenceFileBytes, checkEvidenceFiles, decodeEvidenceItem, decodeEvidencePot,
+  evidenceAccountDiscriminator, evidenceAuthoredHash, evidenceContentHash, evidenceDeclaredHash, judgeEvidenceIx, marketPda,
 } from './sdk.js';
 import type { Sender } from './sender.js';
 import { Venue } from './venue.js';
@@ -45,6 +49,14 @@ const VERDICT_UNVERIFIABLE = 3;
 export type JudgeResult = 'judged' | 'idle' | 'skipped';
 type ContentStatus = 'ok' | 'missing' | 'mismatch';
 
+/** An item's content once checked against its committed hash. */
+export interface CheckedContent {
+  note: string;
+  links: string[];
+  /** The committed manifest of its attached files (no bytes); empty when it has none. */
+  files: EvidenceFile[];
+}
+
 /** In-memory bookkeeping of one judge process (the chain is the source of truth; this only bounds cost and retries). */
 export class JudgeState {
   /** Pot → times of model calls (unix s) in the last hour. */
@@ -55,8 +67,8 @@ export class JudgeState {
   readonly done = new Set<string>();
   /** Pot → { until, failures }. */
   readonly cooldown = new Map<string, { until: number; failures: number }>();
-  /** Content hash (hex) → content checked against it. */
-  readonly contents = new Map<string, ApiContent>();
+  /** Content hash (hex) → content checked against it, without the files' bytes (only the judged item needs them). */
+  readonly contents = new Map<string, CheckedContent>();
   /** Metadata hash (hex) → market metadata. */
   readonly metadata = new Map<string, MarketMetadata>();
   readonly counts = { judged: 0, failed: 0 };
@@ -104,27 +116,71 @@ function fail(d: JudgeDeps, pot: string, now: number, msg: string, fields: Recor
   return 'skipped';
 }
 
-/** The content of `item` if the API has it and it matches the committed hash. */
-async function contentOf(d: JudgeDeps, marketId: bigint, item: EvidenceItem): Promise<{ status: ContentStatus; content: ApiContent | null }> {
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * The attached files of served content: the manifest (checkEvidenceFiles: at most 2, distinct names, each type its
+ * extension's) and each file's bytes, base64 that decodes to exactly `bytes` bytes with that sha256 and of that type
+ * (checkEvidenceFileBytes). Throws on the first that is not.
+ */
+function checkFiles(files: unknown): { manifest: EvidenceFile[]; data: string[] } {
+  if (files === undefined) return { manifest: [], data: [] };
+  if (!Array.isArray(files)) throw new Error('files is not a list');
+  const served = files as Array<Record<string, unknown> | null>;
+  const manifest: unknown[] = served.map((f) => (f && typeof f === 'object' ? { name: f.name, type: f.type, bytes: f.bytes, sha256: f.sha256 } : f));
+  checkEvidenceFiles(manifest);
+  const data = manifest.map((m, i) => {
+    const b64 = served[i]!.data;
+    if (typeof b64 !== 'string' || b64.length % 4 !== 0 || !BASE64.test(b64)) throw new Error(`file ${i} is not base64`);
+    const bytes = Buffer.from(b64, 'base64');
+    if (bytes.length !== m.bytes) throw new Error(`file ${i} is not ${m.bytes} bytes`);
+    if (createHash('sha256').update(bytes).digest('hex') !== m.sha256) throw new Error(`file ${i} does not match its sha256`);
+    checkEvidenceFileBytes(m.type, bytes);
+    return b64;
+  });
+  return { manifest, data };
+}
+
+/** Served content checked against the committed hash `h`: the checked content and the files' bytes, or why not. */
+function checkContent(c: ApiContent, marketId: bigint, h: string): { content: CheckedContent; data: string[] } | { problem: string } {
+  if (!Array.isArray(c.links) || typeof c.note !== 'string' || typeof c.salt !== 'string') return { problem: 'not a note, links and salt' };
+  const hex64 = (v: string | undefined) => v === undefined || /^[0-9a-f]{64}$/.test(v);
+  if (!hex64(c.blind) || !hex64(c.declared)) return { problem: 'a blind or declaration hash that is not 32 bytes of hex' };
+  let files: { manifest: EvidenceFile[]; data: string[] };
+  try {
+    files = checkFiles(c.files);
+  } catch (e) {
+    return { problem: (e as Error).message };
+  }
+  // The manifest is part of the hashed JSON (only when there are files, so an item without any hashes as it always did).
+  const base = evidenceContentHash({ market: marketId.toString(), note: c.note, links: c.links, salt: c.salt, files: files.manifest });
+  // A signed item commits sha256(domain ‖ base ‖ blind); the blind hides the author's key. A declared item wraps that
+  // once more with the declaration's hash; what it declares is never read here.
+  const inner = c.blind === undefined ? base : evidenceAuthoredHash(base, Buffer.from(c.blind, 'hex'));
+  if (hex(c.declared === undefined ? inner : evidenceDeclaredHash(inner, Buffer.from(c.declared, 'hex'))) !== h) return { problem: 'not the committed hash' };
+  return { content: { note: c.note, links: c.links, files: files.manifest }, data: files.data };
+}
+
+/**
+ * The content of `item` if the API has it and it matches the committed hash, files included. `withData` (the item being
+ * judged) also returns its files' bytes, base64 in manifest order; the cache keeps checked content without them, so an
+ * item with files is read again when its bytes are needed.
+ */
+async function contentOf(
+  d: JudgeDeps, marketId: bigint, item: EvidenceItem, withData = false,
+): Promise<{ status: ContentStatus; content: CheckedContent | null; data: string[] }> {
   const h = hex(item.contentHash);
   const cached = d.state.contents.get(h);
-  if (cached) return { status: 'ok', content: cached };
+  if (cached && !(withData && cached.files.length)) return { status: 'ok', content: cached, data: [] };
   const c = await d.api.content(marketId.toString(), h);
-  if (!c) return { status: 'missing', content: null };
-  let ok = false;
-  if (Array.isArray(c.links) && typeof c.note === 'string' && typeof c.salt === 'string') {
-    const base = evidenceContentHash({ market: marketId.toString(), note: c.note, links: c.links, salt: c.salt });
-    // A signed item commits sha256(domain ‖ base ‖ blind); the blind hides the author's key. A declared item wraps that
-    // once more with the declaration's hash; what it declares is never read here.
-    const hex64 = (v: string | undefined) => v === undefined || /^[0-9a-f]{64}$/.test(v);
-    if (hex64(c.blind) && hex64(c.declared)) {
-      const inner = c.blind === undefined ? base : evidenceAuthoredHash(base, Buffer.from(c.blind, 'hex'));
-      ok = hex(c.declared === undefined ? inner : evidenceDeclaredHash(inner, Buffer.from(c.declared, 'hex'))) === h;
-    }
+  if (!c) return { status: 'missing', content: null, data: [] };
+  const checked = checkContent(c, marketId, h);
+  if ('problem' in checked) {
+    d.log.debug('evidence content does not match its hash', { market: marketId.toString(), hash: h, problem: checked.problem });
+    return { status: 'mismatch', content: null, data: [] };
   }
-  if (!ok) return { status: 'mismatch', content: null };
-  d.state.contents.set(h, c);
-  return { status: 'ok', content: c };
+  d.state.contents.set(h, checked.content);
+  return { status: 'ok', content: checked.content, data: withData ? checked.data : [] };
 }
 
 /** Judges at most one item across this key's pots. */
@@ -204,7 +260,7 @@ async function judgePot(
       return 'skipped';
     }
 
-    const { status, content } = await contentOf(d, pot.marketId, target.item);
+    const { status, content, data } = await contentOf(d, pot.marketId, target.item, true);
     if (status !== 'ok' && now - Number(target.item.committedAt) < CONTENT_GRACE_SEC) {
       d.log.debug('waiting for the content of an evidence item', { ...ctx, status });
       return 'skipped';
@@ -218,24 +274,37 @@ async function judgePot(
       meta = m;
     }
 
+    // Earlier accepted items name their files (name, type, sha256); only the judged item's travel with their bytes.
     const earlier = [];
     for (const [k, { item }] of [...items.entries()].sort((a, b) => a[0] - b[0])) {
       if (k >= index || !item.judged || item.verdict !== VERDICT_NEW) continue;
       const c = await contentOf(d, pot.marketId, item);
-      if (c.content) earlier.push({ index: k, note: c.content.note, links: c.content.links });
+      if (c.content) {
+        earlier.push({ index: k, note: c.content.note, links: c.content.links, ...(c.content.files.length ? { files: c.content.files.map(aiFile) } : {}) });
+      }
     }
+    const files = content?.files ?? [];
 
     d.state.attempts.get(potKey)!.push(now);
     let decision;
     try {
       decision = await d.ai.judge({
         market: aiMarket(market, meta),
-        earlier,
-        item: content ? { index, note: content.note, links: content.links } : null,
+        earlier: earlier.slice(-MAX_AI_NOTES),
+        item: content
+          ? { index, note: content.note, links: content.links, ...(files.length ? { files: files.map((f, i) => ({ ...aiFile(f), data: data[i]! })) } : {}) }
+          : null,
         now: new Date(now * 1000).toISOString(),
       });
     } catch (e) {
       return fail(d, potKey, now, 'the AI judge failed', { ...ctx, error: (e as Error).message });
+    }
+    // The receipt says which files the judge saw, so the resolver must list every one, in order, read or not (a PDF or
+    // an image the model API refused is listed with read: false): one from before attached files would have judged
+    // the note alone.
+    const listed = Array.isArray(decision.files) ? decision.files : [];
+    if (files.length && (listed.length !== files.length || files.some((f, i) => listed[i]?.sha256 !== f.sha256 || typeof listed[i]?.read !== 'boolean'))) {
+      return fail(d, potKey, now, "the AI judge did not report reading the item's files", ctx);
     }
     const n = pot.n;
     if (!forecastOk(decision.pRefresh, n) || !forecastOk(decision.pAfter, n)) {
@@ -255,6 +324,9 @@ async function judgePot(
       model: decision.model,
       promptSha256: decision.promptSha256,
       sources: decision.sources,
+      // The item's files by their committed manifest (name, type, bytes, sha256; no bytes of the files) and whether the
+      // model read each, only when it has any, so the receipt of an item without files is what it always was.
+      ...(files.length ? { files: files.map((f, i) => ({ ...f, read: listed[i]!.read })) } : {}),
       answer: {
         verdict, pRefresh, pAfter, duplicateOf, contentStatus: status, refresh: decision.refresh, item: content ? decision.item : null,
       },

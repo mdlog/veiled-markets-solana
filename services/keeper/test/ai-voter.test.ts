@@ -57,6 +57,19 @@ beforeEach(async () => {
 });
 
 describe('voteDue', () => {
+  it('names a revealed item\'s files by name, type and sha256 (no bytes, no URL) and sends at most the last 40 items', async () => {
+    const files = [{ name: 'sol-close.csv', type: 'text/csv', bytes: 44, sha256: 'ab'.repeat(32), url: `/v1/evidence/${MARKET}/files/${'ab'.repeat(32)}` }];
+    api.views.set(MARKET.toString(), {
+      pot: { cutoff: CLOSE - 600 },
+      items: Array.from({ length: 42 }, (_, i) => ({ index: i, verdict: 1, judged: true, content: { ...content(i), ...(i === 41 ? { files } : {}) } })),
+    });
+    expect(await voteDue(deps())).toBe(1);
+    const evidence = ai.voteInputs[0]!.evidence;
+    expect(evidence.map((e) => e.index)).toEqual(Array.from({ length: 40 }, (_, k) => k + 2));
+    expect(evidence.at(-1)).toEqual({ index: 41, note: content(41).note, links: content(41).links, verdict: 1, files: [{ name: 'sol-close.csv', type: 'text/csv', sha256: 'ab'.repeat(32) }] });
+    expect(Object.keys(evidence[0]!)).toEqual(['index', 'note', 'links', 'verdict']);
+  });
+
   it('votes on a market with a pot at confidence ≥ 0.9: receipt stored first, its link as the evidence (≤ 300 bytes)', async () => {
     expect(await voteDue(deps())).toBe(1);
     expect(events).toEqual(['ai:vote', 'receipt:vote', 'send:vote']);

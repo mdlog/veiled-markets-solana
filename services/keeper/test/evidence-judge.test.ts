@@ -10,7 +10,7 @@ import {
 } from '../../../packages/sdk/src/venue/evidence.js';
 import { memoryLogger } from '../src/log.js';
 import {
-  content, FakeAi, FakeApi, FakeEvidenceChain, hex, judgeDecision, META_HASH, METADATA, PROGRAM, STATUS,
+  attach, content, FakeAi, FakeApi, FakeEvidenceChain, hex, judgeDecision, META_HASH, METADATA, PROGRAM, STATUS, type Content,
 } from './helpers/evidence-fake.js';
 
 const MARKET = 424_242n;
@@ -292,5 +292,173 @@ describe('judgeNext', () => {
     expect(await judgeNext(deps())).toBe('judged');
     expect(await judgeNext(deps())).toBe('idle');
     expect(ai.judgeInputs).toHaveLength(1);
+  });
+});
+
+describe('attached files', () => {
+  const CSV = Buffer.from('date,close\n2026-12-05,58.40\n2026-12-06,61.15\n');
+  const PDF = Buffer.from('%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
+  const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+  const withFiles = (i: number): Content => ({ ...content(i), files: [attach('sol-close.csv', CSV), attach('report.pdf', PDF)] });
+  /** Item 0 committed with `committed`, the API serving `served` under its hash. */
+  const commitAndServe = (committed: Content, served: Record<string, unknown>) => {
+    chain.addItem(MARKET, 0, committed, T0 - 600);
+    api.contents.set(`${MARKET}:${hex(evidenceContentHash({ market: MARKET.toString(), ...committed }))}`, served as never);
+  };
+  const expectMismatch = async () => {
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[0]!.item).toBeNull();
+    expect(judged(0).verdict).toBe(3);
+    const body = JSON.parse(api.receipts[0]!.body);
+    expect(body.answer.contentStatus).toBe('mismatch');
+    expect(Object.keys(body)).not.toContain('files');
+  };
+
+  it('an item with files: each is checked, sent to the resolver with its bytes, and the receipt names them by manifest; as an earlier item, by name only', async () => {
+    const c0 = withFiles(0);
+    chain.addItem(MARKET, 0, c0, T0 - 600);
+    api.addContent(MARKET, c0);
+    chain.addItem(MARKET, 1, content(1), T0 - 600);
+    api.addContent(MARKET, content(1));
+    expect(await judgeNext(deps())).toBe('judged');
+
+    const csv = { name: 'sol-close.csv', type: 'text/csv', sha256: sha(CSV) };
+    const pdf = { name: 'report.pdf', type: 'application/pdf', sha256: sha(PDF) };
+    expect(ai.judgeInputs[0]!.item).toEqual({
+      index: 0, note: c0.note, links: c0.links,
+      files: [{ ...csv, data: CSV.toString('base64') }, { ...pdf, data: PDF.toString('base64') }],
+    });
+    expect(judged(0)).toMatchObject({ index: 0, verdict: 1, pAfter: [7500, 2500, 0, 0] });
+    const r = api.receipts[0]!;
+    const body = JSON.parse(r.body);
+    expect(Object.keys(body)).toEqual(['v', 'kind', 'market', 'index', 'model', 'promptSha256', 'sources', 'files', 'answer', 'revealAt']);
+    expect(body.files).toEqual([
+      { name: csv.name, type: csv.type, bytes: CSV.length, sha256: csv.sha256, read: true },
+      { name: pdf.name, type: pdf.type, bytes: PDF.length, sha256: pdf.sha256, read: true },
+    ]);
+    expect(Object.keys(body.files[0])).toEqual(['name', 'type', 'bytes', 'sha256', 'read']);
+    expect(body.answer.contentStatus).toBe('ok');
+    expect(r.body).not.toContain(CSV.toString('base64'));
+    // The cache keeps checked content without the bytes.
+    expect(JSON.stringify([...state.contents.values()])).not.toContain(PDF.toString('base64'));
+
+    // Item 1 (no files) gets item 0 as earlier evidence, its files named without bytes; its own request and receipt
+    // are what they were before files existed.
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[1]!.earlier).toEqual([{ index: 0, note: c0.note, links: c0.links, files: [csv, pdf] }]);
+    expect(Object.keys(ai.judgeInputs[1]!.item!)).toEqual(['index', 'note', 'links']);
+    expect(Object.keys(JSON.parse(api.receipts[1]!.body))).toEqual(['v', 'kind', 'market', 'index', 'model', 'promptSha256', 'sources', 'answer', 'revealAt']);
+  });
+
+  it('a signed item that declares a model, with files: the manifest is checked inside the blind and the declaration', async () => {
+    const c = withFiles(0);
+    const blind = evidenceAuthorBlind(Keypair.generate().publicKey, c.salt);
+    const declared = evidenceDeclarationHash({ model: 'claude-sonnet-5-5', nonce: 'cc'.repeat(32) });
+    const committed = evidenceDeclaredHash(evidenceAuthoredHash(evidenceContentHash({ market: MARKET.toString(), ...c }), blind), declared);
+    chain.addItem(MARKET, 0, c, T0 - 600, { contentHash: committed });
+    api.contents.set(`${MARKET}:${hex(committed)}`, { ...c, blind: hex(blind), declared: hex(declared) });
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[0]!.item!.files!.map((f) => f.name)).toEqual(['sol-close.csv', 'report.pdf']);
+    expect(judged(0).verdict).toBe(1);
+    expect(JSON.stringify(ai.judgeInputs[0])).not.toContain(hex(declared));
+  });
+
+  it('a file whose bytes do not match its sha256 is a mismatch', async () => {
+    const c = withFiles(0);
+    const tampered = Buffer.from(CSV.toString().replace('61.15', '71.15'));
+    expect(tampered.length).toBe(CSV.length);
+    commitAndServe(c, { ...c, files: [{ ...c.files![0]!, data: tampered.toString('base64') }, c.files![1]!] });
+    await expectMismatch();
+  });
+
+  it('a file of another size than its manifest says is a mismatch', async () => {
+    const c = withFiles(0);
+    commitAndServe(c, { ...c, files: [{ ...c.files![0]!, data: Buffer.concat([CSV, Buffer.from('\n')]).toString('base64') }, c.files![1]!] });
+    await expectMismatch();
+  });
+
+  it('a manifest that does not match the committed hash is a mismatch: a file renamed, dropped, or added', async () => {
+    const c = withFiles(0);
+    commitAndServe(c, { ...c, files: [{ ...c.files![0]!, name: 'other.csv' }, c.files![1]!] });
+    await expectMismatch();
+  });
+
+  for (const [what, served] of [
+    ['served without its files', (c: Content) => ({ ...c, files: undefined })],
+    ['served with one file left out', (c: Content) => ({ ...c, files: [c.files![0]!] })],
+    ['a file without its bytes', (c: Content) => ({ ...c, files: [{ ...c.files![0]!, data: undefined }, c.files![1]!] })],
+    ['a file whose bytes are not base64', (c: Content) => ({ ...c, files: [{ ...c.files![0]!, data: '%%%%' }, c.files![1]!] })],
+    ['files that are not a list', (c: Content) => ({ ...c, files: 'sol-close.csv' })],
+  ] as const) {
+    it(`an item with files ${what} is a mismatch`, async () => {
+      const c = withFiles(0);
+      commitAndServe(c, served(c));
+      await expectMismatch();
+    });
+  }
+
+  it('an item served with files it never committed is a mismatch', async () => {
+    const c = content(0);
+    commitAndServe(c, { ...c, files: [attach('sol-close.csv', CSV)] });
+    await expectMismatch();
+  });
+
+  it('a committed file whose bytes are not of its type (a .pdf that is not a PDF) is a mismatch', async () => {
+    const html = Buffer.from('<html>not a pdf</html>');
+    const fake = { name: 'report.pdf', type: 'application/pdf', bytes: html.length, sha256: sha(html), data: html.toString('base64') };
+    const c = { ...content(0), files: [fake] };
+    commitAndServe(c, c);
+    await expectMismatch();
+  });
+
+  it('a resolver that does not list the files it read: nothing is stored or sent, the pot cools down', async () => {
+    const c = withFiles(0);
+    chain.addItem(MARKET, 0, c, T0 - 600);
+    api.addContent(MARKET, c);
+    ai.judgeAnswer = (input) => judgeDecision(input, { files: undefined });
+    expect(await judgeNext(deps())).toBe('skipped');
+    ai.judgeAnswer = (input) => judgeDecision(input, { files: [{ name: 'sol-close.csv', type: 'text/csv', sha256: sha(CSV), read: true }] });
+    clock.t += 301;
+    expect(await judgeNext(deps())).toBe('skipped');
+    expect(api.receipts).toHaveLength(0);
+    expect(chain.sent).toHaveLength(0);
+    // Asked again after the cool-down, with the bytes read again (the cache does not keep them).
+    const calls = api.contentCalls;
+    ai.judgeAnswer = (input) => judgeDecision(input);
+    clock.t += 601;
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(api.contentCalls).toBe(calls + 1);
+    expect(ai.judgeInputs.at(-1)!.item!.files).toHaveLength(2);
+  });
+
+  it('a file the model API refused (read: false) is accepted and the receipt says it was not read; a listing without read is not', async () => {
+    const c = withFiles(0);
+    chain.addItem(MARKET, 0, c, T0 - 600);
+    api.addContent(MARKET, c);
+    const unread = (input: Parameters<typeof judgeDecision>[0]) =>
+      judgeDecision(input, { verdict: 3, files: input.item!.files!.map(({ name, type, sha256 }) => ({ name, type, sha256, read: type !== 'application/pdf' })) });
+    // First a listing that leaves out `read`: refused, nothing stored or sent.
+    ai.judgeAnswer = (input) => judgeDecision(input, { files: input.item!.files!.map(({ name, type, sha256 }) => ({ name, type, sha256 }) as never) });
+    expect(await judgeNext(deps())).toBe('skipped');
+    expect(api.receipts).toHaveLength(0);
+    ai.judgeAnswer = unread;
+    clock.t += 301;
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(judged(0)).toMatchObject({ index: 0, verdict: 3, pAfter: [6000, 4000, 0, 0] });
+    const body = JSON.parse(api.receipts[0]!.body);
+    expect(body.files).toEqual([
+      { name: 'sol-close.csv', type: 'text/csv', bytes: CSV.length, sha256: sha(CSV), read: true },
+      { name: 'report.pdf', type: 'application/pdf', bytes: PDF.length, sha256: sha(PDF), read: false },
+    ]);
+  });
+
+  it('sends the resolver the last 40 earlier items, as it reads no more', async () => {
+    for (let i = 0; i < 42; i++) {
+      chain.addItem(MARKET, i, content(i), T0 - 600, i < 41 ? { judged: true, verdict: 1 } : {});
+      api.addContent(MARKET, content(i));
+    }
+    chain.setPot({ ...chain.pot(MARKET), judged: 41 });
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[0]!.earlier.map((e) => e.index)).toEqual(Array.from({ length: 40 }, (_, k) => k + 1));
   });
 });

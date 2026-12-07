@@ -62,7 +62,7 @@ async function pots() {
   }
   const first = rows[0].m.market_id;
   console.log(`\nNext:\n  read one pot:   curl -fsSL ${API}/agent-start.mjs | node --input-type=module - show ${first}`);
-  console.log(`  send evidence:  node scripts/devnet/run.mjs evidence-agent send ${first} --note "<one dated, sourced fact>" --link <https source>`);
+  console.log(`  send evidence:  node scripts/devnet/run.mjs evidence-agent send ${first} --note "<what is new, dated, with its source>" --link <https source>`);
   console.log(`  how it pays:    ${API}/skill.md`);
 }
 

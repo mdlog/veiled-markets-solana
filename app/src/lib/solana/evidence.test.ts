@@ -34,14 +34,21 @@ vi.mock('./private', async (importOriginal) => ({
   refreshNotes: async () => [],
 }));
 
-import { evidenceContentHash, evidenceDeltas } from '@veiled/sdk/venue/evidence';
+import { evidenceContentHash, evidenceDeltas, evidenceFileManifest } from '@veiled/sdk/venue/evidence';
+import { dropEvidenceFiles, loadEvidenceFiles } from './evidence-files';
 import {
+  EVIDENCE_FILE_ACCEPT,
   EVIDENCE_NOTE_MAX,
   authorLabel,
+  checkEvidenceFileList,
   checkEvidenceInput,
   duplicateOfReceipt,
   evidenceDue,
+  evidenceFileHref,
+  evidenceFileName,
   evidenceMarketOf,
+  flushEvidenceContent,
+  formatFileSize,
   invalidateEvidence,
   itemGains,
   itemPayouts,
@@ -55,6 +62,9 @@ import {
   type EvidenceViewWire,
   readEvidenceBoard,
   normalizeBoard,
+  ownEvidence,
+  ownEvidenceStatus,
+  readEvidenceFiles,
 } from './evidence';
 
 const MARKET = '6900538206191021275';
@@ -82,7 +92,22 @@ const QUOTE = (o: { amount: string; expected_output: string; relayer_fee: string
   ...o,
 });
 
-let posted: { url: string; body: { note: string; links: string[]; salt: string } }[] = [];
+type PostedBody = { note: string; links: string[]; salt: string; files?: { name: string; type: string; data: string }[] };
+let posted: { url: string; body: PostedBody }[] = [];
+/** What the content route answers; 200 stores the content. */
+let postStatus = 200;
+/**
+ * The hash the API's content route checks: each posted file decoded from base64 and run through evidenceFileManifest
+ * (its type must be the posted one), the manifest in the hash.
+ */
+function apiHash(body: PostedBody): string {
+  const files = (body.files ?? []).map((f) => {
+    const m = evidenceFileManifest(f.name, new Uint8Array(Buffer.from(f.data, 'base64')));
+    if (m.type !== f.type) throw new Error(`files: type ${f.type} is not ${m.type}`);
+    return m;
+  });
+  return hex(evidenceContentHash({ market: MARKET, note: body.note, links: body.links, salt: body.salt, ...(files.length ? { files } : {}) }));
+}
 function stubFetch(pot: EvidenceViewWire, quote: () => Response = () => new Response('{}', { status: 503 })) {
   posted = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -92,9 +117,10 @@ function stubFetch(pot: EvidenceViewWire, quote: () => Response = () => new Resp
     }
     if (init?.method === 'POST') {
       calls.push('post');
-      const body = JSON.parse(String(init.body));
+      const body = JSON.parse(String(init.body)) as PostedBody;
       posted.push({ url, body });
-      return new Response(JSON.stringify({ hash: hex(evidenceContentHash({ market: MARKET, ...body })), index: 3 }), { status: 200, headers: { 'content-type': 'application/json' } });
+      if (postStatus !== 200) return new Response('{}', { status: postStatus });
+      return new Response(JSON.stringify({ hash: apiHash(body), index: 3 }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     calls.push('get');
     return new Response(JSON.stringify(pot), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -106,8 +132,12 @@ beforeEach(() => {
   invalidateEvidence();
   calls.length = 0;
   committed.length = 0;
+  postStatus = 200;
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe('sendEvidence: hash first, commit on chain, then the content', () => {
   it('commits the hash of the exact content it then posts, and posts only after the commit', async () => {
@@ -144,13 +174,168 @@ describe('sendEvidence: hash first, commit on chain, then the content', () => {
 });
 
 describe('checkEvidenceInput', () => {
-  it('takes a note up to 2,000 characters and up to two https links', () => {
+  it('takes a note up to 6,000 characters and up to two https links', () => {
+    expect(EVIDENCE_NOTE_MAX).toBe(6_000);
     expect(checkEvidenceInput({ note: 'A short, clear note.', links: [] })).toBeNull();
     expect(checkEvidenceInput({ note: 'x'.repeat(EVIDENCE_NOTE_MAX), links: ['https://a.example/1', 'https://b.example/2'] })).toBeNull();
     expect(checkEvidenceInput({ note: '   ', links: [] })).toMatch(/Write/);
-    expect(checkEvidenceInput({ note: 'x'.repeat(EVIDENCE_NOTE_MAX + 1), links: [] })).toMatch(/2,000/);
+    expect(checkEvidenceInput({ note: 'x'.repeat(EVIDENCE_NOTE_MAX + 1), links: [] })).toMatch(/6,000/);
     expect(checkEvidenceInput({ note: 'ok note', links: ['http://plain.example'] })).toMatch(/https/);
     expect(checkEvidenceInput({ note: 'ok note', links: ['https://a.example', 'https://b.example', 'https://c.example'] })).toMatch(/two links/);
+  });
+});
+
+const enc = (t: string) => new TextEncoder().encode(t);
+const CSV = enc('date,close\n2026-12-06,61.15\n2026-12-07,62.40\n');
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+const PDF = enc('%PDF-1.7\n1 0 obj << >> endobj\n');
+const file = (name: string, data: Uint8Array) => new File([data as BlobPart], name);
+const NOTE = '1. 6 Dec 2026: Pyth SOL/USD closed at 61.15 (attached CSV, my own export). 2. The rules settle on the 7 Dec close.';
+const ITEM_ID = '4698460035404779765';
+
+describe('attached files: committed by their manifest, sent base64, kept until stored', () => {
+  it('commits the hash with the files’ manifest and posts each file base64, after the commit', async () => {
+    stubFetch(wirePot());
+    const r = await sendEvidence({ marketId: MARKET, note: NOTE, links: ['https://pyth.network/price-feeds/crypto-sol-usd'], files: [file('sol close.csv', CSV), file('chart.png', PNG)] });
+    expect(r).toMatchObject({ index: 3, contentSent: true, filesKept: true });
+    expect(calls.indexOf('post')).toBeGreaterThan(calls.indexOf('engine:commit'));
+    const body = posted[0]!.body;
+    // The name is sent as the API takes it ("sol close.csv" → "sol_close.csv"); the bytes base64, exactly as read.
+    expect(body.files).toEqual([
+      { name: 'sol_close.csv', type: 'text/csv', data: Buffer.from(CSV).toString('base64') },
+      { name: 'chart.png', type: 'image/png', data: Buffer.from(PNG).toString('base64') },
+    ]);
+    // The hash on chain is the SDK's hash of the content with the manifest: what the API recomputes from the body.
+    const manifest = [evidenceFileManifest('sol_close.csv', CSV), evidenceFileManifest('chart.png', PNG)];
+    const want = evidenceContentHash({ market: MARKET, note: body.note, links: body.links, salt: body.salt, files: manifest });
+    expect(hex(committed[0]!.contentHash!)).toBe(hex(want));
+    expect(hex(committed[0]!.contentHash!)).toBe(apiHash(body));
+    // Without the files it would be another hash: a file cannot be dropped or swapped after the commit.
+    expect(hex(want)).not.toBe(hex(evidenceContentHash({ market: MARKET, note: body.note, links: body.links, salt: body.salt })));
+    // Stored, so the bytes are gone from this browser.
+    expect(await loadEvidenceFiles(hex(want))).toBeNull();
+    expect(ownEvidenceStatus(ITEM_ID)).toBe('stored');
+  });
+
+  it('an item without files posts and hashes as before (no "files" key)', async () => {
+    stubFetch(wirePot());
+    await sendEvidence({ marketId: MARKET, note: NOTE, links: [], files: [] });
+    expect(posted[0]!.body).not.toHaveProperty('files');
+    expect(ownEvidence(ITEM_ID)).not.toHaveProperty('files');
+  });
+
+  it('refuses a bad file before reading the pot, proving or relaying anything', async () => {
+    stubFetch(wirePot());
+    const refused = async (files: File[], why: RegExp) => {
+      await expect(sendEvidence({ marketId: MARKET, note: NOTE, links: [], files })).rejects.toThrow(why);
+      expect(calls).toEqual([]);
+    };
+    await refused([file('report.pdf', enc('<html>not a pdf</html>'))], /PDF files must start with %PDF-/);
+    await refused([file('a.csv', CSV), file('b.csv', CSV), file('c.csv', CSV)], /at most 2 files/);
+    await refused([file('big.txt', new Uint8Array(1_048_577).fill(0x61))], /1 MiB at most/);
+    await refused([file('page.html', enc('<p>'))], /cannot be attached/);
+    await refused([file('fake.png', enc('png'))], /not a PNG image/);
+    await refused([file('data.json', enc('{"a":'))], /not valid JSON/);
+    await refused([file('empty.txt', new Uint8Array(0))], /empty/);
+    await refused([file('x.csv', CSV), file('X.CSV', CSV)], /Two files are named/);
+    expect(posted).toEqual([]);
+    expect(localStorage.getItem('veiled:evidence:v1')).toBeNull();
+  });
+
+  it('keeps only the manifest in localStorage, never the bytes', async () => {
+    stubFetch(wirePot());
+    const big = new Uint8Array(200_000).fill(0x61);
+    await sendEvidence({ marketId: MARKET, note: NOTE, links: [], files: [file('table.txt', big), file('scan.pdf', PDF)] });
+    const raw = localStorage.getItem('veiled:evidence:v1')!;
+    expect(raw.length).toBeLessThan(2_000);
+    expect(raw).not.toContain(Buffer.from(PDF).toString('base64'));
+    const saved = JSON.parse(raw)[ITEM_ID];
+    expect(saved.content.files).toEqual([evidenceFileManifest('table.txt', big), evidenceFileManifest('scan.pdf', PDF)]);
+    for (const f of saved.content.files) expect(Object.keys(f)).toEqual(['name', 'type', 'bytes', 'sha256']);
+    expect(ownEvidence(ITEM_ID)?.files?.map((f) => f.name)).toEqual(['table.txt', 'scan.pdf']);
+  });
+
+  it('a failed post keeps the bytes for the retry, which sends them and then drops them', async () => {
+    stubFetch(wirePot());
+    postStatus = 503;
+    vi.useFakeTimers();
+    const sending = sendEvidence({ marketId: MARKET, note: NOTE, links: [], files: [file('scan.pdf', PDF)] });
+    await vi.runAllTimersAsync();
+    const r = await sending;
+    vi.useRealTimers();
+    // No IndexedDB here: the bytes are in this tab's memory only, and the notice says so.
+    expect(r).toMatchObject({ contentSent: false, filesKept: false, index: -1 });
+    expect(ownEvidenceStatus(ITEM_ID)).toBe('pending');
+    const hash = hex(committed[0]!.contentHash!);
+    expect(await loadEvidenceFiles(hash)).toEqual([{ name: 'scan.pdf', type: 'application/pdf', data: PDF }]);
+    // The next visit sends the content again, with the file.
+    postStatus = 200;
+    posted = [];
+    expect(await flushEvidenceContent(MARKET)).toBe(1);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.body.files).toEqual([{ name: 'scan.pdf', type: 'application/pdf', data: Buffer.from(PDF).toString('base64') }]);
+    expect(ownEvidenceStatus(ITEM_ID)).toBe('stored');
+    expect(await loadEvidenceFiles(hash)).toBeNull();
+    expect(await flushEvidenceContent(MARKET)).toBe(0);
+  });
+
+  it('a retry whose bytes are gone marks the item "content not stored" instead of losing it silently', async () => {
+    stubFetch(wirePot());
+    postStatus = 503;
+    vi.useFakeTimers();
+    const sending = sendEvidence({ marketId: MARKET, note: NOTE, links: [], files: [file('sol.csv', CSV)] });
+    await vi.runAllTimersAsync();
+    await sending;
+    vi.useRealTimers();
+    // Another tab, or site data cleared: the manifest is still in localStorage, the bytes are not.
+    await dropEvidenceFiles(hex(committed[0]!.contentHash!));
+    postStatus = 200;
+    posted = [];
+    expect(await flushEvidenceContent(MARKET)).toBe(1);
+    // Nothing posted (the hash needs the bytes), and the item says why.
+    expect(posted).toEqual([]);
+    expect(ownEvidenceStatus(ITEM_ID)).toBe('files-lost');
+    expect(ownEvidence(ITEM_ID)?.files?.[0]?.name).toBe('sol.csv');
+    expect(await flushEvidenceContent(MARKET)).toBe(0);
+  });
+
+  it('names a picked file as the API takes it, and checks the list in plain words', async () => {
+    expect(EVIDENCE_FILE_ACCEPT).toBe('.csv,.txt,.json,.pdf,.png,.jpg,.jpeg');
+    expect(evidenceFileName('Screenshot 2026-12-07 at 10.00.00.png')).toBe('Screenshot_2026-12-07_at_10.00.00.png');
+    expect(evidenceFileName('.hidden (1).CSV')).toBe('hidden_1_.CSV');
+    expect(evidenceFileName('ü.pdf')).toBe('file.pdf');
+    expect(evidenceFileName(`${'a'.repeat(140)}.jpeg`)).toBe(`${'a'.repeat(95)}.jpeg`);
+    expect(checkEvidenceFileList([{ name: 'a.csv', size: 10 }, { name: 'b.jpg', size: 1_048_576 }])).toBeNull();
+    expect(checkEvidenceFileList([{ name: 'a.csv', size: 10 }, { name: 'b.csv', size: 10 }, { name: 'c.csv', size: 10 }])).toBe('Attach at most 2 files.');
+    expect(checkEvidenceFileList([{ name: 'b.png', size: 2_000_000 }])).toBe('"b.png" is 1.91 MiB: a file can be 1 MiB at most.');
+    expect(checkEvidenceFileList([{ name: 'deck.pptx', size: 10 }])).toMatch(/CSV, text, JSON, PDF, PNG or JPEG/);
+    expect(formatFileSize(1)).toBe('1 byte');
+    expect(formatFileSize(900)).toBe('900 bytes');
+    expect(formatFileSize(2_048)).toBe('2.0 KiB');
+    expect(formatFileSize(300_000)).toBe('293 KiB');
+    expect(formatFileSize(1_048_576)).toBe('1.00 MiB');
+    await expect(readEvidenceFiles([file('t.txt', Uint8Array.from([0xc3, 0x28]))])).rejects.toThrow(/UTF-8/);
+    await expect(readEvidenceFiles([file('scan.jpg', PNG)])).rejects.toThrow(/not a JPEG image/);
+    const ok = await readEvidenceFiles([file('scan.jpeg', Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))]);
+    expect(ok.manifest[0]).toMatchObject({ name: 'scan.jpeg', type: 'image/jpeg', bytes: 4 });
+  });
+
+  it('reads revealed files with their URL on the API, and links only the API’s file paths', () => {
+    const sha = 'ab'.repeat(32);
+    const wire = wirePot({ items: 1, revealed: true });
+    const files = [{ name: 'sol.csv', type: 'text/csv', bytes: 46, sha256: sha, url: `/v1/evidence/${MARKET}/files/${sha}` }];
+    wire.items = [{
+      index: 0, itemId: '1', address: 'Item1111', contentHash: 'cd'.repeat(32), committedAt: nowSec() - 60, committedSlot: 1, tx: null, stake: '5000000',
+      verdict: 0, judged: false, pRefresh: null, pAfter: null, delta: ['0', '0'], receiptHash: null, claimed: false, prepaid: '0', advance: '0',
+      content: { note: 'a fact', links: [], salt: 'ef'.repeat(32), files },
+    }];
+    const got = parseEvidenceView(wire).items[0]!.content!.files!;
+    expect(got).toEqual(files);
+    expect(evidenceFileHref(got[0]!)).toBe(`/v1/evidence/${MARKET}/files/${sha}`);
+    // Not public yet (this browser's own manifest), or not the API's path: no link.
+    expect(evidenceFileHref({ ...got[0]!, url: undefined })).toBeNull();
+    expect(evidenceFileHref({ ...got[0]!, url: 'javascript:alert(1)' })).toBeNull();
+    expect(evidenceFileHref({ ...got[0]!, url: 'https://elsewhere.example/x.csv' })).toBeNull();
   });
 });
 

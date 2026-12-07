@@ -10,11 +10,13 @@
 // resolver votes on a pot's market once its trading has closed, with a receipt link in the vote's evidence.
 import type { QuoteResponse } from '@veiled/sdk/api/types';
 import {
-  evidenceAdvanceDue, evidenceClaimPayout, evidenceContentHash, evidenceDeltas, evidenceItemAddress, evidencePotAddress,
+  EVIDENCE_LIMITS, evidenceAdvanceDue, evidenceClaimPayout, evidenceContentHash, evidenceDeltas, evidenceFileManifest, evidenceItemAddress,
+  evidencePotAddress, type EvidenceFile,
 } from '@veiled/sdk/venue/evidence';
 import { FEATURES } from '../config';
 import { DataError } from '../errors';
 import type { EvidenceViewWire } from '../evidence';
+import { base64ToBytes } from '../evidence-files';
 import { toHex } from '../hex';
 import { mockChain } from './chain';
 import { AI_RECEIPT_BASE, MOCK_AI_VOTER, fedVoteReceipt, judgeReceiptBody, receiptHash, voteReceiptBody } from './ai-voter';
@@ -86,7 +88,8 @@ interface MockItem {
   claimed: boolean;
   /** The advance taken (micro-USDC, decimal; design §3.5). */
   prepaid?: string;
-  content?: { note: string; links: string[]; salt: string };
+  /** Attached files by their manifest only: the demo keeps their bytes in this tab's memory (mockEvidenceFileHref). */
+  content?: { note: string; links: string[]; salt: string; files?: EvidenceFile[] };
   /** When the content arrived (the judge reads it MOCK_JUDGE_DELAY later). */
   contentAt?: number;
 }
@@ -301,7 +304,7 @@ export function mockEvidenceTick(at = now()): void {
       const ready = it.content ? at - (it.contentAt ?? it.committedAt) >= MOCK_JUDGE_DELAY : at - it.committedAt >= UNVERIFIABLE_AFTER;
       if (!ready) break;
       const before = pot.forecast.slice();
-      const fresh = !!it.content && (it.content.links.length > 0 || it.content.note.length >= 20);
+      const fresh = !!it.content && (it.content.links.length > 0 || (it.content.files?.length ?? 0) > 0 || it.content.note.length >= 20);
       it.verdict = !it.content ? 3 : fresh ? 1 : 4;
       it.pRefresh = before;
       it.pAfter = it.verdict === 1 ? toward(before, pot.truth, 1500) : before;
@@ -405,24 +408,69 @@ export function mockEvidenceView(marketId: string): EvidenceViewWire {
         claimed: x.claimed,
         prepaid: x.prepaid ?? '0',
         advance: String(advanceOf(x, n)),
-        ...(revealed && x.content ? { content: x.content } : {}),
+        ...(revealed && x.content
+          ? {
+              content: x.content.files?.length
+                ? { ...x.content, files: x.content.files.map((f) => ({ ...f, url: `/v1/evidence/${marketId}/files/${f.sha256}` })) }
+                : x.content,
+            }
+          : {}),
       })),
   };
 }
 
-/** POST /v1/evidence/:marketId/content: taken only for an item of that market with that hash (null = the API's 404). */
-export function mockEvidencePostContent(marketId: string, c: { note: string; links: string[]; salt: string }): { hash: string; index: number } | null {
-  if (c.note.length > 2000 || c.links.length > 2 || c.links.some((l) => !/^https:\/\//.test(l)) || !/^[0-9a-f]{64}$/.test(c.salt)) {
-    throw new DataError('unknown', 'The API refused this content (a note up to 2,000 characters, up to two https links).');
+/** The bytes of the files posted in this tab, by sha256, and the object URLs the demo opens them at. */
+const fileBytes = new Map<string, { type: string; data: Uint8Array }>();
+const fileHrefs = new Map<string, string>();
+
+/** Where the demo opens a published file: this tab's copy of its bytes, or null once the tab no longer has them. */
+export function mockEvidenceFileHref(sha256: string): string | null {
+  const hit = fileHrefs.get(sha256);
+  if (hit) return hit;
+  const f = fileBytes.get(sha256);
+  if (!f || typeof URL.createObjectURL !== 'function') return null;
+  const href = URL.createObjectURL(new Blob([f.data as BlobPart], { type: f.type }));
+  fileHrefs.set(sha256, href);
+  return href;
+}
+
+/**
+ * POST /v1/evidence/:marketId/content, with its body as the app sends it: taken only for an item of that market with
+ * that hash (null = the API's 404). Each file is decoded and checked as the API does (evidenceFileManifest; its type
+ * must be the posted one), and the hash is checked with the manifest included.
+ */
+export function mockEvidencePostContent(
+  marketId: string,
+  c: { note: string; links: string[]; salt: string; files?: { name: string; type: string; data: string }[] },
+): { hash: string; index: number } | null {
+  const posted = c.files ?? [];
+  if (
+    c.note.length > EVIDENCE_LIMITS.NOTE_CHARS || c.links.length > EVIDENCE_LIMITS.LINKS || c.links.some((l) => !/^https:\/\//.test(l))
+    || !/^[0-9a-f]{64}$/.test(c.salt) || posted.length > EVIDENCE_LIMITS.FILES
+  ) {
+    throw new DataError('unknown', 'The API refused this content (a note up to 6,000 characters, up to two https links and up to two files).');
   }
-  const hash = toHex(evidenceContentHash({ market: marketId, ...c }));
+  const decoded = posted.map((f) => {
+    try {
+      const data = base64ToBytes(f.data);
+      const m = evidenceFileManifest(f.name, data);
+      if (m.type !== f.type) throw new Error('type');
+      return { m, data };
+    } catch {
+      throw new DataError('unknown', `The API refused the file "${f.name}".`);
+    }
+  });
+  const files = decoded.map((d) => d.m);
+  const content = { note: c.note, links: c.links, salt: c.salt, ...(files.length ? { files } : {}) };
+  const hash = toHex(evidenceContentHash({ market: marketId, ...content }));
   return updateEvidence((s) => {
     const it = s.items.find((x) => x.marketId === marketId && x.contentHash === hash);
     if (!it) return null;
     if (!it.content) {
-      it.content = { note: c.note, links: c.links, salt: c.salt };
+      it.content = content;
       it.contentAt = now();
     }
+    for (const d of decoded) fileBytes.set(d.m.sha256, { type: d.m.type, data: d.data });
     return { hash, index: it.index };
   });
 }

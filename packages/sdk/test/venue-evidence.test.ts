@@ -163,6 +163,70 @@ describe('evidence ids and content hash', () => {
   });
 });
 
+describe('evidence files (attachments committed by sha256)', () => {
+  const enc = (t: string) => new TextEncoder().encode(t);
+  const salt = '00'.repeat(32);
+  const base = { market: '1', note: 'n', links: [] as string[], salt };
+
+  it('an item without files hashes exactly as before (no "files" key, also for an empty list)', () => {
+    expect(evidence.evidenceContentJson(base)).toBe('{"v":1,"market":"1","note":"n","links":[],"salt":"' + salt + '"}');
+    expect(evidenceContentHash({ ...base, files: [] })).toEqual(evidenceContentHash(base));
+    expect(bytesToHex(evidenceContentHash({ market: '1', note: '', links: [], salt, files: [] }))).toBe(
+      '18d0518fac7860cc4f362376c5a744b074d864b913d0a2fe2c19f2b6882532e6',
+    );
+  });
+
+  it('the manifest commits each file by name, type, size and sha256, in the canonical key order', () => {
+    const csv = enc('date,value\n2026-12-06,61.15\n');
+    const f = evidence.evidenceFileManifest('sol-close.csv', csv);
+    expect(f).toEqual({ name: 'sol-close.csv', type: 'text/csv', bytes: csv.length, sha256: createHash('sha256').update(csv).digest('hex') });
+    const json = evidence.evidenceContentJson({ ...base, files: [{ sha256: f.sha256, bytes: f.bytes, type: f.type, name: f.name }] });
+    expect(json).toBe(`{"v":1,"market":"1","note":"n","links":[],"salt":"${salt}","files":[{"name":"sol-close.csv","type":"text/csv","bytes":${csv.length},"sha256":"${f.sha256}"}]}`);
+    const h = evidenceContentHash({ ...base, files: [f] });
+    expect(bytesToHex(h)).toBe(createHash('sha256').update(json).digest('hex'));
+    // A different file, or the same file under another name, is another hash.
+    expect(evidenceContentHash({ ...base, files: [evidence.evidenceFileManifest('sol-close.csv', enc('date,value\n2026-12-06,61.16\n'))] })).not.toEqual(h);
+    expect(evidenceContentHash({ ...base, files: [{ ...f, name: 'other.csv' }] })).not.toEqual(h);
+  });
+
+  it('types come from the extension and the bytes must match them', () => {
+    expect(evidence.evidenceFileType('A.CSV')).toBe('text/csv');
+    expect(evidence.evidenceFileType('scan.jpeg')).toBe('image/jpeg');
+    expect(evidence.evidenceFileType('page.html')).toBeNull();
+    expect(evidence.evidenceFileManifest('r.pdf', enc('%PDF-1.7\n…')).type).toBe('application/pdf');
+    expect(evidence.evidenceFileManifest('c.png', Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]))).toMatchObject({ type: 'image/png', bytes: 9 });
+    expect(evidence.evidenceFileManifest('c.jpg', Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))).toMatchObject({ type: 'image/jpeg' });
+    expect(() => evidence.evidenceFileManifest('r.pdf', enc('<html>'))).toThrow(/PDF/);
+    expect(() => evidence.evidenceFileManifest('c.png', enc('png'))).toThrow(/PNG/);
+    expect(() => evidence.evidenceFileManifest('d.json', enc('{"a":'))).toThrow(/JSON/);
+    expect(() => evidence.evidenceFileManifest('t.txt', Uint8Array.from([0xc3, 0x28]))).toThrow(/UTF-8/);
+    expect(() => evidence.evidenceFileManifest('t.txt', Uint8Array.from([0x61, 0x00]))).toThrow(/NUL/);
+    expect(() => evidence.evidenceFileManifest('x.svg', enc('<svg/>'))).toThrow(/attach/);
+    expect(() => evidence.evidenceFileManifest('../x.csv', enc('a'))).toThrow(/file name/);
+    expect(() => evidence.evidenceFileManifest('e.txt', new Uint8Array(0))).toThrow(/bytes/);
+    expect(() => evidence.evidenceFileManifest('big.txt', new Uint8Array(evidence.EVIDENCE_LIMITS.FILE_BYTES + 1).fill(0x61))).toThrow(/bytes/);
+    expect(evidence.evidenceFileManifest('max.txt', new Uint8Array(evidence.EVIDENCE_LIMITS.FILE_BYTES).fill(0x61)).bytes).toBe(1_048_576);
+  });
+
+  it('checkEvidenceFiles takes a well-formed manifest of at most two files and refuses the rest', () => {
+    const a = evidence.evidenceFileManifest('a.csv', enc('x'));
+    const b = evidence.evidenceFileManifest('b.txt', enc('y'));
+    expect(() => evidence.checkEvidenceFiles([a, b])).not.toThrow();
+    expect(() => evidence.checkEvidenceFiles([])).not.toThrow();
+    expect(() => evidence.checkEvidenceFiles([a, b, { ...a, name: 'c.csv' }])).toThrow(/at most 2/);
+    expect(() => evidence.checkEvidenceFiles([a, { ...a, name: 'A.CSV', type: 'text/csv' }])).toThrow(/repeats/);
+    expect(() => evidence.checkEvidenceFiles([{ ...a, type: 'text/plain' }])).toThrow(/type/);
+    expect(() => evidence.checkEvidenceFiles([{ ...a, bytes: 0 }])).toThrow(/bytes/);
+    expect(() => evidence.checkEvidenceFiles([{ ...a, sha256: 'AB'.repeat(32) }])).toThrow(/sha256/);
+    expect(() => evidence.checkEvidenceFiles([{ ...a, data: 'x' }])).toThrow(/unknown field/);
+    expect(() => evidence.checkEvidenceFiles('a.csv')).toThrow(/list/);
+  });
+
+  it('limits: a 6,000-character note, 2 links, 2 files of 1 MiB', () => {
+    expect(evidence.EVIDENCE_LIMITS).toMatchObject({ NOTE_CHARS: 6_000, LINKS: 2, LINK_CHARS: 500, FILES: 2, FILE_BYTES: 1_048_576 });
+  });
+});
+
 // ------------------------------------------------------------------ Task 4: constants, PDAs, decoders, builders
 
 describe('evidence constants and PDAs', () => {

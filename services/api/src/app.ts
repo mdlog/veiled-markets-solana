@@ -67,7 +67,7 @@ import { oracleOf } from './venue/oracle.js';
 import { quoteVenue, VENUE_QUOTE_ACTIONS, VenueQuoteError, withSlippage, type VenueQuoteAction } from './venue/quote.js';
 import type { VenueLaunchAccount, VenueState } from './venue/state.js';
 import type { LivePrices } from './venue/hermes.js';
-import { parseHash, parseMarketId, type EvidenceService } from './venue/evidence.js';
+import { EVIDENCE_LIMITS, evidenceFileHeaders, parseHash, parseMarketId, type EvidenceService } from './venue/evidence.js';
 import { explorerTx, launchRateLimited, parseLaunchProposal } from './venue/propose.js';
 import {
   breaksStandards, StandardsBudget, standardsInput, standardsRateLimited, standardsUnavailable, StandardsUnavailable, type StandardsChecker,
@@ -1242,12 +1242,22 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // The pot, its forecast path and items, read from chain; content (with its salt) only once now ≥ cutoff.
   app.get('/v1/evidence/:marketId', async (req) => evidenceOf().view(parseMarketId((req.params as { marketId: string }).marketId)));
 
-  // Content after its commit: accepted only for an item of that market already on chain with that hash.
-  app.post('/v1/evidence/:marketId/content', async (req, reply) => {
+  // Content after its commit: accepted only for an item of that market already on chain with that hash. Its own body
+  // limit (3.5 MiB): up to two attached files of 1 MiB come base64 in the body.
+  app.post('/v1/evidence/:marketId/content', { bodyLimit: EVIDENCE_LIMITS.CONTENT_BODY_BYTES }, async (req, reply) => {
     const ev = evidenceOf();
     const r = await ev.postContent(parseMarketId((req.params as { marketId: string }).marketId), req.body);
     reply.status(r.created ? 201 : 200);
     return { hash: r.hash, index: r.index };
+  });
+
+  // An attached file, from its pot's cutoff (404 file_not_found before it, whether or not the file exists): the bytes
+  // under the stored type, with headers that keep a browser from running or sniffing them.
+  app.get('/v1/evidence/:marketId/files/:sha256', async (req, reply) => {
+    const p = req.params as { marketId: string; sha256: string };
+    const f = await evidenceOf().file(parseMarketId(p.marketId), parseHash(p.sha256, 'sha256'));
+    reply.headers(evidenceFileHeaders(f));
+    return reply.send(Buffer.from(f.data));
   });
 
   // Evidence handles (optional): a name for an ed25519 key that signs items, first come and never changed.

@@ -7,11 +7,12 @@
 // own API accepts — the server-side-fallback beta plus `fallbacks`, and the `effort` in `output_config` — are sent
 // only when the base URL is Anthropic's; other hosts get a plain structured-outputs request (see isAnthropicBaseUrl).
 // Each call asks for JSON in the caller's schema (structured outputs) at medium effort, set explicitly (Sonnet 5.5's own
-// default is high); the request sends no `thinking`, so the model thinks adaptively, and effort is how much. A refusal
-// that remains is ModelRefusal; an API error, an answer cut off at the token limit, or one that is not JSON is
-// ModelFailure.
+// default is high); the request sends no `thinking`, so the model thinks adaptively, and effort is how much. A request
+// with attachments (the AI judge's PDFs and images of an evidence item) sends them as document and image blocks before
+// the text; every other request's user message is the plain text, as before. A refusal that remains is ModelRefusal;
+// an API error, an answer cut off at the token limit, or one that is not JSON is ModelFailure.
 import Anthropic, { APIError } from '@anthropic-ai/sdk';
-import { ModelFailure, ModelRefusal, type ModelCall } from './market-ai.js';
+import { ModelFailure, ModelRefusal, type ModelCall, type ModelRequest } from './market-ai.js';
 
 export const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 /** The Anthropic API base URL the official SDK uses when no other base URL is given. */
@@ -29,9 +30,18 @@ export function isAnthropicBaseUrl(baseURL: string | undefined): boolean {
   return baseURL.replace(/\/+$/, '').toLowerCase() === ANTHROPIC_BASE_URL;
 }
 
+/**
+ * The user message's content: the plain text, exactly as before, unless the request attaches files (the AI judge's
+ * PDFs and images); then those content blocks, in order, followed by the text block.
+ */
+function userContent(req: Pick<ModelRequest, 'user' | 'attachments'>): string | Anthropic.Beta.BetaContentBlockParam[] {
+  if (!req.attachments?.length) return req.user;
+  return [...req.attachments, { type: 'text', text: req.user }];
+}
+
 /** The beta.messages.create params for `req`, without the Anthropic-only options when the host is not Anthropic's. */
 export function buildMessageParams(
-  req: { system: string; user: string; schema: Record<string, unknown> },
+  req: Pick<ModelRequest, 'system' | 'user' | 'schema' | 'attachments'>,
   model: string,
   baseURL: string | undefined,
 ): CreateParams {
@@ -43,17 +53,19 @@ export function buildMessageParams(
       betas: [FALLBACK_BETA as Anthropic.Beta.AnthropicBeta],
       fallbacks: 'default',
       system: req.system,
-      messages: [{ role: 'user', content: req.user }],
+      messages: [{ role: 'user', content: userContent(req) }],
       output_config: { effort: 'medium', format },
     };
   }
   // An Anthropic-compatible endpoint: no server-side-fallback beta, no `fallbacks`, no `effort`. The json_schema
-  // format stays, because the callers parse the answer against it and compatible muse-* endpoints serve it.
+  // format stays, because the callers parse the answer against it and compatible muse-* endpoints serve it. Attached
+  // files go as the same document and image blocks: the Messages API's own shapes, which a compatible host takes; one
+  // that cannot read them answers an error, a ModelFailure (the keeper's judge retries the item later).
   return {
     model,
     max_tokens: MAX_TOKENS,
     system: req.system,
-    messages: [{ role: 'user', content: req.user }],
+    messages: [{ role: 'user', content: userContent(req) }],
     output_config: { format },
   };
 }
@@ -63,13 +75,15 @@ export function anthropicModel(
   client?: MessagesClient,
 ): ModelCall {
   const messages = client ?? new Anthropic({ apiKey: cfg.apiKey, baseURL: cfg.baseURL, maxRetries: 1, timeout: TIMEOUT_MS }).beta.messages;
-  return async ({ system, user, schema }) => {
+  return async (req) => {
     const started = Date.now();
     let message: Anthropic.Beta.BetaMessage;
     try {
-      message = await messages.create(buildMessageParams({ system, user, schema }, cfg.model, cfg.baseURL));
+      message = await messages.create(buildMessageParams(req, cfg.model, cfg.baseURL));
     } catch (e) {
-      if (e instanceof APIError) throw new ModelFailure(`Anthropic API: ${e.status ?? 'no response'} ${e.message}`);
+      // The status goes along (undefined for a connection error or a timeout): the judge tells a request the API refused
+      // (4xx) from one that may pass later.
+      if (e instanceof APIError) throw new ModelFailure(`Anthropic API: ${e.status ?? 'no response'} ${e.message}`, e.status);
       throw e;
     }
     const usage = message.usage;

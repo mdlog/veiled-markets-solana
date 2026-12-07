@@ -18,10 +18,13 @@ function fakeFetch(answer: (url: string) => { status: number; body?: unknown }) 
 }
 const header = (c: Call, name: string) => new Headers(c.init.headers).get(name);
 
+const FILE = { name: 'a.csv', type: 'text/csv', bytes: 2, sha256: 'ab'.repeat(32), data: 'YSw=' };
+
 describe('HttpEvidenceApi', () => {
   it('sends x-evidence-token to the internal routes only; 404 is null; other errors throw without the token', async () => {
     const { f, calls } = fakeFetch((url) => {
       if (url.includes('/content/aa')) return { status: 200, body: { hash: 'aa', note: 'n', links: [], salt: 's', marketId: '1' } };
+      if (url.includes('/content/cc')) return { status: 200, body: { hash: 'cc', note: 'n', links: [], salt: 's', marketId: '1', files: [FILE] } };
       if (url.includes('/content/')) return { status: 404, body: { error: 'evidence_content_not_found' } };
       if (url.endsWith('/internal/receipts')) return { status: 201, body: { created: true } };
       if (url.includes('/v1/venue/metadata/')) return { status: 200, body: { hash: 'm', metadata: { question: 'q', outcomeLabels: ['a', 'b'] } } };
@@ -30,6 +33,9 @@ describe('HttpEvidenceApi', () => {
     });
     const api = new HttpEvidenceApi('http://127.0.0.1:8787/', 'tok-0123456789abcdef', f);
     expect(await api.content('1', 'aa')).toEqual({ note: 'n', links: [], salt: 's' });
+    // An item's files pass through as served (name, type, bytes, sha256 and the bytes as base64): the judge checks them.
+    expect(await api.content('1', 'cc')).toEqual({ note: 'n', links: [], salt: 's', files: [FILE] });
+    calls.splice(1, 1);
     expect(await api.content('1', 'bb')).toBeNull();
     await api.postReceipt({ hash: 'h', kind: 'evidence', marketId: '1', revealAt: 5, body: '{}' });
     expect(await api.metadata('m')).toEqual({ question: 'q', outcomeLabels: ['a', 'b'] });
@@ -51,6 +57,11 @@ describe('HttpEvidenceAi', () => {
     const ai = new HttpEvidenceAi('http://127.0.0.1:18791', 'tok-0123456789abcdef', f);
     const input = { market: { id: '1', question: 'q', outcomes: ['a', 'b'], rules: '', source: null, closeTs: 1 }, earlier: [], item: null, now: '2026-12-03T00:00:00.000Z' };
     expect(await ai.judge(input)).toEqual({ verdict: 1 });
+    // The judged item's files travel in the body with their bytes.
+    const item = { index: 0, note: 'n', links: [], files: [{ name: 'a.csv', type: 'text/csv', sha256: 'ab'.repeat(32), data: 'YSw=' }] };
+    await ai.judge({ ...input, item });
+    expect(JSON.parse(String(calls[1]!.init.body)).item).toEqual(item);
+    calls.splice(1, 1);
     await expect(ai.voteDecision({ market: input.market, evidence: [], now: input.now })).rejects.toThrow(/HTTP 502/);
     expect(calls.map((c) => [c.url, header(c, 'x-internal-token'), c.init.method])).toEqual([
       ['http://127.0.0.1:18791/internal/judge', 'tok-0123456789abcdef', 'POST'],

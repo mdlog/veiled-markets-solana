@@ -77,3 +77,32 @@ test('anthropicModel sends the same split over the wire and parses the answer on
   assert.ok(!('effort' in (sent.output_config as Record<string, unknown>)));
   expect(sent.model).toBe('muse-test');
 });
+
+// An evidence item's attached PDF and PNG (the AI judge): content blocks before the text, on either host.
+const ATTACHMENTS = [
+  { type: 'document' as const, source: { type: 'base64' as const, media_type: 'application/pdf' as const, data: 'JVBERi0xLjc=' } },
+  { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/png' as const, data: 'iVBORw0KGgo=' } },
+];
+
+test('attachments become document and image blocks before the text block; without them the content is the plain string', () => {
+  for (const baseURL of [undefined, 'https://api.meta.ai']) {
+    const plain = buildMessageParams(REQ, 'm', baseURL);
+    assert.deepEqual(plain.messages, [{ role: 'user', content: REQ.user }]);
+    assert.deepEqual(buildMessageParams({ ...REQ, attachments: [] }, 'm', baseURL).messages, [{ role: 'user', content: REQ.user }]);
+    const withFiles = buildMessageParams({ ...REQ, attachments: ATTACHMENTS }, 'm', baseURL);
+    assert.deepEqual(withFiles.messages, [{ role: 'user', content: [...ATTACHMENTS, { type: 'text', text: REQ.user }] }]);
+    // Nothing else changes: the same model, system prompt, schema and host-specific options.
+    const { messages: _plain, ...restPlain } = plain;
+    const { messages: _files, ...restFiles } = withFiles;
+    assert.deepEqual(restFiles, restPlain);
+  }
+});
+
+test('anthropicModel sends the attachments over the wire and the text-only request unchanged', async () => {
+  const c = fakeClient();
+  const model = anthropicModel({ apiKey: 'k', model: 'claude-sonnet-5-5' }, c.client);
+  await model(REQ);
+  await model({ ...REQ, attachments: ATTACHMENTS });
+  assert.deepEqual(c.seen[0]!.messages, [{ role: 'user', content: REQ.user }]);
+  assert.deepEqual(c.seen[1]!.messages, [{ role: 'user', content: [...ATTACHMENTS, { type: 'text', text: REQ.user }] }]);
+});

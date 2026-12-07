@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { applyCard, createPreviews, createWebServer, launchCard, marketCard, previewTarget } from './serve-web.mjs';
+import { applyCard, createPreviews, createWebServer, launchCard, marketCard, maxBody, previewTarget } from './serve-web.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The app's own index.html, so the tags are found in the markup the build ships.
@@ -343,5 +343,16 @@ describe('cards', () => {
     assert.ok([...t].length <= 200, t);
     assert.match(t, /^Will very very .* very… \| Veiled Markets$/);
     assert.ok([...meta(html, 'og:title')].length <= 200);
+  });
+});
+
+describe('request body limits', () => {
+  it('passes up to 3.5 MiB to the evidence content POST and 256 KiB to everything else', () => {
+    assert.equal(maxBody('POST', '/v1/evidence/6900538206191021275/content'), 3.5 * 1024 * 1024);
+    assert.equal(maxBody('POST', '/v1/evidence/6900538206191021275/content?x=1'), 3.5 * 1024 * 1024);
+    assert.equal(maxBody('POST', '/v1/relay'), 256 * 1024);
+    assert.equal(maxBody('POST', '/v1/evidence/handles'), 256 * 1024);
+    assert.equal(maxBody('POST', '/v1/evidence/1/content/extra'), 256 * 1024);
+    assert.equal(maxBody('GET', '/v1/evidence/1/content'), 256 * 1024);
   });
 });

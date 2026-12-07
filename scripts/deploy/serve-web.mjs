@@ -34,6 +34,10 @@ const REDIRECT = process.env.REDIRECT_ORIGIN ? new URL(process.env.REDIRECT_ORIG
 const HOST = process.env.HOST ?? '127.0.0.1';
 const PORT = Number(process.env.PORT ?? 8797);
 const MAX_BODY = 256 * 1024; // relay bodies are a few KB
+// POST /v1/evidence/:marketId/content carries up to two attached files of 1 MiB as base64: the API's own limit for
+// that route (3.5 MiB) applies, not this one.
+const MAX_EVIDENCE_CONTENT_BODY = 3.5 * 1024 * 1024;
+const EVIDENCE_CONTENT_PATH = /^\/v1\/evidence\/[^/?#]+\/content\/?(?:\?|$)/;
 const PUBLIC_ORIGIN = new URL(process.env.PUBLIC_ORIGIN ?? 'https://veiledmarkets.xyz').origin;
 const LINK_PREVIEWS = process.env.LINK_PREVIEWS !== '0';
 
@@ -107,6 +111,11 @@ export function clientIp(req, trustXRealIp = TRUST_X_REAL_IP) {
   return cf && isCloudflare(edge) ? cf : edge;
 }
 
+/** The largest request body passed on for `method` and `url`. */
+export function maxBody(method, url) {
+  return method === 'POST' && EVIDENCE_CONTENT_PATH.test(url ?? '') ? MAX_EVIDENCE_CONTENT_BODY : MAX_BODY;
+}
+
 function proxy(req, res, target = API, upstreamPath = req.url) {
   const headers = { ...req.headers };
   delete headers.host;
@@ -127,9 +136,10 @@ function proxy(req, res, target = API, upstreamPath = req.url) {
     res.end(JSON.stringify({ error: { code: 'api_unavailable', message: 'The Veiled API is not reachable right now.' } }));
   });
   let size = 0;
+  const limit = maxBody(req.method, req.url);
   req.on('data', (chunk) => {
     size += chunk.length;
-    if (size > MAX_BODY) {
+    if (size > limit) {
       upstream.destroy();
       if (!res.headersSent) res.writeHead(413, { 'content-type': 'application/json', ...SECURITY_HEADERS });
       res.end(JSON.stringify({ error: { code: 'body_too_large', message: 'Request body too large.' } }));

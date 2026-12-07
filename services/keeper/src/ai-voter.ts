@@ -13,7 +13,7 @@
 // last call (it then decides on the source as it stands).
 import type { PublicKey } from '@solana/web3.js';
 import {
-  type EvidenceAi, type EvidenceApi, type EvidenceChain, MARKET_STATUS, type MarketBrief, aiMarket, decodeMarket, receipt,
+  type EvidenceAi, type EvidenceApi, type EvidenceChain, MARKET_STATUS, MAX_AI_NOTES, type MarketBrief, aiFile, aiMarket, decodeMarket, receipt,
 } from './evidence-agent.js';
 import { POT_DISCRIMINATOR } from './evidence-judge.js';
 import type { Logger } from './log.js';
@@ -213,9 +213,14 @@ async function voteOne(d: VoterDeps, m: MarketBrief, now: number, hasPot: boolea
     }
     // A market without a pot has no evidence to read.
     const view = hasPot ? await d.api.evidence(id) : { pot: null, items: [] };
+    // An item's files are named (name, type, sha256), never sent: the vote reads the source and the notes.
     const evidence = view.items
       .filter((it) => it.content)
-      .map((it) => ({ index: it.index, note: it.content!.note, links: it.content!.links, verdict: it.verdict }));
+      .map((it) => ({
+        index: it.index, note: it.content!.note, links: it.content!.links, verdict: it.verdict,
+        ...(it.content!.files?.length ? { files: it.content!.files.map(aiFile) } : {}),
+      }))
+      .slice(-MAX_AI_NOTES);
 
     let decision;
     try {

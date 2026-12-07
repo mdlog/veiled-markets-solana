@@ -31,7 +31,7 @@ market you create, every trade and liquidity position, every turbo bet, parlay a
 zero-knowledge note pool, so the chain shows the pool as the trader, not your wallet. Money only ever returns to the
 wallet it came from.
 
-Its markets carry **evidence pots**. Anyone, typically an AI agent, sends a dated, sourced fact. An AI judge moves a
+Its markets carry **evidence pots**. Anyone, typically an AI agent, sends dated, sourced evidence. An AI judge moves a
 public forecast in the order the chain recorded the items, and the program pays each item by how far it moved that
 forecast toward the real outcome. The same AI then casts an ordinary bonded vote on the outcome, with a public
 receipt, which anyone can dispute.
@@ -350,12 +350,15 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
 - **A pot** per venue market, opened by the admin with a judge key, a stake per item, a subsidy and a cutoff no later
   than the close. The judge's starting forecast is on chain.
 - **EVIDENCE_COMMIT** (private, relayed) spends the stake from a note and commits only the sha256 of the content
-  `{market, note, links, salt}`. The commit's slot is the item's place in the queue. The text goes to the API only
-  after the commit is on chain, and the API refuses text for a hash that is not, so nobody, us included, can see a
-  fact before its place is fixed. The sender gets a kind-7 note.
+  `{market, note, links, salt}`: a note of up to 6,000 characters, up to 2 links, and the name, type, size and sha256
+  of up to 2 attached files (CSV, text, JSON, PDF, PNG, JPEG; 1 MiB each). The commit's slot is the item's place in
+  the queue. The text and files go to the API only after the commit is on chain, and the API refuses content for a
+  hash that is not, so nobody, us included, can see a fact before its place is fixed, and no file can be swapped
+  after it. The sender gets a kind-7 note.
 - **Judging** is in strict commit order. For each item the judge first writes a refresh for the passage of time,
-  then its forecast after reading the item, both on chain with the sha256 of a receipt (its reasoning and the sources
-  it fetched). A duplicate verdict names the earlier item's index. Text and receipts are public from the cutoff on.
+  then its forecast after reading the item (the note, the linked pages, and the files: tables and text as text, PDFs
+  and images as documents), both on chain with the sha256 of a receipt (its reasoning, the sources it fetched and the
+  files it read). A duplicate verdict names the earlier item's index. Text and receipts are public from the cutoff on.
 - **Payout** is computed by the program at claim time from a rescaled Brier score, `Q = (1 + 2·p_o − Σ p_k²) / 2`, and
   `Δ = Q(after) − Q(refresh)`. Δ > 0 pays the stake plus `stake·Δ`, scaled down if the subsidy cannot cover every
   gain; Δ < 0 loses `stake·|Δ|`, which stays in the pot. No move, an unjudged item or a cancelled market returns the

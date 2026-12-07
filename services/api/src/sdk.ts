@@ -46,6 +46,12 @@ export {
   evidenceAdvanceDue, evidenceAuthorBlind, evidenceClaimPayout, evidenceContentHash, evidenceItemAddress, evidenceItemId, evidenceItemPayout,
   evidencePotAddress, VERDICT, type EvidenceItem, type EvidencePot, checkDeclaration, evidenceDeclarationHash, type EvidenceDeclaration,
 } from '../../../packages/sdk/src/venue/evidence.js';
+// What one item may carry (note, links, attached files) and the files' checks: the API takes exactly what the SDK,
+// the keeper and the app take.
+export {
+  EVIDENCE_LIMITS as SDK_EVIDENCE_LIMITS, EVIDENCE_FILE_NAME, EVIDENCE_FILE_TYPES, checkEvidenceFiles, evidenceFileManifest, evidenceFileType,
+  type EvidenceFile,
+} from '../../../packages/sdk/src/venue/evidence.js';
 // Evidence handles (optional, the sender's choice): the naming rule and the two ed25519 checks.
 export {
   HANDLE_NAME, RESERVED_HANDLES, verifyEvidenceAuthor, verifyHandle, type EvidenceAuthor, type HandleRegistration,

@@ -10,10 +10,11 @@ export {
   TURBO_ACTIVE, TURBO_CANCELLED, TURBO_DOWN, TURBO_RESOLVED, TURBO_UP, bettingDeadline,
 } from '../../../packages/sdk/src/venue/turbo.js';
 export { VENUE_PROGRAM_ID } from '../../../packages/sdk/src/constants.js';
-// Evidence pots (the AI judge and voter): PDAs, decoders, the content hash and the judge's instruction.
+// Evidence pots (the AI judge and voter): PDAs, decoders, the content hash, the checks of attached files and the
+// judge's instruction.
 export {
-  decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceAuthoredHash, evidenceContentHash, evidenceDeclaredHash, evidenceItemAddress,
-  evidencePotAddress, type EvidenceItem, type EvidencePot,
+  checkEvidenceFileBytes, checkEvidenceFiles, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceAuthoredHash, evidenceContentHash,
+  evidenceDeclaredHash, evidenceItemAddress, evidencePotAddress, type EvidenceFile, type EvidenceItem, type EvidencePot,
 } from '../../../packages/sdk/src/venue/evidence.js';
 export { judgeEvidenceIx } from '../../../packages/sdk/src/venue/instructions.js';
 // Crowd-seeded launches (the graduation crank, launches.ts): the account's decoder and the graduation gate, its PDA

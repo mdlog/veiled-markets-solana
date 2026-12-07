@@ -1509,17 +1509,70 @@ export class Repository {
 
   // ---- evidence pots (EVIDENCE-DESIGN §5) ----
 
-  /** Stores an item's content under its hash. False when that hash was already stored (content never changes). */
-  async putEvidenceContent(row: Omit<EvidenceContentRow, 'createdAt'>): Promise<boolean> {
-    const changed = await this.db.run(
-      'INSERT INTO evidence_content (hash, market_id, item, item_id, item_index, note, links, salt, author_key, author_sig, declared, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (hash) DO NOTHING',
-      [
-        row.hash, row.marketId, row.item, row.itemId, row.index, row.note, JSON.stringify(row.links), row.salt, row.authorKey ?? null, row.authorSig ?? null,
-        row.declared ? JSON.stringify({ model: row.declared.model, ...(row.declared.agent ? { agent: row.declared.agent } : {}), nonce: row.declared.nonce }) : null,
-        Date.now(),
-      ],
+  /**
+   * Stores an item's content under its hash, with its files (in manifest order) in the same transaction. False when
+   * that hash was already stored (content never changes, and the hash commits the files, so they are not written again).
+   */
+  async putEvidenceContent(row: Omit<EvidenceContentRow, 'createdAt' | 'files'> & { files?: readonly EvidenceFileData[] }): Promise<boolean> {
+    const at = Date.now();
+    return this.db.tx(async (q) => {
+      const changed = await q.run(
+        'INSERT INTO evidence_content (hash, market_id, item, item_id, item_index, note, links, salt, author_key, author_sig, declared, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (hash) DO NOTHING',
+        [
+          row.hash, row.marketId, row.item, row.itemId, row.index, row.note, JSON.stringify(row.links), row.salt, row.authorKey ?? null, row.authorSig ?? null,
+          row.declared ? JSON.stringify({ model: row.declared.model, ...(row.declared.agent ? { agent: row.declared.agent } : {}), nonce: row.declared.nonce }) : null,
+          at,
+        ],
+      );
+      if (changed === 0) return false;
+      for (const [position, f] of (row.files ?? []).entries()) {
+        await q.run(
+          'INSERT INTO evidence_files (content_hash, position, market_id, name, type, bytes, sha256, data, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+          [row.hash, position, row.marketId, f.name, f.type, f.bytes, f.sha256, Buffer.from(f.data).toString('base64'), at],
+        );
+      }
+      return true;
+    });
+  }
+
+  /** The manifest entries of a market's items that have files (no bytes), by content hash, in manifest order. */
+  private async evidenceFileLists(marketId: string, hash?: string): Promise<Map<string, EvidenceFileMeta[]>> {
+    const rows = hash === undefined
+      ? await this.db.all('SELECT content_hash, name, type, bytes, sha256 FROM evidence_files WHERE market_id = $1 ORDER BY content_hash, position', [marketId])
+      : await this.db.all('SELECT content_hash, name, type, bytes, sha256 FROM evidence_files WHERE market_id = $1 AND content_hash = $2 ORDER BY position', [marketId, hash]);
+    const out = new Map<string, EvidenceFileMeta[]>();
+    for (const r of rows) {
+      const key = String(r.content_hash);
+      const list = out.get(key) ?? [];
+      list.push({ name: String(r.name), type: String(r.type), bytes: n(r.bytes), sha256: String(r.sha256) });
+      out.set(key, list);
+    }
+    return out;
+  }
+
+  private evidenceFileRow(r: Record<string, unknown>): EvidenceFileRow {
+    return {
+      contentHash: String(r.content_hash), position: n(r.position), marketId: String(r.market_id), name: String(r.name), type: String(r.type),
+      bytes: n(r.bytes), sha256: String(r.sha256), data: new Uint8Array(Buffer.from(String(r.data), 'base64')), createdAt: n(r.created_at),
+    };
+  }
+
+  /** An item's files with their bytes, in manifest order (what the judge reads). Empty for an item without files. */
+  async evidenceFilesOf(marketId: string, hash: string): Promise<EvidenceFileRow[]> {
+    const rows = await this.db.all('SELECT * FROM evidence_files WHERE market_id = $1 AND content_hash = $2 ORDER BY position', [marketId, hash]);
+    return rows.map((r) => this.evidenceFileRow(r));
+  }
+
+  /**
+   * A file of a market by its sha256, bytes included, or null. When two items attached the same bytes, the first
+   * stored (its name is the one served).
+   */
+  async evidenceFile(marketId: string, sha256: string): Promise<EvidenceFileRow | null> {
+    const [r] = await this.db.all(
+      'SELECT * FROM evidence_files WHERE market_id = $1 AND sha256 = $2 ORDER BY created_at, content_hash, position LIMIT 1',
+      [marketId, sha256],
     );
-    return changed > 0;
+    return r ? this.evidenceFileRow(r) : null;
   }
 
   private evidenceContentRow(r: Record<string, unknown>): EvidenceContentRow {
@@ -1580,15 +1633,22 @@ export class Repository {
     return out;
   }
 
+  /** A stored content, with its files' manifest entries (no bytes) when it has files. */
   async evidenceContent(marketId: string, hash: string): Promise<EvidenceContentRow | null> {
     const [r] = await this.db.all('SELECT * FROM evidence_content WHERE hash = $1 AND market_id = $2', [hash, marketId]);
-    return r ? this.evidenceContentRow(r) : null;
+    if (!r) return null;
+    const files = (await this.evidenceFileLists(marketId, hash)).get(hash);
+    return { ...this.evidenceContentRow(r), ...(files ? { files } : {}) };
   }
 
-  /** Every stored content of a market, by hash. */
+  /** Every stored content of a market, by hash, each with its files' manifest entries (no bytes) when it has files. */
   async evidenceContents(marketId: string): Promise<Map<string, EvidenceContentRow>> {
     const rows = await this.db.all('SELECT * FROM evidence_content WHERE market_id = $1', [marketId]);
-    return new Map(rows.map((r) => [String(r.hash), this.evidenceContentRow(r)]));
+    const files = rows.length ? await this.evidenceFileLists(marketId) : new Map<string, EvidenceFileMeta[]>();
+    return new Map(rows.map((r) => {
+      const list = files.get(String(r.hash));
+      return [String(r.hash), { ...this.evidenceContentRow(r), ...(list ? { files: list } : {}) }];
+    }));
   }
 
   /** Stores a receipt. False when that hash was already stored. */
@@ -1660,6 +1720,29 @@ export interface EvidenceContentRow {
   authorSig?: string;
   /** What the sender declares it ran (absent: nothing declared). Self-declared; committed with the item. */
   declared?: { model: string; agent?: string; nonce: string };
+  /** Its attached files' manifest entries, in order (absent: none). Read by evidenceContent(s); the bytes are not. */
+  files?: EvidenceFileMeta[];
+  createdAt: number;
+}
+
+/** An attached file as an item's committed hash holds it: name, type, size and sha256 (lowercase hex). */
+export interface EvidenceFileMeta {
+  name: string;
+  type: string;
+  bytes: number;
+  sha256: string;
+}
+
+/** A file to store with its item's content: its manifest entry and its bytes. */
+export interface EvidenceFileData extends EvidenceFileMeta {
+  data: Uint8Array;
+}
+
+/** A stored file: its item (content hash), its place in the item's manifest, and its bytes. */
+export interface EvidenceFileRow extends EvidenceFileData {
+  contentHash: string;
+  position: number;
+  marketId: string;
   createdAt: number;
 }
 

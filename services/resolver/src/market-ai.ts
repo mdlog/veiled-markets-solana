@@ -26,7 +26,11 @@ export class ModelRefusal extends Error {
 
 /** The model call failed, or its answer could not be used. */
 export class ModelFailure extends Error {
-  constructor(message: string) {
+  /**
+   * @param status The model API's HTTP status when it answered with an error (the SDK's APIError.status); absent when
+   * there was no answer (network, timeout) or the answer itself was unusable.
+   */
+  constructor(message: string, readonly status?: number) {
     super(message);
     this.name = 'ModelFailure';
   }
@@ -40,11 +44,21 @@ export class InvalidRequest extends Error {
   }
 }
 
+/**
+ * A PDF or an image the model reads beside the text: an Anthropic Messages content block carrying the file's bytes
+ * (base64). Only the AI judge sends them (an evidence item's attached files, evidence-ai.ts).
+ */
+export type ModelAttachment =
+  | { type: 'document'; source: { type: 'base64'; media_type: 'application/pdf'; data: string } }
+  | { type: 'image'; source: { type: 'base64'; media_type: 'image/png' | 'image/jpeg'; data: string } };
+
 export interface ModelRequest {
   system: string;
   user: string;
   /** JSON Schema of the answer (structured outputs). */
   schema: Record<string, unknown>;
+  /** Files sent before the text of the user message; absent (every call but the judge's with files) = text only. */
+  attachments?: ModelAttachment[];
 }
 
 /** One structured call to the model. Resolves to the parsed JSON answer; throws ModelRefusal or ModelFailure. */

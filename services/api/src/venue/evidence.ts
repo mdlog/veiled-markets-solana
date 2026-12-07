@@ -6,8 +6,12 @@
 // - The forecast path and each item's commit transaction come from the pot's and items' transaction histories
 //   (getSignaturesForAddress + getTransaction, decoded by instruction: open_evidence_pot, refresh_forecast,
 //   judge_evidence), stored once and read again only for what is new. They need no event layout.
-// - Content (note, ≤ 2 https links, salt) is accepted only for an item of that market already on chain with its hash,
-//   and stays private until the pot's cutoff. No IP and nothing about the sender is stored.
+// - Content (note, ≤ 2 https links, salt, ≤ 2 attached files) is accepted only for an item of that market already on
+//   chain with its hash, and stays private until the pot's cutoff. No IP and nothing about the sender is stored.
+// - Files come base64 in the content body. The committed hash holds each file's manifest entry (name, type, size,
+//   sha256), so a file cannot be swapped after the commit. From the cutoff they are served at
+//   /v1/evidence/:marketId/files/:sha256 (a download, or inline for PNG, JPEG and PDF, under a sandboxing CSP); before
+//   it that route answers 404 for every hash without reading the store, so it never tells whether a file exists.
 // - A sender may sign an item with a handle key (evidence-author.ts): the key is inside the committed hash and its
 //   signature comes with the text; both are published at the cutoff with the text. The judge gets only the item's
 //   blind, never the key. The board (GET /v1/evidence/board) credits each key with its revealed items.
@@ -19,17 +23,26 @@
 import { createHash } from 'node:crypto';
 import bs58 from 'bs58';
 import { PublicKey, type Connection, type VersionedTransactionResponse } from '@solana/web3.js';
-import type { EvidenceContentRow, EvidenceHistoryRow, Repository } from '../db/repository.js';
+import type { EvidenceContentRow, EvidenceFileData, EvidenceHistoryRow, Repository } from '../db/repository.js';
 import {
   decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceAuthorBlind, evidenceContentHash, evidenceItemPayout,
   evidencePotAddress, type EvidenceAuthor, type EvidenceItem, type EvidencePot, evidenceAdvanceDue, HANDLE_NAME, RESERVED_HANDLES,
   VERDICT, verifyEvidenceAuthor, verifyHandle, checkDeclaration, evidenceDeclarationHash, type EvidenceDeclaration,
+  SDK_EVIDENCE_LIMITS, EVIDENCE_FILE_NAME, EVIDENCE_FILE_TYPES, checkEvidenceFiles, evidenceFileManifest, evidenceFileType, type EvidenceFile,
 } from '../sdk.js';
 import { badRequest, conflict, notFound } from '../util/errors.js';
 import { hex, InputError } from '../util/bytes.js';
 
-/** Content limits (EVIDENCE-PLAN Task 5). */
-export const EVIDENCE_LIMITS = { NOTE_CHARS: 2_000, LINKS: 2, LINK_CHARS: 500, SALT_BYTES: 32, RECEIPT_BYTES: 64 * 1024 } as const;
+/**
+ * Content limits: the SDK's (a 6,000-character note, 2 links of 500 characters, 2 files of 1 MiB with names of 100
+ * characters), the salt, the receipt store's, and the body of POST /v1/evidence/:marketId/content (3.5 MiB: two files
+ * of 1 MiB as base64 are 2.8 MB, the rest of the body at most about 45 KB).
+ */
+export const EVIDENCE_LIMITS = {
+  ...SDK_EVIDENCE_LIMITS, SALT_BYTES: 32, RECEIPT_BYTES: 64 * 1024, CONTENT_BODY_BYTES: 3.5 * 1024 * 1024,
+} as const;
+/** The longest base64 of a file EVIDENCE_LIMITS allows (padded). */
+const FILE_BASE64_CHARS = 4 * Math.ceil(EVIDENCE_LIMITS.FILE_BYTES / 3);
 /** EvidenceItem: item_id at byte 8, market_id at byte 16 (EVIDENCE-DESIGN §4.2). */
 const ITEM_MARKET_OFFSET = 16;
 const U63_MAX = (1n << 63n) - 1n;
@@ -49,19 +62,53 @@ export interface EvidenceContent {
   note: string;
   links: string[];
   salt: string;
+  /** Attached files, decoded and checked: each one's manifest entry (what the hash commits) and its bytes. */
+  files?: EvidenceFileData[];
   /** The handle key and its signature, for an item its sender signed. */
   author?: EvidenceAuthor;
   /** What the sender declares it ran, for an item that says so. */
   declared?: EvidenceDeclaration;
 }
 
-/** What GET /v1/evidence/:marketId publishes at the cutoff: the content, its author's registered name, its declaration. */
+/** An attached file as GET /v1/evidence/:marketId lists it from the cutoff: its manifest entry and where to read it. */
+export interface EvidenceFileView extends EvidenceFile {
+  /** `/v1/evidence/<marketId>/files/<sha256>`, a path on the API's origin. */
+  url: string;
+}
+
+/**
+ * What GET /v1/evidence/:marketId publishes at the cutoff: the content, its files, its author's registered name, its
+ * declaration.
+ */
 export interface EvidenceContentView {
   note: string;
   links: string[];
   salt: string;
+  files?: EvidenceFileView[];
   author?: EvidenceAuthor & { name: string | null };
   declared?: EvidenceDeclaration;
+}
+
+/** The public path of a market's file. */
+export const evidenceFileUrl = (marketId: bigint | string, sha256: string) => `/v1/evidence/${marketId}/files/${sha256}`;
+
+/** File types a browser may show in place (the rest are downloads). */
+const INLINE_FILE_TYPES = new Set(['image/png', 'image/jpeg', 'application/pdf']);
+
+/**
+ * The headers of GET /v1/evidence/:marketId/files/:sha256: the stored type, no sniffing, a CSP that runs nothing (a
+ * PDF or an image opened directly cannot script the origin), a download for text and data files, and a day of caching
+ * (a file under its sha256 never changes).
+ */
+export function evidenceFileHeaders(f: { name: string; type: string }): Record<string, string> {
+  return {
+    'content-type': f.type,
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; sandbox",
+    // EVIDENCE_FILE_NAME allows no quote, backslash or control character: the name goes in as it is.
+    'content-disposition': `${INLINE_FILE_TYPES.has(f.type) ? 'inline' : 'attachment'}; filename="${f.name}"`,
+    'cache-control': 'public, max-age=86400, immutable',
+  };
 }
 
 /** A market id in a path: a decimal u63 (the venue's ids are the low 63 bits of a hash). */
@@ -91,9 +138,67 @@ function linkOk(v: unknown): v is string {
   return u.protocol === 'https:' && !u.username && !u.password && (u.port === '' || u.port === '443') && !!u.hostname;
 }
 
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * Base64 as RFC 4648 §4 writes it: the standard alphabet, padded to a multiple of 4, no spaces or line breaks, and the
+ * unused bits of the last character zero (so one file has one encoding). Null otherwise.
+ */
+function strictBase64(s: string): Uint8Array | null {
+  if (s.length % 4 !== 0 || !BASE64.test(s)) return null;
+  const b = Buffer.from(s, 'base64');
+  return b.toString('base64') === s ? new Uint8Array(b) : null;
+}
+
+/**
+ * `files` of a content body: at most EVIDENCE_LIMITS.FILES of `{name, type, data}`, `data` the bytes as strict base64.
+ * Each is decoded and checked as the SDK checks it (`evidenceFileManifest`: the name, the type its extension stands for,
+ * the bytes against that type); the sent `type` must be that type.
+ */
+function parseEvidenceFiles(v: unknown): EvidenceFileData[] {
+  const exts = Object.values(EVIDENCE_FILE_TYPES).flat().join(', ');
+  if (!Array.isArray(v)) {
+    throw new InputError('files', `a list of at most ${EVIDENCE_LIMITS.FILES} files, each {"name", "type", "data"} with data the file's bytes as base64`);
+  }
+  if (v.length > EVIDENCE_LIMITS.FILES) throw new InputError('files', `at most ${EVIDENCE_LIMITS.FILES} files`);
+  const names = new Set<string>();
+  const out: EvidenceFileData[] = [];
+  for (const [i, f] of v.entries()) {
+    const at = `files[${i}]`;
+    if (!f || typeof f !== 'object' || Array.isArray(f)) throw new InputError(at, '{"name", "type", "data"}');
+    const o = f as Record<string, unknown>;
+    if (typeof o.name !== 'string' || !EVIDENCE_FILE_NAME.test(o.name)) {
+      throw new InputError(`${at}.name`, `a letter or digit first, then letters, digits, . _ -; at most ${EVIDENCE_LIMITS.FILE_NAME_CHARS} characters`);
+    }
+    const type = evidenceFileType(o.name);
+    if (!type) throw new InputError(`${at}.name`, `attach ${exts} files only`);
+    if (names.has(o.name.toLowerCase())) throw new InputError(`${at}.name`, `repeats "${o.name}" (names are compared without case)`);
+    names.add(o.name.toLowerCase());
+    if (o.type !== type) throw new InputError(`${at}.type`, `must be ${type}, the type of "${o.name}"`);
+    if (typeof o.data !== 'string') throw new InputError(`${at}.data`, "the file's bytes as base64");
+    if (o.data.length > FILE_BASE64_CHARS) throw new InputError(`${at}.data`, `a file is at most ${EVIDENCE_LIMITS.FILE_BYTES} bytes`);
+    const data = strictBase64(o.data);
+    if (!data) throw new InputError(`${at}.data`, 'not base64 (the standard alphabet, = padding to a multiple of 4, no spaces or line breaks)');
+    let m: EvidenceFile;
+    try {
+      m = evidenceFileManifest(o.name, data);
+    } catch (e) {
+      throw new InputError(`${at}.data`, (e as Error).message);
+    }
+    if (m.type !== o.type) throw new InputError(`${at}.type`, `must be ${m.type}, the type of "${o.name}"`);
+    out.push({ ...m, data });
+  }
+  try {
+    checkEvidenceFiles(out.map(({ name, type, bytes, sha256 }) => ({ name, type, bytes, sha256 })));
+  } catch (e) {
+    throw new InputError('files', (e as Error).message);
+  }
+  return out;
+}
+
 /** The body of POST /v1/evidence/:marketId/content. Kept exactly as sent: its hash must match the committed one. */
 export function parseEvidenceContent(body: unknown): EvidenceContent {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new InputError('body', 'send {"note", "links", "salt"}');
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new InputError('body', 'send {"note", "links", "salt", "files"?}');
   const b = body as Record<string, unknown>;
   if (typeof b.note !== 'string' || !b.note.trim() || b.note.length > EVIDENCE_LIMITS.NOTE_CHARS) {
     throw new InputError('note', `a non-empty string of at most ${EVIDENCE_LIMITS.NOTE_CHARS} characters`);
@@ -106,6 +211,11 @@ export function parseEvidenceContent(body: unknown): EvidenceContent {
     throw new InputError('salt', `${EVIDENCE_LIMITS.SALT_BYTES} bytes as lowercase hex`);
   }
   const out: EvidenceContent = { note: b.note, links: links as string[], salt: b.salt };
+  if (b.files !== undefined) {
+    const files = parseEvidenceFiles(b.files);
+    // An empty list is no files: the item hashes as one without them.
+    if (files.length) out.files = files;
+  }
   if (b.author !== undefined) {
     const a = b.author as Record<string, unknown> | null;
     if (!a || typeof a !== 'object' || !isKey(a.key) || typeof a.sig !== 'string' || !/^[0-9a-f]{128}$/.test(a.sig)) {
@@ -444,13 +554,16 @@ export function itemView(
   const author = content?.authorKey && content.authorSig
     ? { author: { key: content.authorKey, sig: content.authorSig, name: names.get(content.authorKey) ?? null } }
     : {};
+  const files = content?.files?.length
+    ? { files: content.files.map((f) => ({ name: f.name, type: f.type, bytes: f.bytes, sha256: f.sha256, url: evidenceFileUrl(i.marketId, f.sha256) })) }
+    : {};
   return {
     index: i.index, itemId: i.itemId.toString(), address: r.address.toBase58(), contentHash: hex(i.contentHash), committedAt: Number(i.committedAt),
     committedSlot: Number(i.committedSlot), tx, stake: i.stake.toString(), verdict: i.verdict, judged: i.judged,
     pRefresh: i.judged ? i.pRefresh.slice(0, n) : null, pAfter: i.judged ? i.pAfter.slice(0, n) : null, delta: i.delta.slice(0, n).map(String),
     receiptHash: i.judged ? hex(i.receiptHash) : null, claimed: i.claimed, prepaid: i.prepaid.toString(), advance: evidenceAdvanceDue(i).toString(),
     ...(revealed && content
-      ? { content: { note: content.note, links: content.links, salt: content.salt, ...author, ...(content.declared ? { declared: content.declared } : {}) } }
+      ? { content: { note: content.note, links: content.links, salt: content.salt, ...files, ...author, ...(content.declared ? { declared: content.declared } : {}) } }
       : {}),
   };
 }
@@ -711,10 +824,17 @@ export class EvidenceService {
     };
   }
 
-  /** POST /v1/evidence/:marketId/content: stored only when an item of that market carries its hash on chain. */
+  /**
+   * POST /v1/evidence/:marketId/content: stored only when an item of that market carries its hash on chain. The hash
+   * covers the files' manifest (name, type, size, sha256 of the bytes sent), so the files stored are the committed ones.
+   */
   async postContent(marketId: bigint, body: unknown): Promise<{ created: boolean; hash: string; index: number }> {
     const c = parseEvidenceContent(body);
-    const base = { market: marketId.toString(), note: c.note, links: c.links, salt: c.salt, ...(c.declared ? { declared: c.declared } : {}) };
+    const manifest = (c.files ?? []).map(({ name, type, bytes, sha256 }) => ({ name, type, bytes, sha256 }));
+    const base = {
+      market: marketId.toString(), note: c.note, links: c.links, salt: c.salt, ...(manifest.length ? { files: manifest } : {}),
+      ...(c.declared ? { declared: c.declared } : {}),
+    };
     const hashBytes = evidenceContentHash({ ...base, ...(c.author ? { authorKey: c.author.key } : {}) });
     const hash = hex(hashBytes);
     const hit = (await this.d.state.items(marketId)).find((r) => hex(r.item.contentHash) === hash);
@@ -723,7 +843,7 @@ export class EvidenceService {
     if (c.author && !verifyEvidenceAuthor(base, c.author, hashBytes)) throw badRequest('bad_signature', 'author.sig is not the key\'s signature over this item');
     const created = await this.d.repo.putEvidenceContent({
       hash, marketId: marketId.toString(), item: hit.address.toBase58(), itemId: hit.item.itemId.toString(), index: hit.item.index,
-      note: c.note, links: c.links, salt: c.salt, ...(c.author ? { authorKey: c.author.key, authorSig: c.author.sig } : {}),
+      note: c.note, links: c.links, salt: c.salt, ...(c.files ? { files: c.files } : {}), ...(c.author ? { authorKey: c.author.key, authorSig: c.author.sig } : {}),
       ...(c.declared ? { declared: c.declared } : {}),
     });
     if (created) this.forget(marketId);
@@ -738,10 +858,41 @@ export class EvidenceService {
     const blind = row.authorKey ? { blind: hex(evidenceAuthorBlind(row.authorKey, row.salt)) } : {};
     // A declared item: the declaration's hash, never what it declares (the judge reads the evidence, not who made it).
     const declared = row.declared ? { declared: hex(evidenceDeclarationHash(row.declared)) } : {};
+    // Attached files, with their bytes as base64: the keeper checks each against the manifest the hash commits.
+    const stored = row.files?.length ? await this.d.repo.evidenceFilesOf(row.marketId, row.hash) : [];
+    const files = stored.length
+      ? { files: stored.map((f) => ({ name: f.name, type: f.type, bytes: f.bytes, sha256: f.sha256, data: Buffer.from(f.data).toString('base64') })) }
+      : {};
     return {
       hash: row.hash, marketId: row.marketId, index: row.index, itemId: row.itemId, item: row.item, note: row.note, links: row.links, salt: row.salt,
-      ...blind, ...declared, createdAt: row.createdAt,
+      ...files, ...blind, ...declared, createdAt: row.createdAt,
     };
+  }
+
+  /**
+   * GET /v1/evidence/:marketId/files/:sha256: a file of the market from its pot's cutoff. Before it, and without a
+   * pot, every hash gets the same 404 and the store is not read, so the answer never tells whether a file exists.
+   */
+  async file(marketId: bigint, sha256: string): Promise<{ name: string; type: string; data: Uint8Array }> {
+    const missing = () => notFound('file_not_found', 'no file of this market under this sha256 is public');
+    if (!(await this.revealed(marketId))) throw missing();
+    const row = await this.d.repo.evidenceFile(marketId.toString(), sha256);
+    if (!row) throw missing();
+    return { name: row.name, type: row.type, data: row.data };
+  }
+
+  /** Markets whose pot is past its cutoff: a pot's cutoff is fixed when it opens and its account is never closed. */
+  private readonly revealedMarkets = new Set<string>();
+
+  /** True once `marketId` has a pot and now ≥ its cutoff (read from chain until it is). */
+  private async revealed(marketId: bigint): Promise<boolean> {
+    const key = marketId.toString();
+    if (this.revealedMarkets.has(key)) return true;
+    const read = await this.d.state.pot(marketId);
+    if (!read || this.now() < Number(read.pot.cutoff)) return false;
+    if (this.revealedMarkets.size >= 10_000) this.revealedMarkets.clear();
+    this.revealedMarkets.add(key);
+    return true;
   }
 
   /** POST /v1/evidence/handles: 201 registered, 200 already this pair, 409 when the name or the key is taken. */

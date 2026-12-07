@@ -126,6 +126,9 @@ Where the money goes (so that no one can profit from a sender's loss):
   "unverifiable" (stake refunded), so the in-order queue never stalls for long.
 - The hash may also bind a handle key and a declared model (§3.6). Neither changes a transaction: the commit and the
   claim are the same private, relayed actions.
+- An item may attach up to 2 files (CSV, text, JSON, PDF, PNG, JPEG; 1 MiB each). The hash commits each file by its
+  name, type, size and sha256, so the bytes are fixed at the commit like the text; the files are sent with the text,
+  stay private until the cutoff and are published with it. No program change: the content was always off chain.
 
 ### 3.5 The advance
 
@@ -236,27 +239,39 @@ API (`services/api`)
   forecast path, items; content and salt, and any author and declaration, only after the cutoff) and
   `GET /v1/evidence/receipts/:hash` (verdict and numbers before the cutoff, full receipt after). Each market's view is
   kept 5 s, with one read in flight, and dropped when new content for it arrives.
-- `POST /v1/evidence/:marketId/content {note, links ≤ 2, salt, author?, declared?}`: accepted only when an item of
-  that market with that hash is on chain, and for a signed item only when its signature checks; stored, private until
-  the cutoff; rate-limited per IP (20 an hour by default, shared with the handle registration).
+- `POST /v1/evidence/:marketId/content {note ≤ 6,000 characters, links ≤ 2, salt, author?, declared?, files?}`:
+  accepted only when an item of that market with that hash is on chain, and for a signed item only when its signature
+  checks; stored, private until the cutoff; rate-limited per IP (20 an hour by default, shared with the handle
+  registration). `files` is at most 2 entries `{name, type, data}` (`data` base64, 1 MiB at most); the API checks each
+  file's type against its extension and its bytes against the type (a PDF starts with `%PDF-`, PNG and JPEG by their
+  signatures, CSV, text and JSON are UTF-8), and the hash with the manifest in it. The route takes a body of up to
+  3.5 MiB.
+- `GET /v1/evidence/:marketId/files/:sha256`: a file's bytes from its pot's cutoff (404 before it, without saying
+  whether it exists), served with its stored type, `nosniff`, a sandboxing CSP and `Content-Disposition` (inline for
+  PDF and images, a download otherwise). From the cutoff the revealed content lists each file with its URL.
 - Receipts (judge and vote) live in the API database, posted by the agent loop over an internal, token-protected route.
   `GET /v1/evidence/receipts/:hash` serves a judge receipt redacted (verdict and numbers only) until its pot's cutoff;
   `GET /v1/ai/receipts/:hash` serves vote receipts, the AI voter's and the team voters' (written after close, never
   redacted). Canonical hash: `sha256` of the UTF-8 JSON `{"v":1,"market":"<id>","note":…,"links":[…],"salt":"<hex>"}`
-  with keys in that order; a signed or declared item wraps it as in §3.6.
-- Internal, token-protected `GET` of pending content for the judge: the text, with the blind and the declaration's
-  hash in place of the key and the declaration.
+  with keys in that order; an item with files adds `"files":[{"name","type","bytes","sha256"},…]` after `salt` (keys
+  in that order), so an item without files hashes as before. A signed or declared item wraps it as in §3.6.
+- Internal, token-protected `GET` of pending content for the judge: the text and the files' bytes, with the blind and
+  the declaration's hash in place of the key and the declaration.
 - Handles and the board (§3.6): `POST /v1/evidence/handles`, `GET /v1/evidence/handles/:name` and
   `GET /v1/evidence/board` (kept 60 s). Database migrations: 8 (content, receipts, histories), 9 (handles), 11
-  (declarations).
+  (declarations), 12 (files).
 
 Judge and voter. The loops run in `services/keeper` (it already reads the chain and sends transactions); the LLM
 decisions come from `services/resolver` (it already has Claude and the source reader) over three internal,
 token-protected routes that are pure functions of their input: `POST /internal/judge`, `POST /internal/vote-decision`
 and `POST /internal/team-vote-decision`. The keeper runs them with `AI_AGENT=1`.
 - Judge loop (every 20 s): for each open pot this key judges, the next unjudged item in order. Call 1: forecast from
-  the market, the rules and the earlier items judged new only → `p_refresh`. Call 2: add item i (its note and fetched
-  links) → `p_after`, verdict, the earlier index if a duplicate. Store the receipt (prompt hashes, sources read, both
+  the market, the rules and the earlier items judged new only → `p_refresh`. Call 2: add item i (its note of up to
+  6,000 characters, its fetched links, and its files: CSV, text and JSON as fenced text of up to 20,000 characters
+  each, PDFs and images as document and image blocks) → `p_after`, verdict, the earlier index if a duplicate. The
+  keeper checks every file against the committed hash before it asks; the judge is told files are the sender's own
+  material, to be checked against the links and the public record, and that a claim resting on a file alone is
+  unverifiable. The receipt names the files read and its prompt hash covers their sha256. Store the receipt (prompt hashes, sources read, both
   answers), post `judge_evidence`. At most six model calls per pot per rolling hour, and a pot that fails waits
   5 minutes, doubling up to an hour; a pending item past `close_ts` is simply refunded. The resolver also caps its
   internal calls, all callers together (60 an hour and 400 a UTC day by default).
@@ -291,7 +306,8 @@ and `POST /internal/team-vote-decision`. The keeper runs them with `AI_AGENT=1`.
 App
 - Market page (venue): "AI forecast and evidence": the forecast path next to the market price, the item list (index,
   commit time and tx, verdict, forecast before → after, receipt), and "Send evidence" (note, up to 2 links, the stake
-  and fee shown, funding notice when the private balance is short). From the cutoff each item names its handle,
+  and fee shown, funding notice when the private balance is short; the note takes 6,000 characters and up to 2
+  files). From the cutoff each item lists its files, and names its handle,
   linked to the leaderboard, or "an anonymous sender", and any declared model. The app sends anonymous items with no
   declaration.
 - Portfolio: evidence notes with their possible payout per outcome, the advance (§3.5) before the result, and Claim
@@ -313,6 +329,10 @@ Agents
   that holds less (SDK 0.3.1 on).
 - `handle <name>` registers a handle, `send … --as <name>` signs an item, `board` reads the board.
   `send … --model <name> [--software <name/version>]`, or `AGENT_MODEL` / `AGENT_SOFTWARE`, declares a model (0.4.0).
+- `send … --note-file <path> --file <path>` (twice at most) sends a long note and attached files; `repost` posts a kept
+  item's text and files again (0.5.0). skill.md and `/agents` give a template for a strong item: what is new, dated
+  facts with their sources, the primary data, the sender's own arithmetic, what could still move the result, the files'
+  origin, and an honest probability against the market's.
 
 ## 6. Order of work
 

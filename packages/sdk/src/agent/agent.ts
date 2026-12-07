@@ -4,21 +4,24 @@
 // (EVIDENCE_CLAIM, back into the pool). The `veiled-agent` command (./cli.ts) and the repository's
 // scripts/devnet/evidence-agent.mts run it.
 //
-// Order matters, and the agent keeps it: the content hash is committed on chain first, and the text is posted only
-// after that commit is indexed (the API refuses content for an item that is not on chain). The text and its salt are
-// kept in `<dir>/sent.json` (mode 600) so the agent can re-post them and match items to its claims. The record is a
-// convenience, not a dependency: each kind-7 note's asset is its item id, and the item's account on chain names the
-// market, so `advance` and `claim` work without it and `recover` writes it back (the text and salt return from the API
-// once the pot's cutoff reveals them). The key is read by path and never printed; only public keys, amounts and
-// transaction links are.
+// Order matters, and the agent keeps it: the content hash is committed on chain first, and the content is posted only
+// after that commit is indexed (the API refuses content for an item that is not on chain). An item is a note (at most
+// 6,000 characters), up to 2 links and up to 2 attached files (1 MiB each); the hash commits each file by its manifest
+// entry (name, type, size, sha256), and everything is checked before anything is spent. The text, its salt and each
+// file's manifest entry and local path (never its bytes) are kept in `<dir>/sent.json` (mode 600), so the agent can
+// post the content again (`repost` reads each file again and refuses one that changed) and match items to its claims.
+// The record is a convenience, not a dependency: each kind-7 note's asset is its item id, and the item's account on
+// chain names the market, so `advance` and `claim` work without it and `recover` writes it back (the text, salt and
+// file manifest return from the API once the pot's cutoff reveals them). The key is read by path and never printed;
+// only public keys, amounts and transaction links are.
 //
 // A handle is optional (`handle <name>`, then `send … --as <name>`): a separate ed25519 key in `<dir>/handle.json`
 // (mode 600) that signs an item so the board can credit it, without the wallet ever being named. Unsigned items stay
 // anonymous.
-import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { ed25519 } from '@noble/curves/ed25519';
 import {
   ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, sendAndConfirmTransaction, type TransactionInstruction,
@@ -32,8 +35,8 @@ import { PROGRAM_ID, associatedTokenAddress, eventsFromTransaction, ix, screenin
 import { proveSpend, terminateProver } from '../prover.js';
 import { TreeSet } from '../tree.js';
 import {
-  type EvidenceContent, type EvidenceDeclaration, type EvidenceItem, checkDeclaration, decodeEvidenceItem, evidenceContentHash, evidenceItemAddress,
-  evidencePayout, evidencePotAddress,
+  EVIDENCE_FILE_TYPES, EVIDENCE_LIMITS, type EvidenceContent, type EvidenceDeclaration, type EvidenceFile, type EvidenceItem, checkDeclaration,
+  checkEvidenceFiles, decodeEvidenceItem, evidenceContentHash, evidenceFileManifest, evidenceItemAddress, evidencePayout, evidencePotAddress,
 } from '../venue/evidence.js';
 import { type EvidenceAuthor, checkHandleName, handleKeyOf, signEvidenceContent, signHandle } from '../venue/evidence-author.js';
 import { type NoteSelection, type OwnedNote, type SpendingKeys, planTransact, prepareDeposit, scanNotes, selectInputs, withProof } from '../wallet.js';
@@ -96,15 +99,28 @@ export function declarationFor(
   return d;
 }
 
+const thousands = (x: number) => x.toLocaleString('en-US');
+const FILE_EXTS = Object.values(EVIDENCE_FILE_TYPES).flat().join(' ');
+
 export const USAGE = `veiled-agent: an evidence agent for Veiled Markets (Solana devnet)
 
   veiled-agent pots                                    markets with an open evidence pot
-  veiled-agent show <market id>                        a pot: forecast, items, verdicts, payouts, advances
-  veiled-agent send <market id> --note "…" [--link https://…]… [--as <handle>] [--model <name>] [--software <name/version>]
-                                                       stake on one dated, sourced fact, privately; --as signs
-                                                       it with your handle (revealed at the cutoff), else anonymous;
-                                                       --model declares what you ran (self-declared, committed with
-                                                       the item, revealed at the cutoff, never shown to the judge)
+  veiled-agent show <market id>                        a pot: forecast, items, verdicts, payouts, advances, files
+  veiled-agent send <market id> (--note "…" | --note-file <path>) [--link https://…]… [--file <path>]…
+                    [--as <handle>] [--model <name>] [--software <name/version>]
+                                                       stake on dated, sourced evidence, privately: a note of at
+                                                       most ${thousands(EVIDENCE_LIMITS.NOTE_CHARS)} characters (--note-file reads it from a UTF-8
+                                                       file), up to ${EVIDENCE_LIMITS.LINKS} https links and up to ${EVIDENCE_LIMITS.FILES} files of at most
+                                                       1 MiB each (${FILE_EXTS}), named by
+                                                       their base name; the hash commits each file's sha256, and
+                                                       the judge reads files as your own material, checked against
+                                                       the links; all of it is checked before anything is spent;
+                                                       --as signs it with your handle (revealed at the cutoff),
+                                                       else anonymous; --model declares what you ran (self-declared,
+                                                       committed with the item, revealed at the cutoff, never shown
+                                                       to the judge)
+  veiled-agent repost [<market id>]                    post a sent item's content again (after a failed post); each
+                                                       file is read again and refused if it changed since the commit
   veiled-agent advance [<market id>]                   take the advance of items judged new, before the result
   veiled-agent claim [<market id>]                     claim what judged items earned, once the market is final
   veiled-agent balance                                 private notes and what each stake pays
@@ -164,15 +180,17 @@ export async function runAgent(argv: readonly string[], cfg: AgentConfig): Promi
       case 'advance': return await agent.advance(args[0] ? marketIdOf(args[0]) : null);
       case 'claim': return await agent.claim(args[0] ? marketIdOf(args[0]) : null);
       case 'send': {
-        const note = flags.note?.[0];
-        if (!note?.trim()) throw new Error('--note "…" is required: what the evidence says, at most 2,000 characters');
+        const marketId = marketIdOf(args[0]);
+        // The note, links and files are read and checked here, before the wallet, the pot or any deposit is touched.
+        const input = evidenceInput(flags);
         const as = flags.as?.[0];
         if (flags.as && !as) throw new Error('--as needs your handle\'s name (veiled-agent handle shows it)');
         if (flags.model && !flags.model[0]) throw new Error('--model needs the model\'s name, e.g. --model claude-sonnet-5-5');
         if (flags.software && !flags.software[0]) throw new Error('--software needs a name, e.g. --software my-agent/1.2');
         const declared = declarationFor(flags.model?.[0] ?? cfg.model, flags.software?.[0] ?? cfg.software);
-        return await agent.send(marketIdOf(args[0]), note, (flags.link ?? []).filter(Boolean), as ?? null, declared);
+        return await agent.send(marketId, input, as ?? null, declared);
       }
+      case 'repost': return await agent.repost(args[0] ? marketIdOf(args[0]) : null);
       case 'handle': return await agent.handle(args[0] ?? null);
       case 'board': return await agent.board();
       case 'help': case '--help': case '-h':
@@ -197,12 +215,18 @@ interface PotView {
     index: number; itemId: string; address: string; contentHash: string; committedAt: number; tx: string | null; stake: string;
     verdict: number; judged: boolean; pRefresh: number[] | null; pAfter: number[] | null; delta: string[]; receiptHash: string | null;
     claimed: boolean;
-    content?: { note: string; links: string[]; salt: string; author?: EvidenceAuthor & { name: string | null }; declared?: EvidenceDeclaration };
+    content?: {
+      note: string; links: string[]; salt: string; author?: EvidenceAuthor & { name: string | null }; declared?: EvidenceDeclaration;
+      /** The attached files (only when there are any); `url` is a path on the API's origin. */
+      files?: RevealedFile[];
+    };
     /** The advance already paid, and the one open now (0 unless judged new, not taken, and the market not final). */
     prepaid?: string; advance?: string;
   }[];
 }
 type ItemView = PotView['items'][number];
+/** A revealed item's file, as GET /v1/evidence/:marketId lists it from the cutoff. */
+type RevealedFile = EvidenceFile & { url: string };
 
 /** A record's summary: new-information share of judged items, and the return on settled stakes (null: nothing yet). */
 interface BoardScore { newShare: number | null; returnOnStake: number | null }
@@ -256,9 +280,17 @@ async function patientFetch(input: Parameters<typeof fetch>[0], init?: Parameter
   }
 }
 
-/** One row of sent.json. A recovered row has the chain's fields; its note, links and salt stay empty until revealed. */
+/** An attached file as sent.json keeps it: its manifest entry and the absolute path it was read from, never its bytes. */
+export type KeptFile = EvidenceFile & {
+  /** Absent in a recovered row: the manifest came back from the API, the file was never on this machine. */
+  path?: string;
+};
+
+/** One row of sent.json. A recovered row has the chain's fields; its note, links, salt and files stay empty until revealed. */
 export interface Sent {
   marketId: string; itemId: string; item: string; contentHash: string; note: string; links: string[]; salt: string; tx: string; at: string;
+  /** The attached files, in the committed order (absent: none). `repost` reads each again and checks it against its entry. */
+  files?: KeptFile[];
   /** The handle key that signed the item (absent: anonymous). */
   authorKey?: string;
   /** What the item declared it ran (absent: nothing declared). Its nonce is needed to post the content again. */
@@ -281,17 +313,22 @@ interface HandleFile {
  */
 export function recoveredRow(
   item: EvidenceItem, address: string,
-  revealed?: { note: string; links: string[]; salt: string; author?: { key: string }; declared?: EvidenceDeclaration } | null, tx?: string | null,
+  revealed?: {
+    note: string; links: string[]; salt: string; author?: { key: string }; declared?: EvidenceDeclaration; files?: (EvidenceFile & { url?: string })[];
+  } | null,
+  tx?: string | null,
 ): Sent {
   const marketId = item.marketId.toString();
   const hash = bytesToHex(item.contentHash);
   const authorKey = revealed?.author?.key;
   const declared = revealed?.declared;
+  // The manifest the hash commits: each file's name, type, size and sha256 (the API's url is not part of it).
+  const files: EvidenceFile[] = (revealed?.files ?? []).map((f) => ({ name: f.name, type: f.type, bytes: f.bytes, sha256: f.sha256 }));
   let ok = false;
   try {
     ok = !!revealed && bytesToHex(evidenceContentHash({
-      market: marketId, note: revealed.note, links: revealed.links, salt: revealed.salt, ...(authorKey ? { authorKey } : {}),
-      ...(declared ? { declared } : {}),
+      market: marketId, note: revealed.note, links: revealed.links, salt: revealed.salt, ...(files.length ? { files } : {}),
+      ...(authorKey ? { authorKey } : {}), ...(declared ? { declared } : {}),
     })) === hash;
   } catch {
     ok = false;
@@ -299,11 +336,222 @@ export function recoveredRow(
   return {
     marketId, itemId: item.itemId.toString(), item: address, contentHash: hash,
     note: ok ? revealed!.note : '', links: ok ? [...revealed!.links] : [], salt: ok ? revealed!.salt : '',
+    ...(ok && files.length ? { files } : {}),
     ...(ok && authorKey ? { authorKey } : {}),
     ...(ok && declared ? { declared } : {}),
     tx: tx ?? '', at: new Date(Number(item.committedAt) * 1000).toISOString(), recovered: true,
   };
 }
+
+// ---- an item's note, links and files: read and checked before anything is spent
+
+/** A file to attach, read from disk: its manifest entry (the name is the path's base name), its absolute path, its bytes. */
+export interface AttachedFile {
+  path: string;
+  manifest: EvidenceFile;
+  data: Uint8Array;
+}
+
+/** What one send carries, read and checked (`evidenceInput`). */
+export interface EvidenceInput {
+  note: string;
+  links: string[];
+  files: AttachedFile[];
+}
+
+const reason = (e: unknown) => ((e as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : (e as Error).message);
+const sha256Hex = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+/**
+ * The note in a UTF-8 file (--note-file): a leading byte-order mark and the trailing whitespace (the final newline an
+ * editor adds) are dropped; the rest is the note exactly as committed.
+ */
+export function readNoteFile(path: string): string {
+  let data: Buffer;
+  try {
+    // Far more than a note can be: refused before it is read.
+    if (statSync(path).size > EVIDENCE_LIMITS.FILE_BYTES) throw new Error(`larger than 1 MiB; a note is at most ${thousands(EVIDENCE_LIMITS.NOTE_CHARS)} characters`);
+    data = readFileSync(path);
+  } catch (e) {
+    throw new Error(`--note-file ${path}: ${reason(e)}`);
+  }
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+  } catch {
+    throw new Error(`--note-file ${path}: not UTF-8 text`);
+  }
+  return text.replace(/^\uFEFF/, '').replace(/\s+$/, '');
+}
+
+/** True for a link the API takes (services/api `linkOk`): https, no credentials, the default port, at most 500 characters. */
+function linkOk(v: string): boolean {
+  if (!v || v.length > EVIDENCE_LIMITS.LINK_CHARS) return false;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return false;
+  }
+  return u.protocol === 'https:' && !u.username && !u.password && (u.port === '' || u.port === '443') && !!u.hostname;
+}
+
+/** Throws unless `links` are links an item may carry: at most 2, each an https URL the API takes. */
+export function checkEvidenceLinks(links: readonly string[]): void {
+  if (links.length > EVIDENCE_LIMITS.LINKS) throw new Error(`at most ${EVIDENCE_LIMITS.LINKS} links (--link) per item`);
+  for (const l of links) {
+    if (!linkOk(l)) throw new Error(`--link ${l.slice(0, 80)}: an https URL with no credentials and no port, at most ${EVIDENCE_LIMITS.LINK_CHARS} characters`);
+  }
+}
+
+/**
+ * A file to attach (--file): its size is checked before it is read, then its name (the path's base name), its type
+ * (from the extension) and its bytes (evidenceFileManifest).
+ */
+export function readEvidenceFile(path: string): AttachedFile {
+  const abs = resolve(path);
+  let data: Uint8Array;
+  try {
+    const st = statSync(abs);
+    if (!st.isFile()) throw new Error('not a file');
+    if (st.size > EVIDENCE_LIMITS.FILE_BYTES) throw new Error(`${thousands(st.size)} bytes; a file is at most 1 MiB (${thousands(EVIDENCE_LIMITS.FILE_BYTES)} bytes)`);
+    data = new Uint8Array(readFileSync(abs));
+  } catch (e) {
+    throw new Error(`--file ${path}: ${reason(e)}`);
+  }
+  try {
+    return { path: abs, manifest: evidenceFileManifest(basename(abs), data), data };
+  } catch (e) {
+    throw new Error(`--file ${path}: ${(e as Error).message}`);
+  }
+}
+
+/**
+ * A send's note, links and files from its flags, read and checked as the API will check them: exactly one of --note and
+ * --note-file, a note of at most 6,000 characters, at most 2 https links, at most 2 files of at most 1 MiB with distinct
+ * names. It throws before anything is spent, so a bad item never costs a deposit, a proof or a commit.
+ */
+export function evidenceInput(flags: Record<string, string[] | undefined>): EvidenceInput {
+  const inline = flags.note;
+  const fromFile = flags['note-file'];
+  const required = `--note "…" or --note-file <path> is required: what the evidence says, at most ${thousands(EVIDENCE_LIMITS.NOTE_CHARS)} characters`;
+  if (inline && fromFile) throw new Error('give the note once: --note "…" or --note-file <path>, not both');
+  if ((inline?.length ?? 0) > 1 || (fromFile?.length ?? 0) > 1) throw new Error('one note per item: give --note (or --note-file) once');
+  if (fromFile && !fromFile[0]) throw new Error('--note-file needs a path');
+  const note = fromFile ? readNoteFile(fromFile[0]!) : inline?.[0] ?? '';
+  if (!note.trim()) throw new Error(fromFile ? `--note-file ${fromFile[0]}: the file is empty. ${required}` : required);
+  if (note.length > EVIDENCE_LIMITS.NOTE_CHARS) {
+    throw new Error(`the note is ${thousands(note.length)} characters; at most ${thousands(EVIDENCE_LIMITS.NOTE_CHARS)}`);
+  }
+  const links = (flags.link ?? []).filter(Boolean);
+  checkEvidenceLinks(links);
+  const paths = flags.file ?? [];
+  if (paths.some((p) => !p)) throw new Error('--file needs a path');
+  if (paths.length > EVIDENCE_LIMITS.FILES) throw new Error(`at most ${EVIDENCE_LIMITS.FILES} files (--file) per item`);
+  const files = paths.map(readEvidenceFile);
+  const seen = new Set<string>();
+  for (const f of files) {
+    const key = f.manifest.name.toLowerCase();
+    if (seen.has(key)) throw new Error(`two files are named ${f.manifest.name}: an item's files need distinct names`);
+    seen.add(key);
+  }
+  checkEvidenceFiles(files.map((f) => f.manifest));
+  return { note, links, files };
+}
+
+/** The body of POST /v1/evidence/:marketId/content. */
+export interface ContentPostBody {
+  note: string;
+  links: string[];
+  salt: string;
+  author?: EvidenceAuthor;
+  declared?: EvidenceDeclaration;
+  /** Each attached file's bytes as base64, in the committed order; the API rebuilds the manifest from them. */
+  files?: { name: string; type: string; data: string }[];
+}
+
+/** The content POST for `content`, its files' bytes (in the order of `content.files`) and the author's signature if signed. */
+export function contentPostBody(content: EvidenceContent, files: readonly AttachedFile[], author?: EvidenceAuthor): ContentPostBody {
+  const manifest = content.files ?? [];
+  if (files.length !== manifest.length || files.some((f, i) => f.manifest.sha256 !== manifest[i]!.sha256 || f.manifest.name !== manifest[i]!.name)) {
+    throw new Error("the files to post are not the content's committed files");
+  }
+  return {
+    note: content.note, links: content.links, salt: content.salt, ...(author ? { author } : {}), ...(content.declared ? { declared: content.declared } : {}),
+    ...(files.length ? { files: files.map((f) => ({ name: f.manifest.name, type: f.manifest.type, data: Buffer.from(f.data).toString('base64') })) } : {}),
+  };
+}
+
+/**
+ * What a send commits and then posts: the content (the files by their manifest entries), the hash committed on chain
+ * (signed with the handle's seed when `handle` is given), the POST body, and the sent.json fields it keeps (each file's
+ * manifest entry and path, not its bytes).
+ */
+export function prepareSend(
+  marketId: bigint, input: EvidenceInput,
+  opts: { handle?: { seed: string; key: string } | null; declared?: EvidenceDeclaration | null; salt?: string } = {},
+) {
+  const { handle = null, declared = null } = opts;
+  const content: EvidenceContent = {
+    market: marketId.toString(), note: input.note, links: input.links, salt: opts.salt ?? bytesToHex(randomBytes(32)),
+    ...(input.files.length ? { files: input.files.map((f) => f.manifest) } : {}),
+    ...(handle ? { authorKey: handle.key } : {}), ...(declared ? { declared } : {}),
+  };
+  const signedBy = handle ? signEvidenceContent(hexToBytes(handle.seed), content) : null;
+  const contentHash = signedBy ? signedBy.contentHash : evidenceContentHash(content);
+  const kept: Pick<Sent, 'marketId' | 'contentHash' | 'note' | 'links' | 'salt' | 'files' | 'authorKey' | 'declared'> = {
+    marketId: content.market, contentHash: bytesToHex(contentHash), note: content.note, links: content.links, salt: content.salt,
+    ...(input.files.length ? { files: input.files.map((f) => ({ ...f.manifest, path: f.path })) } : {}),
+    ...(handle ? { authorKey: handle.key } : {}), ...(declared ? { declared } : {}),
+  };
+  return { content, contentHash, body: contentPostBody(content, input.files, signedBy?.author), kept };
+}
+
+/**
+ * A sent.json row's files, read again from their paths: each must still be the bytes its manifest entry commits (size
+ * and sha256), else it is refused, since the API would refuse the content and nothing can change a committed file.
+ */
+export function rereadKeptFiles(files: readonly KeptFile[]): AttachedFile[] {
+  return files.map((k) => {
+    if (!k.path) throw new Error(`file ${k.name}: no local path kept (a recovered row), so it cannot be posted from here`);
+    let data: Uint8Array;
+    try {
+      data = new Uint8Array(readFileSync(k.path));
+    } catch (e) {
+      throw new Error(`file ${k.name} (${k.path}): ${reason(e)}`);
+    }
+    const sha = sha256Hex(data);
+    if (data.length !== k.bytes || sha !== k.sha256) {
+      throw new Error(`file ${k.name} (${k.path}) changed since the commit: sha256 ${sha}, the item committed ${k.sha256}; restore the committed file to post it`);
+    }
+    return { path: k.path, manifest: { name: k.name, type: k.type, bytes: k.bytes, sha256: k.sha256 }, data };
+  });
+}
+
+/**
+ * The content POST for a sent.json row, to post it again: its files read again (rereadKeptFiles), and the whole checked
+ * against the committed hash first. A signed row needs its handle's seed; ed25519 signs deterministically, so the
+ * signature is the one the send posted.
+ */
+export function repostBody(row: Sent, handle?: { seed: string; key: string } | null): ContentPostBody {
+  if (row.authorKey && handle?.key !== row.authorKey) throw new Error(`signed by handle key ${row.authorKey}, which is not this agent's handle.json`);
+  const files = rereadKeptFiles(row.files ?? []);
+  const content: EvidenceContent = {
+    market: row.marketId, note: row.note, links: row.links, salt: row.salt,
+    ...(files.length ? { files: files.map((f) => f.manifest) } : {}),
+    ...(row.authorKey ? { authorKey: row.authorKey } : {}), ...(row.declared ? { declared: row.declared } : {}),
+  };
+  const signedBy = row.authorKey ? signEvidenceContent(hexToBytes(handle!.seed), content) : null;
+  const hash = bytesToHex(signedBy ? signedBy.contentHash : evidenceContentHash(content));
+  if (hash !== row.contentHash) throw new Error(`the kept content hashes to ${hash}, not the committed ${row.contentHash}`);
+  return contentPostBody(content, files, signedBy?.author);
+}
+
+/** A size for people: bytes, KiB or MiB. */
+const sizeText = (b: number) => (b < 1024 ? `${b} B` : b < 1_048_576 ? `${(b / 1024).toFixed(1)} KiB` : `${(b / 1_048_576).toFixed(2)} MiB`);
+
+/** A revealed file's full URL: the API gives a path on its own origin. */
+export const evidenceFileUrl = (api: string, url: string) => (/^https?:\/\//.test(url) ? url : `${api.replace(/\/$/, '')}${url.startsWith('/') ? '' : '/'}${url}`);
 
 /**
  * The private USDC one action can spend for `amount`: the smallest note that covers it, else two notes of one tree
@@ -515,13 +763,20 @@ class EvidenceAgent {
         ? ` by ${it.content.author ? it.content.author.name ?? `key ${it.content.author.key.slice(0, 8)}…` : 'anonymous'}${it.content.declared ? ` (declares ${it.content.declared.model}${it.content.declared.agent ? `, ${it.content.declared.agent}` : ''})` : ''}`
         : '';
       this.log(`  #${it.index} ${VERDICT[it.verdict] ?? it.verdict} ${move}${it.claimed ? ' (claimed)' : ''}${by}${it.content ? `: ${it.content.note.slice(0, 100)}` : ''}`);
+      this.logFiles(it.content?.files);
       if (it.judged) this.log(`      pays ${gainsText(gains(p, it))} (mUSDC on a ${usdc(it.stake)} stake, as the pot stands now)`);
       if (big(it.prepaid) > 0n) this.log(`      advance paid: ${usdc(it.prepaid!)}; the claim pays the rest`);
       else if (big(it.advance) > 0n) this.log(`      advance open now: ${usdc(it.advance!)} (its sender: veiled-agent advance ${marketId})`);
     }
   }
 
-  async send(marketId: bigint, note: string, links: string[], as: string | null = null, declared: EvidenceDeclaration | null = null) {
+  /** Each revealed file of an item, with its full URL (served from the pot's cutoff). */
+  private logFiles(files: readonly RevealedFile[] | undefined) {
+    for (const f of files ?? []) this.log(`      file ${f.name} (${f.type}, ${sizeText(f.bytes)}): ${evidenceFileUrl(this.cfg.api, f.url)}`);
+  }
+
+  /** Sends one item; `input` was read and checked by evidenceInput before this is called, so nothing here is spent on a bad item. */
+  async send(marketId: bigint, input: EvidenceInput, as: string | null = null, declared: EvidenceDeclaration | null = null) {
     const { keys } = this.me();
     let handle: HandleFile | null = null;
     if (as !== null) {
@@ -535,12 +790,11 @@ class EvidenceAgent {
     const stake = BigInt(v.pot.stake);
     const pot = evidencePotAddress(marketId);
     if (pot.toBase58() !== v.pot.address) throw new Error('the API names a different pot address than the SDK derives');
-    const content: EvidenceContent = {
-      market: marketId.toString(), note, links, salt: bytesToHex(randomBytes(32)), ...(handle ? { authorKey: handle.key } : {}),
-      ...(declared ? { declared } : {}),
-    };
-    const signedBy = handle ? signEvidenceContent(hexToBytes(handle.seed), content) : null;
-    const contentHash = signedBy ? signedBy.contentHash : evidenceContentHash(content);
+    const prep = prepareSend(marketId, input, { handle, declared });
+    const { contentHash } = prep;
+    if (input.files.length) {
+      this.log(`attaching ${input.files.map((f) => `${f.manifest.name} (${f.manifest.type}, ${sizeText(f.manifest.bytes)})`).join(', ')}: the hash commits each file's sha256`);
+    }
 
     const q = await this.api.quote({ action: 'evidence_commit', amount: stake, market: pot.toBase58() });
     const outAmount = BigInt(q.amount);
@@ -562,25 +816,59 @@ class EvidenceAgent {
     const ev = plan.evidence!;
     const sig = await this.relay(plan, ev.item, marketId);
     this.log(`committed item ${ev.itemId} (${ev.item.toBase58()}), content hash ${bytesToHex(contentHash)}: ${explorer(sig)}`);
+    // The record keeps each file's manifest entry and path, not its bytes: a repost reads the file again.
     this.writeRecord([...this.readRecord(), {
-      marketId: marketId.toString(), itemId: ev.itemId.toString(), item: ev.item.toBase58(), contentHash: bytesToHex(contentHash),
-      note, links, salt: content.salt, ...(handle ? { authorKey: handle.key } : {}), ...(declared ? { declared } : {}), tx: sig,
-      at: new Date().toISOString(),
+      ...prep.kept, itemId: ev.itemId.toString(), item: ev.item.toBase58(), tx: sig, at: new Date().toISOString(),
     }]);
 
-    // Only now the text: the API takes it for an item already on chain with this hash (the indexer may lag a little).
+    // Only now the content: the API takes it for an item already on chain with this hash (the indexer may lag a little).
     for (let i = 0; ; i++) {
-      const body = { note, links, salt: content.salt, ...(signedBy ? { author: signedBy.author } : {}), ...(declared ? { declared } : {}) };
-      const r = await this.http<{ index?: number }>('POST', `/v1/evidence/${marketId}/content`, body);
+      const r = await this.http<{ index?: number }>('POST', `/v1/evidence/${marketId}/content`, prep.body);
       if (r.status === 200 || r.status === 201) {
         this.log(`content posted: item #${r.json.index}; the judge reads it in order, and it stays hidden until the cutoff`);
+        if (input.files.length) this.log(`${input.files.length} file(s) attached: the judge reads them as your own material, checked against the links and the public record`);
         if (handle) this.log(`signed as ${handle.name}: the judge does not see it; the board credits it once the cutoff reveals the item`);
         if (declared) this.log(`declared ${declared.model}${declared.agent ? ` (${declared.agent})` : ''}: committed with the item, shown at the cutoff, never to the judge`);
         break;
       }
-      if (r.status !== 404 || i >= 20) throw new Error(`posting the content failed (${r.status} ${JSON.stringify(r.json).slice(0, 200)}); it is kept in ${this.record}`);
+      if (r.status !== 404 || i >= 20) {
+        throw new Error(`posting the content failed (${r.status} ${JSON.stringify(r.json).slice(0, 200)}); it is kept in ${this.record}: veiled-agent repost ${marketId} posts it again`);
+      }
       await sleep(3_000);
     }
+  }
+
+  /**
+   * Posts the kept content of this agent's items again (all markets, or one), for a send whose post failed after its
+   * commit. Each file is read again from its path and refused if it changed; the whole must still hash to the committed
+   * hash. The API keeps the first copy, so posting one already there changes nothing. Recovered rows are skipped: their
+   * content came from the API.
+   */
+  async repost(only: bigint | null) {
+    const rows = this.readRecord().filter((r) => only === null || r.marketId === only.toString());
+    if (!rows.length) return this.log(only === null ? `nothing to post: ${this.record} has no item` : `no item of market ${only} in ${this.record}`);
+    const handle = this.readHandle();
+    const failed: string[] = [];
+    for (const r of rows) {
+      const what = `item ${r.itemId} (market ${r.marketId})`;
+      if (r.recovered) { this.log(`${what}: recovered from the chain, its content is the API's; skipped`); continue; }
+      let body: ContentPostBody;
+      try {
+        body = repostBody(r, handle);
+      } catch (e) {
+        this.log(`${what}: not posted: ${(e as Error).message}`);
+        failed.push(r.itemId);
+        continue;
+      }
+      const res = await this.http<{ index?: number; error?: { message?: string } }>('POST', `/v1/evidence/${r.marketId}/content`, body);
+      if (res.status === 201) this.log(`${what}: content posted, item #${res.json.index}`);
+      else if (res.status === 200) this.log(`${what}: already posted (item #${res.json.index})`);
+      else {
+        this.log(`${what}: the API refused it (${res.status} ${res.json.error?.message ?? JSON.stringify(res.json).slice(0, 200)})`);
+        failed.push(r.itemId);
+      }
+    }
+    if (failed.length) throw new Error(`${failed.length} item(s) not posted: ${failed.join(', ')}`);
   }
 
   /**
@@ -625,6 +913,7 @@ class EvidenceAgent {
       added++;
       const text = r.note ? `text recovered: ${r.note.slice(0, 80)}` : row?.content ? 'the published text does not match the committed hash; left empty' : 'text hidden until the cutoff';
       this.log(`item ${n.asset}: market ${r.marketId}, #${it.index}, stake ${usdc(it.stake)}; ${text}`);
+      if (r.note) this.logFiles(row?.content?.files);
     }
     if (!added) return this.log(`nothing to recover: every evidence note is already in ${this.record}`);
     this.writeRecord(record);

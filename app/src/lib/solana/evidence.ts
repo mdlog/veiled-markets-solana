@@ -6,17 +6,28 @@
 // chain (EVIDENCE_COMMIT), and only once the commit is confirmed posts the content to the API, which accepts it only for
 // an item already on chain with that hash. Content the API has not taken is kept in this browser and sent again on the
 // next visit; past 3 minutes the judge rules it "unverifiable" and the stake comes back.
+//
+// An item is a note of up to 6,000 characters, up to 2 links and up to 2 attached files (CSV, text, JSON, PDF, PNG or
+// JPEG, 1 MiB each). The hash commits each file by its name, type, size and sha256 (the SDK's manifest); the bytes go
+// with the content, base64. This browser keeps the manifest with the content in localStorage and the bytes, until the
+// API has stored them, in IndexedDB (lib/solana/evidence-files.ts).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { QuoteResponse } from '@veiled/sdk/api/types';
-import { evidenceClaimPayout, evidenceContentHash, evidenceItemAddress, evidenceItemPayout, evidencePotAddress } from '@veiled/sdk/venue/evidence';
+import {
+  EVIDENCE_FILE_TYPES, EVIDENCE_LIMITS, evidenceClaimPayout, evidenceContentHash, evidenceFileManifest, evidenceFileType,
+  evidenceItemAddress, evidenceItemPayout, evidencePotAddress, type EvidenceFile,
+} from '@veiled/sdk/venue/evidence';
 import { quote } from './api';
 import { AI_VOTER, API_URL } from './config';
 import { getEngine } from './engine';
 import { DataError } from './errors';
+import { bytesToBase64, dropEvidenceFiles, keepEvidenceFiles, loadEvidenceFiles, type EvidenceFileBytes } from './evidence-files';
 import { toHex } from './hex';
 import { isMockData } from './mode';
 import { mockChain } from './mock/chain';
-import { MOCK_AI_VOTER, mockEvidencePostContent, mockEvidenceQuote, mockEvidenceReceipt, mockEvidenceTick, mockEvidenceView } from './mock/evidence';
+import {
+  MOCK_AI_VOTER, mockEvidenceFileHref, mockEvidencePostContent, mockEvidenceQuote, mockEvidenceReceipt, mockEvidenceTick, mockEvidenceView,
+} from './mock/evidence';
 import { noteKeys, refreshNotes, type PrivateStep } from './private';
 import { listVenueMarkets, readVenueVotes } from './venue';
 
@@ -103,6 +114,11 @@ export interface EvidenceContent {
   note: string;
   links: string[];
   salt: string;
+  /**
+   * Attached files by their manifest entries (absent: none). Published at the cutoff with `url`, the path the API serves
+   * the file at (`/v1/evidence/<marketId>/files/<sha256>`); this browser's own copy of an item it sent has no url.
+   */
+  files?: EvidenceFileInfo[];
   /** The handle that signed the item (its key, signature and registered name), published at the cutoff; absent: anonymous. */
   author?: { key: string; sig: string; name: string | null };
   /** What the sender declares it ran, published at the cutoff: self-declared, committed with the item, never verified. */
@@ -163,8 +179,18 @@ export interface EvidenceView {
   items: EvidenceItem[];
 }
 
-export const EVIDENCE_NOTE_MAX = 2000;
-export const EVIDENCE_LINKS_MAX = 2;
+/** An attached file as the item commits it (name, type, size in bytes, sha256), and once public the path it is served at. */
+export interface EvidenceFileInfo extends EvidenceFile {
+  url?: string;
+}
+
+/** What one item may carry (the SDK's EVIDENCE_LIMITS): a note of 6,000 characters, 2 links, 2 files of 1 MiB. */
+export const EVIDENCE_NOTE_MAX: number = EVIDENCE_LIMITS.NOTE_CHARS;
+export const EVIDENCE_LINKS_MAX: number = EVIDENCE_LIMITS.LINKS;
+export const EVIDENCE_FILES_MAX: number = EVIDENCE_LIMITS.FILES;
+export const EVIDENCE_FILE_BYTES_MAX: number = EVIDENCE_LIMITS.FILE_BYTES;
+/** The file picker's `accept`: the extensions an item may attach (.csv, .txt, .json, .pdf, .png, .jpg, .jpeg). */
+export const EVIDENCE_FILE_ACCEPT = Object.values(EVIDENCE_FILE_TYPES).flat().join(',');
 
 export const VERDICT_LABEL: Record<EvidenceVerdict, string> = {
   0: 'Waiting for the judge',
@@ -422,6 +448,8 @@ export type EvidenceReceipt =
         model: string;
         promptSha256: string[];
         sources: ReceiptSource[];
+        /** The item's attached files the judge was given (absent when it had none); `read` false: the model refused it. */
+        files?: { name: string; type: string; sha256: string; read?: boolean }[];
         answer: {
           verdict: number;
           pRefresh: number[];
@@ -642,9 +670,12 @@ const STORE = 'veiled:evidence:v1';
 interface Stored {
   marketId: string;
   hash?: string;
+  /** The content as committed, attached files by their manifest only (their bytes wait in IndexedDB until posted). */
   content?: EvidenceContent;
   /** The API took the content. */
   posted?: boolean;
+  /** The content cannot be sent: this browser no longer has its files' bytes. */
+  filesLost?: boolean;
 }
 
 function stored(): Record<string, Stored> {
@@ -667,8 +698,18 @@ export function rememberEvidence(itemId: string, marketId: string, extra: Omit<S
   store(itemId, { marketId, ...extra });
 }
 export const evidenceMarketOf = (itemId: string): string | null => stored()[itemId]?.marketId ?? null;
-/** This browser's own content for an item it sent, if it still has it. */
+/** This browser's own content for an item it sent, if it still has it (attached files by their manifest). */
 export const ownEvidence = (itemId: string): EvidenceContent | null => stored()[itemId]?.content ?? null;
+/**
+ * Whether the API has stored the content of an item this browser sent: 'stored'; 'pending' (this browser sends it again
+ * on the next visit); 'files-lost' (it cannot: the bytes of its files are gone, so the content is not stored). Null for
+ * an item whose content this browser does not have.
+ */
+export function ownEvidenceStatus(itemId: string): 'stored' | 'pending' | 'files-lost' | null {
+  const s = stored()[itemId];
+  if (!s?.content) return null;
+  return s.posted ? 'stored' : s.filesLost ? 'files-lost' : 'pending';
+}
 /** Items this browser sent on a market. */
 export const ownItemIds = (marketId: string): Set<string> =>
   new Set(Object.entries(stored()).filter(([, s]) => s.marketId === marketId).map(([id]) => id));
@@ -745,22 +786,155 @@ export function checkEvidenceInput(c: { note: string; links: string[] }): string
   return null;
 }
 
+// ------------------------------------------------------------------ attached files
+
+const KIB = 1024;
+/** A file's size for people: bytes, KiB or MiB (the limit is 1 MiB). */
+export function formatFileSize(bytes: number): string {
+  if (bytes < KIB) return `${bytes} ${bytes === 1 ? 'byte' : 'bytes'}`;
+  if (bytes < KIB * KIB) return `${(bytes / KIB).toFixed(bytes < 10 * KIB ? 1 : 0)} KiB`;
+  return `${(bytes / (KIB * KIB)).toFixed(2)} MiB`;
+}
+
+const TYPE_LABEL: Record<string, string> = {
+  'text/csv': 'CSV',
+  'text/plain': 'Text',
+  'application/json': 'JSON',
+  'application/pdf': 'PDF',
+  'image/png': 'PNG image',
+  'image/jpeg': 'JPEG image',
+};
+/** A file type in words ("PDF", "PNG image"). */
+export const evidenceFileLabel = (type: string): string => TYPE_LABEL[type] ?? type;
+/** True for the types a browser shows as an image (a thumbnail may stand next to the file's name). */
+export const isEvidenceImage = (type: string): boolean => type === 'image/png' || type === 'image/jpeg';
+
+const TYPES_IN_WORDS = 'CSV, text, JSON, PDF, PNG or JPEG';
+const EXTENSIONS = Object.values(EVIDENCE_FILE_TYPES).flat().join(', ');
+
+/**
+ * The name a picked file is sent under: the API takes letters, digits, dots, hyphens and underscores, a letter or digit
+ * first, at most 100 characters. Anything else becomes "_" ("Screenshot 2026-12-07.png" → "Screenshot_2026-12-07.png"),
+ * and a long name is cut before its extension. The extension is kept as it is: it sets the type.
+ */
+export function evidenceFileName(name: string): string {
+  const lower = name.toLowerCase();
+  const ext = Object.values(EVIDENCE_FILE_TYPES).flat().find((e) => lower.endsWith(e));
+  const tail = ext ? name.slice(name.length - ext.length) : '';
+  let base = (ext ? name.slice(0, name.length - ext.length) : name).replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[^A-Za-z0-9]+/, '');
+  if (!base) base = 'file';
+  return base.slice(0, EVIDENCE_LIMITS.FILE_NAME_CHARS - tail.length) + tail;
+}
+
+/**
+ * Why these picked files cannot be attached, in plain words (how many, their types, sizes and names); null when they
+ * can. Their bytes are checked when they are read (readEvidenceFiles).
+ */
+export function checkEvidenceFileList(files: readonly { name: string; size: number }[]): string | null {
+  if (files.length > EVIDENCE_FILES_MAX) return `Attach at most ${EVIDENCE_FILES_MAX} files.`;
+  const names = new Set<string>();
+  for (const f of files) {
+    if (!evidenceFileType(f.name)) return `"${f.name}" cannot be attached: attach ${TYPES_IN_WORDS} files only (${EXTENSIONS}).`;
+    if (f.size < 1) return `"${f.name}" is empty.`;
+    if (f.size > EVIDENCE_FILE_BYTES_MAX) {
+      // Just over the limit reads "1.00 MiB" too: then the exact count says why.
+      const size = formatFileSize(f.size) === formatFileSize(EVIDENCE_FILE_BYTES_MAX) ? `${f.size.toLocaleString('en-US')} bytes` : formatFileSize(f.size);
+      return `"${f.name}" is ${size}: a file can be 1 MiB at most.`;
+    }
+    const name = evidenceFileName(f.name).toLowerCase();
+    if (names.has(name)) return `Two files are named "${evidenceFileName(f.name)}": rename one of them.`;
+    names.add(name);
+  }
+  return null;
+}
+
+/** The SDK's refusal of a file's bytes, in plain words. */
+function fileBytesProblem(name: string, e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  if (/PDF/.test(m)) return `"${name}" is not a PDF: PDF files must start with %PDF-.`;
+  if (/PNG/.test(m)) return `"${name}" is not a PNG image.`;
+  if (/JPEG/.test(m)) return `"${name}" is not a JPEG image.`;
+  if (/UTF-8/.test(m)) return `"${name}" is not UTF-8 text: CSV, text and JSON files must be.`;
+  if (/NUL/.test(m)) return `"${name}" holds a NUL character: CSV, text and JSON files cannot.`;
+  if (/JSON/.test(m)) return `"${name}" is not valid JSON.`;
+  if (/bytes/.test(m)) return `"${name}" must hold 1 byte to 1 MiB.`;
+  return `"${name}" cannot be attached: ${m}`;
+}
+
+/**
+ * Reads picked files into what an item commits: each file's manifest entry (the SDK's evidenceFileManifest, under the
+ * name evidenceFileName gives it) and its bytes. Throws, in plain words, for a file the API would refuse.
+ */
+export async function readEvidenceFiles(files: readonly File[]): Promise<{ manifest: EvidenceFile[]; bytes: EvidenceFileBytes[] }> {
+  const listed = checkEvidenceFileList(files);
+  if (listed) throw new DataError('unknown', listed, 'Nothing was spent.');
+  const manifest: EvidenceFile[] = [];
+  const bytes: EvidenceFileBytes[] = [];
+  for (const f of files) {
+    const name = evidenceFileName(f.name);
+    let data: Uint8Array;
+    try {
+      data = new Uint8Array(await f.arrayBuffer());
+    } catch {
+      throw new DataError('unknown', `"${f.name}" could not be read.`, 'Pick it again. Nothing was spent.');
+    }
+    let entry: EvidenceFile;
+    try {
+      entry = evidenceFileManifest(name, data);
+    } catch (e) {
+      throw new DataError('unknown', fileBytesProblem(f.name, e), 'Nothing was spent.');
+    }
+    manifest.push(entry);
+    bytes.push({ name: entry.name, type: entry.type, data });
+  }
+  return { manifest, bytes };
+}
+
+const FILE_PATH = /^\/v1\/evidence\/[0-9]+\/files\/[0-9a-f]{64}$/;
+/**
+ * Where a published file opens: the API's path for it (`${API_URL}${file.url}`), or in demo mode this tab's copy; null
+ * for a file that is not public (this browser's own item before the cutoff) or a path that is not the API's.
+ */
+export function evidenceFileHref(file: EvidenceFileInfo): string | null {
+  if (!file.url || !FILE_PATH.test(file.url)) return null;
+  return isMockData() ? mockEvidenceFileHref(file.sha256) : `${API_URL}${file.url}`;
+}
+
 const stepOf = (id: string): PrivateStep =>
   id === 'relay' || id === 'confirm' ? 'relaying' : id === 'prove' || id === 'witness' || id === 'download' || id === 'verify' ? 'proving' : 'syncing';
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** The body of POST /v1/evidence/:marketId/content: the content, and each attached file's bytes as base64. */
+export function evidenceContentBody(content: EvidenceContent, files: readonly EvidenceFileBytes[] = []): {
+  note: string;
+  links: string[];
+  salt: string;
+  files?: { name: string; type: string; data: string }[];
+} {
+  const body = { note: content.note, links: content.links, salt: content.salt };
+  return files.length ? { ...body, files: files.map((f) => ({ name: f.name, type: f.type, data: bytesToBase64(f.data) })) } : body;
+}
+
 /** POST the content; the API answers 404 until it has indexed the item, so a few tries. */
-async function postContent(marketId: string, content: EvidenceContent, hash: string, tries = 8): Promise<{ hash: string; index: number } | null> {
+async function postContent(
+  marketId: string,
+  content: EvidenceContent,
+  hash: string,
+  files: readonly EvidenceFileBytes[] = [],
+  tries = 8,
+): Promise<{ hash: string; index: number } | null> {
+  const body = evidenceContentBody(content, files);
+  const json = JSON.stringify(body);
   for (let i = 0; i < tries; i++) {
     try {
       const out = isMockData()
-        ? mockEvidencePostContent(marketId, content)
+        ? mockEvidencePostContent(marketId, body)
         : await (async () => {
             const res = await fetch(`${API_URL}/v1/evidence/${marketId}/content`, {
               method: 'POST',
               headers: { 'content-type': 'application/json', accept: 'application/json' },
-              body: JSON.stringify({ note: content.note, links: content.links, salt: content.salt }),
+              body: json,
             });
             if (res.status === 404) return null;
             if (!res.ok) throw new DataError(res.status === 429 ? 'rate-limited' : 'network', `The Veiled API answered ${res.status}.`);
@@ -778,18 +952,46 @@ async function postContent(marketId: string, content: EvidenceContent, hash: str
   return null;
 }
 
-/** Content this browser committed on a market whose upload has not gone through yet, sent again. Returns how many went. */
+/** The kept bytes of an item's files, if they are all there and match its manifest (name, type, size and sha256). */
+async function keptFiles(hash: string, manifest: readonly EvidenceFile[]): Promise<EvidenceFileBytes[] | null> {
+  const kept = await loadEvidenceFiles(hash);
+  if (!kept || kept.length !== manifest.length) return null;
+  try {
+    const ok = kept.every((f, i) => {
+      const m = evidenceFileManifest(f.name, f.data);
+      const want = manifest[i]!;
+      return m.name === want.name && m.type === want.type && m.bytes === want.bytes && m.sha256 === want.sha256;
+    });
+    return ok ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Content this browser committed on a market whose upload has not gone through yet, sent again. An item whose files'
+ * bytes are gone (another tab without IndexedDB, cleared site data) cannot be: it is marked "content not stored" rather
+ * than dropped. Returns how many items changed (sent, or found unsendable), so the caller re-reads the pot.
+ */
 export async function flushEvidenceContent(marketId: string): Promise<number> {
-  let sent = 0;
+  let changed = 0;
   for (const [itemId, s] of Object.entries(stored())) {
-    if (s.marketId !== marketId || s.posted || !s.content || !s.hash) continue;
-    const out = await postContent(marketId, s.content, s.hash, 1).catch(() => null);
+    if (s.marketId !== marketId || s.posted || s.filesLost || !s.content || !s.hash) continue;
+    const manifest = s.content.files ?? [];
+    const files = manifest.length ? await keptFiles(s.hash, manifest) : [];
+    if (!files) {
+      store(itemId, { marketId, filesLost: true });
+      changed++;
+      continue;
+    }
+    const out = await postContent(marketId, s.content, s.hash, files, 1).catch(() => null);
     if (out) {
       store(itemId, { marketId, posted: true });
-      sent++;
+      if (manifest.length) await dropEvidenceFiles(s.hash);
+      changed++;
     }
   }
-  return sent;
+  return changed;
 }
 
 export interface SentEvidence {
@@ -799,23 +1001,30 @@ export interface SentEvidence {
   itemId: string;
   /** False when the API did not take the content yet; this browser sends it again on the next visit. */
   contentSent: boolean;
+  /**
+   * False when the content was not sent and its files could be kept in this tab's memory only (no IndexedDB): only this
+   * tab can send them again. True otherwise.
+   */
+  filesKept: boolean;
 }
 
 /**
  * Sends a piece of evidence on a venue market's pot, privately: the stake (and the relayer fee) come from the private
- * balance, the wallet signs nothing. The hash is committed on chain first; the content goes to the API after.
+ * balance, the wallet signs nothing. The hash is committed on chain first; the content goes to the API after. A note,
+ * link or file the API would refuse is refused here, before any proof.
  */
-export async function sendEvidence(p: { marketId: string; note: string; links: string[]; onStep?: (s: PrivateStep) => void }): Promise<SentEvidence> {
+export async function sendEvidence(p: { marketId: string; note: string; links: string[]; files?: readonly File[]; onStep?: (s: PrivateStep) => void }): Promise<SentEvidence> {
   const note = p.note.trim();
   const links = p.links.map((l) => l.trim()).filter(Boolean);
   const bad = checkEvidenceInput({ note, links });
   if (bad) throw new DataError('unknown', bad);
+  const { manifest, bytes } = await readEvidenceFiles(p.files ?? []);
   invalidateEvidence(p.marketId);
   const { pot } = await readEvidence(p.marketId);
   if (!pot) throw new DataError('not-found', 'This market has no evidence pot.');
   if (!evidenceOpen(pot)) throw new DataError('market-expired', 'Sending evidence for this market has closed.', 'The pot stopped taking evidence at its cutoff. Nothing was spent.');
   const salt = toHex(crypto.getRandomValues(new Uint8Array(32)));
-  const content: EvidenceContent = { note, links, salt };
+  const content: EvidenceContent = { note, links, salt, ...(manifest.length ? { files: manifest } : {}) };
   const hashBytes = evidenceContentHash({ market: p.marketId, ...content });
   const hash = toHex(hashBytes);
   const engine = await getEngine();
@@ -827,14 +1036,19 @@ export async function sendEvidence(p: { marketId: string; note: string; links: s
     { keys, wallet: keys.wallet, snapshot, action: 'commit', marketId: p.marketId, stake: pot.stake, contentHash: hashBytes },
     (e) => p.onStep?.(stepOf(e.step)),
   );
+  // The manifest goes to localStorage with the content; the bytes wait in IndexedDB until the API has them.
   rememberEvidence(r.itemId, p.marketId, { hash, content });
+  const kept = bytes.length ? await keepEvidenceFiles(hash, p.marketId, bytes) : 'saved';
   // Only now, with the item on chain, does the content leave this browser.
-  const posted = await postContent(p.marketId, content, hash).catch(() => null);
-  if (posted) rememberEvidence(r.itemId, p.marketId, { posted: true });
+  const posted = await postContent(p.marketId, content, hash, bytes).catch(() => null);
+  if (posted) {
+    rememberEvidence(r.itemId, p.marketId, { posted: true });
+    if (bytes.length) await dropEvidenceFiles(hash);
+  }
   invalidateEvidence(p.marketId);
   void refreshNotes(false).catch(() => undefined);
   p.onStep?.('done');
-  return { index: posted?.index ?? -1, tx: r.signature, itemId: r.itemId, contentSent: !!posted };
+  return { index: posted?.index ?? -1, tx: r.signature, itemId: r.itemId, contentSent: !!posted, filesKept: !!posted || kept === 'saved' };
 }
 
 /**

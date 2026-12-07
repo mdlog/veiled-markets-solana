@@ -118,7 +118,7 @@ describe('POST /v1/evidence/:marketId/content', () => {
     await bad({ ...CONTENT, salt: 'ab'.repeat(31) }, 'salt');
     await bad({ ...CONTENT, salt: 'zz'.repeat(32) }, 'salt');
     await bad({ ...CONTENT, note: '' }, 'note');
-    await bad({ ...CONTENT, note: 'x'.repeat(2_001) }, 'note');
+    await bad({ ...CONTENT, note: 'x'.repeat(6_001) }, 'note');
     const r = await post('/v1/evidence/not-a-number/content', CONTENT, '10.0.2.1');
     expect(r.statusCode).toBe(400);
   });

@@ -18,8 +18,9 @@ vi.mock('../config', async (importOriginal) => {
   return { ...real, FEATURES: { ...real.FEATURES, venueMarkets: true, resolution: true, evidence: true } };
 });
 
-import { evidenceContentHash, evidenceItemAddress, evidencePotAddress } from '@veiled/sdk/venue/evidence';
+import { evidenceContentHash, evidenceFileManifest, evidenceItemAddress, evidencePotAddress } from '@veiled/sdk/venue/evidence';
 import { parseEvidenceView } from '../evidence';
+import { bytesToBase64 } from '../evidence-files';
 import { toHex } from '../hex';
 import { mockChain } from './chain';
 import { mockConfig } from './source';
@@ -144,6 +145,24 @@ describe('a send on the demo market, judged, resolved and claimed', () => {
     expect(pay).toBeGreaterThan(MOCK_EVIDENCE_STAKE);
     expect(view(id).items[1]!.claimed).toBe(true);
     expect(() => mockEvidenceClaim({ itemId: '777' })).toThrow(/already claimed/);
+  });
+
+  it('takes content with files as the API does (the manifest in the hash) and reveals them with their path', () => {
+    const id = demoId();
+    const csv = new TextEncoder().encode('date,close\n2026-12-06,141.20\n');
+    const salt = 'ef'.repeat(32);
+    const files = [evidenceFileManifest('sol.csv', csv)];
+    const hash = toHex(evidenceContentHash({ market: id, note: 'SOL closed at $141.20 (attached).', links: [], salt, files }));
+    at(10);
+    mockEvidenceCommit({ marketId: id, itemId: '781', contentHash: hash, stake: MOCK_EVIDENCE_STAKE });
+    const body = { note: 'SOL closed at $141.20 (attached).', links: [], salt };
+    // Without the file, or with another type, it is not the committed content.
+    expect(mockEvidencePostContent(id, body)).toBeNull();
+    expect(() => mockEvidencePostContent(id, { ...body, files: [{ name: 'sol.csv', type: 'text/plain', data: bytesToBase64(csv) }] })).toThrow(/sol\.csv/);
+    expect(mockEvidencePostContent(id, { ...body, files: [{ name: 'sol.csv', type: 'text/csv', data: bytesToBase64(csv) }] })).toEqual({ hash, index: 1 });
+    expect(view(id).items[1]!.content).toBeUndefined();
+    at(MOCK_EVIDENCE_DEMO_CLOSE + 1);
+    expect(view(id).items[1]!.content!.files).toEqual([{ ...files[0], url: `/v1/evidence/${id}/files/${files[0]!.sha256}` }]);
   });
 
   it('takes the advance before the result (a tenth of the stake), and the claim pays the rest', () => {

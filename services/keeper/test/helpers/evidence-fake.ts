@@ -12,7 +12,10 @@ import type {
   VoteDecision, VoteInput,
 } from '../../src/evidence-agent.js';
 import type { SendRequest, SendResult, Sender } from '../../src/sender.js';
-import { evidenceContentHash, evidenceItemAddress, evidencePotAddress, marketPda, venueConfigPda, votePda } from '../../src/sdk.js';
+import {
+  type EvidenceFile, evidenceContentHash, evidenceItemAddress, evidencePotAddress, marketPda, venueConfigPda, votePda,
+} from '../../src/sdk.js';
+import { evidenceFileManifest } from '../../../../packages/sdk/src/venue/evidence.js';
 import { Venue } from '../../src/venue.js';
 
 const { BN } = anchor as unknown as { BN: new (v: string | number) => unknown };
@@ -93,9 +96,17 @@ export interface MarketFields {
 }
 export const STATUS = { ACTIVE: 1, CLOSED: 2, RESOLVED: 3, CANCELLED: 4, PENDING_RESOLUTION: 5, PENDING_FINALIZATION: 6, DISPUTED: 7 } as const;
 
-export interface Content { note: string; links: string[]; salt: string; blind?: string }
+/** An attached file: its manifest entry (committed in the hash) and its bytes, base64, as the internal route serves them. */
+export type FileWithData = EvidenceFile & { data: string };
+/** An item's content; its files' manifest entries go into the hash (evidenceContentHash ignores `data`). */
+export interface Content { note: string; links: string[]; salt: string; blind?: string; files?: FileWithData[] }
 /** What the internal content route serves: the content, and for a declared item the declaration's hash (hex). */
 export type ServedContent = Content & { declared?: string };
+
+/** A file to attach: the SDK's manifest entry for `bytes` under `name`, and the bytes as base64. */
+export function attach(name: string, bytes: Uint8Array): FileWithData {
+  return { ...evidenceFileManifest(name, bytes), data: Buffer.from(bytes).toString('base64') };
+}
 
 /** The fake cluster and Sender (its payer is the AI key). */
 export class FakeEvidenceChain implements EvidenceChain, Sender {
@@ -329,13 +340,14 @@ export class FakeAi implements EvidenceAi {
   }
 }
 
-/** A "new" verdict moving 60/40 → 75/25, or "unverifiable" without content. */
+/** A "new" verdict moving 60/40 → 75/25, or "unverifiable" without content; it lists the item's files as read. */
 export function judgeDecision(input: JudgeInput, over: Partial<JudgeDecision> = {}): JudgeDecision {
   const pRefresh = [6000, 4000];
   return {
     model: 'claude-opus-5-5', pRefresh, pAfter: input.item ? [7500, 2500] : pRefresh, verdict: input.item ? 1 : 3, duplicateOf: null,
     refresh: { reasoning: 'refresh' }, item: input.item ? { reasoning: 'item' } : null, promptSha256: ['aa'.repeat(32)],
-    sources: input.item?.links.map((url) => ({ url, sha256: 'bb'.repeat(32), fetchedAt: '2026-12-03T00:00:00.000Z' })) ?? [], ...over,
+    sources: input.item?.links.map((url) => ({ url, sha256: 'bb'.repeat(32), fetchedAt: '2026-12-03T00:00:00.000Z' })) ?? [],
+    files: input.item?.files?.map(({ name, type, sha256 }) => ({ name, type, sha256, read: true })) ?? [], ...over,
   };
 }
 

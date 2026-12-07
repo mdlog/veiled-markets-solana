@@ -591,6 +591,29 @@ ALTER TABLE venue_metadata ADD COLUMN standards_model TEXT;
 ALTER TABLE evidence_content ADD COLUMN declared TEXT;
 `,
   },
+  {
+    id: 12,
+    name: 'evidence_files',
+    // Files attached to an evidence item (at most 2 of 1 MiB each), stored with its content and in the same
+    // transaction: the manifest entry the committed hash holds (name, type, size, sha256) and the bytes as base64.
+    // Private until the pot's cutoff like the text. `content_hash` is evidence_content.hash; `position` the file's
+    // place in the item's manifest (0, 1).
+    sql: `
+CREATE TABLE evidence_files (
+  content_hash TEXT NOT NULL,
+  position SMALLINT NOT NULL,
+  market_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  data TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (content_hash, position)
+);
+CREATE INDEX evidence_files_market ON evidence_files (market_id, sha256);
+`,
+  },
 ];
 
 export async function migrate(db: SqlDriver): Promise<number[]> {

@@ -138,7 +138,7 @@ rent (~0.0012 SOL) until its close, normally a few minutes later. Each graduatio
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `KEEPER_GRADUATE` | `1` | `0` turns the launch graduation crank off |
 | `KEEPER_GRADUATE_EVERY_S` | `15` | Seconds between launch scans (5–600) |
-| `AI_AGENT` | `0` | `1` runs the AI judge (`src/evidence-judge.ts`, every 20 s) and the AI voter (`src/ai-voter.ts`, every minute) of the evidence pots. The judge checks each item's content against its committed hash (plain; signed, through the item's blind; declared, through the declaration's sha256) and sends the model only the note and links: never the handle key or what the item declared. Content that does not match counts as missing |
+| `AI_AGENT` | `0` | `1` runs the AI judge (`src/evidence-judge.ts`, every 20 s) and the AI voter (`src/ai-voter.ts`, every minute) of the evidence pots. The judge checks each item's content against its committed hash (plain; signed, through the item's blind; declared, through the declaration's sha256), attached files included: each file's base64 must decode to exactly its manifest's `bytes` with its `sha256` and pass the SDK's `checkEvidenceFileBytes`, the manifest must pass `checkEvidenceFiles`, and the manifest is part of the hashed JSON. It sends the model only the note (up to 6,000 characters), the links and the files (`item.files` with their bytes; an earlier item's or a vote's evidence's files by name, type and sha256 only, and at most the last 40 of either): never the handle key or what the item declared. Content that does not match counts as missing. The judge receipt adds `files` (the manifest: name, type, bytes, sha256, and `read`; no bytes of the files) after `sources` for an item with files. The resolver must list every file in order with `read` true or false (false: a PDF or an image the model API refused, so it judged without it), or the item is tried again later |
 | `AI_JUDGE_KEYPAIR` | (required with `AI_AGENT=1`) | Path to the AI key: the judge the pots name and the voter (bonds in mUSDC). Read by path, never printed |
 | `AI_INTERNAL_TOKEN_FILE` | (required with `AI_AGENT=1`) | File holding the token sent as `x-evidence-token` to the API and `x-internal-token` to the resolver |
 | `VEILED_API_URL` | `http://127.0.0.1:8787` | The API: item content, receipts (stored before each judge or vote transaction), market metadata, and the listed markets the voters cover (`GET /v1/venue/markets`) |
@@ -233,7 +233,7 @@ account list and discriminator, so a drift fails the tests.
 
 ## Tests
 
-`npm test`: **195 tests in 13 files**, no network (vitest):
+`npm test`: **211 tests in 13 files**, no network (vitest):
 
 - `test/keeper.test.ts` (33): the scheduler on a fake clock and a fake chain that applies the program's turbo rules:
   opens at the boundary (once); waits for a Full update ≤ 55 s old, and opens only on one published at or after the
@@ -268,9 +268,13 @@ account list and discriminator, so a drift fails the tests.
   outcome at ≥ 0.9, just the votes the quorum needs (other voters counted, a team key that voted passed over), also
   after the window closed below the quorum; a disagreement or an unsure reading casts nothing and waits out the
   cool-down; finalize once the window closed with the quorum; bond claims once final, once; a failed send retried.
-- `test/evidence-judge.test.ts` (18): judges the item at `pot.judged`, receipt first; missing or mismatched content
+- `test/evidence-judge.test.ts` (33): judges the item at `pot.judged`, receipt first; missing or mismatched content
   waits 3 minutes, then verdict 3; signed and declared items check through the blind and the declaration's hash, a
   wrong or malformed one is a mismatch, and the model gets only the text; duplicates; 6 items per pot per hour;
-  restarts, pot moves, cool-downs and dry run.
-- `test/config.test.ts` (23), `test/ai-voter.test.ts` (17), `test/evidence-agent.test.ts` (4), `test/sender.test.ts`
+  restarts, pot moves, cool-downs and dry run; attached files: sent with their bytes and named in the receipt by
+  manifest, named only as earlier evidence, checked inside a signed and declared item; bytes that do not match their
+  sha256 or size, a renamed, dropped, added or unserved file, bad base64 and a .pdf that is not a PDF are mismatches;
+  a resolver that does not list the files read (or leaves out `read`) gets nothing sent, a file listed `read: false`
+  goes into the receipt as unread; the last 40 earlier items.
+- `test/config.test.ts` (23), `test/ai-voter.test.ts` (18, with a revealed item's files named without bytes), `test/evidence-agent.test.ts` (4), `test/sender.test.ts`
   (9, with a prefix in the one transaction), `test/rpc.test.ts` (7), `test/health.test.ts` (2).
