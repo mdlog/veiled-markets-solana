@@ -123,7 +123,7 @@ const LIMITS: [string, string][] = [
   ['Small anonymity set at launch', 'Privacy grows with the number of people using the pool. With few users, a position is hidden among few.'],
   ['Pooled settlement is all-or-nothing per market', "The pool claims a resolved market's winnings for every private holder at once. If that claim fails, no private winner of that market can redeem until it succeeds."],
   ['An unresolved market locks its shares', 'A market that expires and is never resolved locks its shares until it resolves.'],
-  ['Timing correlation', 'If you deposit and trade a minute later while nobody else is active, an observer can guess. Wait, and vary amounts.'],
+  ['Timing correlation', 'If you deposit and trade a minute later while nobody else is active, an observer can guess. Deposit a standard amount and wait before your first private action: the Deposit dialog shows how many deposits yours matches and how many wallets deposited in the last 24 hours.'],
   ['Unaudited programs', 'Neither program (veiled, veiled_venue), the circuit, the relayer nor the other services have had an external audit.'],
   ['Devnet only', 'No real money. A public ceremony, an external audit and a legal review come before mainnet.'],
   ['Counterparties can win your stake', 'Trading on any market can move value to the other side economically, as it would without Veiled. B1 holds per note: value never changes owner inside the pool.'],

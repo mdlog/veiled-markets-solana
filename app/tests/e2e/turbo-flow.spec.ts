@@ -63,15 +63,19 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
   await expect(notice.getByRole('button')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Bet UP privately' })).toBeDisabled()
 
-  // The wallet holds the difference: the ticket offers a separate deposit first, and the bet waits for it.
+  // The wallet holds the difference: the ticket offers a separate deposit first (the smallest standard amount that
+  // covers it: a deposit of exactly the shortfall would point at the wallet), and the bet waits for it.
   await page.getByLabel('Amount (USDC)').fill('2')
   await expect(notice).toHaveAttribute('data-status', 'deposit-first')
-  await expect(notice).toContainText('Your wallet holds 1,000.00 mUSDC (public): deposit 2.00 USDC first')
+  await expect(notice).toContainText('Your wallet holds 1,000.00 mUSDC (public): deposit 10.00 USDC first')
   await expect(page.getByRole('button', { name: 'Bet UP privately' })).toBeDisabled()
   expect(await signCount(page)).toBe(signsAtStart)
-  await notice.getByRole('button', { name: 'Deposit 2.00 USDC privately first' }).click()
+  await notice.getByRole('button', { name: 'Deposit 10.00 USDC privately first' }).click()
   const dialog = page.getByRole('dialog', { name: 'Deposit USDC' })
-  await expect(dialog.getByLabel('Amount')).toHaveValue('2')
+  await expect(dialog.getByLabel('Amount')).toHaveValue('10')
+  // The standard amount is marked, and the dialog says what the deposit hides among.
+  await expect(dialog.getByRole('group', { name: 'Standard deposits' }).getByRole('button', { name: '10', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog.getByTestId('deposit-crowd')).toContainText('Deposits are public.')
   await expect(dialog).toContainText('Your private balance is 2.00 USDC short for this bet.')
   await expect(dialog.getByTestId('wallet-usdc')).toContainText('1,000.00 mUSDC')
   await page.screenshot({ path: `${SHOTS}turbo-deposit-first.png` })
@@ -90,10 +94,10 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
   expect(await signCount(page)).toBe(signsAfterDeposit)
   await page.screenshot({ path: `${SHOTS}turbo-bet.png` })
 
-  // The stake note (kind 4) is an Up or Down bet in Portfolio; the private balance spent the 2 USDC.
+  // The stake note (kind 4) is an Up or Down bet in Portfolio; the private balance spent 2 of the 10 USDC.
   await nav(page, 'Portfolio')
   await expect(page.getByTestId('turbo-position').first()).toContainText('Solana Up or Down', { timeout: 30_000 })
-  await expect(page.getByTestId('private-balance')).toHaveText('0.00 USDC', { timeout: 30_000 })
+  await expect(page.getByTestId('private-balance')).toHaveText('8.00 USDC', { timeout: 30_000 })
 
   // The venue admin cancels the round before its settle (Trust's demo controls play the admin).
   await nav(page, 'Trust')
@@ -122,8 +126,8 @@ test('bet on a turbo round privately after a deposit it offered, refund it, and 
     .poll(async () => ((await row.count()) === 0 ? 'gone' : await row.getAttribute('data-state')), { timeout: 120_000 })
     .toMatch(/^(claimed|gone)$/)
   expect(await signCount(page)).toBe(signsAfterDeposit)
-  // The stake is back in the private balance (it was 0.00 after the bet).
-  await expect(page.getByTestId('private-balance')).not.toHaveText('0.00 USDC', { timeout: 60_000 })
+  // The stake is back in the private balance (it was 8.00 after the bet).
+  await expect(page.getByTestId('private-balance')).not.toHaveText('8.00 USDC', { timeout: 60_000 })
   // Nothing is left to claim.
   await expect(page.getByText('Nothing to claim', { exact: true })).toBeVisible({ timeout: 30_000 })
   await expect(summary).toContainText('Nothing to claim right now')

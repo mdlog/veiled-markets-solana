@@ -196,7 +196,7 @@ test('live devnet: unlock, deposit, private buy, sell, withdraw to origin', asyn
   await page.getByRole('button', { name: 'Deposit', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Deposit USDC' })
   const amount = process.env.DEVNET_DEPOSIT ?? '5'
-  // The wallet's public mUSDC (GET /v1/wallet/:address/balances), its SOL and the private balance are shown before
+  // The wallet's public mUSDC (read from the Solana RPC, not the Veiled API), its SOL and the private balance are shown before
   // anything is signed.
   await expect(dialog.getByTestId('wallet-usdc')).toContainText(/[1-9][\d,]*\.\d\d mUSDC/, { timeout: 60_000 })
   await expect(dialog.getByTestId('wallet-usdc')).toContainText('(public)')

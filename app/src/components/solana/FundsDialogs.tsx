@@ -16,8 +16,10 @@ import { useVault } from '@/lib/solana/vault';
 import { RPC_URL } from '@/lib/solana/config';
 import { confirmSignature, requestTestUsdc, usdcName } from '@/lib/solana/deposit-tx';
 import { closeDeposit, useDepositPrompt } from '@/lib/solana/deposit-prompt';
+import { standardDeposits, usePoolActivity } from '@/lib/solana/deposit-privacy';
 import { invalidatePublicBalances, readPublicBalances, type PublicBalances } from '@/lib/solana/wallet';
 import { Address } from './Address';
+import { DepositCrowd, StandardAmounts, WaitAdvice } from './DepositPrivacy';
 import { Dialog } from './Dialog';
 import { Button, Notice } from './primitives';
 import { DEPOSIT_STEPS, ProofProgress, useRun, WITHDRAW_STEPS } from './ProofProgress';
@@ -124,7 +126,7 @@ export function DepositDialog({
   const token = usdcName(cluster);
   const devnet = cluster === 'devnet';
   const wallet = vault.wallet;
-  // The wallet's public mUSDC and SOL, read before anything is signed (GET /v1/wallet/:address/balances).
+  // The wallet's public mUSDC and SOL, read from the Solana RPC before anything is signed.
   const [funds, setFunds] = useState<PublicBalances | null>(null);
   const [fundsError, setFundsError] = useState(false);
   const [faucet, setFaucet] = useState<'idle' | 'busy' | 'done' | 'blocked' | string>('idle');
@@ -149,6 +151,9 @@ export function DepositDialog({
 
   const lowUsdc = funds !== null && amount !== null && amount > 0 && BigInt(amount) > funds.usdc;
   const lowSol = funds !== null && funds.lamports < DEPOSIT_SOL_LAMPORTS;
+  // Privacy: the standard amounts the pool's bounds allow, and how busy the pool is (public counts, no wallet sent).
+  const presets = useMemo(() => (cfg ? standardDeposits(BigInt(cfg.minDeposit), BigInt(cfg.maxDeposit)) : []), [cfg]);
+  const activity = usePoolActivity(open);
   const getTestUsdc = async () => {
     if (!wallet) return;
     setFaucet('busy');
@@ -229,6 +234,7 @@ export function DepositDialog({
           unit="USDC"
           hint={cfg && <span className="font-mono text-xs text-surface-400">{formatUsdc(cfg.minDeposit, { unit: false })} to {formatUsdc(cfg.maxDeposit)}</span>}
         />
+        {!result && <StandardAmounts amounts={presets} selected={amount ? BigInt(amount) : null} onPick={(a) => setInput(String(fromMicro(a)))} />}
         {over && <p className="text-xs text-no-400">One deposit can be at most {formatUsdc(cfg.maxDeposit)}.</p>}
         {under && <p className="text-xs text-no-400">One deposit must be at least {formatUsdc(cfg.minDeposit)}.</p>}
         {lowUsdc && funds && (
@@ -256,6 +262,7 @@ export function DepositDialog({
             {faucet !== 'idle' && faucet !== 'busy' && faucet !== 'done' && faucet !== 'blocked' && <span className="text-no-400">{faucet}</span>}
           </div>
         )}
+        {!result && <DepositCrowd amount={amount ? BigInt(amount) : null} activity={activity} />}
         <TwoSides
           chain={<>Your wallet deposited {amount ? formatUsdc(amount) : 'this amount'} into the Veiled pool. Deposits are public.</>}
           mine={<>A private note for {amount ? formatUsdc(amount) : 'the amount'}, readable only with your keys.</>}
@@ -264,7 +271,10 @@ export function DepositDialog({
           Your wallet is screened first, then signs one deposit transaction. Only this wallet can ever withdraw this money.
         </p>
         {result ? (
-          <FundsDone before={before} label={reason ? 'Back to your trade' : 'Done'} onDone={() => handleOpenChange(false)} />
+          <>
+            <WaitAdvice />
+            <FundsDone before={before} label={reason ? 'Back to your trade' : 'Done'} onDone={() => handleOpenChange(false)} />
+          </>
         ) : (
           <Button
             variant="primary"

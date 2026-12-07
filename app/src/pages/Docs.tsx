@@ -651,8 +651,10 @@ export function Docs() {
               ]}
             />
             <Callout tone="tip">
-              Wait between a deposit and a trade, and vary the amounts. The pool hides who trades, not when or how much:
-              a deposit of 13.70 followed a minute later by a 13.70 trade is easy to link.
+              Deposit a standard amount (10, 25, 50 or 100 USDC) and wait before your first private action. The pool
+              hides who trades, not when or how much: a deposit of 13.70 followed a minute later by a 13.70 trade is
+              easy to link. The Deposit dialog shows how many deposits of the last 30 days your amount matches and how
+              many wallets deposited in the last 24 hours, and a ticket that is short offers a standard amount.
             </Callout>
           </section>
 
@@ -821,6 +823,7 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
                     <li>• Each venue action and turbo bet: market or round, outcome, amount</li>
                     <li>• Votes, disputes and bonds on Veiled&apos;s own markets</li>
                     <li>• To the relayer: the IP address a request comes from</li>
+                    <li>• To the API: your wallet&apos;s address when it screens a deposit or a withdrawal and when you open your own votes; never for a balance (the app reads the Solana RPC) or a trade</li>
                   </ul>
                 ) : (
                   <ul className="text-xs text-surface-300 space-y-1 leading-relaxed">
@@ -830,6 +833,7 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
                     <li>• Each evidence item: content hash, stake, verdict and the forecasts around it; its text from the pot&apos;s cutoff</li>
                     <li>• Votes, disputes and bonds, the AI resolver&apos;s and the team voters&apos; included</li>
                     <li>• To the relayer: the IP address a request comes from</li>
+                    <li>• To the API: your wallet&apos;s address when it screens a deposit or a withdrawal and when you open your own votes; never for a balance (the app reads the Solana RPC) or a trade</li>
                   </ul>
                 )}
               </div>
@@ -1619,7 +1623,8 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/tree', 'from, limit (≤ 5,000), tree', 'leaves in order: commitment, memo, action, market, side, slot, signature'],
                     ['GET /v1/tree/root', 'tree', 'the latest root, next index, capacity and recent roots'],
                     ['GET /v1/nullifiers', 'from, limit', 'spent nullifiers in order'],
-                    ['GET /v1/wallet/:address/balances', '—', 'a wallet’s SOL and mUSDC, read through the server’s RPC'],
+                    ['GET /v1/pool/activity', '—', 'the pool’s deposits of the last 24 hours and 30 days: counts, distinct depositing wallets, deposit times and counts by amount (no wallet named)'],
+                    ['GET /v1/wallet/:address/balances', '—', 'a wallet’s SOL and mUSDC, read through the server’s RPC (the app never calls it: it reads the Solana RPC itself)'],
                   ]}
                 />
                 <P muted>

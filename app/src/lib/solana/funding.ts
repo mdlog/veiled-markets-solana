@@ -7,11 +7,12 @@
 // user holds.
 import { useEffect, useState } from 'react';
 import { KIND, USDC_ASSET } from '@veiled/sdk/constants';
+import { standardDepositFor } from './deposit-privacy';
 import { formatUsdc } from './format';
 import { partOf, type NoteLike } from './selection';
 import { readPublicBalances } from './wallet';
 
-/** One USDC in micro units: a suggested deposit rounds the shortfall up to whole USDC. */
+/** One USDC in micro units: without a standard amount, a suggested deposit rounds the shortfall up to whole USDC. */
 const ONE_USDC = 1_000_000n;
 
 export type FundingStatus = 'ok' | 'deposit-first' | 'short';
@@ -25,7 +26,10 @@ export interface Funding {
   publicBalance: bigint | null;
   /** need − private, when positive. */
   shortfall: bigint;
-  /** The deposit to offer (status 'deposit-first'): the shortfall rounded up to whole USDC, at least the minimum. */
+  /**
+   * The deposit to offer (status 'deposit-first'): the smallest standard amount that covers the shortfall when the
+   * wallet holds it (deposit-privacy.ts), else the shortfall rounded up to whole USDC, at least the minimum.
+   */
   deposit: bigint | null;
   /**
    * Set by `oneActionFunding` when the balance is spread over notes one action cannot combine: the whole private
@@ -46,7 +50,10 @@ export function fundingFor(need: bigint, privateBalance: bigint, publicBalance: 
   const rounded = ((shortfall + ONE_USDC - 1n) / ONE_USDC) * ONE_USDC;
   const suggested = rounded > min ? rounded : min;
   if (publicBalance === null || publicBalance < min) return { ...base, status: 'short', deposit: null };
-  // Round up when the wallet holds it, else deposit just what is missing.
+  // A standard amount when the wallet holds one that covers it: a deposit of exactly the shortfall, followed by the
+  // trade, would point at the wallet. Else round up when the wallet holds that, else deposit just what is missing.
+  const standard = standardDepositFor(min);
+  if (standard !== null && publicBalance >= standard) return { ...base, status: 'deposit-first', deposit: standard };
   return { ...base, status: 'deposit-first', deposit: publicBalance >= suggested ? suggested : min };
 }
 
@@ -93,7 +100,7 @@ export class FundingShortError extends Error {
   }
 }
 
-/** Reads the wallet's public mUSDC (the API, or the demo wallet) and returns the funding of a trade. */
+/** Reads the wallet's public mUSDC (the Solana RPC, or the demo wallet) and returns the funding of a trade. */
 export async function checkFunding(need: bigint, privateBalance: bigint, wallet: string | null, minDeposit = 0n): Promise<Funding> {
   const pub = wallet ? await readPublicBalances(wallet).then((b) => b.usdc).catch(() => null) : null;
   return fundingFor(need, privateBalance, pub, minDeposit);

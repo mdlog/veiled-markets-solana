@@ -138,8 +138,17 @@ export async function connect(page: Page) {
  * Moves around the app by its nav (the top bar on desktop, the bottom bar on a phone), as a user does: keys live in
  * memory only, so a reload locks the vault.
  */
+/** Pages the top menu no longer holds (Trust and Verify moved to the footer on 7 Dec 2026): reached by the footer's link. */
+const FOOTER_PAGES: Record<string, string> = { Trust: '/trust', Verify: '/verify' }
+
 export const nav = (page: Page, name: string) =>
-  page.getByRole('navigation').getByRole('link', { name, exact: true }).filter({ visible: true }).first().click()
+  (FOOTER_PAGES[name]
+    ? page.locator(`footer a[href="${FOOTER_PAGES[name]}"]`)
+    : page.getByRole('navigation').getByRole('link', { name, exact: true })
+  )
+    .filter({ visible: true })
+    .first()
+    .click()
 
 export const test = base.extend<{ wallet: void }>({
   wallet: [

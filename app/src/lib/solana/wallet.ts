@@ -2,14 +2,15 @@
 //
 // NEAR-origin: src/lib/wallet.ts. On NEAR this file held the Aleo adapters (Leo, Fox, Soter, Shield, Puzzle). On
 // Solana the adapter is Wallet Standard (./wallet-bridge.tsx, ./wallet-store.ts), so only the balance reads and the
-// manager the store calls are kept. Public balances (SOL and the pool's mUSDC) are read from the services API,
-// GET /v1/wallet/:address/balances (the only route a wallet address is sent to besides the deposit screening); in demo
-// mode (?source=mock) from the demo wallet (mock/wallet.ts).
-import { createApi, toDataError } from './api';
-import { USDC_MINT } from './config';
+// manager the store calls are kept. Public balances (SOL and the pool's mUSDC) are read from the Solana RPC by this
+// browser, never through the Veiled API: the operator's server also relays the private actions, so it must not learn
+// which wallet sits behind an IP from a balance read. The API still gets a wallet address where the act is public and
+// signed by that wallet anyway: the deposit and withdrawal screening, the wallet's own votes, and a Radar lookup the
+// user asks for. In demo mode (?source=mock) the balances come from the demo wallet (mock/wallet.ts).
+import { RPC_URL, USDC_MINT } from './config';
 import { isMockData } from './mode';
 import { mockWalletBalances } from './mock/wallet';
-import { cachedView, invalidateViews } from './rpc';
+import { cachedView, invalidateViews, rpc } from './rpc';
 import { walletStore } from './wallet-store';
 
 export type NetworkType = 'devnet' | 'mainnet' | 'testnet';
@@ -34,9 +35,7 @@ export interface WalletBalance {
 
 export const EMPTY_BALANCE: WalletBalance = { public: 0n, private: 0n, usdcxPublic: 0n, usdcxPrivate: 0n, usadPublic: 0n, usadPrivate: 0n };
 
-const api = createApi();
-
-/** The wallet's public balances as the API reads them (cached 10 s there, 5 s here). */
+/** The wallet's public balances as the RPC gives them (cached 5 s here). */
 export interface PublicBalances {
   /** Lamports. */
   lamports: bigint;
@@ -46,15 +45,20 @@ export interface PublicBalances {
   usdcAccount: boolean;
 }
 
+type TokenAccount = { account: { data: { parsed?: { info?: { tokenAmount?: { amount?: string } } } } } };
+
+/** SOL and the pool's mUSDC of a wallet: two RPC reads (its lamports, and its token accounts of the mint). */
 export function readPublicBalances(address: string): Promise<PublicBalances> {
   if (isMockData()) return Promise.resolve(mockWalletBalances(address));
   return cachedView(`wallet:${address}`, 5000, async () => {
-    try {
-      const b = await api.walletBalances(address);
-      return { lamports: BigInt(b.sol), usdc: BigInt(b.usdc), usdcAccount: b.usdc_account };
-    } catch (e) {
-      throw toDataError(e, `/v1/wallet/${address}/balances`);
-    }
+    const opts = { url: RPC_URL, retries: 3 };
+    const [sol, tokens] = await Promise.all([
+      rpc<{ value: number }>(opts, 'getBalance', [address, { commitment: 'confirmed' }]),
+      rpc<{ value: TokenAccount[] }>(opts, 'getTokenAccountsByOwner', [address, { mint: USDC_MINT }, { encoding: 'jsonParsed', commitment: 'confirmed' }]),
+    ]);
+    const accounts = tokens?.value ?? [];
+    const usdc = accounts.reduce((sum, a) => sum + BigInt(a.account.data.parsed?.info?.tokenAmount?.amount ?? '0'), 0n);
+    return { lamports: BigInt(sol?.value ?? 0), usdc, usdcAccount: accounts.length > 0 };
   });
 }
 

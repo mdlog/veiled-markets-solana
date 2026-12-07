@@ -676,7 +676,17 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and multi buys
 **Privacy and product**
 - **The anonymity set is the pool.** A position hides only among the pool's other users, so a small pool hides
   little. Timing gives things away: a deposit followed by a trade a minute later can be linked. Deposits and
-  withdrawals are public, so the net result of each deposit-to-exit is visible.
+  withdrawals are public, so the net result of each deposit-to-exit is visible. Measured on devnet on 7 Dec 2026:
+  71 deposits from 12 wallets (the team's test wallets included), and a median of 14 seconds from a deposit to the
+  next private action.
+- **What the app does about it, and what it cannot.** The Deposit dialog offers standard amounts (10, 25, 50 and
+  100 USDC), a ticket that is short offers the smallest one that covers it, and the dialog shows how many deposits of
+  the last 30 days the amount matches and how many wallets deposited in the last 24 hours (`GET /v1/pool/activity`:
+  public counts, no wallet in the request or the answer), then says to wait before the first private action. The app
+  reads a wallet's balances from the Solana RPC, so the API, which also relays the private actions, gets a wallet's
+  address only to screen a deposit or a withdrawal and to list that wallet's own votes. None of this is enforced by
+  the program: a user can still deposit an odd amount and trade at once, the relayer still sees the IP of a request,
+  and only more users make the pool larger.
 - **Pooled pm-AMM settlement is all-or-nothing per market.** If pm-AMM's claim fails for a market, no private winner
   of that market can redeem until it succeeds. An expired market that is never resolved locks its shares.
 - **Screening can block an exit.** That is the price of screened exits.

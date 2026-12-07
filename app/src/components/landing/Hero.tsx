@@ -21,10 +21,14 @@ const PROOF_POINTS = [
   { icon: Code2, text: 'MIT open source' },
 ]
 
-/** The hero's lead. With pm-AMM off, Veiled's own markets are the product, and evidence pots are its draw for agents. */
+/**
+ * The hero's lead. With pm-AMM off, Veiled's own markets are the product, and evidence pots are its draw for agents.
+ * The privacy claim is what the proof and the relayer guarantee: no transaction of a trade names the wallet. It does
+ * not say nobody can find out, since timing and amounts can still point at a wallet in a small pool (Trust, Docs).
+ */
 const LEAD = FEATURES.pmamm
-  ? 'Veiled Markets is a private way to trade prediction markets on Solana. Trades run through a zero-knowledge note pool, so prices and pools stay public, but nobody can see which wallet holds which position.'
-  : `Veiled Markets runs its own prediction markets on Solana. Trades run through a zero-knowledge note pool, so prices and pools stay public, but nobody can see which wallet holds which position.${FEATURES.evidence ? ' Evidence pots pay AI agents for facts that move an AI judge’s forecast toward the outcome.' : ''}`
+  ? 'Veiled Markets is a private way to trade prediction markets on Solana. Trades run through a zero-knowledge note pool, so prices and pools stay public, and the chain never records which wallet holds which position.'
+  : `Veiled Markets runs its own prediction markets on Solana. Trades run through a zero-knowledge note pool, so prices and pools stay public, and the chain never records which wallet holds which position.${FEATURES.evidence ? ' Evidence pots pay AI agents for facts that move an AI judge’s forecast toward the outcome.' : ''}`
 
 /**
  * Veiled's own markets' fee on a buy, in percent: the protocol fee plus the creator fee, which goes to the market's

@@ -37,23 +37,24 @@ test('buy a two-leg parlay privately after a deposit it offered, then refund it 
   await expect(page.getByTestId('private-balance')).toHaveText('0.00 USDC')
   const signsAtStart = await signCount(page)
 
-  // A venue buy with nothing private: the ticket offers a deposit first and buys nothing on its own.
+  // A venue buy with nothing private: the ticket offers a deposit first (the smallest standard amount that covers the
+  // 5 USDC) and buys nothing on its own.
   await openMarket(page, CHAIN)
   await page.getByRole('button', { name: /^Solana/ }).first().click()
   await page.getByPlaceholder('0.00').first().fill('5')
   const buyNotice = page.getByTestId('funding-notice')
   await expect(buyNotice).toHaveAttribute('data-status', 'deposit-first')
-  await expect(buyNotice.getByRole('button', { name: 'Deposit 5.00 USDC privately first' })).toBeVisible()
+  await expect(buyNotice.getByRole('button', { name: 'Deposit 10.00 USDC privately first' })).toBeVisible()
   expect(await signCount(page)).toBe(signsAtStart)
 
   // Two approved legs, from their market pages. Adding a leg shows the slip's badge, not the drawer: the drawer
   // covers the right of the page, where the trade panel is (devnet finding: it took the next market's outcome clicks).
   const slip = page.locator('aside').filter({ hasText: 'Build your slip' })
-  const badge = page.getByRole('button', { name: /Parlay Slip/ })
-  await page.getByRole('button', { name: 'Add "Solana" to Parlay' }).click()
+  const badge = page.getByRole('button', { name: /Multi Slip/ })
+  await page.getByRole('button', { name: 'Add "Solana" to Multi' }).click()
   await expect(badge).toContainText('1 leg')
   await expect(slip).toBeHidden()
-  await expect(page.getByRole('button', { name: 'Remove "Solana" from Parlay' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove "Solana" from Multi' })).toBeVisible()
   // The drawer opens from its badge, and a page change closes it again.
   await badge.click()
   await expect(slip).toBeVisible()
@@ -61,10 +62,10 @@ test('buy a two-leg parlay privately after a deposit it offered, then refund it 
   await expect(slip).toBeHidden()
   await openMarket(page, MODEL)
   await page.getByRole('button', { name: /^Yes/ }).first().click()
-  await page.getByRole('button', { name: 'Add "Yes" to Parlay' }).click()
+  await page.getByRole('button', { name: 'Add "Yes" to Multi' }).click()
   await expect(slip).toBeHidden()
 
-  // The slip: a live quote, and a deposit offered first (the stake plus the relayer fee, rounded up to whole USDC).
+  // The slip: a live quote, and a deposit offered first (a standard amount that covers the stake plus the relayer fee).
   await badge.click()
   await expect(slip).toBeVisible()
   await expect(slip).toContainText('2 legs')
@@ -85,14 +86,14 @@ test('buy a two-leg parlay privately after a deposit it offered, then refund it 
 
   // PARLAY_BUY: proved here, relayed; the wallet signs nothing.
   await slip.getByRole('button', { name: /Continue to Checkout/ }).click()
-  await page.getByRole('button', { name: 'Place 2-leg parlay' }).click()
-  await expect(page.getByText('Parlay confirmed!')).toBeVisible({ timeout: 120_000 })
+  await page.getByRole('button', { name: 'Place 2-leg multi' }).click()
+  await expect(page.getByText('Multi confirmed!')).toBeVisible({ timeout: 120_000 })
   expect(await signCount(page)).toBe(signsAfterDeposit)
   await page.getByRole('button', { name: 'Done', exact: true }).click()
 
-  // My Parlays: the ticket (its note and /tickets/:address) and the house pool, read only.
-  await goInApp(page, '/my-parlays')
-  await expect(page.getByRole('heading', { name: 'My Parlays' })).toBeVisible()
+  // My Multis: the ticket (its note and /tickets/:address) and the house pool, read only.
+  await goInApp(page, '/my-multis')
+  await expect(page.getByRole('heading', { name: 'My Multis' })).toBeVisible()
   await expect(page.getByText(/2[- ]leg/i).first()).toBeVisible({ timeout: 30_000 })
   await expect(page.getByTestId('parlay-pool')).toBeVisible()
   await page.screenshot({ path: `${SHOTS}parlay-ticket.png`, fullPage: true })
@@ -105,9 +106,9 @@ test('buy a two-leg parlay privately after a deposit it offered, then refund it 
   }
 
   // PARLAY_CLAIM refunds the stake, privately.
-  // Parlays is not in the nav: Portfolio links My Parlays.
+  // Multis are not in the nav: Portfolio links My Multis.
   await nav(page, 'Portfolio')
-  await page.getByRole('link', { name: 'My Parlays' }).first().click()
+  await page.getByRole('link', { name: 'My Multis' }).first().click()
   // A cancelled ticket is no longer Active: the Claimable tile counts it, and All lists it.
   await expect(page.getByText('1 ticket', { exact: true })).toBeVisible({ timeout: 60_000 })
   await page.getByRole('button', { name: /^All/ }).click()

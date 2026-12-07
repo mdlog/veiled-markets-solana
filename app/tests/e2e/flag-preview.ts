@@ -97,6 +97,8 @@ export async function depositInDialog(page: Page, o: { amount?: string; prompted
   // button has become the way out.
   await expect(dialog.locator('[data-step="confirm"]')).toHaveAttribute('data-reached', 'true')
   await expect(dialog.getByTestId('balance-update')).toContainText('Private balance:', { timeout: 60_000 })
+  // The next private action should not follow the deposit at once: the dialog says so before the way out.
+  await expect(dialog.getByText('Wait before your first private action')).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Deposit', exact: true })).toHaveCount(0)
   await dialog.getByRole('button', { name: o.prompted ? 'Back to your trade' : 'Done', exact: true }).click()
   await expect(dialog).toBeHidden()

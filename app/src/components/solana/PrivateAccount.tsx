@@ -13,7 +13,6 @@ import { cn } from '@/lib/utils'
 import { formatCents, formatShares, formatUsdc, formatUsdcChange, relativeTime } from '@/lib/solana/format'
 import { explorerTx } from '@/lib/solana/explorer'
 import type { HistoryEntry, OwnedNote, PositionView } from '@/lib/solana/engine'
-import { useRadarWallet } from '@/lib/solana/market-hooks'
 import type { Market } from '@/lib/solana/types'
 import { useVault } from '@/lib/solana/vault'
 import { FEATURES, KIND } from '@/lib/solana/config'
@@ -48,7 +47,6 @@ import { Dialog } from './Dialog'
 import { ExactTime } from './ExactTime'
 import { SideText } from './market-bits'
 import { FILTER_LABEL } from './PositionTypeFilter'
-import { Skeleton } from './primitives'
 import { tradeMarket } from './TradePanel'
 
 function download(name: string, data: unknown) {
@@ -991,13 +989,12 @@ export function Disclosure({ notes, multiTree }: { notes: OwnedNote[]; multiTree
 }
 
 /**
- * The wallet's public footprint: its deposits and withdrawals. The API's dossier lists pool events where it has them;
- * otherwise the same events come from this wallet's own notes (a deposit and a withdrawal are public on chain anyway,
- * with the wallet's address).
+ * The wallet's public footprint: its deposits and withdrawals, from this wallet's own notes (both are public on chain
+ * anyway, with the wallet's address). Nothing is asked of the API: a dossier read would send the address to the server
+ * that also relays this wallet's private actions, which could then pair it with the IP behind them.
  */
 export function PublicFootprint({ wallet, history }: { wallet: string; history: HistoryEntry[] }) {
-  const { data: dossier, isLoading } = useRadarWallet(wallet)
-  const own = useMemo(
+  const events = useMemo(
     () =>
       history
         // A withdrawal's amount is known only when the indexer lists the pair's nullifiers.
@@ -1005,19 +1002,16 @@ export function PublicFootprint({ wallet, history }: { wallet: string; history: 
         .map((h) => ({ kind: h.kind === 'deposit' ? ('deposit' as const) : ('withdraw' as const), amount: Number(h.usdc), t: h.t, signature: h.signature ?? h.id })),
     [history],
   )
-  const events = dossier && dossier.poolEvents.length > 0 ? dossier.poolEvents : own
   return (
     <Card title="What the chain shows about this wallet">
-      {isLoading ? (
-        <Skeleton className="h-16 w-full" />
-      ) : events.length === 0 ? (
+      {events.length === 0 ? (
         <p className="text-sm text-surface-400">No deposits or withdrawals yet. When you make one, it appears here, because it is public.</p>
       ) : (
         <ul className="divide-y divide-white/[0.04] text-sm tabular-nums">
           {events.slice(0, 8).map((e) => (
             <li key={e.signature} className="flex justify-between gap-3 py-2">
               <span className="text-white">
-                {e.kind === 'deposit' ? 'Deposited' : own.some((o) => o.signature === e.signature) ? 'Withdrew (relayer fee included)' : 'Received'} {formatUsdc(e.amount)}
+                {e.kind === 'deposit' ? 'Deposited' : 'Withdrew (relayer fee included)'} {formatUsdc(e.amount)}
               </span>
               {e.t > 0 ? (
                 <span className="text-surface-500">{relativeTime(e.t)}</span>

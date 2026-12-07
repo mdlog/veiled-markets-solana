@@ -18,20 +18,32 @@ describe('fundingFor', () => {
     expect(fundingText(f)).toBe('');
   });
 
-  it('offers a deposit first when the wallet holds the shortfall, rounded up to whole USDC', () => {
-    // 1 USDC buy plus a 0.01 relayer fee, 0.2 private, 996.8 public.
+  it('offers a deposit first when the wallet holds the shortfall: the smallest standard amount that covers it', () => {
+    // 1 USDC buy plus a 0.01 relayer fee, 0.2 private, 996.8 public. A deposit of exactly the shortfall, followed by
+    // the trade, would point at the wallet; 10 USDC looks like every other deposit of 10 USDC.
     const f = fundingFor(1_010_000n, 200_000n, 996_800_000n);
     expect(f.status).toBe('deposit-first');
     expect(f.shortfall).toBe(810_000n);
-    expect(f.deposit).toBe(USDC);
+    expect(f.deposit).toBe(10n * USDC);
     const text = fundingText(f);
     expect(text).toContain('holds 0.20 USDC');
     expect(text).toContain('Your wallet holds 996.80 mUSDC (public)');
-    expect(text).toContain('deposit 1.00 USDC first');
+    expect(text).toContain('deposit 10.00 USDC first');
+  });
+
+  it('offers the next standard amount for a larger shortfall', () => {
+    expect(fundingFor(20n * USDC, 5n * USDC, 50n * USDC).deposit).toBe(25n * USDC);
+    expect(fundingFor(70n * USDC, 5n * USDC, 500n * USDC).deposit).toBe(100n * USDC);
+  });
+
+  it('rounds up to whole USDC when the wallet holds less than the standard amount, or none covers the shortfall', () => {
+    expect(fundingFor(1_010_000n, 200_000n, 5n * USDC).deposit).toBe(USDC);
+    expect(fundingFor(150_400_000n, 0n, 996n * USDC).deposit).toBe(151n * USDC);
   });
 
   it('never offers less than the minimum deposit', () => {
-    expect(fundingFor(1_300_000n, 1_000_000n, 50n * USDC, 2n * USDC).deposit).toBe(2n * USDC);
+    expect(fundingFor(1_300_000n, 1_000_000n, 5n * USDC, 2n * USDC).deposit).toBe(2n * USDC);
+    expect(fundingFor(1_300_000n, 1_000_000n, 500n * USDC, 20n * USDC).deposit).toBe(25n * USDC);
   });
 
   it('offers just the shortfall when the wallet holds it but not the rounded amount', () => {
@@ -50,7 +62,7 @@ describe('fundingFor', () => {
   it('names the action it funds: a market create, not a trade', () => {
     const first = fundingFor(20n * USDC, 5n * USDC, 50n * USDC);
     expect(fundingText(first, 'mUSDC', 'creating this market')).toBe(
-      'Creating this market spends 20.00 USDC from your private balance, which holds 5.00 USDC. Your wallet holds 50.00 mUSDC (public): deposit 15.00 USDC first, then come back to creating this market.',
+      'Creating this market spends 20.00 USDC from your private balance, which holds 5.00 USDC. Your wallet holds 50.00 mUSDC (public): deposit 25.00 USDC first, then come back to creating this market.',
     );
     const short = fundingFor(20n * USDC, 5n * USDC, 0n);
     expect(fundingText(short, 'mUSDC', 'creating this market')).toMatch(/^Not enough USDC for creating this market: it needs 20\.00 USDC\./);
@@ -75,7 +87,7 @@ describe('fundingFor', () => {
 });
 
 describe('checkFunding', () => {
-  it('reads the public mUSDC through /v1/wallet/:address/balances', async () => {
+  it('reads the public mUSDC of the connected wallet', async () => {
     wallet.readPublicBalances.mockResolvedValueOnce({ lamports: 1n, usdc: 996_800_000n, usdcAccount: true });
     const f = await checkFunding(1_010_000n, 200_000n, 'Wallet1111111111111111111111111111111111111');
     expect(wallet.readPublicBalances).toHaveBeenCalledWith('Wallet1111111111111111111111111111111111111');
@@ -111,12 +123,13 @@ describe('oneActionFunding', () => {
   it('sizes the deposit against the largest note when the balance is spread over small notes', () => {
     const f = oneActionFunding(20n * USDC, five, 0, 1000n * USDC);
     expect(f.status).toBe('deposit-first');
-    // The deposit lands as one note in the active tree; the create then spends it with the largest note (5).
-    expect(f.deposit).toBe(15n * USDC);
+    // The deposit lands as one note in the active tree; the create then spends it with the largest note (5): 15 are
+    // missing, and 25 is the smallest standard amount that covers them.
+    expect(f.deposit).toBe(25n * USDC);
     expect(f.privateBalance).toBe(5n * USDC);
     expect(f.spread).toBe(25n * USDC);
     expect(fundingText(f, 'mUSDC', 'creating this market')).toBe(
-      'Creating this market spends 20.00 USDC in one private action, which combines at most two notes. Your private balance holds 25.00 USDC, spread over smaller notes (the largest is 5.00 USDC). Your wallet holds 1,000.00 mUSDC (public): deposit 15.00 USDC first, then come back to creating this market.',
+      'Creating this market spends 20.00 USDC in one private action, which combines at most two notes. Your private balance holds 25.00 USDC, spread over smaller notes (the largest is 5.00 USDC). Your wallet holds 1,000.00 mUSDC (public): deposit 25.00 USDC first, then come back to creating this market.',
     );
   });
 
@@ -128,8 +141,8 @@ describe('oneActionFunding', () => {
     ];
     // Tree 1 is the active one: a deposit there cannot pair with the note in tree 0.
     const f = oneActionFunding(20n * USDC, notes, 1, 1000n * USDC);
-    expect(f.deposit).toBe(20n * USDC);
-    expect(oneActionFunding(20n * USDC, notes, 0, 1000n * USDC).deposit).toBe(2n * USDC);
+    expect(f.deposit).toBe(25n * USDC);
+    expect(oneActionFunding(20n * USDC, notes, 0, 1000n * USDC).deposit).toBe(10n * USDC);
   });
 
   it('is short when the wallet cannot cover the deposit either', () => {

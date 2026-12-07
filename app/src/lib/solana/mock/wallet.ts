@@ -1,4 +1,4 @@
-// The demo wallet's public balances (?source=mock): what GET /v1/wallet/:address/balances answers on devnet, simulated
+// The demo wallet's public balances (?source=mock): what the Solana RPC answers for a wallet on devnet, simulated
 // in this browser. Every demo wallet starts with 1,000 mUSDC and 2 SOL; a demo deposit moves mUSDC out (and pays the
 // deposit fee in SOL), a demo withdrawal moves it back.
 import { mockChain } from './chain';

@@ -77,13 +77,13 @@ test('live devnet parlay: two approved legs, a private buy, and the ticket in My
     await goInApp(page, `/market/${p.id}`)
     await expect(page.getByRole('heading', { level: 1 }).filter({ hasNotText: 'Veiled Markets' }).first()).toBeVisible({ timeout: 60_000 })
     await page.getByRole('button', { name: outcomeButton(p.label) }).first().click()
-    await page.getByRole('button', { name: `Add "${p.label}" to Parlay` }).click()
+    await page.getByRole('button', { name: `Add "${p.label}" to Multi` }).click()
     // The slip shows as its badge: the drawer would cover the next market's trade panel.
     await expect(page.locator('aside').filter({ hasText: 'Build your slip' })).toBeHidden()
   }
 
   // The slip quotes the legs live; the tester's private balance covers the stake (no deposit here).
-  await page.getByRole('button', { name: /Parlay Slip/ }).click()
+  await page.getByRole('button', { name: /Multi Slip/ }).click()
   const slip = page.locator('aside').filter({ hasText: 'Build your slip' })
   await slip.getByPlaceholder('0.00').fill(STAKE)
   const checkout = slip.getByRole('button', { name: /Continue to Checkout/ })
@@ -96,17 +96,17 @@ test('live devnet parlay: two approved legs, a private buy, and the ticket in My
   // PARLAY_BUY: proven here, signed by the relayer.
   const txBefore = await txCount(page)
   await checkout.click()
-  await page.getByRole('button', { name: 'Place 2-leg parlay' }).click()
-  await expect(page.getByText('Parlay confirmed!')).toBeVisible({ timeout: 300_000 })
+  await page.getByRole('button', { name: 'Place 2-leg multi' }).click()
+  await expect(page.getByText('Multi confirmed!')).toBeVisible({ timeout: 300_000 })
   await expect.poll(() => relays.length, { timeout: 60_000 }).toBeGreaterThan(0)
   const buySig = relays.at(-1) ?? ''
   expect(await txCount(page)).toBe(txBefore)
   expect(await accountsOf(buySig)).not.toContain(me)
   await page.getByRole('button', { name: 'Done', exact: true }).click()
 
-  // My Parlays: the ticket (its kind-5 note and /tickets/:address) and the house pool, read only.
-  await goInApp(page, '/my-parlays')
-  await expect(page.getByRole('heading', { name: 'My Parlays' })).toBeVisible()
+  // My Multis: the ticket (its kind-5 note and /tickets/:address) and the house pool, read only.
+  await goInApp(page, '/my-multis')
+  await expect(page.getByRole('heading', { name: 'My Multis' })).toBeVisible()
   await expect(page.getByTestId('parlay-pool')).toBeVisible({ timeout: 60_000 })
   await shot(page, 'tickets')
 
