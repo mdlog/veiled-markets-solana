@@ -28,6 +28,9 @@ Internal routes (header `x-internal-token`, one shared limiter; 503 without a to
   the files read (`files: [{ name, type, sha256 }]`, empty without any), and the item call's prompt hash then covers
   each file: sha256 of the system prompt, `\n\n`, the user text, and `\n\nfile <sha256>` per file in the item's
   order (without files the form is unchanged). Body limits: 4 MiB for `/internal/judge`, 2 MiB for the vote routes.
+  The item call's schema limits `duplicate_of` to -1 and the earlier items' indexes, and leaves "duplicate" out when
+  there is no earlier item; an answer that still calls the item a duplicate of no earlier item is asked once more,
+  saying so (the receipt hashes that second prompt), and only a second such answer is a model failure.
   When the model API refuses the item call with a 4xx other than 408 and 429 (a PDF it cannot read, too many pages, an
   image too large), the call is asked once more without the PDFs and images; its prompt names them as unopened (a claim
   resting only on one is unverifiable unless the links or the public record support it), the decision lists them with
@@ -112,7 +115,7 @@ local Node proxy (`scripts/deploy/serve-web.mjs`), which overwrites that header 
 
 ## Scripts
 
-- `npm test` — vitest (117 tests in 11 files, no network: the model and the source reader are stubbed)
+- `npm test` — vitest (119 tests in 11 files, no network: the model and the source reader are stubbed)
 - `npm run typecheck` — `tsc --noEmit`
 - `npm run build` — esbuild bundle to `dist/server.js`
 - `npm start` — run the built server

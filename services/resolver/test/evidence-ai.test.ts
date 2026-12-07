@@ -111,9 +111,41 @@ describe('judgeEvidence', () => {
     assert.deepEqual(d.pAfter, d.pRefresh);
   });
 
-  test('a duplicate citing an index that is not an earlier item is a model failure', async () => {
-    const model = fakeModel([{ probabilities: [60, 40], reasoning: 'r1' }, { verdict: 'duplicate', duplicate_of: 5, probabilities: [60, 40], reasoning: 'r' }]);
-    await assert.rejects(judgeEvidence(judgeInput(), { model, read, modelName: 'm' }), ModelFailure);
+  test('a duplicate citing an index that is not an earlier item is asked once more, then a model failure', async () => {
+    const bad = { verdict: 'duplicate', duplicate_of: 5, probabilities: [60, 40], reasoning: 'r' };
+    const model = fakeModel([{ probabilities: [60, 40], reasoning: 'r1' }, bad, { ...bad, duplicate_of: -1 }, { probabilities: [1, 99], reasoning: 'unused' }]);
+    await assert.rejects(judgeEvidence(judgeInput(), { model, read, modelName: 'm' }), /must name the index of an earlier item/);
+    assert.equal(model.calls.length, 3);
+    assert.match(model.calls[2]!.user, /without naming one of the earlier accepted items \(#0\)/);
+  });
+
+  test('the second asking settles a bad duplicate, and the receipt hashes the prompt it answered', async () => {
+    const model = fakeModel([
+      { probabilities: [60, 40], reasoning: 'r1' },
+      { verdict: 'duplicate', duplicate_of: -1, probabilities: [60, 40], reasoning: 'r' },
+      { verdict: 'irrelevant', duplicate_of: -1, probabilities: [60, 40], reasoning: 'Nothing earlier says it; it does not bear on the rules.' },
+    ]);
+    const d = await judgeEvidence(judgeInput(), { model, read, modelName: 'm' });
+    assert.equal(d.verdict, 4);
+    assert.equal(d.duplicateOf, null);
+    const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+    assert.equal(d.promptSha256[1], sha(`${model.calls[2]!.system}\n\n${model.calls[2]!.user}`));
+  });
+
+  test("call 2's schema names only the earlier items, and offers no duplicate when there is none", async () => {
+    const enums = (req: ModelRequest) => {
+      const props = (req.schema as { properties: Record<string, { enum?: unknown[] }> }).properties;
+      return { verdict: props.verdict!.enum, dup: props.duplicate_of!.enum };
+    };
+    const answers = () => [{ probabilities: [60, 40], reasoning: 'r1' }, { verdict: 'new', duplicate_of: -1, probabilities: [70, 30], reasoning: 'r2' }];
+    const withEarlier = fakeModel(answers());
+    await judgeEvidence(judgeInput(), { model: withEarlier, read, modelName: 'm' });
+    assert.deepEqual(enums(withEarlier.calls[1]!), { verdict: ['new', 'duplicate', 'unverifiable', 'irrelevant'], dup: [-1, 0] });
+    assert.match(withEarlier.calls[1]!.user, /The earlier accepted items are #0: a duplicate names one of them\./);
+    const none = fakeModel(answers());
+    await judgeEvidence(judgeInput({ earlier: [] }), { model: none, read, modelName: 'm' });
+    assert.deepEqual(enums(none.calls[1]!), { verdict: ['new', 'unverifiable', 'irrelevant'], dup: [-1] });
+    assert.match(none.calls[1]!.user, /There is no earlier accepted item, so the verdict cannot be "duplicate"\./);
   });
 
   test('without content (missing or not matching its hash): one call, verdict 3 (unverifiable), p_after == p_refresh', async () => {

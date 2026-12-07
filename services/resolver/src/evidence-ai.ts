@@ -335,6 +335,30 @@ export const ITEM_SCHEMA = FORECAST_SCHEMA(
   },
   ['verdict', 'duplicate_of'],
 );
+
+/**
+ * Call 2's schema for one item: `duplicate_of` limited to -1 and the indexes of the earlier accepted items, and no
+ * "duplicate" verdict at all when there is none, so the answer cannot name an item the judge was not shown.
+ */
+export function itemSchema(earlier: readonly number[]): Record<string, unknown> {
+  return FORECAST_SCHEMA(
+    {
+      verdict: { type: 'string', enum: earlier.length ? ['new', 'duplicate', 'unverifiable', 'irrelevant'] : ['new', 'unverifiable', 'irrelevant'] },
+      duplicate_of: { type: 'integer', enum: [-1, ...earlier], description: 'The earlier item index when the verdict is duplicate, else -1.' },
+    },
+    ['verdict', 'duplicate_of'],
+  );
+}
+
+/** The line after ITEM_TASK naming the earlier items a duplicate may point to. */
+const duplicateChoices = (earlier: readonly number[]) =>
+  earlier.length
+    ? `The earlier accepted items are ${earlier.map((i) => `#${i}`).join(', ')}: a duplicate names one of them.`
+    : 'There is no earlier accepted item, so the verdict cannot be "duplicate".';
+
+/** Asked once more when an answer said "duplicate" without one of the earlier items' indexes. */
+const DUPLICATE_RETRY = (earlier: readonly number[]) =>
+  `Your previous answer gave the verdict "duplicate" without naming one of the earlier accepted items (${earlier.map((i) => `#${i}`).join(', ') || 'there are none'}). An item is a duplicate only of one of those, named in duplicate_of. If it repeats none of them, choose another verdict. Answer again.`;
 export const VOTE_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
@@ -409,6 +433,8 @@ export async function judgeEvidence(input: JudgeInput, deps: EvidenceAiDeps): Pr
     pages.push(r.sourceText === null ? `${url}: could not be read (${r.source?.error ?? 'refused'}).` : `${url}:\n${fence('page', r.sourceText.slice(0, LINK_CHARS))}`);
   }
   const files = item.files ?? [];
+  const earlierIdx = input.earlier.map((e) => e.index).filter((i) => i < item.index);
+  const schema = itemSchema(earlierIdx);
   /** Call 2's prompt and attachments; with `open` false, without the PDFs and images, which it names as unopened. */
   const itemCall = (open: boolean) => {
     const attached = itemFiles(files, open);
@@ -420,6 +446,7 @@ export async function judgeEvidence(input: JudgeInput, deps: EvidenceAiDeps): Pr
       pages.length ? `The pages it links to:\n\n${pages.join('\n\n')}` : 'The item links to no page.',
       ...(unopened.length ? [UNOPENED_NOTE(unopened)] : []),
       ITEM_TASK,
+      duplicateChoices(earlierIdx),
       ...(files.length ? [FILES_TASK] : []),
     ].join('\n\n');
     return { user, attachments: attached.attachments, unopened: new Set(unopened.map((f) => f.sha256)) };
@@ -427,12 +454,20 @@ export async function judgeEvidence(input: JudgeInput, deps: EvidenceAiDeps): Pr
   let call = itemCall(true);
   let raw2: unknown;
   try {
-    raw2 = await deps.model({ system: JUDGE_SYSTEM, user: call.user, schema: ITEM_SCHEMA, ...(call.attachments.length ? { attachments: call.attachments } : {}) });
+    raw2 = await deps.model({ system: JUDGE_SYSTEM, user: call.user, schema, ...(call.attachments.length ? { attachments: call.attachments } : {}) });
   } catch (e) {
     if (!call.attachments.length || !refusedRequest(e)) throw e;
     console.warn(`[evidence-ai] the model API refused item ${item.index}'s attachments (HTTP ${(e as ModelFailure).status}); asking without them`);
     call = itemCall(false);
-    raw2 = await deps.model({ system: JUDGE_SYSTEM, user: call.user, schema: ITEM_SCHEMA });
+    raw2 = await deps.model({ system: JUDGE_SYSTEM, user: call.user, schema });
+  }
+  const namesEarlier = (r: unknown) =>
+    !isObject(r) || r.verdict !== 'duplicate' || (typeof r.duplicate_of === 'number' && earlierIdx.includes(r.duplicate_of));
+  if (!namesEarlier(raw2)) {
+    // A "duplicate" of no earlier item: asked once more, saying so; the receipt's prompt hash is that second prompt's.
+    console.warn(`[evidence-ai] item ${item.index}: "duplicate" named no earlier item; asking once more`);
+    call = { ...call, user: `${call.user}\n\n${DUPLICATE_RETRY(earlierIdx)}` };
+    raw2 = await deps.model({ system: JUDGE_SYSTEM, user: call.user, schema, ...(call.attachments.length ? { attachments: call.attachments } : {}) });
   }
   if (!isObject(raw2)) throw new ModelFailure('The verdict was not an object.');
   const verdict = typeof raw2.verdict === 'string' ? VERDICT_CODES[raw2.verdict] : undefined;
