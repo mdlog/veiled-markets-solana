@@ -8,7 +8,7 @@ import anchor, { type Idl } from '@anchor-lang/core';
 import { Keypair, PublicKey } from '@solana/web3.js';
 import type { AccountData } from '../../src/chain.js';
 import type {
-  ApiContent, ApiEvidenceView, EvidenceAi, EvidenceApi, EvidenceChain, JudgeDecision, JudgeInput, MarketMetadata, ReceiptPost,
+  ApiContent, ApiEvidenceView, EvidenceAi, EvidenceApi, EvidenceChain, JudgeDecision, JudgeInput, JudgeUnread, MarketMetadata, ReceiptPost,
   VoteDecision, VoteInput,
 } from '../../src/evidence-agent.js';
 import type { SendRequest, SendResult, Sender } from '../../src/sender.js';
@@ -351,12 +351,12 @@ export class FakeApi implements EvidenceApi {
 export class FakeAi implements EvidenceAi {
   readonly judgeInputs: JudgeInput[] = [];
   readonly voteInputs: VoteInput[] = [];
-  judgeAnswer: (input: JudgeInput) => JudgeDecision | Promise<JudgeDecision> = (input) => judgeDecision(input);
+  judgeAnswer: (input: JudgeInput) => JudgeDecision | JudgeUnread | Promise<JudgeDecision | JudgeUnread> = (input) => judgeDecision(input);
   voteAnswer: (input: VoteInput) => VoteDecision | Promise<VoteDecision> = () => voteDecision();
 
   constructor(readonly events: string[]) {}
 
-  async judge(input: JudgeInput): Promise<JudgeDecision> {
+  async judge(input: JudgeInput): Promise<JudgeDecision | JudgeUnread> {
     this.events.push('ai:judge');
     this.judgeInputs.push(input);
     return this.judgeAnswer(input);

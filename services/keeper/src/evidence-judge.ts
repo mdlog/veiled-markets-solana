@@ -5,9 +5,14 @@
 //    (each one's bytes against its manifest entry: size, sha256 and type; the manifest is part of the hash). Missing
 //    or not matching: wait until CONTENT_GRACE_SEC after its commit, then judge it without content (verdict 3,
 //    p_after == p_refresh).
-// 2. The resolver's decision (POST /internal/judge): p_refresh from the market and the earlier accepted items (their
-//    files named, not sent), then p_after and a verdict once item i is read, with its files' bytes. Anything but
-//    "new" keeps p_after == p_refresh.
+// 2. The resolver's decision (POST /internal/judge): p_refresh from the market, its resolution source and the earlier
+//    accepted items (their files named, not sent), then p_after and a verdict once item i is read, with its files'
+//    bytes. Anything but "new" keeps p_after == p_refresh. From a pot's second judgement on, the request carries the
+//    forecast on chain: the house keeps it exactly unless it names what changed, so an item is not scored against a
+//    baseline that moved by itself. When a page the item links to could not be fetched for a reason that may pass,
+//    the resolver answers `unread` without asking the model: the item waits UNREAD_RETRY_SEC and is tried again, at
+//    most UNREAD_TRIES times (and not at all within UNREAD_HOLD_SEC of the close: the items behind it wait on it),
+//    then judged as it stands.
 // 3. The receipt (the exact JSON; an item's files by their manifest, no bytes) is stored in the API, then the pot is
 //    read again (still at this index?), then judge_evidence carries the receipt's sha256.
 //
@@ -19,8 +24,8 @@
 import { createHash } from 'node:crypto';
 import type { PublicKey } from '@solana/web3.js';
 import {
-  type ApiContent, type EvidenceAi, type EvidenceApi, type EvidenceChain, MAX_AI_NOTES, type MarketBrief, type MarketMetadata, aiFile, aiMarket,
-  decodeMarket, receipt,
+  type ApiContent, type EvidenceAi, type EvidenceApi, type EvidenceChain, type JudgeDecision, MAX_AI_NOTES, type MarketBrief, type MarketMetadata, aiFile,
+  aiMarket, decodeMarket, receipt,
 } from './evidence-agent.js';
 import type { Logger } from './log.js';
 import {
@@ -35,6 +40,12 @@ export const CONTENT_GRACE_SEC = 180;
 export const PENDING_SEC = 90;
 export const COOLDOWN_SEC = 300;
 export const MAX_COOLDOWN_SEC = 3_600;
+/** An item whose linked page could not be fetched for now is tried again after this long. */
+export const UNREAD_RETRY_SEC = 120;
+/** After this many such answers the next try is the last: the item is judged as it stands. */
+export const UNREAD_TRIES = 3;
+/** Within this of the market's close there is no waiting: the first try is the last. */
+export const UNREAD_HOLD_SEC = UNREAD_RETRY_SEC * (UNREAD_TRIES + 1);
 const HOUR = 3_600;
 const BPS = 10_000;
 /** EvidencePot: the judge key after the discriminator, market_id u64, bump u8 and n u8. */
@@ -67,6 +78,10 @@ export class JudgeState {
   readonly done = new Set<string>();
   /** Pot → { until, failures }. */
   readonly cooldown = new Map<string, { until: number; failures: number }>();
+  /** Pot → the index after the last judgement this process sent, and when: the time of the forecast on chain. */
+  readonly judgedAt = new Map<string, { judged: number; at: number }>();
+  /** `${pot}:${index}` whose linked page could not be fetched for now → how often, and when it is tried again. */
+  readonly unread = new Map<string, { tries: number; next: number }>();
   /** Content hash (hex) → content checked against it, without the files' bytes (only the judged item needs them). */
   readonly contents = new Map<string, CheckedContent>();
   /** Metadata hash (hex) → market metadata. */
@@ -221,7 +236,11 @@ export async function judgeNext(d: JudgeDeps): Promise<JudgeResult> {
     if (d.state.done.has(itemKey)) continue;
     const sent = d.state.pending.get(itemKey);
     const cool = d.state.cooldown.get(potKey);
-    if ((sent !== undefined && now - sent < PENDING_SEC) || (cool && now < cool.until) || d.state.recentAttempts(potKey, now) >= MAX_PER_POT_PER_HOUR) {
+    const unread = d.state.unread.get(itemKey);
+    if (
+      (sent !== undefined && now - sent < PENDING_SEC) || (cool && now < cool.until) || (unread && now < unread.next)
+      || d.state.recentAttempts(potKey, now) >= MAX_PER_POT_PER_HOUR
+    ) {
       waiting = true;
       continue;
     }
@@ -285,17 +304,53 @@ async function judgePot(
     }
     const files = content?.files ?? [];
 
+    // From the second judgement on the pot holds the judge's own forecast (before it, the opening split): the house
+    // starts from it. When it was posted is a help, not a need: this process knows it for a judgement it sent itself;
+    // after a restart the API's forecast path gives it when it is up to date.
+    const onChain = index > 0 ? pot.forecast.slice(0, pot.n) : null;
+    let forecastAt: string | undefined;
+    const mine = d.state.judgedAt.get(potKey);
+    if (onChain && mine?.judged === index) {
+      forecastAt = new Date(mine.at * 1000).toISOString();
+    } else if (onChain) {
+      try {
+        const last = (await d.api.evidence(marketId)).forecast?.at(-1);
+        if (last && Number.isInteger(last.t) && last.t > 0 && last.t <= now && last.p.length === onChain.length && last.p.every((x, k) => x === onChain[k])) {
+          forecastAt = new Date(last.t * 1000).toISOString();
+        }
+      } catch {
+        // Judged without the time.
+      }
+    }
+    const held = d.state.unread.get(itemKey);
+    const lastTry = (held?.tries ?? 0) >= UNREAD_TRIES || market.closeTs - now <= UNREAD_HOLD_SEC;
+
     d.state.attempts.get(potKey)!.push(now);
-    let decision;
+    let decision: JudgeDecision;
     try {
-      decision = await d.ai.judge({
+      const answer = await d.ai.judge({
         market: aiMarket(market, meta),
         earlier: earlier.slice(-MAX_AI_NOTES),
         item: content
           ? { index, note: content.note, links: content.links, ...(files.length ? { files: files.map((f, i) => ({ ...aiFile(f), data: data[i]! })) } : {}) }
           : null,
         now: new Date(now * 1000).toISOString(),
+        ...(onChain && forecastOk(onChain, pot.n) ? { forecast: onChain, ...(forecastAt ? { forecastAt } : {}) } : {}),
+        ...(earlier.length > MAX_AI_NOTES ? { earlierOmitted: earlier.length - MAX_AI_NOTES } : {}),
+        ...(lastTry ? { lastTry: true } : {}),
       });
+      if ('unread' in answer && answer.unread === true) {
+        // Nobody was asked: no model call to count, and no failure. The item waits; the ones behind it wait on it.
+        d.state.attempts.get(potKey)!.pop();
+        if (lastTry) return fail(d, potKey, now, 'the AI judge did not judge an item on its last try', ctx);
+        const tries = (held?.tries ?? 0) + 1;
+        d.state.unread.set(itemKey, { tries, next: now + UNREAD_RETRY_SEC });
+        // The reasons only: the item's links are hidden until the cutoff, and logs are not the place for them.
+        const errors = Array.isArray(answer.sources) ? answer.sources.map((s) => s?.error).filter((x): x is string => typeof x === 'string').map((x) => x.replace(/https?:\/\/\S+/g, 'a link').slice(0, 120)) : [];
+        d.log.info('a page an evidence item links to could not be read for now; the item is tried again', { ...ctx, tries, retryInSec: UNREAD_RETRY_SEC, errors });
+        return 'skipped';
+      }
+      decision = answer as JudgeDecision;
     } catch (e) {
       return fail(d, potKey, now, 'the AI judge failed', { ...ctx, error: (e as Error).message });
     }
@@ -315,6 +370,14 @@ async function judgePot(
     const pRefresh = decision.pRefresh;
     const pAfter = verdict === VERDICT_NEW ? decision.pAfter : pRefresh;
     const duplicateOf = verdict === 2 ? decision.duplicateOf : null;
+    // What the verdict rests on, as the resolver gave it (one from before these fields gives none): how the forecast
+    // before the item was reached, the claim the judge stated, and for a "new" verdict the characters of a linked page
+    // that hold it. They are part of the receipt, so anyone can check the page against them after the cutoff.
+    const house = decision.house && typeof decision.house.changed === 'boolean' ? decision.house : null;
+    const claim = content && typeof decision.claim === 'string' && decision.claim ? decision.claim.slice(0, 400) : null;
+    const support = verdict === VERDICT_NEW && decision.support && typeof decision.support.url === 'string' && typeof decision.support.quote === 'string'
+      ? { url: decision.support.url, quote: decision.support.quote.slice(0, 600) }
+      : null;
 
     const rec = receipt({
       v: 1,
@@ -324,11 +387,15 @@ async function judgePot(
       model: decision.model,
       promptSha256: decision.promptSha256,
       sources: decision.sources,
+      ...(decision.marketSource ? { marketSource: decision.marketSource } : {}),
       // The item's files by their committed manifest (name, type, bytes, sha256; no bytes of the files) and whether the
       // model read each, only when it has any, so the receipt of an item without files is what it always was.
       ...(files.length ? { files: files.map((f, i) => ({ ...f, read: listed[i]!.read })) } : {}),
       answer: {
         verdict, pRefresh, pAfter, duplicateOf, contentStatus: status, refresh: decision.refresh, item: content ? decision.item : null,
+        ...(house ? { house } : {}), ...(claim ? { claim } : {}), ...(support ? { support } : {}),
+        ...(content && decision.unsupported === true ? { unsupported: true } : {}),
+        ...(content && decision.declined === true ? { declined: true } : {}),
       },
       revealAt: Number(pot.cutoff),
     });
@@ -354,9 +421,13 @@ async function judgePot(
     });
     if (res.ok) {
       d.state.cooldown.delete(potKey);
+      d.state.unread.delete(itemKey);
       d.state.counts.judged++;
       if (res.dryRun) d.state.done.add(itemKey);
-      else d.state.pending.delete(itemKey);
+      else {
+        d.state.pending.delete(itemKey);
+        d.state.judgedAt.set(potKey, { judged: index + 1, at: now });
+      }
       d.log.info(res.dryRun ? 'dry run: evidence judged, not sent' : 'evidence judged', {
         ...ctx, verdict, pRefresh, pAfter, receipt: rec.hash, ...(res.dryRun ? {} : { signature: res.signature }),
       });

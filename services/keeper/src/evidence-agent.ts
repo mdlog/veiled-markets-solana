@@ -105,6 +105,8 @@ export interface RevealedContent {
 export interface ApiEvidenceView {
   pot: { cutoff: number } | null;
   items: Array<{ index: number; verdict: number; judged: boolean; content?: RevealedContent }>;
+  /** The forecast after every move, oldest first (bps over the n outcomes, and when: Unix seconds). The judge reads the last one's time. */
+  forecast?: Array<{ t: number; p: number[] }>;
 }
 
 export interface ReceiptPost {
@@ -162,12 +164,29 @@ export interface JudgeInput {
   earlier: AiNote[];
   item: AiItem | null;
   now: string;
+  /**
+   * The pot's forecast on chain before this item (bps over the n outcomes), from its second judgement on. The house
+   * starts from it and keeps it exactly unless it names what changed, so an item is never scored against a baseline
+   * that moved by itself. Absent on the first judgement: the pot then holds its opening split, not a forecast.
+   */
+  forecast?: number[];
+  /** When that forecast was posted (ISO), when the API's forecast path shows it. */
+  forecastAt?: string;
+  /** Accepted earlier items left out of `earlier` (older than the newest MAX_AI_NOTES). */
+  earlierOmitted?: number;
+  /** The resolver judges the item as it stands, even when a linked page could not be fetched for now. */
+  lastTry?: boolean;
 }
 export interface SourceRead {
   url: string;
   sha256: string | null;
   fetchedAt: string;
   error?: string;
+  /** The characters of the page's text, and how many of them the judge was shown. */
+  chars?: number;
+  shown?: number;
+  /** The page is longer than the 1 MB the resolver reads: `chars` counts what was read. */
+  truncated?: boolean;
 }
 export interface JudgeDecision {
   model: string;
@@ -184,6 +203,28 @@ export interface JudgeDecision {
    * resolver asked without it). A resolver from before attached files leaves it out.
    */
   files?: Array<AiFile & { read: boolean }>;
+  /** How the forecast before the item was reached: the forecast on chain it started from, and what changed, if anything. */
+  house?: { from?: number[]; changed: boolean; whatChanged?: string };
+  /** The read of the market's resolution source that both calls were shown. */
+  marketSource?: SourceRead;
+  /** The item's claim as the judge stated it before its verdict. */
+  claim?: string;
+  /** For a "new" verdict: the characters of a linked page that hold the claim (the resolver found them in that page). */
+  support?: { url: string; quote: string };
+  /** The answer was "new" but no linked page held the characters it gave: the resolver made it "unverifiable". */
+  unsupported?: boolean;
+  /** The model declined to read the item: the resolver judged it "unverifiable". */
+  declined?: boolean;
+}
+/**
+ * No judgement: a page the item links to could not be fetched for a reason that may pass (a timeout, HTTP 429, a 5xx).
+ * Nobody was asked. The judge comes back, and on its last try sends `lastTry`.
+ */
+export interface JudgeUnread {
+  model: string;
+  unread: true;
+  held: string;
+  sources: SourceRead[];
 }
 export interface VoteInput {
   market: AiMarket;
@@ -226,7 +267,7 @@ export function voteAnswer(d: VoteDecision): Record<string, unknown> {
 }
 
 export interface EvidenceAi {
-  judge(input: JudgeInput): Promise<JudgeDecision>;
+  judge(input: JudgeInput): Promise<JudgeDecision | JudgeUnread>;
   voteDecision(input: VoteInput): Promise<VoteDecision>;
 }
 
@@ -268,7 +309,8 @@ export function receipt(body: Record<string, unknown>): { body: string; hash: st
 
 const TIMEOUT_MS = 15_000;
 /** The judge's two model calls and its link reads can take a while. */
-const AI_TIMEOUT_MS = 180_000;
+// A judgement reads up to two pages and the market's source (15 s each at most), then asks the model two to four times.
+const AI_TIMEOUT_MS = 300_000;
 
 export class HttpError extends Error {
   constructor(readonly status: number, message: string) {
@@ -361,7 +403,7 @@ export class HttpEvidenceAi implements EvidenceAi {
     return r.body as T;
   }
 
-  judge(input: JudgeInput): Promise<JudgeDecision> {
+  judge(input: JudgeInput): Promise<JudgeDecision | JudgeUnread> {
     return this.post('/internal/judge', input);
   }
 

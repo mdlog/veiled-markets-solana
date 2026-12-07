@@ -295,6 +295,193 @@ describe('judgeNext', () => {
   });
 });
 
+describe('the house forecast starts from the forecast on chain', () => {
+  const two = () => {
+    for (const i of [0, 1]) {
+      chain.addItem(MARKET, i, content(i), T0 - 600);
+      api.addContent(MARKET, content(i));
+    }
+  };
+
+  it("a pot's first judgement sends none (the pot holds its opening split); the second sends the forecast the first left", async () => {
+    two();
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[0]).not.toHaveProperty('forecast');
+    expect(ai.judgeInputs[0]).not.toHaveProperty('forecastAt');
+    expect(ai.judgeInputs[0]).not.toHaveProperty('earlierOmitted');
+    expect(ai.judgeInputs[0]).not.toHaveProperty('lastTry');
+    clock.t = T0 + 60;
+    expect(await judgeNext(deps())).toBe('judged');
+    // It sent the first judgement itself, so it knows when that forecast was posted.
+    expect(ai.judgeInputs[1]).toMatchObject({ forecast: [7500, 2500], forecastAt: new Date(T0 * 1000).toISOString() });
+  });
+
+  it("after a restart it says when it was posted once the API's forecast path ends at that forecast", async () => {
+    two();
+    expect(await judgeNext(deps())).toBe('judged');
+    state = new JudgeState();
+    api.views.set(MARKET.toString(), { pot: { cutoff: CUTOFF }, items: [], forecast: [{ t: T0 - 900, p: [5000, 5000] }, { t: T0 - 30, p: [7500, 2500] }] });
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[1]).toMatchObject({ forecast: [7500, 2500], forecastAt: new Date((T0 - 30) * 1000).toISOString() });
+  });
+
+  it('a path that is behind the chain, or an API that fails, gives no time and holds nothing up', async () => {
+    two();
+    expect(await judgeNext(deps())).toBe('judged');
+    state = new JudgeState();
+    api.views.set(MARKET.toString(), { pot: { cutoff: CUTOFF }, items: [], forecast: [{ t: T0 - 900, p: [5000, 5000] }] });
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[1]!.forecast).toEqual([7500, 2500]);
+    expect(ai.judgeInputs[1]).not.toHaveProperty('forecastAt');
+
+    chain.addItem(MARKET, 2, content(2), T0 - 600);
+    api.addContent(MARKET, content(2));
+    api.evidence = async () => {
+      throw new Error('API down');
+    };
+    state = new JudgeState();
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[2]!.forecast).toEqual([7500, 2500]);
+    expect(ai.judgeInputs[2]).not.toHaveProperty('forecastAt');
+  });
+
+  it('with more than 40 accepted items it sends the newest 40 and says how many it left out', async () => {
+    for (let i = 0; i < 43; i++) {
+      chain.addItem(MARKET, i, content(i), T0 - 600, i < 42 ? { judged: true, verdict: 1 } : {});
+      api.addContent(MARKET, content(i));
+    }
+    chain.setPot({ ...chain.pot(MARKET), judged: 42, forecast: [6200, 3800] });
+    expect(await judgeNext(deps())).toBe('judged');
+    const input = ai.judgeInputs[0]!;
+    expect(input.earlier.map((e) => e.index)).toEqual(Array.from({ length: 40 }, (_, k) => k + 2));
+    expect(input.earlierOmitted).toBe(2);
+    expect(input.forecast).toEqual([6200, 3800]);
+  });
+
+  it("the receipt carries what the verdict rests on: how the forecast was reached, the market source's read, the claim and the page's characters", async () => {
+    chain.addItem(MARKET, 0, content(0), T0 - 600);
+    api.addContent(MARKET, content(0));
+    const marketSource = { url: 'https://example.org/source', sha256: 'ee'.repeat(32), fetchedAt: '2026-12-03T00:00:00.000Z', chars: 1200, shown: 1200 };
+    ai.judgeAnswer = (input) => judgeDecision(input, {
+      house: { from: [5500, 4500], changed: false, whatChanged: 'nothing' }, marketSource, claim: 'A poll of 2 December: 41 of 45 expect a cut.',
+      support: { url: 'https://example.org/0', quote: '41 of 45 economists expect a cut' },
+    });
+    expect(await judgeNext(deps())).toBe('judged');
+    const body = JSON.parse(api.receipts[0]!.body);
+    expect(Object.keys(body)).toEqual(['v', 'kind', 'market', 'index', 'model', 'promptSha256', 'sources', 'marketSource', 'answer', 'revealAt']);
+    expect(body.marketSource).toEqual(marketSource);
+    expect(Object.keys(body.answer)).toEqual(['verdict', 'pRefresh', 'pAfter', 'duplicateOf', 'contentStatus', 'refresh', 'item', 'house', 'claim', 'support']);
+    expect(body.answer).toMatchObject({
+      house: { from: [5500, 4500], changed: false, whatChanged: 'nothing' }, claim: 'A poll of 2 December: 41 of 45 expect a cut.',
+      support: { url: 'https://example.org/0', quote: '41 of 45 economists expect a cut' },
+    });
+  });
+
+  it('an item the model declined to read is judged unverifiable, and the receipt says so', async () => {
+    chain.addItem(MARKET, 0, content(0), T0 - 600);
+    api.addContent(MARKET, content(0));
+    ai.judgeAnswer = (input) => judgeDecision(input, { verdict: 3, pAfter: [6000, 4000], declined: true, item: { reasoning: 'The model declined to read this item.' } });
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(judged(0)).toMatchObject({ verdict: 3, pRefresh: [6000, 4000, 0, 0], pAfter: [6000, 4000, 0, 0] });
+    expect(JSON.parse(api.receipts[0]!.body).answer).toMatchObject({ verdict: 3, declined: true });
+  });
+
+  it('a verdict other than new carries no support; a "new" the resolver could not support says so', async () => {
+    chain.addItem(MARKET, 0, content(0), T0 - 600);
+    api.addContent(MARKET, content(0));
+    ai.judgeAnswer = (input) => judgeDecision(input, {
+      verdict: 3, pAfter: [6000, 4000], claim: 'c', support: { url: 'https://example.org/0', quote: 'q' }, unsupported: true, house: { changed: true },
+    });
+    expect(await judgeNext(deps())).toBe('judged');
+    const { answer } = JSON.parse(api.receipts[0]!.body);
+    expect(answer).not.toHaveProperty('support');
+    expect(answer).toMatchObject({ verdict: 3, claim: 'c', unsupported: true, house: { changed: true } });
+  });
+});
+
+describe('a linked page that could not be fetched for now', () => {
+  const unread = (input: { item: { links: string[] } | null }) => ({
+    model: 'claude-opus-5-5', unread: true as const, held: `${input.item!.links[0]} could not be read just now (HTTP 429).`,
+    sources: [{ url: input.item!.links[0]!, sha256: null, fetchedAt: '2026-12-03T00:00:00.000Z', error: 'HTTP 429' }],
+  });
+  beforeEach(() => {
+    chain.addItem(MARKET, 0, content(0), T0 - 600);
+    api.addContent(MARKET, content(0));
+  });
+
+  it('is no judgement: nothing is stored or sent, no model call is counted and the pot is not put on a cooldown', async () => {
+    ai.judgeAnswer = unread;
+    expect(await judgeNext(deps())).toBe('skipped');
+    expect(events).toEqual(['ai:judge']);
+    expect(api.receipts).toHaveLength(0);
+    expect(chain.sent).toHaveLength(0);
+    expect([...state.attempts.values()].flat()).toEqual([]);
+    expect(state.cooldown.size).toBe(0);
+    expect(state.counts).toEqual({ judged: 0, failed: 0 });
+  });
+
+  it("logs why it waits without the item's link, which is hidden until the cutoff", async () => {
+    const log = memoryLogger();
+    ai.judgeAnswer = (input) => ({
+      ...unread(input), sources: [{ url: input.item!.links[0]!, sha256: null, fetchedAt: '2026-12-03T00:00:00.000Z', error: `HTTP 429 from ${input.item!.links[0]}` }],
+    });
+    expect(await judgeNext(deps({ log }))).toBe('skipped');
+    const line = JSON.stringify(log.entries);
+    expect(line).toContain('could not be read for now');
+    expect(line).toContain('HTTP 429 from a link');
+    expect(line).not.toContain('example.org');
+  });
+
+  it('is tried again every 2 minutes, three times; the fourth try is the last and judges the item as it stands', async () => {
+    ai.judgeAnswer = (input) => (input.lastTry ? judgeDecision(input, { verdict: 3, pAfter: [6000, 4000] }) : unread(input));
+    expect(await judgeNext(deps())).toBe('skipped');
+    clock.t += 119;
+    expect(await judgeNext(deps())).toBe('skipped');
+    expect(ai.judgeInputs).toHaveLength(1);
+    clock.t += 1;
+    expect(await judgeNext(deps())).toBe('skipped');
+    clock.t += 120;
+    expect(await judgeNext(deps())).toBe('skipped');
+    expect(ai.judgeInputs.map((i) => i.lastTry)).toEqual([undefined, undefined, undefined]);
+    clock.t += 120;
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[3]!.lastTry).toBe(true);
+    expect(judged(0)).toMatchObject({ index: 0, verdict: 3, pAfter: [6000, 4000, 0, 0] });
+    expect(state.unread.size).toBe(0);
+  });
+
+  it('a page that answers on a later try is judged as usual', async () => {
+    let calls = 0;
+    ai.judgeAnswer = (input) => (calls++ === 0 ? unread(input) : judgeDecision(input));
+    expect(await judgeNext(deps())).toBe('skipped');
+    clock.t += 120;
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[1]).not.toHaveProperty('lastTry');
+    expect(judged(0).verdict).toBe(1);
+  });
+
+  it('within 8 minutes of the close there is no waiting: the first try is the last (the items behind it wait on it)', async () => {
+    clock.t = CLOSE - 480;
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[0]!.lastTry).toBe(true);
+  });
+
+  it('just before that the item still waits', async () => {
+    clock.t = CLOSE - 481;
+    ai.judgeAnswer = unread;
+    expect(await judgeNext(deps())).toBe('skipped');
+    expect(ai.judgeInputs[0]).not.toHaveProperty('lastTry');
+  });
+
+  it('an unread answer to a last try is a failure: the pot cools down', async () => {
+    clock.t = CLOSE - 300;
+    ai.judgeAnswer = unread;
+    expect(await judgeNext(deps())).toBe('skipped');
+    expect(state.counts.failed).toBe(1);
+    expect(state.cooldown.size).toBe(1);
+  });
+});
+
 describe('attached files', () => {
   const CSV = Buffer.from('date,close\n2026-12-05,58.40\n2026-12-06,61.15\n');
   const PDF = Buffer.from('%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
