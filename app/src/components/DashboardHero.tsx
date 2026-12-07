@@ -13,7 +13,8 @@ import {
 import { type Market } from '@/lib/store'
 import { cn, formatCredits, formatPercentage, getCategoryEmoji, getCategoryName, getTokenSymbol } from '@/lib/utils'
 import { useLiveCountdown } from '@/hooks/useGlobalTicker'
-import { getMarketThumbnail, isContainThumbnail, thumbnailFallback } from '@/lib/market-thumbnails'
+import { getMarketThumbnail, isContainThumbnail } from '@/lib/market-thumbnails'
+import { MarketThumbIcon } from './MarketThumbIcon'
 import { getMarketOutcomeSummaries } from '@/lib/market-outcomes'
 import { TurboRollingView } from './TurboRollingView'
 import { shortAgo } from '@/lib/solana/activity'
@@ -724,29 +725,9 @@ export function DashboardHero({
   )
 }
 
-/**
- * A Recent Activity row's picture: the market's image as its card shows it (a coin logo fitted inside, a photo
- * filling the square), falling back to the category's image, then hidden, when the image host fails.
- */
+/** A Recent Activity row's picture: its market's (MarketThumbIcon), 28 px. */
 export function ActivityThumb({ thumb }: { thumb: ActivityItem['thumb'] }) {
-  const contain = isContainThumbnail(thumb.url)
-  return (
-    <div
-      className={cn(
-        'h-7 w-7 shrink-0 overflow-hidden rounded-lg bg-surface-800',
-        contain && 'flex items-center justify-center p-1',
-      )}
-      data-testid="activity-thumb"
-    >
-      <img
-        src={thumb.url}
-        alt=""
-        decoding="async"
-        className={cn('h-full w-full', contain ? 'object-contain' : 'object-cover')}
-        onError={thumbnailFallback(thumb.category)}
-      />
-    </div>
-  )
+  return <MarketThumbIcon url={thumb.url} category={thumb.category} className="h-7 w-7" testId="activity-thumb" />
 }
 
 /**

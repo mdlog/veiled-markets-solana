@@ -80,6 +80,7 @@ import { ResolvePanel } from '@/components/ResolvePanel'
 import { cn, formatCredits, formatPercentage, getTokenSymbol, sanitizeUrl } from '@/lib/utils'
 import { getLeadingOutcome, getOutcomeSummaryForBet } from '@/lib/market-outcomes'
 import { getMarketThumbnail, isContainThumbnail, thumbnailFallback } from '@/lib/market-thumbnails'
+import { MarketThumbIcon } from '@/components/MarketThumbIcon'
 import { useLiveCountdown } from '@/hooks/useGlobalTicker'
 import { Tooltip } from '@/components/ui/Tooltip'
 import { StatusBadge, getStatusVariant } from '@/components/ui/StatusBadge'
@@ -209,7 +210,7 @@ function OracleSource({ source }: { source?: string }) {
 }
 
 // ── Vertical News Ticker ──
-function MarketNewsTicker({ markets, currentMarketId }: { markets: Market[]; currentMarketId: string }) {
+export function MarketNewsTicker({ markets, currentMarketId }: { markets: Market[]; currentMarketId: string }) {
   const navigate = useNavigate()
   const marketHref = useMarketPath()
   const otherMarkets = useMemo(
@@ -219,7 +220,7 @@ function MarketNewsTicker({ markets, currentMarketId }: { markets: Market[]; cur
 
   // Build ticker items — show leading outcome label + price
   const items = useMemo(() => {
-    const list: Array<{ id: string; text: string; token: string; leadLabel: string; leadPercentage: number; styles: { dot: string; text: string } }> = []
+    const list: Array<{ id: string; text: string; token: string; leadLabel: string; leadPercentage: number; styles: { dot: string; text: string }; thumb: { url: string; category: number } }> = []
     for (const m of otherMarkets) {
       const leadingOutcome = getLeadingOutcome(m)
       if (!leadingOutcome) continue
@@ -231,6 +232,8 @@ function MarketNewsTicker({ markets, currentMarketId }: { markets: Market[]; cur
         leadLabel: leadingOutcome.label,
         leadPercentage: leadingOutcome.percentage,
         styles: leadingOutcome.styles,
+        // The market's picture, as its card and the dashboard's Recent Activity show it.
+        thumb: { url: getMarketThumbnail(m.question, m.category, m.thumbnailUrl), category: m.category },
       })
     }
     return list
@@ -266,7 +269,7 @@ function MarketNewsTicker({ markets, currentMarketId }: { markets: Market[]; cur
               className="flex items-center gap-3 w-full px-3 text-left hover:bg-white/[0.03] transition-colors"
               style={{ height: itemHeight }}
             >
-              <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', item.styles.dot)} />
+              <MarketThumbIcon url={item.thumb.url} category={item.thumb.category} className="h-6 w-6 rounded-md" testId="other-market-thumb" />
               <span className="flex-1 text-xs text-surface-300 truncate">{item.text}</span>
               <span className={cn('text-[11px] font-semibold shrink-0', item.styles.text)}>
                 {item.leadLabel}
