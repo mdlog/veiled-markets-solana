@@ -4,6 +4,12 @@
 #
 #   bash deploy/railway/secrets.sh <railway project id>
 #   bash deploy/railway/secrets.sh <railway project id> team-voters   # only the team voters' keys (keeper)
+#   bash deploy/railway/secrets.sh <railway project id> pot-opener    # only the venue admin's key (keeper)
+#
+# pot-opener puts $DEVNET_KEYS/devnet-deployer.json on the keeper as POT_OPENER_KEYPAIR_JSON so that the hosted keeper
+# opens evidence pots (services/keeper/src/pot-opener.ts). That key is the venue admin and the upgrade authority of both
+# programs: devnet only, by the operator's choice (7 Dec 2026). It is never set by the full run below. Mainnet gives
+# the pot opener its own role instead.
 #
 # Reads (never prints): $DEVNET_KEYS/{helius.env,devnet-relayer.json,devnet-screening.json,devnet-keeper.json,
 # devnet-ai-judge.json,devnet-voter-{1,2,3}.json,market-ai.key,market-ai.env}, $DEVNET_DIR/{admin-token,ai-internal-token}, and the PYTH_API_KEY
@@ -25,6 +31,12 @@ set_value() { # set_value SERVICE NAME (value on stdin)
   echo "set $2 on $1"
 }
 
+# keeper: the venue admin's key for the pot opener, only when asked for by name.
+if [ "${2:-}" = "pot-opener" ]; then
+  set_from keeper POT_OPENER_KEYPAIR_JSON "$DEVNET_KEYS/devnet-deployer.json"
+  echo "done: deploy the keeper to use it"
+  exit 0
+fi
 # keeper: the team voters' keys (team-voter.ts). With "team-voters" only these are set.
 for i in 1 2 3; do set_from keeper "TEAM_VOTER_${i}_KEYPAIR_JSON" "$DEVNET_KEYS/devnet-voter-$i.json"; done
 if [ "${2:-}" = "team-voters" ]; then echo "done: deploy the keeper to use them"; exit 0; fi

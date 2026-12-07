@@ -349,7 +349,8 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
 
 - **A pot** per venue market, opened by the admin with a judge key, a stake per item, a subsidy and a cutoff no later
   than the close. The judge's starting forecast is on chain. Since 7 Dec the keeper's pot opener opens one on every
-  new listed market that passed the market standards, within about 10 minutes.
+  new listed market that passed the market standards, within about 10 minutes (on devnet the hosted keeper signs it
+  with the admin key; see [Known limits](#known-limits-and-open-risks)).
 - **EVIDENCE_COMMIT** (private, relayed) spends the stake from a note and commits only the sha256 of the content
   `{market, note, links, salt}`: a note of up to 6,000 characters, up to 2 links, and the name, type, size and sha256
   of up to 2 attached files (CSV, text, JSON, PDF, PNG, JPEG; 1 MiB each). The commit's slot is the item's place in
@@ -588,7 +589,10 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
 
 **Trust and keys**
 - **The admin is one key on devnet.** `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R` is the admin of both programs
-  and their upgrade authority. It is not yet a multisig, so read "Admin" in the trust table that way.
+  and their upgrade authority. It is not yet a multisig, so read "Admin" in the trust table that way. Since 7 Dec the
+  hosted keeper holds it too, to open an evidence pot on every new market (`open_evidence_pot` is the admin's): a
+  devnet shortcut. Mainnet gives pot opening its own role (a key that can only open pots), keeps the upgrade
+  authority in a multisig, and the admin key off any server.
 - **The committee keys are operator-held on devnet** (NEAR-PORT R-9). The three members (`Ef4ZeQPd…`, `CK8dvsDW…`,
   `CfWssfih…`) are keys the operator holds, so a disputed venue market is in practice decided by the operator.
   Mainnet needs distinct signers or a multisig.

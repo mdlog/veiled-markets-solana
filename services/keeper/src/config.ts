@@ -50,7 +50,18 @@ export interface KeeperConfig {
   ai: AiAgentConfig;
   /** The launch graduation crank (launches.ts): on unless KEEPER_GRADUATE=0, every KEEPER_GRADUATE_EVERY_S. */
   graduate: { enabled: boolean; everySec: number };
+  /**
+   * The evidence pot opener (pot-opener.ts), on when POT_OPENER_KEYPAIR names the venue admin's key file: the same
+   * settings as its own process (loadPotOpenerConfig), the listed markets read from VEILED_API_URL.
+   */
+  pots: { enabled: false } | ({ enabled: true } & PotOpenerSettings);
 }
+
+/** What the pot opener needs besides the connection: its key, the API, the period and the terms. */
+export type PotOpenerSettings = Pick<
+  PotOpenerConfig,
+  'keypairPath' | 'apiUrl' | 'everySec' | 'judge' | 'stake' | 'subsidy' | 'minWindowSec' | 'perRound' | 'perDay' | 'reserve' | 'minLamports'
+> & { keypairPath: string };
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -140,6 +151,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
       enabled: flag(env, 'KEEPER_GRADUATE', true),
       everySec: intIn(env, 'KEEPER_GRADUATE_EVERY_S', DEFAULT_GRADUATE_EVERY_S, 5, 600),
     },
+    pots: potSettings(env),
+  };
+}
+
+function potSettings(env: NodeJS.ProcessEnv): KeeperConfig['pots'] {
+  const keypairPath = env.POT_OPENER_KEYPAIR?.trim();
+  if (!keypairPath) return { enabled: false };
+  const c = loadPotOpenerConfig(env);
+  return {
+    enabled: true, keypairPath, apiUrl: c.apiUrl, everySec: c.everySec, judge: c.judge, stake: c.stake, subsidy: c.subsidy,
+    minWindowSec: c.minWindowSec, perRound: c.perRound, perDay: c.perDay, reserve: c.reserve, minLamports: c.minLamports,
   };
 }
 

@@ -173,18 +173,21 @@ stake per item, a 50 mUSDC subsidy, the cutoff at the market's close, the AI jud
 forecast. Markets are taken oldest first. The market and its pot PDA are read on chain just before the send, so a pot
 someone else opened is skipped.
 
-`open_evidence_pot` is the venue admin's, and on devnet the admin key is also the programs' upgrade authority. So the
-opener is its own process, run where that key already lives (`scripts/devnet/run-pot-opener.sh`, or the systemd user
-unit `scripts/devnet/veiled-pot-opener.service`), never in the hosted keeper. It refuses to send with a key that is
-not `VenueConfig.admin`. The admin pays each subsidy from its mUSDC and the pot's rent from its SOL, so spending is
+`open_evidence_pot` is the venue admin's, and on devnet the admin key is also the programs' upgrade authority. The
+keeper runs the opener (every `POT_EVERY_S`, its section `pots` in `/health`) when `POT_OPENER_KEYPAIR` names that
+key: on Railway since 7 Dec 2026, by the operator's choice for devnet (`deploy/railway/secrets.sh <project>
+pot-opener` sets it), so pots open while the operator's machine is off. Mainnet gives pot opening its own role. The
+same opener also runs as its own process (`dist/pot-opener.js`, `scripts/devnet/run-pot-opener.sh`, or the systemd
+user unit `scripts/devnet/veiled-pot-opener.service`); run one or the other, not both. It refuses to send with a key
+that is not `VenueConfig.admin`. The admin pays each subsidy from its mUSDC and the pot's rent from its SOL, so spending is
 bounded: at most `POT_PER_ROUND` (3) pots a round and `POT_PER_DAY` (10) in any 24 hours, and none that would take
 the admin below `POT_RESERVE_USDC` (0) mUSDC or `POT_MIN_SOL` (0.02) SOL. Why it waits (daily cap, low mUSDC, low
 SOL, not the admin) is logged once per change; a failed open is tried again after an hour.
 
 | Var | Default | Meaning |
 |---|---|---|
-| `POT_OPENER_KEYPAIR` | (required unless dry run) | The venue admin's key file, read by path, never printed |
-| `VEILED_API_URL` | `https://veiledmarkets.xyz` | The public API the listed markets are read from (`GET /v1/venue/markets?limit=200`) |
+| `POT_OPENER_KEYPAIR` | (its own process: required unless dry run; the keeper: none, off) | The venue admin's key file, read by path, never printed |
+| `VEILED_API_URL` | `https://veiledmarkets.xyz` | The API the listed markets are read from (`GET /v1/venue/markets?limit=200`); in the keeper, the same variable as the AI agent's |
 | `POT_EVERY_S` | `600` | Seconds between rounds (60–86,400) |
 | `POT_STAKE_USDC`, `POT_SUBSIDY_USDC` | `5`, `50` | The pot's terms, in mUSDC |
 | `POT_JUDGE` | `2W4b5Vx3xyaBPsTTsiUBn12aUWxke2zqvcc2krvFi7VQ` | The key allowed to post forecasts (the devnet AI judge) |
@@ -266,7 +269,7 @@ account list and discriminator, so a drift fails the tests.
 
 ## Tests
 
-`npm test`: **227 tests in 14 files**, no network (vitest):
+`npm test`: **228 tests in 14 files**, no network (vitest):
 
 - `test/keeper.test.ts` (33): the scheduler on a fake clock and a fake chain that applies the program's turbo rules:
   opens at the boundary (once); waits for a Full update ≤ 55 s old, and opens only on one published at or after the
@@ -297,11 +300,12 @@ account list and discriminator, so a drift fails the tests.
   scan or just before the send; refused at simulation; failed on chain; unconfirmed) logged once, never retried; a direct
   `MarketExists`; backoff of other failures; the pause, a low balance and an RPC outage in `/health`; missed
   launches; dry run; `KEEPER_GRADUATE=0`; the turbo keeper unchanged alongside.
-- `test/pot-opener.test.ts` (16): which listed markets want a pot (listed, standards passed, trading, 2 to 4
+- `test/pot-opener.test.ts` (17): which listed markets want a pot (listed, standards passed, trading, 2 to 4
   outcomes, the window), oldest first; the equal split; the admin's USDC account as on devnet; against the fake chain
   (which applies `open_evidence_pot`): each due market gets a pot with the devnet terms and nothing after; a pot
   already there, a market the chain says closed or closing; per-round and per-day caps; the mUSDC reserve and the SOL
-  floor; a key that is not the admin; a failed open retried after an hour; dry run; the API read; the config.
+  floor; a key that is not the admin; a failed open retried after an hour; dry run; the API read; the config, on its
+  own and inside the keeper (`POT_OPENER_KEYPAIR`).
 - `test/team-voter.test.ts` (12, with listed markets without a pot and the last call): the reading gets no evidence and no AI vote; votes only after the AI's and on its
   outcome at ≥ 0.9, just the votes the quorum needs (other voters counted, a team key that voted passed over), also
   after the window closed below the quorum; a disagreement or an unsure reading casts nothing and waits out the

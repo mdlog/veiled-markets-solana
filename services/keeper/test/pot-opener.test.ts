@@ -4,7 +4,7 @@
 // a key that is not the admin, a failed open retried after an hour, the dry run; the config. No network.
 import { Keypair, LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
 import { beforeEach, describe, expect, test } from 'vitest';
-import { ConfigError, DEFAULT_POT_JUDGE, loadPotOpenerConfig } from '../src/config.js';
+import { ConfigError, DEFAULT_POT_JUDGE, loadConfig, loadPotOpenerConfig } from '../src/config.js';
 import { memoryLogger } from '../src/log.js';
 import {
   POT_DEFAULTS, POT_RETRY_AFTER, PotOpener, type ListedMarket, type PotTerms, associatedTokenAccount, equalSplit,
@@ -226,5 +226,19 @@ describe('loadPotOpenerConfig', () => {
     expect(() => loadPotOpenerConfig({ POT_OPENER_KEYPAIR: 'k', POT_PER_DAY: '0' })).toThrow('POT_PER_DAY');
     expect(() => loadPotOpenerConfig({ POT_OPENER_KEYPAIR: 'k', POT_JUDGE: 'nope' })).toThrow('POT_JUDGE');
     expect(() => loadPotOpenerConfig({ POT_OPENER_KEYPAIR: 'k', POT_MIN_SOL: '-1' })).toThrow('POT_MIN_SOL');
+  });
+});
+
+describe('the pot opener inside the keeper (loadConfig)', () => {
+  const base = { KEEPER_KEYPAIR_PATH: '/keys/keeper.json' };
+  test('off without POT_OPENER_KEYPAIR; on with it, with the same terms and the API of VEILED_API_URL', () => {
+    expect(loadConfig(base).pots).toEqual({ enabled: false });
+    const c = loadConfig({ ...base, POT_OPENER_KEYPAIR: '/keys/admin.json', VEILED_API_URL: 'http://api.railway.internal:8080', POT_PER_DAY: '5' });
+    expect(c.pots).toMatchObject({
+      enabled: true, keypairPath: '/keys/admin.json', apiUrl: 'http://api.railway.internal:8080', everySec: 600, stake: 5_000_000n,
+      subsidy: 50_000_000n, minWindowSec: 6 * HOUR, perRound: 3, perDay: 5, reserve: 0n,
+    });
+    expect(c.pots.enabled && c.pots.judge.toBase58()).toBe(DEFAULT_POT_JUDGE);
+    expect(() => loadConfig({ ...base, POT_OPENER_KEYPAIR: 'k', POT_SUBSIDY_USDC: 'x' })).toThrow('POT_SUBSIDY_USDC');
   });
 });

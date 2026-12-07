@@ -4,8 +4,9 @@
 # AI judge, an equal opening forecast), on each listed venue market that passed the market standards, still trades with
 # POT_MIN_WINDOW_H (6) hours or more left, and has no pot yet.
 #
-# `open_evidence_pot` is the venue admin's, and on devnet the admin key is also the program's upgrade authority, so the
-# opener runs here, where that key already lives, and never in the hosted keeper. The key is read by path and never
+# `open_evidence_pot` is the venue admin's, and on devnet the admin key is also the program's upgrade authority. The
+# hosted keeper runs the same opener when POT_OPENER_KEYPAIR_JSON is set on Railway (deploy/railway/secrets.sh
+# <project> pot-opener); this script is for running it here instead. Run one or the other. The key is read by path and never
 # printed: POT_OPENER_KEYPAIR, default $DEVNET_KEYS/devnet-deployer.json. It pays each pot's subsidy from its mUSDC and
 # the rent from its SOL; at most POT_PER_ROUND (3) pots a round and POT_PER_DAY (10) a day, none below
 # POT_RESERVE_USDC (0) mUSDC or POT_MIN_SOL (0.02) SOL.

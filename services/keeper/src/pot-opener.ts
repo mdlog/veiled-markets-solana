@@ -7,8 +7,8 @@
 // - has 2 to 4 outcomes, and has no pot yet (one per market: its PDA is empty).
 //
 // `open_evidence_pot` is the venue admin's: the key (POT_OPENER_KEYPAIR) must be VenueConfig.admin, which on devnet is
-// also the program's upgrade authority. So this runs as its own process where that key already lives
-// (pot-opener-main.ts, scripts/devnet/run-pot-opener.sh), never in the hosted keeper. The admin pays each pot's
+// also the program's upgrade authority. The keeper runs it when that key is given (on Railway for devnet, by the
+// operator's choice), or it runs as its own process (pot-opener-main.ts, scripts/devnet/run-pot-opener.sh). The admin pays each pot's
 // subsidy (50 mUSDC) and its rent. Spending is bounded: at most POT_PER_ROUND pots a round and POT_PER_DAY in any
 // 24 hours, none that would take the admin's mUSDC below POT_RESERVE_USDC or its SOL below POT_MIN_SOL. Markets are
 // taken oldest first. The market and its pot PDA are read on chain just before the send; a pot someone else opened

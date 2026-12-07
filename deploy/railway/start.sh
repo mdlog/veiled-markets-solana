@@ -10,6 +10,8 @@
 #   KEEPER_KEYPAIR_JSON      keeper: the turbo keeper's key
 #   AI_JUDGE_KEYPAIR_JSON    keeper: the AI judge and voter's key
 #   TEAM_VOTER_{1,2,3}_KEYPAIR_JSON  keeper: the team voters' keys (team-voter.ts; absent = no team voting)
+#   POT_OPENER_KEYPAIR_JSON  keeper: the venue admin's key for the evidence pot opener (pot-opener.ts; devnet only,
+#                            since it is also the upgrade authority; absent = no pot opener)
 # and, read directly by the services: RPC_URL (api), ADMIN_TOKEN (api), MARKET_AI_API_KEY (resolver).
 # Defaults set here when the variable is absent: api RELAYER_SOL_USD=pyth (relay fees at Pyth's SOL/USD),
 # MARKET_STANDARDS=enforce and AI_RESOLVER_URL=http://resolver.railway.internal:8081 (new market texts are checked
@@ -79,6 +81,8 @@ case "$svc" in
       [ -s "$S/team-voter-$i.json" ] && team="${team:+$team,}$S/team-voter-$i.json"
     done
     [ -n "$team" ] && export TEAM_VOTER_KEYPAIRS="$team"
+    put POT_OPENER_KEYPAIR_JSON pot-opener.json
+    [ -s "$S/pot-opener.json" ] && export POT_OPENER_KEYPAIR="$S/pot-opener.json"
     cd /app && exec node --enable-source-maps --disable-warning=ExperimentalWarning dist/main.js
     ;;
   web)

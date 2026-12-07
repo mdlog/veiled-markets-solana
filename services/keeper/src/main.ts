@@ -8,6 +8,8 @@
 // voter keys bring closed real-event markets to the quorum when their own reading agrees with the AI vote.
 // Unless KEEPER_GRADUATE=0 it also runs the launch graduation crank (launches.ts, every KEEPER_GRADUATE_EVERY_S),
 // signed and paid by the keeper key.
+// With POT_OPENER_KEYPAIR (the venue admin's key; on devnet only, since that key is also the upgrade authority) it also
+// runs the evidence pot opener (pot-opener.ts, every POT_EVERY_S): a pot on every new listed market.
 import http from 'node:http';
 import { Keypair } from '@solana/web3.js';
 import { VoterState, claimBondsDue, voteDue } from './ai-voter.js';
@@ -18,6 +20,7 @@ import { JudgeState, judgeNext } from './evidence-judge.js';
 import { healthHandler } from './health.js';
 import { Keeper } from './keeper.js';
 import { createGraduator, withGraduation } from './launches.js';
+import { PotOpener, fetchListedMarkets } from './pot-opener.js';
 import { jsonLogger, parseLevel } from './log.js';
 import { RequestBudget, createConnection } from './rpc.js';
 import { RpcSender, errorNames } from './sender.js';
@@ -40,6 +43,7 @@ async function main(): Promise<void> {
   let aiKey: Keypair | undefined;
   let aiToken: string | undefined;
   let teamKeys: Keypair[] = [];
+  let potKey: Keypair | undefined;
   try {
     cfg = loadConfig();
     payer = cfg.keypairPath ? readKeypair(cfg.keypairPath, (m) => boot.warn(m)) : Keypair.generate();
@@ -50,6 +54,7 @@ async function main(): Promise<void> {
       const all = [aiKey, payer, ...teamKeys].map((k) => k.publicKey.toBase58());
       if (new Set(all).size !== all.length) throw new ConfigError('a team voter key is the AI key, the keeper key or another team key');
     }
+    if (cfg.pots.enabled) potKey = readKeypair(cfg.pots.keypairPath, (m) => boot.warn(m), 'POT_OPENER_KEYPAIR');
   } catch (e) {
     boot.error('keeper cannot start', { error: e instanceof ConfigError ? e.message : `unexpected: ${(e as Error).message}` });
     process.exit(2);
@@ -148,6 +153,28 @@ async function main(): Promise<void> {
       }
     };
   }
+  // ---- the evidence pot opener (POT_OPENER_KEYPAIR) ----
+  let opener: PotOpener | undefined;
+  if (cfg.pots.enabled && potKey) {
+    const p = cfg.pots;
+    opener = new PotOpener({
+      markets: () => fetchListedMarkets(p.apiUrl),
+      chain,
+      sender: new RpcSender(conn, potKey, {
+        priorityFeeMicroLamports: cfg.priorityFeeMicroLamports,
+        dryRun: cfg.dryRun,
+        log,
+        errorNames: errorNames(VENUE_IDL as { errors?: Array<{ code: number; name: string }> }),
+      }),
+      venue,
+      log,
+      everySec: p.everySec,
+      terms: {
+        stake: p.stake, subsidy: p.subsidy, judge: p.judge, minWindowSec: p.minWindowSec, perRound: p.perRound, perDay: p.perDay,
+        reserve: p.reserve, minLamports: p.minLamports,
+      },
+    });
+  }
   // The RPC URL may carry an API key in its query: only the host is logged or served.
   const rpcHost = new URL(cfg.rpcUrl).host;
   log.info('keeper starting', {
@@ -156,6 +183,9 @@ async function main(): Promise<void> {
     graduate: graduator ? { everySec: cfg.graduate.everySec } : false,
     aiAgent: aiKey ? { key: aiKey.publicKey, api: new URL(cfg.ai.enabled ? cfg.ai.apiUrl : 'http://x').host, resolver: new URL(cfg.ai.enabled ? cfg.ai.resolverUrl : 'http://x').host } : false,
     teamVoters: teamTurn ? teamKeys.map((k) => k.publicKey) : false,
+    potOpener: opener && potKey && cfg.pots.enabled
+      ? { key: potKey.publicKey, everySec: cfg.pots.everySec, subsidy: cfg.pots.subsidy.toString(), perDay: cfg.pots.perDay }
+      : false,
   });
 
   const server = http.createServer(healthHandler(() => ({
@@ -165,6 +195,7 @@ async function main(): Promise<void> {
     team: teamTurn
       ? { voters: teamKeys.map((k) => k.publicKey.toBase58()), counts: teamState.counts, disagreements: teamState.disagreements }
       : { enabled: false },
+    pots: opener && potKey ? { key: potKey.publicKey.toBase58(), ...opener.health() } : { enabled: false },
   })));
   server.on('error', (e) => {
     log.error('health server failed', { error: e.message, port: cfg.port });
@@ -195,6 +226,19 @@ async function main(): Promise<void> {
     const teamTick = () => track(runTeam().catch((e: unknown) => log.error('team voter round failed', { error: (e as Error).message })));
     teamTick();
     timers.push(setInterval(teamTick, TEAM_MS));
+  }
+  if (opener && cfg.pots.enabled) {
+    const o = opener;
+    let opening = false;
+    const potTick = () => {
+      if (opening) return;
+      opening = true;
+      track(o.round()
+        .catch((e: unknown) => log.error('pot round failed', { error: (e as Error).message }))
+        .finally(() => { opening = false; }));
+    };
+    potTick();
+    timers.push(setInterval(potTick, cfg.pots.everySec * 1_000));
   }
   if (graduator) {
     const graduateTick = () => track(graduator.round().catch((e: unknown) => log.error('launch round failed', { error: (e as Error).message })));
