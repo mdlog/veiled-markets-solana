@@ -39,7 +39,7 @@ export function StartStep({ aiEnabled, onPick }: { aiEnabled: boolean; onPick(ki
       <h2 className="text-lg font-semibold text-white">How do you want to start?</h2>
       <p className="text-sm text-surface-400 mt-1 mb-6 max-w-2xl">
         Every market is a Yes/No question with one source page. After trading closes, the AI resolver reads that page and
-        casts the first vote.
+        casts a bonded vote once it is at least 90% sure.
       </p>
       <div className="grid gap-3">
         {choices.map((c) => (

@@ -19,7 +19,7 @@ export function TermsOfService() {
       {/* Content */}
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <h1 className="font-display text-3xl sm:text-4xl text-white mb-2">Terms of Service</h1>
-        <p className="text-sm text-surface-500 mb-12">Last updated: December 5, 2026</p>
+        <p className="text-sm text-surface-500 mb-12">Last updated: December 7, 2026</p>
 
         <div className="space-y-10 text-sm leading-relaxed">
           <section>
@@ -51,7 +51,7 @@ export function TermsOfService() {
               <li>Runs as two programs on Solana devnet: veiled, the private note pool, and veiled_venue, which holds markets, resolution, turbo rounds, parlays and evidence pots. It uses zero-knowledge proofs to keep positions private.</li>
               <li>Holds deposits in the note pool as private notes, which only the holder of the note key can spend. Deposits and withdrawals are screened, and a withdrawal pays only the wallet that deposited. The Risk Disclosure describes the powers of the program owner, including upgrades.</li>
               <li>Uses mUSDC, a devnet test token with no monetary value.</li>
-              <li>Uses AI run by the operator to draft and review new markets, to judge evidence, and to cast one bonded vote on markets with an evidence pot. These AI steps are not verified on chain.</li>
+              <li>Uses AI run by the operator to draft and review new markets, to judge evidence, to cast one bonded vote on each listed market after trading closes, and to check that vote with a second reading before the operator&apos;s team voter keys add votes. These AI steps are not verified on chain.</li>
               <li>Submits private transactions through a relayer, which cannot change them.</li>
               <li>Provides a front-end interface to interact with the programs.</li>
               <li>Uses an Automated Market Maker (AMM) based on the Fixed Product Market Maker (FPMM) model.</li>
@@ -111,7 +111,8 @@ export function TermsOfService() {
             <ul className="list-disc list-inside space-y-2 text-surface-400">
               <li>Prediction markets are resolved by bonded voting from Solana wallets, with a dispute window.</li>
               <li>A disputed or tied market goes to a committee; on devnet it is three keys the operator holds, any two of which decide. A market the committee does not decide in time is cancelled and refunded.</li>
-              <li>On markets with an evidence pot, an AI resolver run by the operator may cast one of the bonded votes. Its vote can be disputed like any other.</li>
+              <li>On each listed market, an AI resolver run by the operator may cast one of the bonded votes once it is at least 90% sure. Its vote can be disputed like any other.</li>
+              <li>On devnet, three team voter keys held by the operator may add the votes a market still needs after the AI has voted, only when a second reading of the market&apos;s rules and source agrees with the AI. Their votes can be disputed like any other. When no one else votes, an undisputed market is decided by keys the operator holds, and a disputed one by the committee, which the operator also holds.</li>
               <li>Turbo rounds open and settle from Chainlink price feeds read on chain (rounds opened before 6 Dec 2026, from Pyth price accounts); nobody submits a price. Anyone can settle a round (on devnet a keeper does). There is no voting or dispute, and a round nobody settles in its window can be cancelled by anyone and refunded.</li>
               <li>Parlays settle from the outcomes of their leg markets.</li>
               <li>The program owner (one key on devnet) can pause deposits, trading and market creation, resolve or cancel a market before any bonded vote, end trading early, change fees and minimum amounts after a timelock, manage the treasury and the parlay payout pool, and upgrade both programs. It cannot pause redeems, refunds, claims or withdrawals.</li>

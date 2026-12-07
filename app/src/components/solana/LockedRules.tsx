@@ -59,9 +59,15 @@ export function LockedRules({ marketId, compact = false }: { marketId: string; c
   const standards = standardsOf(market)
   // A market opened by direct link that no list offers: created on chain without its text posted to the API.
   const unlisted = isUnlisted(market)
-  const ai = hasPot
-    ? `The AI resolver${model ? ` (${model})` : ''} casts a bonded vote after the close, with a public receipt naming the sources it read; anyone can vote against it or dispute it.`
-    : 'This market has no evidence pot, so the AI resolver does not vote on it: bonded votes by people decide.'
+  // services/keeper ai-voter.ts and team-voter.ts: the AI votes on its pots' markets and every listed market (the source
+  // alone without a pot); a market without its text in the API gets no AI vote, and so no team votes either.
+  const resolver = `The AI resolver${model ? ` (${model})` : ''}`
+  const team = ' If the market is still short of 3 voters, the team’s voter keys, which the operator holds, may add votes when a second reading of the rules and source agrees with the AI.'
+  const ai = unlisted
+    ? 'This market is not listed, so the AI resolver does not vote on it: bonded votes by people decide.'
+    : hasPot
+      ? `${resolver} casts a bonded vote after the close once it is at least 90% sure, with a public receipt naming the sources it read; anyone can vote against it or dispute it.${team}`
+      : `${resolver} casts a bonded vote after the close once it is at least 90% sure, from the resolution source alone (this market has no evidence pot), with a public receipt naming the sources it read; anyone can vote against it or dispute it.${team}`
 
   return (
     <section

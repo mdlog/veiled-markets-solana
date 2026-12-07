@@ -72,7 +72,7 @@ const NOT_IN_APP = [
 /** Bonded voting on Veiled's own markets (FEATURES.resolution), devnet settings. */
 const BONDED_VOTING = [
   'Veiled’s own markets: once trading closes, any wallet can vote on the outcome with a USDC bond (on devnet 1 mUSDC or 1% of the market’s collateral, whichever is more); votes count once at least 3 wallets have voted',
-  'The first vote opens a voting window and then a dispute window (30 minutes each on devnet); a dispute posts 3x the total bonded',
+  'The first vote opens a voting window and then a dispute window (30 minutes each on devnet); a market short of 3 voters takes votes until its resolution deadline; a dispute posts 3x the total bonded',
   'A tied vote goes to a committee, and so does a dispute (at once if escalated, otherwise after a day); on devnet the committee is three keys the operator holds, with a quorum of 2',
   'Winning voters get their bond back plus a share of the losing bonds, and share half of the market’s protocol fees (its creation fee included) by bond',
   'Before any bonded vote, Veiled’s admin can resolve or cancel one of these markets',
@@ -156,7 +156,10 @@ const mechanisms: Mechanism[] = [
       ? [
           ...(FEATURES.resolution ? BONDED_VOTING : []),
           ...(FEATURES.evidence
-            ? ['On a market with an evidence pot, the AI resolver reads the resolution source and the revealed evidence after the close, and casts an ordinary bonded vote only when it is at least 90% sure, with a public receipt of its reasoning and sources; it can be disputed and lose its bond like any voter. Its vote counts as one of the 3 votes a market needs, and the AI resolver is a key the operator runs']
+            ? [
+                'After the close, the AI resolver reads the resolution source of every listed market, with the evidence revealed at the cutoff when the market has an evidence pot, and casts an ordinary bonded vote only when it is at least 90% sure, with a public receipt of its reasoning and sources; it can be disputed and lose its bond like any voter. Its vote counts as one of the 3 votes a market needs, and the AI resolver is a key the operator runs. In the last 3 hours before the resolution deadline it reads again every 5 minutes',
+                'On devnet, three team voter keys the operator holds add the votes a market still needs after the AI has voted, only when a second reading of the rules and source alone (same model, no evidence) settles the market at 90% or more on the outcome the AI voted; a disagreement casts nothing. Their votes are bonded and can be disputed. When no one else votes, an undisputed market is decided by keys the operator holds, and a disputed one by the committee, whose keys the operator also holds',
+              ]
             : []),
           ...(FEATURES.venueMarkets ? ['Each market’s Settlement report tab shows every step, from the locked rules to the bond claims, with its transaction'] : []),
           'Winning shares are redeemed privately into your private balance',

@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { ExternalLink, Loader2 } from 'lucide-react'
 import type { VenueMarketDetailResponse, VenueVotesResponse } from '@veiled/sdk/api/types'
 import { cn } from '@/lib/utils'
+import { TEAM_VOTERS } from '@/lib/solana/config'
 import { explorerAddress, explorerTx } from '@/lib/solana/explorer'
 import {
   VERDICT_LABEL, aiReceiptHashOf, aiReceiptUrl, aiVoterKey, evidenceReceiptUrl, readAiReceipt, readEvidence,
@@ -77,7 +78,7 @@ export function SettlementReport({ marketId, labels }: { marketId: string; label
 
   const steps = buildSettlementReport({
     market: data.market, labels, votes: data.votes, evidence: data.evidence, aiVoter: aiVoterKey(), aiReceipt: data.aiReceipt,
-    now: Math.floor(Date.now() / 1000),
+    teamVoters: TEAM_VOTERS, now: Math.floor(Date.now() / 1000),
   })
   const label = (o: number) => labels[o - 1] ?? `Outcome ${o}`
 
@@ -163,21 +164,28 @@ function StepDetail({ step, data, label }: { step: ReportStep; data: Loaded; lab
 
   if (step.id === 'votes' && data.votes && data.votes.votes.length > 0) {
     const ai = aiVoterKey()
+    const team = new Set(TEAM_VOTERS)
     return (
       <ul className="mt-3 space-y-1.5 text-xs" aria-label="Bonded votes">
-        {data.votes.votes.map((v) => (
-          <li key={v.signature} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-surface-400">
-            <a href={explorerAddress(v.voter)} target="_blank" rel="noopener noreferrer" className="font-mono text-surface-300 hover:text-white">{short(v.voter)}</a>
-            {v.voter === ai && <span className="text-brand-300">AI resolver</span>}
-            <span>voted <span className="text-surface-200">{label(v.outcome)}</span> with {usdc(v.bond)}{v.first ? ', first on it' : ''}</span>
-            {v.evidence && !aiReceiptHashOf(v.evidence) && (
-              isUrl(v.evidence)
-                ? <a href={v.evidence} target="_blank" rel="noopener noreferrer" className="break-all text-brand-400 hover:text-brand-300">evidence</a>
-                : <span className="text-surface-500">“{v.evidence.slice(0, 160)}”</span>
-            )}
-            <TxLink sig={v.signature} label="tx" />
-          </li>
-        ))}
+        {data.votes.votes.map((v) => {
+          // A team vote's evidence is its reading's receipt (the AI's own receipt is shown in the AI step above).
+          const receipt = v.voter === ai ? null : aiReceiptHashOf(v.evidence)
+          return (
+            <li key={v.signature} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-surface-400">
+              <a href={explorerAddress(v.voter)} target="_blank" rel="noopener noreferrer" className="font-mono text-surface-300 hover:text-white">{short(v.voter)}</a>
+              {v.voter === ai && <span className="text-brand-300">AI resolver</span>}
+              {team.has(v.voter) && <span className="text-brand-300">Team voter</span>}
+              <span>voted <span className="text-surface-200">{label(v.outcome)}</span> with {usdc(v.bond)}{v.first ? ', first on it' : ''}</span>
+              {v.evidence && !aiReceiptHashOf(v.evidence) && (
+                isUrl(v.evidence)
+                  ? <a href={v.evidence} target="_blank" rel="noopener noreferrer" className="break-all text-brand-400 hover:text-brand-300">evidence</a>
+                  : <span className="text-surface-500">“{v.evidence.slice(0, 160)}”</span>
+              )}
+              {receipt && <a href={aiReceiptUrl(receipt)} target="_blank" rel="noopener noreferrer" className="text-brand-400 hover:text-brand-300">receipt</a>}
+              <TxLink sig={v.signature} label="tx" />
+            </li>
+          )
+        })}
       </ul>
     )
   }

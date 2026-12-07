@@ -3,8 +3,9 @@
 // resolver's vote receipt). Pure: the component loads the data and renders the steps this builds.
 //
 // The steps, in the order they happen: the market opens with its rules locked (metadata hash) → the evidence pot runs
-// until its cutoff → trading closes → the AI resolver casts its bonded vote with a receipt → bonded votes are counted
-// → the dispute window → the committee, only after a dispute or a tie → the settlement transaction → bond claims.
+// until its cutoff → trading closes → the AI resolver casts its bonded vote with a receipt (on every listed market
+// since 6 Dec 2026, with or without a pot) → bonded votes are counted, the team voters' among them → the dispute
+// window → the committee, only after a dispute or a tie → the settlement transaction → bond claims.
 import type { VenueMarketDetailResponse, VenueVotesResponse } from '@veiled/sdk/api/types'
 import type { AiReceipt, EvidenceView } from './evidence'
 import { aiReceiptHashOf } from './evidence'
@@ -32,6 +33,8 @@ export interface ReportInput {
   /** The AI resolver's voting key ('' when the build names none) and its vote receipt, if read. */
   aiVoter: string
   aiReceipt: AiReceipt | null
+  /** The team's voter keys (config TEAM_VOTERS), which the operator holds: the count says how many votes are theirs. */
+  teamVoters?: readonly string[]
   /** Unix seconds. */
   now: number
 }
@@ -54,6 +57,7 @@ export function buildSettlementReport(input: ReportInput): ReportStep[] {
   const event = (name: string) => timeline.find((e) => e.event === name) ?? null
   const resolved = event('Resolved')
   const cancelled = event('Cancelled')
+  const counted = event('VotesCounted')
   const finished = market.status === 'resolved' || market.status === 'cancelled' || !!resolved || !!cancelled
   const tradingEnded = res?.trading_ended ?? now >= market.close_ts
   const steps: ReportStep[] = []
@@ -92,7 +96,7 @@ export function buildSettlementReport(input: ReportInput): ReportStep[] {
       title: 'Evidence pot',
       state: 'skipped',
       at: null,
-      summary: 'No evidence pot was opened on this market, so the AI resolver does not vote on it.',
+      summary: 'No evidence pot was opened on this market, so the AI resolver has no evidence to read: it votes on the resolution source alone.',
       tx: null,
     })
   }
@@ -124,38 +128,56 @@ export function buildSettlementReport(input: ReportInput): ReportStep[] {
       tx: aiVote.signature,
     })
   } else {
+    // services/keeper ai-voter.ts: the AI votes on the markets of the pots it judges and on every listed market without
+    // a pot (since 6 Dec 2026), from the close until the vote is counted or the resolution deadline, at confidence ≥ 0.9.
+    const otherJudge = !!pot && !!input.aiVoter && pot.judge !== input.aiVoter
+    const ended = finished || !!counted
+    const reads = pot ? 'the resolution source and the evidence revealed at the cutoff' : 'the resolution source'
     steps.push({
       id: 'ai-vote',
       title: 'AI resolver votes',
-      state: !pot || !input.aiVoter ? 'skipped' : finished ? 'skipped' : tradingEnded ? 'now' : 'next',
+      state: !input.aiVoter || otherJudge || ended ? 'skipped' : tradingEnded ? 'now' : 'next',
       at: null,
-      summary: !pot || !input.aiVoter
-        ? 'The AI resolver votes only on markets with an evidence pot.'
-        : finished
-          ? 'The market settled without an AI vote.'
-          : tradingEnded
-            ? 'The AI resolver reads the source and votes once it states the result.'
-            : 'After trading closes, the AI resolver reads the source and casts a bonded vote that anyone can dispute.',
+      summary: !input.aiVoter
+        ? 'This build of the app does not name the AI resolver’s key, so its vote is not shown.'
+        : otherJudge
+          ? 'This market’s evidence pot has another judge, so the AI resolver does not vote on it.'
+          : ended
+            ? `${finished ? 'The market ended' : 'Voting ended'} without an AI vote. ` +
+              (pot
+                ? 'The AI resolver votes only when it is at least 90% sure.'
+                : 'The AI resolver votes only on listed markets and only when it is at least 90% sure; before 6 Dec 2026 it skipped markets without an evidence pot.')
+            : tradingEnded
+              ? `The AI resolver reads ${reads} and votes once it is at least 90% sure. It reads again every 30 minutes, and every 5 minutes in the last 3 hours before the resolution deadline.`
+              : `After trading closes, the AI resolver reads ${reads} and casts a bonded vote that anyone can dispute, once it is at least 90% sure.`,
       tx: null,
     })
   }
 
   // Bonded votes and their count.
-  const counted = event('VotesCounted')
   // The count of voters is the market's, not the indexed list's: a vote's account closes when its bond is claimed.
   const voters = Math.max(res?.total_voters ?? 0, votes?.votes.length ?? 0)
   const tallies = res?.tallies ?? []
   const tallyText = tallies.map((t, i) => (BigInt(t) > 0n ? `${usdc(t)} on ${label(i + 1)}` : null)).filter(Boolean).join(', ') || 'nothing'
   const min = votes?.min_voters ?? null
+  // The team's voter keys (services/keeper team-voter.ts) are ordinary bonded voters; the report says which votes are theirs.
+  const team = new Set(input.teamVoters ?? [])
+  const teamVotes = votes ? votes.votes.filter((v) => team.has(v.voter)).length : 0
+  const teamText = teamVotes
+    ? ` ${teamVotes === 1 ? 'One vote is' : `${teamVotes} votes are`} from the team’s voter keys, which the operator holds.`
+    : ''
   steps.push({
     id: 'votes',
     title: 'Bonded votes counted',
     state: counted || (finished && voters > 0) ? 'done' : finished ? 'skipped' : tradingEnded ? 'now' : 'next',
     at: counted?.block_time ?? res?.voting_deadline ?? null,
     summary: counted
-      ? `${voters} voter${voters === 1 ? '' : 's'} bonded ${tallyText}; the count gave ${res?.tie ? 'a tie' : label(counted.outcome)}.`
+      ? `${voters} voter${voters === 1 ? '' : 's'} bonded ${tallyText}; the count gave ${res?.tie ? 'a tie' : label(counted.outcome)}.${teamText}`
       : voters > 0
-        ? `${voters} of at least ${min ?? '?'} voters so far: ${tallyText}.` + (res?.voting_deadline ? ' Voting ends at the deadline shown.' : '')
+        ? `${voters} of at least ${min ?? '?'} voters so far: ${tallyText}.${teamText}` +
+          (!finished && min !== null && voters < min
+            ? ' Short of that, votes are taken until the resolution deadline.'
+            : res?.voting_deadline ? ' Voting ends at the deadline shown.' : '')
         : finished
           ? 'No votes were cast.'
           : `Anyone may vote with a bond once trading closes; at least ${min ?? 'the minimum number of'} voters are needed.`,

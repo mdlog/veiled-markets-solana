@@ -197,3 +197,12 @@ export const AI_RESOLVER_URL = FEATURES.aiResolver ? (env.VITE_AI_RESOLVER_URL |
  * vote as the AI's, with a link to the receipt its evidence string names. Empty when the build does not set it.
  */
 export const AI_VOTER = (env.VITE_AI_VOTER || '').trim();
+/**
+ * The team's three voter keys on devnet, which the operator holds (docs/solana/DEVNET.md; services/keeper
+ * team-voter.ts casts their votes since 6 Dec 2026). The settlement report labels their votes; Trust and Docs list them.
+ */
+export const TEAM_VOTERS: readonly string[] = [
+  'BREBMpUhMhKWfQfMnme4ABGBiAydGiEukQrooDH3oGfr',
+  '4fGMoNadt6989cyTB4gFx4buj4DbSdNGL54KKCjukwBL',
+  'Fm6gGjfk4WvGkQKDkHgZFEg2pWWEV1gC4WdZfbXQ9432',
+];

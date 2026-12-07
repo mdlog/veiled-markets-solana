@@ -5,7 +5,7 @@ import {
   Gavel, Globe, Info, Layers, Lightbulb, ListOrdered, MapPin, Network, Radio, Rocket, Scale, Send, Server, Shield, Terminal, Wallet,
 } from 'lucide-react'
 import { Footer } from '../components/Footer'
-import { FEATURES, PMAMM_PROGRAM, SETUP_LEVEL, USDC_FAUCET_URL, VEILED_PROGRAM } from '@/lib/solana/config'
+import { FEATURES, PMAMM_PROGRAM, SETUP_LEVEL, TEAM_VOTERS, USDC_FAUCET_URL, VEILED_PROGRAM } from '@/lib/solana/config'
 import { AGENT_NPX } from '@/lib/agent-package'
 
 // ============================================================================
@@ -706,7 +706,8 @@ services/api, on the app's origin (scripts/deploy/serve-web.mjs proxies /v1/*)
   venue          markets and their metadata, quotes, turbo rounds, parlays
   evidence       pots, item text after its commit, the judge's and the AI resolver's receipts
 services/resolver (/ai)   Claude: drafting, review, source check, forecasts, verdicts and vote decisions
-services/keeper           turbo rounds; with AI_AGENT=1 it sends the judge's forecasts and the AI resolver's votes`}</CodeBlock>
+services/keeper           turbo rounds; with AI_AGENT=1 it sends the judge's forecasts and the AI resolver's votes,
+                          and with TEAM_VOTER_KEYPAIRS the team voters' votes`}</CodeBlock>
                 <P>
                   The Veiled program holds the note pool and makes every trade: its Authority PDA calls{' '}
                   <C>veiled_venue::execute</C> by CPI, so the venue sees one pool account, never a user. A private action
@@ -735,7 +736,7 @@ services/keeper           turbo rounds; with AI_AGENT=1 it sends the judge's for
                       ['deposit, with the Ed25519 screening attestation before it', 'your wallet', 'wallet, amount'],
                       ['transact: WITHDRAW and venue actions 5–17', 'the relayer (fee payer)', 'the action, market, outcome and amounts, not your wallet; a WITHDRAW names its recipient'],
                       ['close_market (after the close), settle_market, initiate_escalation, open_round, settle_round, settle_ticket, sweep_evidence_pot', 'anyone', 'everything'],
-                      ['vote_outcome, dispute_resolution, claim_voter_bond, claim_dispute_bond', 'the voter or disputer, the AI resolver included', 'everything'],
+                      ['vote_outcome, dispute_resolution, claim_voter_bond, claim_dispute_bond', 'the voter or disputer, the AI resolver and the team voters included', 'everything'],
                       ['refresh_forecast, judge_evidence', 'the pot’s judge (the AI judge’s key)', 'everything on chain; the receipt behind each hash is public from the pot’s cutoff'],
                       ['committee_vote_resolve', 'a committee member (on devnet, keys the operator holds)', 'everything'],
                       ['admin_resolve, set_committee, open_evidence_pot, the parlay pool and its legs, config changes', 'the admin', 'everything'],
@@ -826,7 +827,7 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
                     <li>• Each venue action and turbo bet: market or round, outcome, amount, time</li>
                     <li>• Each parlay ticket: legs, outcomes, stake and payout</li>
                     <li>• Each evidence item: content hash, stake, verdict and the forecasts around it; its text from the pot&apos;s cutoff</li>
-                    <li>• Votes, disputes and bonds, the AI resolver&apos;s included</li>
+                    <li>• Votes, disputes and bonds, the AI resolver&apos;s and the team voters&apos; included</li>
                     <li>• To the relayer: the IP address a request comes from</li>
                   </ul>
                 )}
@@ -983,7 +984,8 @@ sell outcome i, releasing t (gross) for the shares offered:
             ) : (
               <P>
                 Veiled&apos;s markets resolve by bonded vote, dispute and committee, in public, wallet-signed
-                instructions. The AI resolver takes part as one bonded voter with a public receipt. Each market page has
+                instructions. The AI resolver takes part as one bonded voter with a public receipt, and on devnet three
+                team voter keys the operator holds can add the votes a market still needs. Each market page has
                 a Settlement report tab: the decision as a timeline, with its transactions, the AI&apos;s receipt, the
                 votes and the evidence. {status(FEATURES.resolution)}
               </P>
@@ -1009,7 +1011,8 @@ sell outcome i, releasing t (gross) for the shares offered:
               <>
                 <H3>The AI resolver</H3>
                 <Bullets>
-                  <li>It votes only on markets with an <A href="#evidence">evidence pot</A>. After the close it reads the resolution source and the evidence revealed at the cutoff, and casts an ordinary bonded <C>vote_outcome</C> only at a confidence of 0.9 or more.</li>
+                  <li>It votes on the markets of the <A href="#evidence">evidence pots</A> it judges and on every other market the API lists. After the close it reads the resolution source, with the evidence revealed at the cutoff on a market with a pot and alone on one without, and casts an ordinary bonded <C>vote_outcome</C> only at a confidence of 0.9 or more.</li>
+                  <li>When it is not sure yet, it reads the market again after 30 minutes, and every 5 minutes in the last 3 hours before the resolution deadline, when it is told there is no later reading. A market short of 3 voters takes votes until its resolution deadline.</li>
                   <li>The vote&apos;s evidence is the URL of its receipt, <C>/v1/ai/receipts/&lt;sha256&gt;</C>: the sources it read and its reasoning, public and never redacted.</li>
                   <li>It is one of the three voters a market needs. It can be disputed and lose its bond like any voter, and the committee path is unchanged. Once the market is final it claims its bond back like any voter.</li>
                   <li>Its key, <C>{AI_JUDGE}</C>, is also the evidence pots&apos; judge. The keeper sends its votes (<C>services/keeper</C>, <C>AI_AGENT=1</C>).</li>
@@ -1019,6 +1022,16 @@ sell outcome i, releasing t (gross) for the shares offered:
                     ? 'The market page’s resolve panel shows the AI’s vote, its confidence, its reasoning and the receipt.'
                     : 'The AI resolver votes on devnet; the app does not show its vote card yet.'}
                 </P>
+                <H3>The team voters</H3>
+                <Bullets>
+                  <li>Three more keys the operator holds: {TEAM_VOTERS.map((k, i) => <span key={k}>{i ? ', ' : ''}<C>{k}</C></span>)}. The keeper sends their votes (<C>services/keeper</C>, <C>TEAM_VOTER_KEYPAIRS</C>).</li>
+                  <li>On a closed market with the AI&apos;s vote and fewer than 3 voters, the keeper asks for a second reading of the market&apos;s rules and its source only: not the evidence, not the AI&apos;s vote. The team keys vote only when that reading settles the market at a confidence of 0.9 or more and names the outcome the AI voted, and only as many as the quorum still needs. A disagreement casts nothing.</li>
+                  <li>The reading uses the same model as the AI resolver, so it is a check, not an independent judge. Each team vote is an ordinary bonded <C>vote_outcome</C> whose evidence is the URL of the reading&apos;s receipt; it can be disputed and lose its bond like any vote. The keeper then calls <C>finalize_votes</C> and, once the market is final, claims the team&apos;s bonds.</li>
+                </Bullets>
+                <Callout tone="warn">
+                  When no one else votes, an undisputed devnet market is decided by keys the operator holds, and a disputed
+                  one by a committee whose keys the operator also holds.
+                </Callout>
               </>
             )}
             <H3>Bonds, fees and cancellation</H3>
@@ -1672,6 +1685,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                   : [
                       ['Parlay pool', <A key="24" href={addressUrl(PARLAY_POOL)}>{PARLAY_POOL}</A>],
                       ['AI judge and AI resolver (one key)', <A key="25" href={addressUrl(AI_JUDGE)}>{AI_JUDGE}</A>],
+                      ['Team voters (3 operator-held keys)', <span key="26">{TEAM_VOTERS.map((k, i) => <span key={k}>{i ? ', ' : ''}<A href={addressUrl(k)}>{k}</A></span>)}</span>],
                     ]),
               ]}
             />
@@ -1970,7 +1984,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                 <li><B>Unaudited.</B> The programs, the circuit and the relayer have had internal review and tests only. An external audit is a condition for mainnet.</li>
                 <li><B>Devnet only.</B> No real money. A new ceremony, an external audit and a legal review come before mainnet. Today only the relayer&apos;s refusal to run on mainnet, and the operator, hold it back.</li>
                 <li><B>Trusted setup.</B> The proving key comes from a ceremony whose three contributions came from one party. See <A href="#circuit">Circuit</A>.</li>
-                <li><B>Resolution trust.</B> The committee is three keys the operator holds (quorum 2), so the operator can decide a disputed market. See <A href="#resolution">Resolution</A>.</li>
+                <li><B>Resolution trust.</B> The committee is three keys the operator holds (quorum 2), so the operator can decide a disputed market. The AI resolver and the three team voters are keys the operator holds too: when no one else votes, an undisputed market is decided by those keys, and a disputed one by the committee. See <A href="#resolution">Resolution</A>.</li>
                 <li><B>The AI judge.</B> One key the operator runs, trusted for its forecasts only; its model call is not verified on chain. Every forecast is on chain before the outcome is known, with a receipt that is public from the cutoff. See <A href="#evidence">Evidence pots</A>.</li>
                 <li><B>Central roles.</B> The admin changes caps at once and fees or the screening key after the timelock, pauses deposits and venue trading, opens evidence pots, funds the parlay pool and approves its legs, and upgrades both programs. Some venue settings take effect at once, without the timelock: the creation fee (<C>set_creation_fee</C>, at most 100 mUSDC) and the parlay pool&apos;s settings and risk limits (<C>set_parlay_config</C>, <C>set_parlay_risk</C>). It cannot freeze withdrawals, take more than the capped fee, send fees anywhere but the Treasury, or spend notes.</li>
                 <li><B>One relayer.</B> If it is down, private actions wait. It pays the fees and cannot alter a trade.</li>

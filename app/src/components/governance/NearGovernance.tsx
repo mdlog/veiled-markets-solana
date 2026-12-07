@@ -147,9 +147,11 @@ export function NearGovernance() {
             resolver reward.
             {FEATURES.evidence && (
               <>
-                {' '}The AI resolver votes like anyone else, with a bond: after the close it reads the resolution source and
-                the revealed evidence, votes only when it is at least 90% sure, and links a public receipt of its reasoning.
-                It counts as one of the voters and can be disputed and lose its bond.
+                {' '}The AI resolver votes like anyone else, with a bond: after the close it reads the resolution source,
+                and the revealed evidence on a market with an evidence pot, votes only when it is at least 90% sure, and
+                links a public receipt of its reasoning. It counts as one of the voters and can be disputed and lose its
+                bond. On devnet the team&apos;s three voter keys, which the operator holds, add the votes a market still
+                needs only when a second reading of the rules and source agrees with the AI.
               </>
             )}
           </Step>

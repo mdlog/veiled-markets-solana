@@ -48,8 +48,8 @@ export function Faq() {
   ]
   // Solana: voting, disputes and Turbo are venue features (FEATURES.resolution, FEATURES.turbo). Until they run, a
   // pm-AMM market resolves by its authority; once they run, Turbo settles from Chainlink feeds on chain (Pyth before 6 Dec 2026), not from an oracle operator.
-  // With pm-AMM off, the answer is the venue's alone: the AI resolver's bonded vote (FEATURES.evidence), refunds on a
-  // cancelled market and the settlement report.
+  // With pm-AMM off, the answer is the venue's alone: the AI resolver's and the team voters' bonded votes
+  // (FEATURES.evidence), refunds on a cancelled market and the settlement report.
   items[0].a = items[0].a.replace('Which account holds', 'Which wallet holds')
   const resolves = items.find((i) => i.q === 'Who decides how a market resolves?')
   const byAuthority = FEATURES.pmamm
@@ -57,7 +57,7 @@ export function Faq() {
     : `A cancelled market refunds its traders pro rata and returns every bond.${FEATURES.venueMarkets ? ' Each market’s settlement report shows every step with its transaction.' : ''} Winning shares are redeemed privately, through the pool.`
   const aiVote =
     !FEATURES.pmamm && FEATURES.evidence
-      ? ' On a market with an evidence pot, the AI resolver casts its own bonded vote with a public receipt of its reasoning and sources, and can lose its bond like anyone.'
+      ? ' On every listed market, the AI resolver casts its own bonded vote when it is at least 90% sure, with a public receipt of its reasoning and sources, and can lose its bond like anyone. On devnet, three team voter keys the operator holds add the votes a market still needs when a second reading agrees with the AI, so when no one else votes the operator’s keys decide.'
       : ''
   if (resolves) {
     resolves.a = FEATURES.resolution

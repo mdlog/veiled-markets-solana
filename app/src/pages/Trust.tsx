@@ -10,7 +10,7 @@ import { Address } from '@/components/solana/Address';
 import { Button, Notice, RecordPanel, SetupBadge, Skeleton, Stat } from '@/components/solana/primitives';
 import { DashboardHeader } from '@/components/DashboardHeader';
 import { Footer } from '@/components/Footer';
-import { API_URL, FEATURES, SETUP_LEVEL, VEILED_PROGRAM, ZK_WASM_URL } from '@/lib/solana/config';
+import { API_URL, FEATURES, SETUP_LEVEL, TEAM_VOTERS, VEILED_PROGRAM, ZK_WASM_URL } from '@/lib/solana/config';
 import { mockVenueMarkets, mockVenuePublic } from '@/lib/solana/mock/venue';
 import { mockCancelTurboRound, mockTurbo, mockTurboRound } from '@/lib/solana/mock/turbo';
 import { invalidateTurbo } from '@/lib/solana/turbo';
@@ -60,13 +60,23 @@ const VENUE_VOTERS: [string, string, string, string] = [
   "Vote an outcome after the close with a bond; the outcome with the most bonded wins the count, and a wrong vote's bond goes to the right ones",
   "Change a market's rules, which are hashed on chain at creation; settle a disputed or tied count, which goes to the committee",
 ];
-/** The operator's two AI keys, on markets with an evidence pot. */
+/**
+ * The operator's AI roles and the team voter keys (services/keeper ai-voter.ts, team-voter.ts): the AI resolver votes on
+ * every listed market and on the markets of the pots it judges; the team voters vote only after it, when a second
+ * reading agrees with it.
+ */
 const VENUE_AI: [string, string, string, string][] = [
   [
     'AI resolver (one key the operator runs)',
-    'Same as public, plus the evidence revealed at the cutoff',
-    'Cast one bonded vote on a market whose pot it judges, only when it is at least 90% sure, with a public receipt of its reasoning and sources. It counts as one of the 3 voters a market needs',
+    'Same as public, plus the evidence revealed at the cutoff on a market with an evidence pot',
+    'Cast one bonded vote on any listed market after the close, only when it is at least 90% sure, with a public receipt of its reasoning and sources. On a market with a pot it reads the resolution source and the evidence; on one without, the source alone. It counts as one of the 3 voters a market needs',
     'Vote without a bond; escape a dispute or the loss of its bond; decide a disputed or tied market',
+  ],
+  [
+    `Team voters (3 keys the operator holds on devnet: ${TEAM_VOTERS.join(', ')})`,
+    "Same as public; their reading gets the market's rules and resolution source, not the evidence or the AI's vote",
+    "Add the votes a closed market still needs to reach 3 voters, after the AI resolver has voted: each a bonded vote with a public receipt, cast only when a second reading by the same model settles the market at 90% or more on the outcome the AI voted. When no one else votes, an undisputed market is decided by the operator's keys",
+    'Vote without a bond; escape a dispute or the loss of its bond; decide a disputed or tied market, which goes to the committee (also held by the operator on devnet)',
   ],
   [
     'AI judge of evidence pots (one key the operator runs)',

@@ -3,7 +3,7 @@
 // and the header's notifications), only the rows of the chosen type are shown, each kind takes its own row (launch
 // pledges are not turbo rows, a founder LP note and a kind-6 note with no outcome are liquidity), and the Claimable
 // view and the filter hide together.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import type { PositionView } from '@/lib/solana/engine';
@@ -158,6 +158,12 @@ describe('PositionsTable times', () => {
 });
 
 describe('History times', () => {
+  // "… ago" is relative to now: pin the clock two hours after the entry, so the label never turns into "yesterday".
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date((OPENED + 7_200) * 1000));
+  });
+  afterEach(() => vi.useRealTimers());
   const entry = (o: Partial<HistoryEntry>): HistoryEntry => ({ id: `0:${o.leafIndex ?? 0}`, t: 0, kind: 'deposit', usdc: 10_000_000n, shares: 0n, leafIndex: 0, tree: 0, ...o });
   const SIG = '5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW';
   const render = (history: HistoryEntry[]) =>

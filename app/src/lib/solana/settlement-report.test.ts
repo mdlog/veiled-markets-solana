@@ -140,10 +140,39 @@ describe('buildSettlementReport', () => {
     expect(s.votes!.state).toBe('now')
   })
 
-  it('no evidence pot: the AI vote step is skipped and says why', () => {
+  it('no evidence pot and no AI vote on a settled market: the AI vote step is skipped and says why', () => {
     const s = byId(buildSettlementReport(input({ evidence: { pot: null, forecast: [], items: [] }, votes: votesResponse({ votes: votesResponse().votes.slice(0, 2) }) })))
     expect(s.evidence!.state).toBe('skipped')
-    expect(s['ai-vote']).toMatchObject({ state: 'skipped', summary: 'The AI resolver votes only on markets with an evidence pot.' })
+    expect(s.evidence!.summary).toContain('it votes on the resolution source alone')
+    expect(s['ai-vote']).toMatchObject({
+      state: 'skipped',
+      summary: 'The market ended without an AI vote. The AI resolver votes only on listed markets and only when it is at least 90% sure; before 6 Dec 2026 it skipped markets without an evidence pot.',
+    })
+  })
+
+  it('no evidence pot, trading over: the AI vote is still the current step, on the source alone', () => {
+    const waiting = votesResponse({
+      resolution: resolution({ status: 'closed', voting_deadline: null, dispute_deadline: null, tallies: ['0', '0'], total_voters: 0, voted_outcome: null, resolved_by: null }),
+      votes: [], bond_claims: [], timeline: [],
+    })
+    const s = byId(buildSettlementReport(input({
+      market: { ...input().market, status: 'closed', winner: null, resolved_at: null }, evidence: { pot: null, forecast: [], items: [] }, votes: waiting, aiReceipt: null,
+    })))
+    expect(s['ai-vote']!.state).toBe('now')
+    expect(s['ai-vote']!.summary).toContain('reads the resolution source and votes once it is at least 90% sure')
+    expect(s['ai-vote']!.summary).toContain('every 5 minutes in the last 3 hours before the resolution deadline')
+  })
+
+  it('names the team voters’ votes in the count, and a market short of voters takes votes until its deadline', () => {
+    const team = ['BREBMpUhMhKWfQfMnme4ABGBiAydGiEukQrooDH3oGfr', '4fGMoNadt6989cyTB4gFx4buj4DbSdNGL54KKCjukwBL']
+    expect(byId(buildSettlementReport(input({ teamVoters: team }))).votes!.summary)
+      .toBe('3 voters bonded 3.00 USDC on No; the count gave No. 2 votes are from the team’s voter keys, which the operator holds.')
+    const short = votesResponse({
+      resolution: resolution({ status: 'pending_resolution', dispute_deadline: null, tallies: ['0', '2000000'], total_voters: 2, voted_outcome: null, resolved_by: null }),
+      votes: votesResponse().votes.slice(1), bond_claims: [], timeline: [],
+    })
+    const s = byId(buildSettlementReport(input({ market: { ...input().market, status: 'pending_resolution', winner: null, resolved_at: null }, votes: short, aiReceipt: null, teamVoters: team })))
+    expect(s.votes!.summary).toBe('2 of at least 3 voters so far: 2.00 USDC on No. One vote is from the team’s voter keys, which the operator holds. Short of that, votes are taken until the resolution deadline.')
   })
 
   it('a cancelled market names the reason and the refund', () => {

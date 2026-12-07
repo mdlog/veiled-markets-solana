@@ -30,9 +30,13 @@ const AI_CREATE =
 /** With pm-AMM off: the "Rules locked" card (lib/solana/rules-lock.ts). */
 const RULES_LOCKED =
   ' The market id is derived from that hash, and before you trade your browser checks the rules the page shows against the hash on chain (“Rules locked”).'
-/** With pm-AMM off: the AI resolver's bonded vote (services/keeper AI_AGENT=1) and the market's Settlement report tab. */
+/**
+ * With pm-AMM off: the AI resolver's bonded vote (services/keeper AI_AGENT=1, every listed market since 6 Dec 2026), the
+ * team voters (team-voter.ts, TEAM_VOTER_KEYPAIRS) and the market's Settlement report tab.
+ */
 const AI_VOTE =
-  ' On a market with an evidence pot, the AI resolver also votes after trading closes: it reads the resolution source and the revealed evidence, votes with a bond only when it is at least 90% sure, and publishes a receipt with its reasoning and sources. It can be disputed and lose its bond like any voter. Its vote counts as one of the 3 votes a market needs, and the AI resolver is a key the operator runs.'
+  ' The AI resolver also votes on every listed market after trading closes: it reads the resolution source, and the evidence revealed at the cutoff when the market has an evidence pot, votes with a bond only when it is at least 90% sure, and publishes a receipt with its reasoning and sources. In the last 3 hours before the resolution deadline it reads again every 5 minutes. It can be disputed and lose its bond like any voter. Its vote counts as one of the 3 votes a market needs, and the AI resolver is a key the operator runs.' +
+  ' On devnet, three team voter keys, also held by the operator, then add the votes a market still needs, only when a second reading of the rules and source alone (the same model, without the evidence or the AI’s vote) settles the market at 90% or more on the outcome the AI voted. A disagreement casts nothing, and their bonded votes can be disputed like any other. So when no one else votes, an undisputed market is decided by keys the operator holds, and a disputed one by a committee whose keys the operator also holds.'
 const REPORT = ' Each market’s Settlement report tab shows every step of its resolution, with the transaction behind it.'
 
 const faqs: FAQItem[] = [
@@ -108,7 +112,7 @@ const faqs: FAQItem[] = [
     question: 'How are markets resolved?',
     // With pm-AMM off only the bonded voting answer is left, so the question shows while it runs.
     on: PMAMM || FEATURES.resolution,
-    answer: `${PMAMM ? 'Each pm-AMM market is resolved on chain by its authority: Veiled’s admin for curated markets, from the source written into the market, and the creator for an external market. That is why external markets are vetted before they open for private buys.' : ''}${FEATURES.resolution ? `${PMAMM ? ' ' : ''}Veiled’s own markets resolve by bonded voting. Once trading closes, any wallet can vote on the outcome with a USDC bond (on devnet 1 mUSDC or 1% of the market’s collateral, whichever is more). The first vote opens a voting window (30 minutes on devnet); votes count once at least 3 wallets have voted, and a tie goes to the committee. A dispute window follows (30 minutes on devnet); without a dispute the result is final when it ends, and the next action on the market applies it. Winning voters claim their bond back plus a share of the losing bonds, and share half of the market’s protocol fees (its creation fee included) by bond. Before any bonded vote, Veiled’s admin can resolve the market itself.${PMAMM ? '' : `${FEATURES.evidence ? AI_VOTE : ''}${VENUE ? REPORT : ''}`}` : ''}`,
+    answer: `${PMAMM ? 'Each pm-AMM market is resolved on chain by its authority: Veiled’s admin for curated markets, from the source written into the market, and the creator for an external market. That is why external markets are vetted before they open for private buys.' : ''}${FEATURES.resolution ? `${PMAMM ? ' ' : ''}Veiled’s own markets resolve by bonded voting. Once trading closes, any wallet can vote on the outcome with a USDC bond (on devnet 1 mUSDC or 1% of the market’s collateral, whichever is more). The first vote opens a voting window (30 minutes on devnet); votes count once at least 3 wallets have voted, a market short of 3 voters takes votes until its resolution deadline, and a tie goes to the committee. A dispute window follows (30 minutes on devnet); without a dispute the result is final when it ends, and the next action on the market applies it. Winning voters claim their bond back plus a share of the losing bonds, and share half of the market’s protocol fees (its creation fee included) by bond. Before any bonded vote, Veiled’s admin can resolve the market itself.${PMAMM ? '' : `${FEATURES.evidence ? AI_VOTE : ''}${VENUE ? REPORT : ''}`}` : ''}`,
   },
   {
     category: 'Markets',
