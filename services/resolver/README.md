@@ -38,10 +38,16 @@ Internal routes (header `x-internal-token`, one shared limiter; 503 without a to
   network failure is not retried this way
 - `POST /internal/team-vote-decision` — the keeper's team voters: `{ market, now }` (evidence, if sent, is dropped),
   read with a prompt of its own that answers 0 while the result can still change before the times the rules name.
-  Both vote routes answer `{ outcome, confidence, reasoning, sourceShows, finalAt, held? }`. The model states two
-  facts before its outcome: what the source shows (`sourceShows`) and the time from which the result is final under
-  the rules (`finalAt`, ISO 8601 UTC or "none"). The route compares that time with `now`: an outcome whose time has
-  not passed comes back as `outcome: 0` with the reason in `held`, so the keeper casts nothing and asks again. Until
+  Both vote routes answer `{ outcome, confidence, reasoning, sourceShows, quote, finalAt, held? }`. The model states
+  its facts before its outcome: what the source shows (`sourceShows`), the exact characters of the source text that
+  hold it (`quote`), and the time from which the result is final under the rules (`finalAt`, ISO 8601 UTC or
+  "none"). The route, not the model, checks both: it compares that time with `now`, and it looks for the quote in
+  the source text it gave the model (`quoteInSource`: compared without white space, Unicode forms and quote marks
+  normalised, at least 8 characters). An outcome whose time has not passed, whose quote is not in the text, or that
+  quotes nothing comes back as `outcome: 0` with the reason in `held`, so the keeper casts nothing and asks again
+  (in the last call an answer may quote nothing; a quote it does give must still be in the text). On the 9 markets
+  resolved by 7 Dec 2026, read again with the live reader and model, every outcome given (14 readings on 7 markets)
+  matched the result and every quote was found; the other 2 were held as they should be. Until
   7 Dec 2026 the answer was written outcome first and nothing checked it against the clock: on the Rhine market the
   AI voted half an hour before the measurement its rules name (a replay of that reading voted early 12 times in 12
   with the old answer shape, 0 times in 12 with this one).

@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { Keypair } from '@solana/web3.js';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { RECEIPT_BASE_URL, VoterState, claimBondsDue, voteDue, type VoterDeps } from '../src/ai-voter.js';
+import { CONFIRM_SEC, RECEIPT_BASE_URL, VOTE_COOLDOWN_SEC, VoterState, claimBondsDue, voteDue, type VoterDeps } from '../src/ai-voter.js';
 import { memoryLogger } from '../src/log.js';
 import { marketPda, votePda } from '../src/sdk.js';
 import {
@@ -24,7 +24,7 @@ let ai: FakeAi;
 let clock: { t: number };
 let state: VoterState;
 const deps = (over: Partial<VoterDeps> = {}): VoterDeps => ({
-  chain, sender: chain, venue, api, ai, log: memoryLogger(), now: () => clock.t, state, ...over,
+  chain, sender: chain, venue, api, ai, log: memoryLogger(), now: () => clock.t, state, confirmSec: 0, ...over,
 });
 
 /** vote_outcome(outcome u8, evidence string) of a sent transaction. */
@@ -223,6 +223,84 @@ describe('voteDue', () => {
     api.metadata_.clear();
     expect(await voteDue(deps())).toBe(0);
     expect(ai.voteInputs).toHaveLength(0);
+  });
+});
+
+// A figure can be in the source and still not be the one that decides: a provisional value, or an earlier row standing
+// in for one published a few minutes late. So the AI's vote rests on two readings of the source, at least CONFIRM_SEC
+// apart, that give the same outcome; the receipt names the first.
+describe('the AI votes on a second reading that agrees with the first', () => {
+  const two = (over: Partial<VoterDeps> = {}) => deps({ confirmSec: CONFIRM_SEC, ...over });
+  const FACTS = { sourceShows: '2026-12-07T13:00:00+01:00: 89 cm', quote: '"timestamp": "2026-12-07T13:00:00+01:00", "value": 89.0', finalAt: '2026-12-07T12:00:00Z' };
+
+  it('the first reading casts nothing; it is read again after CONFIRM_SEC, not after the 30-minute cooldown, and then cast', async () => {
+    expect(CONFIRM_SEC).toBe(600);
+    expect(CONFIRM_SEC).toBeLessThan(VOTE_COOLDOWN_SEC);
+    ai.voteAnswer = () => voteDecision({ ...FACTS, sources: [{ url: 'https://example.org/source', sha256: 'd1'.repeat(32), fetchedAt: '2026-12-03T00:00:00.000Z' }] });
+    expect(await voteDue(two())).toBe(0);
+    expect(events).toEqual(['ai:vote']);
+    expect(state.counts.waiting).toBe(1);
+    // Before CONFIRM_SEC: not asked again.
+    clock.t += CONFIRM_SEC - 1;
+    expect(await voteDue(two())).toBe(0);
+    expect(ai.voteInputs).toHaveLength(1);
+    // At CONFIRM_SEC: the second reading agrees, so the vote goes out with its receipt.
+    clock.t += 1;
+    ai.voteAnswer = () => voteDecision({ ...FACTS, sources: [{ url: 'https://example.org/source', sha256: 'd2'.repeat(32), fetchedAt: '2026-12-03T00:10:00.000Z' }] });
+    expect(await voteDue(two())).toBe(1);
+    expect(events).toEqual(['ai:vote', 'ai:vote', 'receipt:vote', 'send:vote']);
+    expect(vote(0).outcome).toBe(1);
+    const body = JSON.parse(api.receipts[0]!.body);
+    expect(Object.keys(body)).toEqual(['v', 'kind', 'market', 'model', 'promptSha256', 'sources', 'answer', 'firstReading', 'revealAt']);
+    // The receipt is the second reading's, and names the first: when it was made and what it read.
+    expect(body.sources[0].sha256).toBe('d2'.repeat(32));
+    expect(body.firstReading).toEqual({ at: T0, outcome: 1, sources: [{ url: 'https://example.org/source', sha256: 'd1'.repeat(32), fetchedAt: '2026-12-03T00:00:00.000Z' }] });
+    expect(body.revealAt).toBe(T0 + CONFIRM_SEC);
+  });
+
+  it('a second reading with another outcome starts over; one that does not settle the market drops the first', async () => {
+    ai.voteAnswer = () => voteDecision({ outcome: 1 });
+    expect(await voteDue(two())).toBe(0);
+    clock.t += CONFIRM_SEC;
+    ai.voteAnswer = () => voteDecision({ outcome: 2 });
+    expect(await voteDue(two())).toBe(0);
+    expect(chain.sent).toHaveLength(0);
+    // The new first reading is the one of outcome 2: confirmed CONFIRM_SEC after it.
+    clock.t += CONFIRM_SEC;
+    expect(await voteDue(two())).toBe(1);
+    expect(vote(0).outcome).toBe(2);
+    expect(JSON.parse(api.receipts[0]!.body).firstReading).toMatchObject({ at: T0 + CONFIRM_SEC, outcome: 2 });
+  });
+
+  it('a reading that does not settle the market (0, or held by the resolver) forgets the first reading', async () => {
+    ai.voteAnswer = () => voteDecision({ outcome: 1 });
+    expect(await voteDue(two())).toBe(0);
+    clock.t += CONFIRM_SEC;
+    ai.voteAnswer = () => voteDecision({ outcome: 0, confidence: 0.97, held: 'The quoted figure is not in the source text read just now.' });
+    const log = memoryLogger();
+    expect(await voteDue(two({ log }))).toBe(0);
+    expect(log.entries.find((l) => l.msg === 'the AI does not vote yet')?.fields).toMatchObject({ held: 'The quoted figure is not in the source text read just now.' });
+    // Back to the ordinary cooldown, and two more readings before a vote.
+    clock.t += VOTE_COOLDOWN_SEC;
+    ai.voteAnswer = () => voteDecision({ outcome: 1 });
+    expect(await voteDue(two())).toBe(0);
+    clock.t += CONFIRM_SEC;
+    expect(await voteDue(two())).toBe(1);
+    expect(ai.voteInputs).toHaveLength(4);
+  });
+
+  it('with less than CONFIRM_SEC left before the resolution deadline there is no second reading to wait for', async () => {
+    clock.t = DEADLINE - CONFIRM_SEC + 1;
+    expect(await voteDue(two())).toBe(1);
+    expect(Object.keys(JSON.parse(api.receipts[0]!.body))).not.toContain('firstReading');
+  });
+
+  it('the receipt carries what the answer rests on: what the source shows, the quote found in it, and from when the result is final', async () => {
+    ai.voteAnswer = () => voteDecision(FACTS);
+    expect(await voteDue(deps())).toBe(1);
+    const answer = JSON.parse(api.receipts[0]!.body).answer;
+    expect(Object.keys(answer)).toEqual(['outcome', 'confidence', 'reasoning', 'sourceShows', 'quote', 'finalAt']);
+    expect(answer).toMatchObject(FACTS);
   });
 });
 

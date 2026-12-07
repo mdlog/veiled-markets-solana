@@ -517,6 +517,37 @@ describe('the AI resolver’s vote', () => {
     expect(aiReceiptSummary(r)).toEqual({ confidence: 0.97, reasoning: 'Unchanged.', sources: ['https://a.example'] });
     expect(aiReceiptSummary(null)).toEqual({ confidence: null, reasoning: null, sources: [] });
   });
+
+  // Since 7 Dec 2026 a vote receipt carries what the answer rests on: the characters of the source it quotes (the
+  // resolver found them in the text it read), from when the result is final, and the first of its two readings.
+  it('reads what a vote rests on: the quote, the time the result is final from, and the two readings', async () => {
+    const { voteBasis, utcMinute } = await import('./evidence');
+    const fetchedAt = '2026-12-07T12:32:14.000Z';
+    const base = {
+      hash: 'ab'.repeat(32), kind: 'vote' as const, marketId: MARKET, revealAt: 1_796_646_734, redacted: false as const,
+      receipt: {
+        v: 1 as const, kind: 'vote' as const, market: MARKET, model: 'demo', promptSha256: ['cd'.repeat(32)],
+        sources: [{ url: 'https://a.example', sha256: 'ef'.repeat(32), fetchedAt }],
+        answer: { outcome: 2, confidence: 0.97, reasoning: 'Not below 85 cm.' }, revealAt: 1_796_646_734,
+      },
+    };
+    // A receipt from before: nothing to show.
+    expect(voteBasis(base)).toBeNull();
+    expect(voteBasis(null)).toBeNull();
+    const answer = { ...base.receipt.answer, sourceShows: '13:00+01:00: 89 cm', quote: '"timestamp": "2026-12-07T13:00:00+01:00", "value": 89.0', finalAt: '2026-12-07T12:00:00Z' };
+    const full = { ...base, receipt: { ...base.receipt, answer, firstReading: { at: 1_796_646_134, outcome: 2, sources: [] } } };
+    expect(voteBasis(full)).toEqual({
+      sourceShows: '13:00+01:00: 89 cm',
+      quote: '"timestamp": "2026-12-07T13:00:00+01:00", "value": 89.0',
+      finalAt: '7 Dec 2026, 12:00 UTC',
+      readings: ['7 Dec 2026, 12:22 UTC', '7 Dec 2026, 12:32 UTC'],
+    });
+    // One reading (the last minutes before the deadline), rules that name no time, and nothing quoted (the last call).
+    expect(voteBasis({ ...base, receipt: { ...base.receipt, answer: { ...answer, finalAt: 'none', quote: 'none' } } })).toEqual({
+      sourceShows: '13:00+01:00: 89 cm', quote: null, finalAt: null, readings: ['7 Dec 2026, 12:32 UTC'],
+    });
+    expect(utcMinute(Date.parse('2026-01-05T03:07:59Z'))).toBe('5 Jan 2026, 03:07 UTC');
+  });
 });
 
 describe('duplicateOfReceipt names the earlier item', () => {

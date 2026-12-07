@@ -11,9 +11,16 @@
 // A market where the model is not sure (or a failure) is asked again only after VOTE_COOLDOWN_SEC; within LAST_CALL_SEC
 // of the resolution deadline (no vote lands after it) after LAST_CALL_COOLDOWN_SEC, and the reading is told it is the
 // last call (it then decides on the source as it stands).
+//
+// One reading is not a vote. A figure can stand in the source and not be the one that decides (a provisional value, an
+// earlier row standing in for one published a few minutes late), so the vote is cast on a second reading, CONFIRM_SEC
+// or more after the first, that gives the same outcome; the receipt is the second reading's and names the first. A
+// reading with another outcome becomes the new first one, and one that does not settle the market forgets it. Only
+// with less than CONFIRM_SEC left before the resolution deadline is a single reading cast.
 import type { PublicKey } from '@solana/web3.js';
 import {
-  type EvidenceAi, type EvidenceApi, type EvidenceChain, MARKET_STATUS, MAX_AI_NOTES, type MarketBrief, aiFile, aiMarket, decodeMarket, receipt,
+  type EvidenceAi, type EvidenceApi, type EvidenceChain, MARKET_STATUS, MAX_AI_NOTES, type MarketBrief, type SourceRead, aiFile, aiMarket, decodeMarket,
+  receipt, voteAnswer,
 } from './evidence-agent.js';
 import { POT_DISCRIMINATOR } from './evidence-judge.js';
 import type { Logger } from './log.js';
@@ -25,6 +32,8 @@ import type { Venue } from './venue.js';
 export const RECEIPT_BASE_URL = 'https://veiledmarkets.xyz';
 export const VOTE_MIN_CONFIDENCE = 0.9;
 export const VOTE_COOLDOWN_SEC = 1_800;
+/** The least time between the two readings a vote rests on, and how soon a first reading is read again. */
+export const CONFIRM_SEC = 600;
 /** The last hours before a market's resolution deadline: votes are retried more often and the reading is told. */
 export const LAST_CALL_SEC = 3 * 3_600;
 export const LAST_CALL_COOLDOWN_SEC = 300;
@@ -53,12 +62,21 @@ const VOTABLE = new Set<number>([MARKET_STATUS.ACTIVE, MARKET_STATUS.CLOSED, MAR
 export class VoterState {
   /** Market id → when the model was last asked (unix s). */
   readonly tried = new Map<string, number>();
+  /** Market id → its first reading: an outcome that waits for a second reading to agree (CONFIRM_SEC later). */
+  readonly first = new Map<string, FirstReading>();
   /** Markets voted on by this process (a dry run included). */
   readonly done = new Set<string>();
   /** Markets whose bond this process claimed (or found nothing to claim on). */
   readonly claimed = new Set<string>();
   usdcMint: PublicKey | undefined;
-  readonly counts = { voted: 0, declined: 0, failed: 0, bondsClaimed: 0 };
+  readonly counts = { voted: 0, declined: 0, waiting: 0, failed: 0, bondsClaimed: 0 };
+}
+
+/** A reading that settled the market and waits for a second one: when it was made, its outcome and what it read. */
+export interface FirstReading {
+  at: number;
+  outcome: number;
+  sources: SourceRead[];
 }
 
 export interface VoterDeps {
@@ -73,6 +91,8 @@ export interface VoterDeps {
   /** Unix seconds. */
   now?: () => number;
   receiptBaseUrl?: string;
+  /** The least seconds between the two readings a vote rests on (CONFIRM_SEC); 0 casts on one reading. */
+  confirmSec?: number;
 }
 
 /** Votes on every due market; returns the votes cast. */
@@ -96,7 +116,9 @@ export async function voteDue(d: VoterDeps): Promise<number> {
     if (!voteOpen(m, now)) continue;
     if (d.state.done.has(id)) continue;
     const tried = d.state.tried.get(id);
-    if (tried !== undefined && now - tried < cooldownOf(m, now)) continue;
+    // A first reading is read again after the confirmation time, not the whole cooldown.
+    const wait = d.state.first.has(id) ? Math.min(d.confirmSec ?? CONFIRM_SEC, cooldownOf(m, now)) : cooldownOf(m, now);
+    if (tried !== undefined && now - tried < wait) continue;
     due.push(m);
   }
   if (!due.length) return 0;
@@ -235,13 +257,26 @@ async function voteOne(d: VoterDeps, m: MarketBrief, now: number, hasPot: boolea
     const { outcome, confidence } = decision;
     if (!Number.isInteger(outcome) || outcome < 1 || outcome > m.n || !(confidence >= VOTE_MIN_CONFIDENCE && confidence <= 1)) {
       d.state.counts.declined++;
-      d.log.info('the AI does not vote yet', { ...ctx, outcome, confidence });
+      // The two readings a vote rests on follow each other: this one settles nothing, so the first is forgotten.
+      d.state.first.delete(id);
+      d.log.info('the AI does not vote yet', { ...ctx, outcome, confidence, ...(decision.held ? { held: decision.held } : {}) });
+      return false;
+    }
+
+    // One reading is not a vote (see the header): wait for a second one that agrees, unless the deadline leaves no time.
+    const confirm = d.confirmSec ?? CONFIRM_SEC;
+    const first = d.state.first.get(id);
+    const confirmed = first !== undefined && first.outcome === outcome && now - first.at >= confirm;
+    if (confirm > 0 && !confirmed && m.resolutionDeadline - now >= confirm) {
+      if (!first || first.outcome !== outcome) d.state.first.set(id, { at: now, outcome, sources: decision.sources });
+      d.state.counts.waiting++;
+      d.log.info('the AI reading settles the market; it votes when a second reading agrees', { ...ctx, outcome, confidence, againInSec: confirm });
       return false;
     }
 
     const rec = receipt({
       v: 1, kind: 'vote', market: id, model: decision.model, promptSha256: decision.promptSha256, sources: decision.sources,
-      answer: { outcome, confidence, reasoning: decision.reasoning }, revealAt: now,
+      answer: voteAnswer(decision), ...(confirmed ? { firstReading: first } : {}), revealAt: now,
     });
     const link = `${(d.receiptBaseUrl ?? RECEIPT_BASE_URL).replace(/\/+$/, '')}/v1/ai/receipts/${rec.hash}`;
     if (Buffer.byteLength(link) > MAX_EVIDENCE_BYTES) {
@@ -273,6 +308,7 @@ async function voteOne(d: VoterDeps, m: MarketBrief, now: number, hasPot: boolea
       return false;
     }
     d.state.done.add(id);
+    d.state.first.delete(id);
     d.state.counts.voted++;
     d.log.info(res.dryRun ? 'dry run: AI vote, not sent' : 'AI vote cast', {
       ...ctx, outcome, confidence, receipt: rec.hash, ...(res.dryRun ? {} : { signature: res.signature }),

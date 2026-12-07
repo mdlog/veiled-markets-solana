@@ -187,11 +187,33 @@ export interface VoteInput {
 }
 export interface VoteDecision {
   model: string;
+  /** 1..n, or 0: the reading does not settle the market, or the resolver held its outcome (`held`). */
   outcome: number;
   confidence: number;
   reasoning: string;
+  /** The deciding figure as the answer put it. */
+  sourceShows?: string;
+  /** The characters of the source text the answer rests on; the resolver found them in the text it read. */
+  quote?: string;
+  /** From when the result is final under the rules, as the answer gave it (ISO 8601 UTC, or "none"). */
+  finalAt?: string;
+  /** Why the resolver did not let the answer's outcome through (its time has not passed, its quote is not in the source). */
+  held?: string;
   promptSha256: string[];
   sources: SourceRead[];
+}
+
+/**
+ * A vote receipt's answer: the outcome, and what it rests on when the resolver gave it (what the source shows, the
+ * quote the resolver found in the source text, and from when the result is final).
+ */
+export function voteAnswer(d: VoteDecision): Record<string, unknown> {
+  return {
+    outcome: d.outcome, confidence: d.confidence, reasoning: d.reasoning,
+    ...(d.sourceShows !== undefined ? { sourceShows: d.sourceShows } : {}),
+    ...(d.quote !== undefined ? { quote: d.quote } : {}),
+    ...(d.finalAt !== undefined ? { finalAt: d.finalAt } : {}),
+  };
 }
 
 export interface EvidenceAi {

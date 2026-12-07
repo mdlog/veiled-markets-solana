@@ -8,11 +8,12 @@ import { cn } from '@/lib/utils'
 import { TEAM_VOTERS } from '@/lib/solana/config'
 import { explorerAddress, explorerTx } from '@/lib/solana/explorer'
 import {
-  VERDICT_LABEL, aiReceiptHashOf, aiReceiptUrl, aiVoterKey, evidenceReceiptUrl, readAiReceipt, readEvidence,
+  VERDICT_LABEL, aiReceiptHashOf, aiReceiptUrl, aiVoterKey, evidenceReceiptUrl, readAiReceipt, readEvidence, voteBasis,
   type AiReceipt, type EvidenceView,
 } from '@/lib/solana/evidence'
 import { readVenueMarket, readVenueVotes } from '@/lib/solana/venue'
 import { buildSettlementReport, type ReportStep, type StepState } from '@/lib/solana/settlement-report'
+import { VoteBasis } from '@/components/VoteBasis'
 
 interface Loaded {
   market: VenueMarketDetailResponse
@@ -144,6 +145,7 @@ function StepDetail({ step, data, label }: { step: ReportStep; data: Loaded; lab
     return (
       <div className="mt-3 rounded-lg border border-brand-400/15 bg-brand-400/[0.04] p-3 text-xs" data-testid="report-ai-receipt">
         <p className="text-surface-200">{r.answer.reasoning}</p>
+        <VoteBasis basis={voteBasis(data.aiReceipt)} className="mt-2" />
         {r.sources.length > 0 && (
           <ul className="mt-2 space-y-1" aria-label="Sources the AI read">
             {r.sources.map((src) => (

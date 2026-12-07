@@ -318,5 +318,5 @@ account list and discriminator, so a drift fails the tests.
   sha256 or size, a renamed, dropped, added or unserved file, bad base64 and a .pdf that is not a PDF are mismatches;
   a resolver that does not list the files read (or leaves out `read`) gets nothing sent, a file listed `read: false`
   goes into the receipt as unread; the last 40 earlier items.
-- `test/config.test.ts` (23), `test/ai-voter.test.ts` (18, with a revealed item's files named without bytes), `test/evidence-agent.test.ts` (4), `test/sender.test.ts`
+- `test/config.test.ts` (23), `test/ai-voter.test.ts` (23, with a revealed item's files named without bytes, and the second reading a vote waits for), `test/evidence-agent.test.ts` (4), `test/sender.test.ts`
   (9, with a prefix in the one transaction), `test/rpc.test.ts` (7), `test/health.test.ts` (2).

@@ -20,7 +20,7 @@
 import type { PublicKey } from '@solana/web3.js';
 import { LAST_CALL_COOLDOWN_SEC, MIN_VOTERS, type VoterMarket, decodeVoterMarket, lastCall, voteOpen, voterMarkets } from './ai-voter.js';
 import {
-  type EvidenceApi, type EvidenceChain, MARKET_STATUS, type VoteDecision, aiMarket, receipt,
+  type EvidenceApi, type EvidenceChain, MARKET_STATUS, type VoteDecision, aiMarket, receipt, voteAnswer,
 } from './evidence-agent.js';
 import type { Logger } from './log.js';
 import { MAX_EVIDENCE_BYTES, claimVoterBond, finalizeVotes, marketPda, voteOutcome, votePda } from './sdk.js';
@@ -178,7 +178,7 @@ async function voteOn(d: TeamDeps, m: TeamMarket, now: number): Promise<number> 
   const { outcome, confidence } = decision;
   if (!Number.isInteger(outcome) || outcome < 1 || outcome > m.n || !(confidence >= TEAM_MIN_CONFIDENCE && confidence <= 1)) {
     d.state.counts.declined++;
-    d.log.info('the team reading does not settle the market yet', { ...ctx, outcome, confidence });
+    d.log.info('the team reading does not settle the market yet', { ...ctx, outcome, confidence, ...(decision.held ? { held: decision.held } : {}) });
     return 0;
   }
   if (outcome !== aiOutcome) {
@@ -191,7 +191,7 @@ async function voteOn(d: TeamDeps, m: TeamMarket, now: number): Promise<number> 
 
   const rec = receipt({
     v: 1, kind: 'vote', voter: 'team', market: id, model: decision.model, promptSha256: decision.promptSha256, sources: decision.sources,
-    answer: { outcome, confidence, reasoning: decision.reasoning }, revealAt: now,
+    answer: voteAnswer(decision), revealAt: now,
   });
   const link = `${(d.receiptBaseUrl ?? TEAM_RECEIPT_BASE_URL).replace(/\/+$/, '')}/v1/ai/receipts/${rec.hash}`;
   if (Buffer.byteLength(link) > MAX_EVIDENCE_BYTES) throw new Error(`the receipt link is ${Buffer.byteLength(link)} bytes, more than a vote allows`);

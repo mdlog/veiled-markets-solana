@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'vitest';
 import {
-  finalAtOf, judgeEvidence, normalizeForecast, openingForecast, parseForecastRequest, parseJudgeRequest, parseVoteRequest, teamVoteDecision, voteDecision, VOTE_MIN_CONFIDENCE,
+  finalAtOf, judgeEvidence, quoteInSource, normalizeForecast, openingForecast, parseForecastRequest, parseJudgeRequest, parseVoteRequest, teamVoteDecision, voteDecision, VOTE_MIN_CONFIDENCE,
   VOTE_SCHEMA, type JudgeInput, type ReadSource, type VoteInput,
 } from '../src/evidence-ai.js';
 import { buildMessageParams } from '../src/anthropic-model.js';
@@ -42,7 +42,11 @@ function fakeModel(answers: unknown[]): ModelCall & { calls: ModelRequest[] } {
   return f;
 }
 /** The two facts a vote answer states before its outcome (VOTE_SCHEMA), with a time already past at NOW. */
-const FACTS = { source_shows: 'Press release: the deposit facility rate is lowered by 25 basis points.', final_at: '2026-12-02T13:15:00Z' };
+const FACTS = {
+  source_shows: 'Press release: the deposit facility rate is lowered by 25 basis points.',
+  quote: 'decided to lower the deposit facility rate by 25 basis points',
+  final_at: '2026-12-02T13:15:00Z',
+};
 const pages: Record<string, string> = {
   'https://example.org/poll': 'Reuters poll text: 41 of 45 economists expect a cut.',
   'https://www.ecb.europa.eu/press/pr/html/index.en.html': 'Press release 17 December 2026: the Governing Council decided to lower the deposit facility rate by 25 basis points.',
@@ -270,8 +274,12 @@ describe('a vote waits until its result is final', () => {
   };
   const EARLY = '2026-12-07T11:30:24.641Z';
   const LATER = '2026-12-07T12:32:14.000Z';
+  // PEGELONLINE's answer as the reader gives it: indented JSON.
+  const GAUGE = '[\n  {\n    "timestamp": "2026-12-07T12:45:00+01:00",\n    "value": 90.0\n  },\n  {\n    "timestamp": "2026-12-07T13:00:00+01:00",\n    "value": 89.0\n  }\n]';
+  const read: ReadSource = async (url) => ({ source: { url, final_url: url, status: 200, sha256: 'ef'.repeat(32), bytes: GAUGE.length, fetched_at: LATER }, sourceText: GAUGE });
   const answer = (over: Record<string, unknown> = {}) => ({
     source_shows: 'none: the newest entry is 2026-12-07T12:15:00+01:00, 90 cm',
+    quote: '"timestamp": "2026-12-07T13:00:00+01:00", "value": 89.0',
     final_at: '2026-12-07T12:00:00Z',
     outcome: 2,
     confidence: 0.97,
@@ -284,7 +292,7 @@ describe('a vote waits until its result is final', () => {
   ];
 
   test('the answer is written facts first: what the source shows and from when the result is final, then the outcome', () => {
-    const order = ['source_shows', 'final_at', 'outcome', 'confidence', 'reasoning'];
+    const order = ['source_shows', 'quote', 'final_at', 'outcome', 'confidence', 'reasoning'];
     assert.deepEqual(Object.keys(VOTE_SCHEMA.properties as object), order);
     assert.deepEqual(VOTE_SCHEMA.required, order);
   });
@@ -326,6 +334,7 @@ describe('a vote waits until its result is final', () => {
     for (const run of runs) {
       await assert.rejects(run(LATER, { outcome: 2, confidence: 0.97, reasoning: 'r' }), ModelFailure);
       await assert.rejects(run(LATER, answer({ source_shows: 7 })), ModelFailure);
+      await assert.rejects(run(LATER, answer({ quote: undefined })), ModelFailure);
       const d = await run(EARLY, { outcome: 0, confidence: 0.3, reasoning: 'Not published yet.' });
       assert.deepEqual({ outcome: d.outcome, held: d.held }, { outcome: 0, held: undefined });
     }
@@ -355,8 +364,62 @@ describe('a vote waits until its result is final', () => {
     for (const m of [ai, team]) {
       assert.ok(m.calls[0]!.system.includes('First state the two facts the answer rests on'));
       assert.ok(m.calls[0]!.system.includes('never from a trend, a forecast or an earlier figure'));
+      assert.ok(m.calls[0]!.system.includes('copy the exact characters'));
       assert.equal(m.calls[0]!.schema, VOTE_SCHEMA);
     }
+  });
+
+  // The time can have passed while the figure is not in the source yet (PEGELONLINE publishes some minutes late), or
+  // the answer can rest on the evidence or on memory instead of the source. So an outcome names the exact characters
+  // of the source text it rests on, and the resolver looks for them in the text it gave the model.
+  test('an outcome must quote the source: a quote that is not in the text read just now is not a vote', async () => {
+    for (const run of runs) {
+      const ok = await run(LATER, answer());
+      assert.deepEqual({ outcome: ok.outcome, held: ok.held, quote: ok.quote }, { outcome: 2, held: undefined, quote: '"timestamp": "2026-12-07T13:00:00+01:00", "value": 89.0' });
+      // A figure the source does not hold (the evidence's forecast, a row not published yet).
+      const d = await run(LATER, answer({ quote: '"timestamp": "2026-12-07T13:15:00+01:00", "value": 87.0' }));
+      assert.equal(d.outcome, 0);
+      assert.equal(d.held, 'The quoted figure is not in the source text read just now.');
+      // No quote at all, or one too short to name a figure and its time.
+      for (const quote of ['none', '', '89.0']) {
+        const none = await run(LATER, answer({ quote }));
+        assert.equal(none.outcome, 0, quote);
+        assert.equal(none.held, 'The answer quotes nothing from the source text.');
+      }
+    }
+  });
+
+  test('the time is checked before the quote, and a source that could not be read holds every outcome', async () => {
+    const unread: ReadSource = async (url) => ({ source: { url, fetched_at: LATER, error: 'HTTP 503' }, sourceText: null });
+    const early = await voteDecision({ market: rhine, evidence: [], now: EARLY }, { model: fakeModel([answer({ quote: 'not in the source' })]), read, modelName: 'm' });
+    assert.match(early.held ?? '', /final only from/);
+    const d = await voteDecision({ market: rhine, evidence: [], now: LATER }, { model: fakeModel([answer()]), read: unread, modelName: 'm' });
+    assert.deepEqual({ outcome: d.outcome, held: d.held }, { outcome: 0, held: 'The quoted figure is not in the source text read just now.' });
+    const noSource = await voteDecision({ market: { ...rhine, source: null }, evidence: [], now: LATER }, { model: fakeModel([answer()]), read, modelName: 'm' });
+    assert.equal(noSource.outcome, 0);
+  });
+
+  test('in the last call an outcome that rests on a figure the source never showed needs no quote; a quote given must still be there', async () => {
+    const lastCall = '2026-12-08T04:00:00.000Z';
+    for (const run of runs) {
+      assert.equal((await run(lastCall, answer({ final_at: '2026-12-08T06:00:00Z', quote: 'none' }), true)).outcome, 2);
+      const wrong = await run(lastCall, answer({ final_at: '2026-12-08T06:00:00Z', quote: '"timestamp": "2026-12-07T13:15:00+01:00", "value": 87.0' }), true);
+      assert.deepEqual({ outcome: wrong.outcome, held: wrong.held }, { outcome: 0, held: 'The quoted figure is not in the source text read just now.' });
+    }
+  });
+
+  test('a quote is found whatever its spacing and line breaks, and only when every character is there', () => {
+    assert.equal(quoteInSource('"timestamp": "2026-12-07T13:00:00+01:00", "value": 89.0', GAUGE), true);
+    assert.equal(quoteInSource('"timestamp":"2026-12-07T13:00:00+01:00","value":89.0', GAUGE), true);
+    assert.equal(quoteInSource('  "timestamp": "2026-12-07T13:00:00+01:00",\n "value": 89.0 ', GAUGE), true);
+    assert.equal(quoteInSource('"timestamp": "2026-12-07T13:00:00+01:00", "value": 89', GAUGE), true); // a prefix of 89.0: still its characters
+    assert.equal(quoteInSource('"timestamp": "2026-12-07T13:00:00+01:00", "value": 88.0', GAUGE), false);
+    assert.equal(quoteInSource('2026-12-07T13:00:00+01:00 (12:00 UTC): value 89 cm', GAUGE), false); // words of the answer's own
+    assert.equal(quoteInSource('89.0', GAUGE), null); // too short to name a figure and its time
+    assert.equal(quoteInSource('none', GAUGE), null);
+    assert.equal(quoteInSource('"value": 89.0', null), false);
+    // Curly quotes and a non-breaking space for the source's plain ones.
+    assert.equal(quoteInSource('\u201ctimestamp\u201d:\u00a0\u201c2026-12-07T13:00:00+01:00\u201d', GAUGE), true);
   });
 
   test('final_at is read as a time in UTC; a date alone is final when that day is over', () => {

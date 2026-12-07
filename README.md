@@ -378,8 +378,11 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
 - **The AI resolver** (the keeper with `AI_AGENT=1`) votes on the markets of the pots it judges and, since 6 Dec
   2026, on every listed market without a pot. After the close it reads the resolution source and the revealed
   evidence, and casts an ordinary bonded `vote_outcome` only at confidence ≥ 0.9, with its receipt's URL as the vote's
-  evidence. Its answer names the time from which the result is final under the rules, and the resolver checks that
-  time against the clock: an outcome given before it is held, not cast. It retries every 30 minutes, and every 5 minutes in the last 3 hours before the resolution deadline, when
+  evidence. Its answer names the time from which the result is final under the rules and quotes the characters of
+  the source that hold the deciding figure; the resolver checks that time against the clock and looks for the quote in
+  the text it read, and an outcome that fails either is held, not cast. A reading that passes is still not a vote:
+  the keeper reads the source again 10 minutes later and votes only if that second reading gives the same outcome
+  (`CONFIRM_SEC`), and the receipt carries the quote, the time and both readings. It retries every 30 minutes, and every 5 minutes in the last 3 hours before the resolution deadline, when
   it is told there is no later chance. It can be disputed and lose its bond like any voter, and the market still needs
   three voters. Once the market is final it claims its bond back, with its share of any slashed bonds.
 - **The team voters.** Devnet keeps `min_voters = 3`, and a market short of three voters is cancelled at its

@@ -477,7 +477,14 @@ export interface AiReceipt {
     model: string;
     promptSha256: string[];
     sources: ReceiptSource[];
-    answer: { outcome: number; confidence: number; reasoning: string };
+    /**
+     * Since 7 Dec 2026 the answer also says what it rests on: what the source shows, the characters of the source
+     * text it quotes (the resolver found them in the text it read; "none" in a last call that quotes nothing), and from
+     * when the result is final under the rules (ISO 8601 UTC, or "none").
+     */
+    answer: { outcome: number; confidence: number; reasoning: string; sourceShows?: string; quote?: string; finalAt?: string };
+    /** The first of the two readings the vote rests on (the receipt is the second's): absent on a single reading. */
+    firstReading?: { at: number; outcome: number; sources: ReceiptSource[] };
     revealAt: number;
   };
 }
@@ -515,6 +522,44 @@ export function aiReceiptSummary(r: AiReceipt | null): AiReceiptSummary {
     confidence: a.confidence,
     reasoning: a.reasoning.trim() || null,
     sources: r.receipt.sources.filter((x) => x.sha256 !== null && !x.error).map((x) => x.url),
+  };
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "7 Dec 2026, 12:00 UTC": a moment to the minute, in UTC whatever the reader's zone (a market's times are UTC). */
+export function utcMinute(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`;
+}
+
+/** What a vote rests on, ready to show. */
+export interface VoteBasis {
+  /** The deciding figure in the answer's words. */
+  sourceShows: string | null;
+  /** The characters of the source text the answer quotes, which the resolver found in the text it read. */
+  quote: string | null;
+  /** From when the result is final under the rules, or null when the rules name no time. */
+  finalAt: string | null;
+  /** When the source was read: the first reading and the one that agreed with it, or the single reading. */
+  readings: string[];
+}
+
+const said = (v: string | undefined) => (v === undefined || /^none\.?$/i.test(v.trim()) || !v.trim() ? null : v.trim());
+
+/** The facts a vote receipt gives for its answer, or null for a receipt without them (a vote before 7 Dec 2026). */
+export function voteBasis(r: AiReceipt | null): VoteBasis | null {
+  if (!r) return null;
+  const a = r.receipt.answer;
+  if (a.sourceShows === undefined && a.quote === undefined && a.finalAt === undefined) return null;
+  const final = said(a.finalAt);
+  const finalMs = final === null ? NaN : Date.parse(final);
+  const first = r.receipt.firstReading;
+  return {
+    sourceShows: said(a.sourceShows),
+    quote: said(a.quote),
+    finalAt: Number.isNaN(finalMs) ? null : utcMinute(finalMs),
+    readings: [...(first ? [utcMinute(first.at * 1000)] : []), utcMinute(r.receipt.revealAt * 1000)],
   };
 }
 

@@ -6,16 +6,24 @@ import { useEffect, useState } from 'react'
 import { Bot, ExternalLink } from 'lucide-react'
 import { explorerTx } from '@/lib/solana/explorer'
 import { formatUsdc } from '@/lib/solana/format'
-import { aiReceiptSummary, aiReceiptUrl, readAiReceipt, useAiVote, type AiReceiptSummary } from '@/lib/solana/evidence'
+import { aiReceiptSummary, aiReceiptUrl, readAiReceipt, useAiVote, voteBasis, type AiReceiptSummary, type VoteBasis as Basis } from '@/lib/solana/evidence'
+import { VoteBasis } from './VoteBasis'
 
 export function AiVoteCard({ marketId, label }: { marketId: string; label: (outcome: number) => string }) {
   const vote = useAiVote(marketId)
   const [receipt, setReceipt] = useState<AiReceiptSummary | null>(null)
+  const [basis, setBasis] = useState<Basis | null>(null)
   const hash = vote?.receiptHash ?? null
   useEffect(() => {
     if (!hash) return
     let live = true
-    void readAiReceipt(hash).then((r) => live && setReceipt(aiReceiptSummary(r))).catch(() => undefined)
+    void readAiReceipt(hash)
+      .then((r) => {
+        if (!live) return
+        setReceipt(aiReceiptSummary(r))
+        setBasis(voteBasis(r))
+      })
+      .catch(() => undefined)
     return () => { live = false }
   }, [hash])
   if (!vote) return null
@@ -34,6 +42,7 @@ export function AiVoteCard({ marketId, label }: { marketId: string; label: (outc
         )}
       </div>
       {receipt?.reasoning && <p className="mt-2 text-xs leading-relaxed text-surface-300">{receipt.reasoning}</p>}
+      <VoteBasis basis={basis} className="mt-3 border-t border-white/[0.06] pt-3" />
       <p className="mt-2 text-xs text-surface-400">
         Its vote counts like anyone else’s. It put up the same {formatUsdc(vote.bond)} bond, which it loses if a dispute
         proves it wrong.

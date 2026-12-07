@@ -65,7 +65,17 @@ export function judgeReceiptBody(o: {
 }
 
 /** A vote receipt body (`receipt` of GET /v1/ai/receipts/:hash). */
-export function voteReceiptBody(o: { market: string; outcome: number; confidence: number; reasoning: string; sources: readonly string[]; at: number }) {
+/** What a demo vote rests on, as a live receipt gives it since 7 Dec 2026 (the quote, the final time, two readings). */
+export interface MockVoteBasis {
+  sourceShows: string;
+  quote: string;
+  /** ISO 8601 UTC. */
+  finalAt: string;
+}
+
+export function voteReceiptBody(o: {
+  market: string; outcome: number; confidence: number; reasoning: string; sources: readonly string[]; at: number; basis?: MockVoteBasis;
+}) {
   return {
     v: 1 as const,
     kind: 'vote' as const,
@@ -73,7 +83,9 @@ export function voteReceiptBody(o: { market: string; outcome: number; confidence
     model: 'demo',
     promptSha256: PROMPT('vote'),
     sources: sourcesOf(o.sources, o.at),
-    answer: { outcome: o.outcome, confidence: o.confidence, reasoning: o.reasoning },
+    answer: { outcome: o.outcome, confidence: o.confidence, reasoning: o.reasoning, ...(o.basis ?? {}) },
+    // The keeper casts on a second reading ten minutes after the first.
+    ...(o.basis ? { firstReading: { at: o.at - 600, outcome: o.outcome, sources: sourcesOf(o.sources, o.at - 600) } } : {}),
     revealAt: o.at,
   };
 }
@@ -87,6 +99,12 @@ export function fedVoteReceipt(marketId: string, at: number) {
     reasoning: 'The FOMC statement of 9 December 2026 keeps the target range unchanged. Both evidence items pointed the same way.',
     sources: ['https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm', 'https://www.federalreserve.gov/newsevents/pressreleases.htm'],
     at,
+    basis: {
+      sourceShows: 'FOMC statement: the target range is unchanged.',
+      quote: 'the Committee decided to maintain the target range for the federal funds rate',
+      // The statement came out two hours before the vote, on the hour.
+      finalAt: new Date(Math.floor((at - 7_200) / 3_600) * 3_600_000).toISOString(),
+    },
   });
   return { hash: receiptHash(body), body };
 }
