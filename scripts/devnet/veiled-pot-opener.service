@@ -1,0 +1,17 @@
+# The evidence pot opener (services/keeper/src/pot-opener.ts) as a systemd user unit on the machine that holds the
+# venue admin key. Install: cp scripts/devnet/veiled-pot-opener.service ~/.config/systemd/user/ && systemctl --user
+# daemon-reload && systemctl --user enable --now veiled-pot-opener. Logs: journalctl --user -u veiled-pot-opener -f.
+[Unit]
+Description=Veiled Markets evidence pot opener (devnet): a pot on every new listed market, signed by the venue admin
+After=network-online.target
+
+[Service]
+# The repo checkout, and a Node >= 22.12 first on PATH (the keeper's engines): adjust both to the machine.
+WorkingDirectory=%h/Project-MDlabs/veiled-markets-solana
+Environment=PATH=%h/.nvm/versions/node/v22.23.1/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash scripts/devnet/run-pot-opener.sh
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=default.target

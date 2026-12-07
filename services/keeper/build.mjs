@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 
 await build({
-  entryPoints: { main: here('./src/main.ts') },
+  // main: the keeper (Railway). pot-opener: the evidence pot opener, run where the venue admin key lives.
+  entryPoints: { main: here('./src/main.ts'), 'pot-opener': here('./src/pot-opener-main.ts') },
   outdir: here('./dist'),
   bundle: true,
   platform: 'node',

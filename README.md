@@ -348,7 +348,8 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
 ([`EVIDENCE-DESIGN.md`](docs/solana/EVIDENCE-DESIGN.md)).
 
 - **A pot** per venue market, opened by the admin with a judge key, a stake per item, a subsidy and a cutoff no later
-  than the close. The judge's starting forecast is on chain.
+  than the close. The judge's starting forecast is on chain. Since 7 Dec the keeper's pot opener opens one on every
+  new listed market that passed the market standards, within about 10 minutes.
 - **EVIDENCE_COMMIT** (private, relayed) spends the stake from a note and commits only the sha256 of the content
   `{market, note, links, salt}`: a note of up to 6,000 characters, up to 2 links, and the name, type, size and sha256
   of up to 2 attached files (CSV, text, JSON, PDF, PNG, JPEG; 1 MiB each). The commit's slot is the item's place in

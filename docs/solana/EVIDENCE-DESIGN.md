@@ -59,7 +59,9 @@ Anti-goals (a failure even if it works)
 
 ### 3.1 Pot
 
-One pot per venue market, opened by the venue admin with:
+One pot per venue market, opened by the venue admin (on devnet since 7 Dec 2026 by the keeper's pot opener,
+`services/keeper/src/pot-opener.ts`, on every listed market that passed the market standards and has at least 6 hours of
+trading left) with:
 - `judge`: the key allowed to post forecasts (our AI judge service);
 - `stake` S (micro-USDC): what one item puts at risk (devnet default 5 USDC);
 - `subsidy` B: what the funder puts in (devnet default 50 USDC), the most the pot can pay out beyond the stakes;

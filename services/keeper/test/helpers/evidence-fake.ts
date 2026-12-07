@@ -188,10 +188,24 @@ export class FakeEvidenceChain implements EvidenceChain, Sender {
     return { payer, send: (req) => this.send(req) };
   }
 
-  async setConfig(usdcMint: PublicKey = USDC_MINT): Promise<void> {
+  async setConfig(usdcMint: PublicKey = USDC_MINT, admin?: PublicKey): Promise<void> {
     const raw = zeroStruct(venue.idl, 'VenueConfig');
-    Object.assign(raw, { usdc_mint: usdcMint });
+    Object.assign(raw, { usdc_mint: usdcMint, ...(admin ? { admin } : {}) });
     this.accounts.set(venueConfigPda(PROGRAM).toBase58(), { owner: PROGRAM, data: Uint8Array.from(await venue.coder.accounts.encode('VenueConfig', raw)), lamports: 1 });
+  }
+
+  /** An SPL token account (165 bytes: mint, owner, amount at 64) holding `amount`. */
+  setTokenAccount(address: PublicKey, owner: PublicKey, amount: bigint, mint: PublicKey = USDC_MINT): void {
+    const data = Buffer.alloc(165);
+    mint.toBuffer().copy(data, 0);
+    owner.toBuffer().copy(data, 32);
+    data.writeBigUInt64LE(amount, 64);
+    this.accounts.set(address.toBase58(), { owner: new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'), data: Uint8Array.from(data), lamports: 2_039_280 });
+  }
+
+  /** A system account (a wallet) holding `lamports`. */
+  setWallet(address: PublicKey, lamports: number): void {
+    this.accounts.set(address.toBase58(), { owner: PublicKey.default, data: new Uint8Array(0), lamports });
   }
 
   // ---- EvidenceChain ----
@@ -256,8 +270,23 @@ export class FakeEvidenceChain implements EvidenceChain, Sender {
       // The claim closes the voter's Vote account.
       const vote = req.ix.keys.find((k) => Buffer.from(this.accounts.get(k.pubkey.toBase58())?.data ?? []).subarray(0, 8).equals(disc('account', 'Vote')));
       if (vote) this.accounts.delete(vote.pubkey.toBase58());
+    } else if (d.subarray(0, 8).equals(disc('global', 'open_evidence_pot'))) {
+      // open_evidence_pot accounts: admin, config, market, pot, admin_usdc, vault, ...; the pot's PDA must be empty and
+      // the admin's USDC must cover the subsidy, which moves out of it.
+      const [admin, , marketKey, potKey, adminUsdc] = req.ix.keys.map((k) => k.pubkey);
+      if (this.accounts.has(potKey!.toBase58())) return this.record(req, { ok: false, stage: 'simulate', error: 'already in use', code: null, signature: null });
+      const m = venue.coder.accounts.decode<Record<string, unknown>>('Market', Buffer.from(this.accounts.get(marketKey!.toBase58())!.data));
+      const subsidy = d.readBigUInt64LE(16);
+      const usdc = this.accounts.get(adminUsdc!.toBase58());
+      const balance = usdc ? Buffer.from(usdc.data).readBigUInt64LE(64) : 0n;
+      if (balance < subsidy) return this.record(req, { ok: false, stage: 'simulate', error: 'insufficient funds', code: null, signature: null });
+      this.setTokenAccount(adminUsdc!, admin!, balance - subsidy);
+      this.setPot({
+        marketId: BigInt(String(m.id)), n: Number(m.n), judge: new PublicKey(d.subarray(32, 64)), funder: admin!, stake: d.readBigUInt64LE(8),
+        subsidy, balance: subsidy, cutoff: Number(d.readBigInt64LE(24)), forecast: [0, 1, 2, 3].map((i) => d.readUInt16LE(64 + 2 * i)),
+      });
     } else {
-      throw new Error('the fake chain applies judge_evidence, vote_outcome, finalize_votes and claim_voter_bond only');
+      throw new Error('the fake chain applies judge_evidence, vote_outcome, finalize_votes, claim_voter_bond and open_evidence_pot only');
     }
     if (fail?.landed) return this.record(req, { ok: false, stage: fail.stage, error: fail.error, code: null, signature: null });
     return this.record(req, { ok: true, dryRun: false, signature: `sig${this.sent.length}`, computeUnitLimit: 10_000 });

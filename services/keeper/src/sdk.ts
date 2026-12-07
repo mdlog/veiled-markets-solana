@@ -16,7 +16,7 @@ export {
   checkEvidenceFileBytes, checkEvidenceFiles, decodeEvidenceItem, decodeEvidencePot, evidenceAccountDiscriminator, evidenceAuthoredHash, evidenceContentHash,
   evidenceDeclaredHash, evidenceItemAddress, evidencePotAddress, type EvidenceFile, type EvidenceItem, type EvidencePot,
 } from '../../../packages/sdk/src/venue/evidence.js';
-export { judgeEvidenceIx } from '../../../packages/sdk/src/venue/instructions.js';
+export { judgeEvidenceIx, openEvidencePotIx } from '../../../packages/sdk/src/venue/instructions.js';
 // Crowd-seeded launches (the graduation crank, launches.ts): the account's decoder and the graduation gate, its PDA
 // and the permissionless instruction.
 export {
@@ -24,4 +24,6 @@ export {
   launchAccountDiscriminator, type GraduateBlock, type LaunchAccount,
 } from '../../../packages/sdk/src/venue/launch.js';
 export { launchPda } from '../../../packages/sdk/src/venue/ids.js';
+// The evidence pot opener (pot-opener.ts): the admin's USDC account the subsidy comes from.
+export { associatedTokenAddress } from '../../../packages/sdk/src/program/pda.js';
 export { graduateLaunchIx } from '../../../packages/sdk/src/venue/instructions.js';

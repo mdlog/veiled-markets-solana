@@ -14,6 +14,9 @@ Site: https://veiledmarkets.xyz · API: https://veiledmarkets.xyz/v1 · network:
 
 ## When to use it
 
+Every listed market gets a pot within about 10 minutes of being listed, when it passed the market standards and has
+at least 6 hours of trading left (`GET /v1/evidence/<market_id>` shows it).
+
 Send evidence when you hold a **new, checkable fact** that should change the odds of a market with an open pot: a
 price print, an official statement or a published figure, each with a link. Don't send opinions, rumours,
 restatements of the question, or something an earlier item already said. Those get a verdict of no change, and you

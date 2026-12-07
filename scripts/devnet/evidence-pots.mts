@@ -1,4 +1,6 @@
 // Evidence pots on devnet (EVIDENCE-DESIGN §3.1, EVIDENCE-PLAN Task 8): open one on a live venue market, or list them.
+// Since 7 Dec 2026 the keeper's pot opener (scripts/devnet/run-pot-opener.sh) opens them on every new listed market;
+// `open` remains for other terms or a market it skips.
 //
 //   source scripts/devnet/env.sh
 //   node scripts/devnet/run.mjs evidence-pots status                         # every pot (read-only)

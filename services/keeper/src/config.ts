@@ -195,3 +195,76 @@ export function readKeypair(path: string, warn: (msg: string) => void = () => {}
     parsed.fill(0);
   }
 }
+
+/** The devnet AI key, the judge every pot names (scripts/devnet/evidence-pots.mts AI_JUDGE, the app's VITE_AI_VOTER). */
+export const DEFAULT_POT_JUDGE = '2W4b5Vx3xyaBPsTTsiUBn12aUWxke2zqvcc2krvFi7VQ';
+/** The public API the pot opener reads the listed markets from. */
+export const DEFAULT_PUBLIC_API_URL = 'https://veiledmarkets.xyz';
+
+/**
+ * The evidence pot opener (pot-opener.ts, pot-opener-main.ts): its own process, signed by the venue admin's key
+ * (POT_OPENER_KEYPAIR, read by path, never printed). Amounts are in mUSDC (up to 6 decimals).
+ */
+export interface PotOpenerConfig {
+  rpcUrl: string;
+  keypairPath: string | undefined;
+  programId: PublicKey;
+  apiUrl: string;
+  dryRun: boolean;
+  priorityFeeMicroLamports: number;
+  rpcRequestsPer10s: number;
+  logLevel: Level;
+  everySec: number;
+  judge: PublicKey;
+  stake: bigint;
+  subsidy: bigint;
+  minWindowSec: number;
+  perRound: number;
+  perDay: number;
+  reserve: bigint;
+  minLamports: number;
+}
+
+function micro(env: NodeJS.ProcessEnv, name: string, fallback: bigint, min: bigint): bigint {
+  const v = env[name]?.trim();
+  if (!v) return fallback;
+  if (!/^\d+(\.\d{1,6})?$/.test(v)) throw new ConfigError(`${name} must be a mUSDC amount (up to 6 decimals)`);
+  const [w, f = ''] = v.split('.');
+  const out = BigInt(w!) * 1_000_000n + BigInt(f.padEnd(6, '0'));
+  if (out < min) throw new ConfigError(`${name} must be at least ${Number(min) / 1e6}`);
+  return out;
+}
+
+export function loadPotOpenerConfig(env: NodeJS.ProcessEnv = process.env): PotOpenerConfig {
+  const dryRun = flag(env, 'KEEPER_DRY_RUN');
+  const keypairPath = env.POT_OPENER_KEYPAIR?.trim() || undefined;
+  if (!keypairPath && !dryRun) throw new ConfigError('POT_OPENER_KEYPAIR is required (the venue admin key; or set KEEPER_DRY_RUN=1)');
+  const pubkey = (name: string, fallback: string): PublicKey => {
+    try {
+      return new PublicKey(env[name]?.trim() || fallback);
+    } catch {
+      throw new ConfigError(`${name} is not a base58 public key`);
+    }
+  };
+  const sol = env.POT_MIN_SOL?.trim();
+  if (sol && !/^\d+(\.\d{1,9})?$/.test(sol)) throw new ConfigError('POT_MIN_SOL must be a SOL amount');
+  return {
+    rpcUrl: url(env, 'RPC_URL', ['https:', 'http:']) ?? DEFAULT_RPC_URL,
+    keypairPath,
+    programId: pubkey('VENUE_PROGRAM_ID', DEFAULT_PROGRAM_ID),
+    apiUrl: url(env, 'VEILED_API_URL', ['https:', 'http:']) ?? DEFAULT_PUBLIC_API_URL,
+    dryRun,
+    priorityFeeMicroLamports: intIn(env, 'KEEPER_PRIORITY_FEE', DEFAULT_PRIORITY_FEE, 0, MAX_PRIORITY_FEE),
+    rpcRequestsPer10s: intIn(env, 'KEEPER_RPC_PER_10S', 10, 5, 100),
+    logLevel: parseLevel(env.LOG_LEVEL),
+    everySec: intIn(env, 'POT_EVERY_S', 600, 60, 86_400),
+    judge: pubkey('POT_JUDGE', DEFAULT_POT_JUDGE),
+    stake: micro(env, 'POT_STAKE_USDC', 5_000_000n, 1n),
+    subsidy: micro(env, 'POT_SUBSIDY_USDC', 50_000_000n, 1n),
+    minWindowSec: intIn(env, 'POT_MIN_WINDOW_H', 6, 0, 24 * 30) * 3_600,
+    perRound: intIn(env, 'POT_PER_ROUND', 3, 1, 20),
+    perDay: intIn(env, 'POT_PER_DAY', 10, 1, 200),
+    reserve: micro(env, 'POT_RESERVE_USDC', 0n, 0n),
+    minLamports: Math.round(Number(sol || '0.02') * 1e9),
+  };
+}

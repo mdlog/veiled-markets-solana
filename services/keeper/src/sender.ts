@@ -15,7 +15,8 @@ import type { Fields, Logger } from './log.js';
  * launch crank's (launches.ts), sent with the keeper key.
  */
 export type Action =
-  | 'open' | 'settle' | 'cancel' | 'close' | 'judge' | 'vote' | 'claim_bond' | 'graduate' | 'team_vote' | 'finalize_votes' | 'team_claim_bond';
+  | 'open' | 'settle' | 'cancel' | 'close' | 'judge' | 'vote' | 'claim_bond' | 'graduate' | 'team_vote' | 'finalize_votes' | 'team_claim_bond'
+  | 'open_pot';
 
 export interface SendRequest {
   action: Action;

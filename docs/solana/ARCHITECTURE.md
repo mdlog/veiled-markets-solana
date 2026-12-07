@@ -538,3 +538,6 @@ times are UTC, as in `DEVNET.md`.
 - 2026-12-07 — **Evidence files** (3720984): notes of 6,000 characters and up to 2 attached files committed in the
   content hash (API migration 12); the judge reads them. **SDK 0.5.0**: `veiled-agent send --note-file / --file`,
   `repost`.
+- 2026-12-07 — **Pot opener**: the keeper's `dist/pot-opener.js` opens an evidence pot on every listed market that
+  passed the standards and trades for 6 hours or more, signed by the venue admin where its key lives (not on Railway);
+  at most 3 a round and 10 a day.

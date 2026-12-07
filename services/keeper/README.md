@@ -163,6 +163,38 @@ judge. Until 6 Dec 2026 a person cast these votes by hand (`scripts/devnet/run.m
 
 Every value is validated at start; a bad one exits with code 2 and a message naming the variable.
 
+### Evidence pot opener (devnet)
+
+Since 7 Dec 2026 every new market gets an evidence pot without anyone opening it by hand. `src/pot-opener.ts`, built
+as `dist/pot-opener.js`, opens a pot every `POT_EVERY_S` (600 s) on each venue market that the API lists, that passed
+the market standards (`standards.status` "passed"), that still trades on chain with at least `POT_MIN_WINDOW_H` (6)
+hours before its close, that has 2 to 4 outcomes and that has no pot yet. The terms are the devnet ones: a 5 mUSDC
+stake per item, a 50 mUSDC subsidy, the cutoff at the market's close, the AI judge (`POT_JUDGE`) and an equal opening
+forecast. Markets are taken oldest first. The market and its pot PDA are read on chain just before the send, so a pot
+someone else opened is skipped.
+
+`open_evidence_pot` is the venue admin's, and on devnet the admin key is also the programs' upgrade authority. So the
+opener is its own process, run where that key already lives (`scripts/devnet/run-pot-opener.sh`, or the systemd user
+unit `scripts/devnet/veiled-pot-opener.service`), never in the hosted keeper. It refuses to send with a key that is
+not `VenueConfig.admin`. The admin pays each subsidy from its mUSDC and the pot's rent from its SOL, so spending is
+bounded: at most `POT_PER_ROUND` (3) pots a round and `POT_PER_DAY` (10) in any 24 hours, and none that would take
+the admin below `POT_RESERVE_USDC` (0) mUSDC or `POT_MIN_SOL` (0.02) SOL. Why it waits (daily cap, low mUSDC, low
+SOL, not the admin) is logged once per change; a failed open is tried again after an hour.
+
+| Var | Default | Meaning |
+|---|---|---|
+| `POT_OPENER_KEYPAIR` | (required unless dry run) | The venue admin's key file, read by path, never printed |
+| `VEILED_API_URL` | `https://veiledmarkets.xyz` | The public API the listed markets are read from (`GET /v1/venue/markets?limit=200`) |
+| `POT_EVERY_S` | `600` | Seconds between rounds (60–86,400) |
+| `POT_STAKE_USDC`, `POT_SUBSIDY_USDC` | `5`, `50` | The pot's terms, in mUSDC |
+| `POT_JUDGE` | `2W4b5Vx3xyaBPsTTsiUBn12aUWxke2zqvcc2krvFi7VQ` | The key allowed to post forecasts (the devnet AI judge) |
+| `POT_MIN_WINDOW_H` | `6` | Hours a market must still trade for a pot to open on it |
+| `POT_PER_ROUND`, `POT_PER_DAY` | `3`, `10` | Pots at most per round and per 24 hours |
+| `POT_RESERVE_USDC`, `POT_MIN_SOL` | `0`, `0.02` | What the admin keeps |
+
+`RPC_URL`, `VENUE_PROGRAM_ID`, `KEEPER_DRY_RUN` (simulate each open once, send nothing), `KEEPER_PRIORITY_FEE`,
+`KEEPER_RPC_PER_10S` (default 10 here) and `LOG_LEVEL` are read as above. Logs are JSON lines on stdout.
+
 ## Health
 
 `GET /health` (127.0.0.1 only) always answers 200 while the process runs; `ok` and `warnings` carry the verdict.
@@ -213,6 +245,7 @@ qualifying update as soon as it is seen, from the subscription as well as the po
 - `src/main.ts`: entry; config, keypair, connection, loops, `/health`, shutdown (waits up to 15 s for sends in flight)
 - `src/keeper.ts`: the scheduler (discovery, tick, open/settle/cancel/close, `/health` snapshot)
 - `src/launches.ts`: the launch graduation crank (scan, checks, `graduate_launch`, its `/health` section)
+- `src/pot-opener.ts`, `src/pot-opener-main.ts`: the evidence pot opener and its own entry (`dist/pot-opener.js`)
 - `src/venue.ts`: the venue IDL (`solana/idl/veiled_venue.json`, bundled), `@anchor-lang/core`'s `BorshCoder`, the four
   instructions built in IDL order, `TurboFeed`/`TurboRound`/`VenueConfig` decoders, `outstanding()` and the close rule
 - `src/pyth.ts`: `PriceUpdateV2` decoder and the price rails
@@ -233,7 +266,7 @@ account list and discriminator, so a drift fails the tests.
 
 ## Tests
 
-`npm test`: **211 tests in 13 files**, no network (vitest):
+`npm test`: **227 tests in 14 files**, no network (vitest):
 
 - `test/keeper.test.ts` (33): the scheduler on a fake clock and a fake chain that applies the program's turbo rules:
   opens at the boundary (once); waits for a Full update ≤ 55 s old, and opens only on one published at or after the
@@ -264,6 +297,11 @@ account list and discriminator, so a drift fails the tests.
   scan or just before the send; refused at simulation; failed on chain; unconfirmed) logged once, never retried; a direct
   `MarketExists`; backoff of other failures; the pause, a low balance and an RPC outage in `/health`; missed
   launches; dry run; `KEEPER_GRADUATE=0`; the turbo keeper unchanged alongside.
+- `test/pot-opener.test.ts` (16): which listed markets want a pot (listed, standards passed, trading, 2 to 4
+  outcomes, the window), oldest first; the equal split; the admin's USDC account as on devnet; against the fake chain
+  (which applies `open_evidence_pot`): each due market gets a pot with the devnet terms and nothing after; a pot
+  already there, a market the chain says closed or closing; per-round and per-day caps; the mUSDC reserve and the SOL
+  floor; a key that is not the admin; a failed open retried after an hour; dry run; the API read; the config.
 - `test/team-voter.test.ts` (12, with listed markets without a pot and the last call): the reading gets no evidence and no AI vote; votes only after the AI's and on its
   outcome at ≥ 0.9, just the votes the quorum needs (other voters counted, a team key that voted passed over), also
   after the window closed below the quorum; a disagreement or an unsure reading casts nothing and waits out the
