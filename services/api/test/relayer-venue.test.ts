@@ -385,6 +385,27 @@ describe('relay: venue refusals (stable codes, before any SOL is spent)', () => 
     }
   });
 
+  // The metadata's decidesAt is the earliest moment the result can be final. Before close_ts people could trade on a
+  // known result; within 3 hours of the resolution deadline the votes (two AI readings, the team's) have no room.
+  it('bad create times: the metadata\'s decidesAt before close_ts, or less than 3 hours before the resolution deadline', async () => {
+    const env = await ready('mkt_create');
+    const close = Number(CREATE_CLOSE);
+    const deadline = Number(CREATE_DEADLINE);
+    env.decides.set(META.hashHex, close - 1);
+    const early = await rejects(env.relay(bodyOf('mkt_create')), 'bad_create_times');
+    expect(early.message).toContain('decidesAt');
+    expect(early.details).toMatchObject({ close_ts: close, resolution_deadline: deadline, decides_at: close - 1 });
+    env.decides.set(META.hashHex, deadline - 3 * 3_600 + 1);
+    const late = await rejects(env.relay(bodyOf('mkt_create')), 'bad_create_times');
+    expect(late.details).toMatchObject({ decides_at: deadline - 3 * 3_600 + 1, max_decides_at: deadline - 3 * 3_600 });
+    // At close_ts, and exactly 3 hours before the deadline: both pass this check (the relay goes on to the next one).
+    for (const ok of [close, deadline - 3 * 3_600]) {
+      env.decides.set(META.hashHex, ok);
+      const r = await env.relay(bodyOf('mkt_create')).then(() => null, (e: { code?: string }) => e.code ?? 'error');
+      expect(r, String(ok)).not.toBe('bad_create_times');
+    }
+  });
+
   it('a market not owned by the venue, a missing market, a market that is not the PDA of its id', async () => {
     const env = await ready('mkt_buy');
     env.chain.accounts.set(MARKET.toBase58(), { owner: Keypair.generate().publicKey, data: env.chain.accounts.get(MARKET.toBase58())!.data });

@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { encodeMetadata, MAX_METADATA, metadataBytes } from '../solana/chain';
 import {
   afterReviewFailure,
+  decidesAtOf,
+  decidesError,
   draftToForm,
   initialFormData,
   isTemplateUnedited,
@@ -16,6 +18,7 @@ import {
   reviewViolations,
   storedMetadata,
   toLocalFields,
+  venueMetadataOf,
   type MarketFormData,
   type ReviewState,
 } from './form';
@@ -50,6 +53,7 @@ describe('AI draft and review requests', () => {
     source: 'https://api.exchange.coinbase.com/products/ETH-USD/candles?granularity=60&start=1795176000&end=1795176600',
     category: 3,
     closes_at: '2026-11-20T12:00:00.000Z',
+    decides_at: '2026-11-20T12:01:00.000Z',
     resolution_deadline_at: '2026-11-27T12:00:00.000Z',
   };
 
@@ -57,14 +61,47 @@ describe('AI draft and review requests', () => {
     const fields = draftToForm(draft);
     expect(fields).toMatchObject({ question: draft.question, description: draft.rules, resolutionSource: draft.source, category: 3, origin: 'ai', templateText: null });
     expect(fields).toMatchObject({ ...prefixed('deadline', toLocalFields(new Date(draft.closes_at))), ...prefixed('resolutionDeadline', toLocalFields(new Date(draft.resolution_deadline_at))) });
+    expect(fields).toMatchObject(prefixed('decides', toLocalFields(new Date(draft.decides_at!))));
     const form: MarketFormData = { ...initialFormData, ...fields, question: `  ${draft.question} ` };
     expect(reviewRequestOf(form)).toEqual({
       question: draft.question,
       rules: draft.rules,
       source: draft.source,
       closes_at: draft.closes_at,
+      decides_at: draft.decides_at,
       resolution_deadline_at: draft.resolution_deadline_at,
     });
+  });
+
+  // The market's metadata names the earliest moment its result can be final (decidesAt): the AI resolver and the team
+  // cast no vote before it. The form holds it in local date and time like the other two; empty means the close.
+  it('the market stores decidesAt in UTC to the second: the time the form gives, or the close when the form gives none', () => {
+    const form: MarketFormData = { ...initialFormData, ...draftToForm(draft) };
+    expect(decidesAtOf(form)).toBe('2026-11-20T12:01:00Z');
+    expect(venueMetadataOf(form).decidesAt).toBe('2026-11-20T12:01:00Z');
+    const none = { ...form, decidesDate: '', decidesTime: '' };
+    expect(decidesAtOf(none)).toBe('2026-11-20T12:00:00Z');
+    expect(venueMetadataOf(none).decidesAt).toBe('2026-11-20T12:00:00Z');
+    expect(reviewRequestOf(none)?.decides_at).toBe('2026-11-20T12:00:00.000Z');
+    // A draft from a resolver that names no such time leaves the fields empty.
+    const { decides_at: _none, ...older } = draft;
+    expect(draftToForm(older)).toMatchObject({ decidesDate: '', decidesTime: '' });
+    // Nothing to store until trading has a close.
+    expect(decidesAtOf({ ...initialFormData })).toBeNull();
+    expect('decidesAt' in venueMetadataOf({ ...initialFormData })).toBe(false);
+  });
+
+  it('decidesError: not before the close, and at least 3 hours before the resolution deadline', () => {
+    const form: MarketFormData = { ...initialFormData, ...draftToForm(draft) };
+    const at = (iso: string) => prefixed('decides', toLocalFields(new Date(iso)));
+    expect(decidesError(form)).toBeNull();
+    expect(decidesError({ ...form, decidesDate: '', decidesTime: '' })).toBeNull();
+    expect(decidesError({ ...form, ...at('2026-11-20T12:00:00Z') })).toBeNull();
+    expect(decidesError({ ...form, ...at('2026-11-20T11:59:00Z') })).toMatch(/before trading closes/);
+    expect(decidesError({ ...form, ...at('2026-11-27T09:00:00Z') })).toBeNull();
+    expect(decidesError({ ...form, ...at('2026-11-27T09:01:00Z') })).toMatch(/at least 3 hours/);
+    // One of the two fields alone is not a time.
+    expect(decidesError({ ...form, decidesTime: '' })).toMatch(/both the date and the time/);
   });
 
   it('reviewRequestOf is null until both times are set', () => {
@@ -73,7 +110,7 @@ describe('AI draft and review requests', () => {
   });
 });
 
-function prefixed(prefix: 'deadline' | 'resolutionDeadline', f: { date: string; time: string }) {
+function prefixed(prefix: 'deadline' | 'resolutionDeadline' | 'decides', f: { date: string; time: string }) {
   return { [`${prefix}Date`]: f.date, [`${prefix}Time`]: f.time };
 }
 
@@ -241,7 +278,7 @@ describe('review fingerprint and template state', () => {
 
   it('reviewFingerprint changes when a reviewed field changes and not for liquidity or thumbnail', () => {
     const base = reviewFingerprint(form);
-    const reviewed = ['question', 'description', 'resolutionSource', 'deadlineDate', 'deadlineTime', 'resolutionDeadlineDate', 'resolutionDeadlineTime'] as const;
+    const reviewed = ['question', 'description', 'resolutionSource', 'deadlineDate', 'deadlineTime', 'decidesDate', 'decidesTime', 'resolutionDeadlineDate', 'resolutionDeadlineTime'] as const;
     for (const key of reviewed) expect(reviewFingerprint({ ...form, [key]: `${form[key]}x` })).not.toBe(base);
     expect(reviewFingerprint({ ...form, deadlineTime: '21:31' })).not.toBe(base);
     expect(reviewFingerprint({ ...form, initialLiquidity: '99', thumbnailUrl: 'https://example.com/a.png' })).toBe(base);

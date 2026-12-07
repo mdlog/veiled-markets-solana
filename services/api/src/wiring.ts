@@ -19,7 +19,7 @@ import { PYTH_SOL_USD_FEED_ID, PythSolUsd } from './relayer/sol-price.js';
 import { TxSender } from './relayer/sender.js';
 import { ScreeningSigner } from './screening/attestation.js';
 import { DenylistProvider, RangeProvider, ScreeningService } from './screening/screening.js';
-import { PM_AMM_USDC, type ClusterName } from './sdk.js';
+import { PM_AMM_USDC, decidesAtSeconds, type ClusterName } from './sdk.js';
 import { ProofVerifier } from './veiled/ext.js';
 import { VeiledProgram } from './veiled/program.js';
 import { VeiledState } from './veiled/state.js';
@@ -146,6 +146,10 @@ export async function createService(cfg: Config, opts: { vkPath?: string } = {})
             metadataOutcomes: async (hash) => {
               const row = await repo.getVenueMetadata(hash);
               return row ? (JSON.parse(row.body) as { outcomeLabels: unknown[] }).outcomeLabels.length : null;
+            },
+            metadataDecidesAt: async (hash) => {
+              const row = await repo.getVenueMetadata(hash);
+              return row ? decidesAtSeconds((JSON.parse(row.body) as { decidesAt?: unknown }).decidesAt) : null;
             },
             ...(cfg.marketStandards === 'enforce'
               ? { metadataChecked: async (hash: string) => ((await repo.getVenueMetadata(hash))?.standardsCheckedAt ?? null) !== null }

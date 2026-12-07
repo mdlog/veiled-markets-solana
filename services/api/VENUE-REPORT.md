@@ -59,6 +59,7 @@ Response (`201`):
 | `category` | An integer, 1–8. These are the create page's categories. |
 | `resolutionSource` | 1–500 characters. |
 | `imageUrl` | Optional. `https://` or `ipfs://`, at most 512 characters. |
+| `decidesAt` | Optional. The earliest moment the result can be final under the rules and shown by the source, as ISO 8601 UTC to the second (`2026-12-07T12:00:00Z`; any other form is refused). The hosted AI resolver and the team voters cast no vote before it. It is part of the hashed document, so the market's `metadata_hash` binds it. `MKT_CREATE` and a launch proposal are refused (`bad_create_times`, reason `decides_before_close` or `decides_too_late`) when it is before `close_ts` or less than 3 hours before the resolution deadline. |
 
 Strings must already be trimmed, in Unicode NFC, and free of control characters and bidi overrides.
 

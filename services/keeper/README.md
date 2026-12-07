@@ -149,7 +149,10 @@ rent (~0.0012 SOL) until its close, normally a few minutes later. Each graduatio
 
 Devnet keeps `min_voters = 3`, so a market the AI alone voted on is cancelled at its resolution deadline. The team
 voters bring the AI voter's markets to the quorum: those of its pots and, since 7 Dec 2026, every market the API lists
-without a pot (launch, politics, culture; no evidence to read). Both follow `vote_outcome`'s own window: below the
+without a pot (launch, politics, culture; no evidence to read). A market whose metadata names `decidesAt` (the earliest
+moment its result can be final) is not read before that moment: the AI voter asks nothing until then and reads it at
+once when it comes. A reading that settles the market is not yet a vote: the AI votes when a second reading,
+`CONFIRM_SEC` (10 minutes) or more later, gives the same outcome, and its receipt names both. Both follow `vote_outcome`'s own window: below the
 quorum the program takes votes until the resolution deadline, reopening a closed window. In the last 3 hours before the
 deadline (the last call) both readings are retried every 5 minutes instead of 30 and are told there is no later chance,
 so they decide on the source as it stands; a market still short of the quorum then is logged as a warning. On each market past close with the AI's vote present and fewer
@@ -318,5 +321,5 @@ account list and discriminator, so a drift fails the tests.
   sha256 or size, a renamed, dropped, added or unserved file, bad base64 and a .pdf that is not a PDF are mismatches;
   a resolver that does not list the files read (or leaves out `read`) gets nothing sent, a file listed `read: false`
   goes into the receipt as unread; the last 40 earlier items.
-- `test/config.test.ts` (23), `test/ai-voter.test.ts` (23, with a revealed item's files named without bytes, and the second reading a vote waits for), `test/evidence-agent.test.ts` (4), `test/sender.test.ts`
+- `test/config.test.ts` (23), `test/ai-voter.test.ts` (25, with a revealed item's files named without bytes, the second reading a vote waits for, and the wait for a market's `decidesAt`), `test/evidence-agent.test.ts` (4), `test/sender.test.ts`
   (9, with a prefix in the one transaction), `test/rpc.test.ts` (7), `test/health.test.ts` (2).

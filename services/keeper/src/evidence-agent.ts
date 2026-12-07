@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import type { PublicKey } from '@solana/web3.js';
 import type { AccountData } from './chain.js';
-import type { EvidenceFile } from './sdk.js';
+import { decidesAtSeconds, type EvidenceFile } from './sdk.js';
 import type { Venue } from './venue.js';
 
 // ---------------------------------------------------------------- chain
@@ -87,6 +87,11 @@ export interface MarketMetadata {
   outcomeLabels: string[];
   description?: string;
   resolutionSource?: string;
+  /**
+   * The earliest moment the result can be final, ISO 8601 UTC to the second (SDK `decidesAtSeconds`); part of the
+   * hashed document. Absent on a market created before 7 Dec 2026.
+   */
+  decidesAt?: string;
 }
 
 /** An item's content as GET /v1/evidence/:marketId reveals it from the cutoff: files by manifest and URL, no bytes. */
@@ -132,6 +137,8 @@ export interface AiMarket {
   source: string | null;
   closeTs: number;
   resolutionDeadline?: number;
+  /** The metadata's decidesAt in Unix seconds: the resolver answers 0 before it without reading anything. */
+  decidesAt?: number;
 }
 /** A file named to the resolver: an earlier item's or a vote's evidence's (no bytes). */
 export interface AiFile {
@@ -230,8 +237,12 @@ export function aiMarket(m: MarketBrief, meta: MarketMetadata): AiMarket {
     source: meta.resolutionSource?.trim() || null,
     closeTs: m.closeTs,
     resolutionDeadline: m.resolutionDeadline,
+    ...(decidesAtOf(meta) !== null ? { decidesAt: decidesAtOf(meta)! } : {}),
   };
 }
+
+/** The metadata's `decidesAt` in Unix seconds (the earliest moment the result can be final), or null without one. */
+export const decidesAtOf = (meta: MarketMetadata): number | null => decidesAtSeconds(meta.decidesAt);
 
 /** A file as the resolver names it: the manifest's name, type and sha256 (never the bytes, nor the URL). */
 export const aiFile = (f: { name: string; type: string; sha256: string }): AiFile => ({ name: f.name, type: f.type, sha256: f.sha256 });

@@ -76,6 +76,12 @@ export interface EvidenceMarket {
   /** Unix seconds. */
   closeTs: number;
   resolutionDeadline?: number;
+  /**
+   * The market metadata's `decidesAt` in Unix seconds: the earliest moment the result can be final (bound on chain by
+   * the metadata hash). A vote reading before it answers 0 without reading the source or asking the model. Absent on
+   * a market created before 7 Dec 2026.
+   */
+  decidesAt?: number;
 }
 
 /** A file an item attaches, as the prompts name it (the keeper sends no `bytes`: the data is checked here instead). */
@@ -287,6 +293,7 @@ function marketBlock(m: EvidenceMarket): string {
       `Question: ${m.question}`,
       `Outcomes: ${m.outcomes.map((o, i) => `${i + 1}. ${o}`).join('; ')}`,
       `Trading closes: ${new Date(m.closeTs * 1000).toISOString()}`,
+      ...(m.decidesAt !== undefined ? [`Result can be final from: ${new Date(m.decidesAt * 1000).toISOString()} (the market's own time: no outcome is final before it)`] : []),
       ...(m.resolutionDeadline ? [`Resolution deadline: ${new Date(m.resolutionDeadline * 1000).toISOString()}`] : []),
       `Resolution source: ${m.source ?? '(none named)'}`,
       'Rules:',
@@ -607,6 +614,15 @@ export async function teamVoteDecision(input: Pick<VoteInput, 'market' | 'now' |
 
 async function decideVote(system: string, input: Pick<VoteInput, 'market' | 'now' | 'lastCall'>, extra: string[], deps: EvidenceAiDeps): Promise<VoteDecision> {
   const m = input.market;
+  // The market's own floor (its metadata's decidesAt): before it no outcome can be final, so nothing is read and
+  // nobody is asked. This check does not rest on the model reading the rules' times right, and the last call does
+  // not lift it (a market is created with at least 3 hours between this time and its resolution deadline).
+  const nowMs = Date.parse(input.now);
+  if (m.decidesAt !== undefined && !Number.isNaN(nowMs) && nowMs < m.decidesAt * 1000) {
+    const from = new Date(m.decidesAt * 1000).toISOString();
+    const held = `The market's result can be final only from ${from}, after the current time (${input.now}).`;
+    return { model: deps.modelName, outcome: 0, confidence: 1, reasoning: `${held} The source was not read.`, promptSha256: [], sources: [], held };
+  }
   const sources: SourceRead[] = [];
   let sourceBlock = 'The market names no resolution source.';
   /** The text the model is given, which a vote's quote must stand in. */
@@ -668,6 +684,9 @@ function parseMarket(v: unknown): EvidenceMarket {
   if (v.resolutionDeadline !== undefined && (typeof v.resolutionDeadline !== 'number' || !Number.isSafeInteger(v.resolutionDeadline))) {
     throw new InvalidRequest('market.resolutionDeadline must be unix seconds.');
   }
+  if (v.decidesAt !== undefined && (typeof v.decidesAt !== 'number' || !Number.isSafeInteger(v.decidesAt) || v.decidesAt < 0)) {
+    throw new InvalidRequest('market.decidesAt must be unix seconds.');
+  }
   return {
     id: str(v.id, 'market.id', 20),
     question: str(v.question, 'market.question', 1_000),
@@ -676,6 +695,7 @@ function parseMarket(v: unknown): EvidenceMarket {
     source: v.source === null || v.source === undefined || v.source === '' ? null : str(v.source, 'market.source', 2_000),
     closeTs: v.closeTs,
     ...(v.resolutionDeadline !== undefined ? { resolutionDeadline: v.resolutionDeadline as number } : {}),
+    ...(v.decidesAt !== undefined ? { decidesAt: v.decidesAt as number } : {}),
   };
 }
 

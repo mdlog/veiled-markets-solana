@@ -1018,6 +1018,7 @@ sell outcome i, releasing t (gross) for the shares offered:
                 <Bullets>
                   <li>It votes on the markets of the <A href="#evidence">evidence pots</A> it judges and on every other market the API lists. After the close it reads the resolution source, with the evidence revealed at the cutoff on a market with a pot and alone on one without, and casts an ordinary bonded <C>vote_outcome</C> only at a confidence of 0.9 or more. Its answer names the time from which the result is final under the rules and quotes the characters of the source that hold the deciding figure. The resolver checks that time against the clock and looks for the quote in the text it read: an outcome that fails either check is held, not cast.</li>
                   <li>One reading is not a vote. The AI reads the source again 10 minutes later and votes only if the second reading gives the same outcome. Its receipt carries the quote, the time the result is final from, and both readings.</li>
+                  <li>A market can name the earliest moment its result can be final: &quot;Result known from&quot; on the create page, <C>decidesAt</C> in its metadata, bound on chain by the metadata hash. Before that moment the AI and the team read nothing and cast nothing. The program does not enforce it: anyone else may still vote, bonded and open to dispute like every vote.</li>
                   <li>When it is not sure yet, it reads the market again after 30 minutes, and every 5 minutes in the last 3 hours before the resolution deadline, when it is told there is no later reading. A market short of 3 voters takes votes until its resolution deadline.</li>
                   <li>The vote&apos;s evidence is the URL of its receipt, <C>/v1/ai/receipts/&lt;sha256&gt;</C>: the sources it read and its reasoning, public and never redacted.</li>
                   <li>It is one of the three voters a market needs. It can be disputed and lose its bond like any voter, and the committee path is unchanged. Once the market is final it claims its bond back like any voter.</li>
@@ -1533,7 +1534,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/venue/markets/:id/votes', '—', 'the resolution stage, the bonds required now, the votes, the dispute, the committee and the bond claims'],
                     ['GET /v1/venue/votes', 'voter, limit', 'a wallet’s votes, disputes and committee votes, with each bond’s claim state'],
                     ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, side (lp_withdraw: 0, or 1 for the creator’s LP), slippage_bps', 'output, min_output, fees, prices before and after'],
-                    ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
+                    ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl, decidesAt', 'the hash, market id and market PDA a MKT_CREATE will use'],
                     ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
                     ...(FEATURES.launches
                       ? [
@@ -1597,7 +1598,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/venue/quote', 'market, action = buy | sell | redeem | refund | lp_add | lp_withdraw, amount, outcome, side (lp_withdraw: 0, or 1 for the creator’s LP), slippage_bps', 'output, min_output, fees, prices before and after'],
                     ['GET /v1/quote', 'action, amount, side, market (address), recipient, legs (parlay_buy only), slippage_bps (default 100, at most 5,000)', 'the relayer’s figures: expected output, min_output, relayer and venue fees, rent, buy cap'],
                     ['GET /v1/relayer/fees', '—', 'each action’s relayer fee now, the SOL/USD price it is priced at, and the actions refused at that price'],
-                    ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl', 'the hash, market id and market PDA a MKT_CREATE will use'],
+                    ['POST /v1/venue/metadata', 'question, outcomeLabels, description, category, resolutionSource, imageUrl, decidesAt', 'the hash, market id and market PDA a MKT_CREATE will use'],
                     ['GET /v1/venue/metadata/:hash', '—', 'the stored metadata'],
                     ...(FEATURES.launches
                       ? [

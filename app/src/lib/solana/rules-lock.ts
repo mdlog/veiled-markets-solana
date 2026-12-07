@@ -82,9 +82,17 @@ export function duration(sec: number): string {
 const usdc = (micro: bigint) => `${(Number(micro) / 1e6).toFixed(micro % 1_000_000n === 0n ? 0 : 2)} USDC`
 
 /** How the market is settled, from the venue's parameters: the same for every market of the venue. */
-export function resolutionSchedule(m: { close_ts: number; resolution_deadline: number }, r: VenueParams): ScheduleRow[] {
+export function resolutionSchedule(
+  m: { close_ts: number; resolution_deadline: number; metadata?: { decidesAt?: unknown } | null },
+  r: VenueParams,
+): ScheduleRow[] {
+  // The metadata's decidesAt, part of the hashed rules: the earliest moment the result can be final.
+  const decidesAt = venueIds.decidesAtSeconds(m.metadata?.decidesAt)
   return [
     { step: 'Trading closes', at: m.close_ts, text: 'No trades after this; voting opens.' },
+    ...(decidesAt !== null
+      ? [{ step: 'Result known', at: decidesAt, text: 'The earliest the result can be final and shown by the source. The AI resolver and the team cast no vote before it.' }]
+      : []),
     {
       step: 'Bonded votes',
       at: null,

@@ -116,6 +116,8 @@ export interface MarketDraft {
   source: string;
   category: number;
   closes_at: string;
+  /** The earliest moment the result can be final (the market's decidesAt); absent from an older resolver. */
+  decides_at?: string;
   resolution_deadline_at: string;
 }
 

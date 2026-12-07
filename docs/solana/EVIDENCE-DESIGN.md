@@ -288,7 +288,9 @@ and `POST /internal/team-vote-decision`. The keeper runs them with `AI_AGENT=1`.
   the source text that hold it, and names the time from which the result is final, all before its outcome; the
   resolver holds an outcome whose time has not passed (`holdReason` in `evidence-ai.ts`) or whose quote is not in
   the text it read (`quoteInSource`); and the keeper casts only on a second reading, `CONFIRM_SEC` = 10 minutes or
-  more after the first, that gives the same outcome, the receipt naming the first reading), with evidence
+  more after the first, that gives the same outcome, the receipt naming the first reading; a market whose
+  metadata names `decidesAt`, the earliest moment its result can be final, is not read before it, by the keeper or
+  by the resolver, whatever the model would say), with evidence
   `https://veiledmarkets.xyz/v1/ai/receipts/<sha256>` (≤ 300 B), the receipt stored first. A market it is not sure
   of is asked again after 30 minutes. In the last 3 hours before the resolution deadline (the last call) it is asked
   every 5 minutes and told there is no later reading, so it decides on the source as it stands. Once the market is

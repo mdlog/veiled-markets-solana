@@ -72,6 +72,11 @@ export interface MarketDraft {
   category: number;
   /** ISO 8601, UTC. */
   closes_at: string;
+  /**
+   * The earliest moment the result can be final under the rules and shown by the source (the market metadata's
+   * `decidesAt`): never before closes_at, at least 3 hours before the resolution deadline. No vote is cast before it.
+   */
+  decides_at: string;
   resolution_deadline_at: string;
 }
 
@@ -88,7 +93,8 @@ export interface ExistingMarket {
   question: string;
 }
 
-export type ReviewInput = Omit<MarketDraft, 'category'> & { existing?: ExistingMarket[] };
+/** `decides_at` is optional here: a client from before 7 Dec 2026 does not send it. */
+export type ReviewInput = Omit<MarketDraft, 'category' | 'decides_at'> & { decides_at?: string; existing?: ExistingMarket[] };
 
 export interface ReviewScores {
   clarity: number;
@@ -130,6 +136,8 @@ const QUESTION_MIN = 20;
 const QUESTION_MAX = 500;
 const MIN_LEAD_MS = 15 * 60_000;
 const MIN_RESOLUTION_GAP_MS = 6 * 3_600_000;
+/** The least time between decides_at and the resolution deadline: room for the votes (the API's CREATE_DECIDE_MIN_GAP). */
+const MIN_DECIDE_GAP_MS = 3 * 3_600_000;
 const DRAFT_CALLS = 2;
 const MAX_ASSUMPTIONS = 5;
 const MAX_CRITIQUES = 8;
@@ -146,13 +154,14 @@ const score = { type: 'integer', enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] };
 export const DRAFT_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
-  required: ['question', 'rules', 'source', 'category', 'closes_at', 'resolution_deadline_at', 'assumptions', 'standards_violated'],
+  required: ['question', 'rules', 'source', 'category', 'closes_at', 'decides_at', 'resolution_deadline_at', 'assumptions', 'standards_violated'],
   properties: {
     question: { type: 'string', description: 'One Yes/No question ending with "?".' },
     rules: { type: 'string', description: `The resolution rules, starting with: ${RULES_START}` },
     source: { type: 'string', description: 'One URL the resolver reads as plain HTML or JSON.' },
     category: { type: 'integer', enum: [1, 2, 3, 4, 5, 6, 7, 8] },
     closes_at: { type: 'string', format: 'date-time', description: 'When trading stops, ISO 8601 in UTC.' },
+    decides_at: { type: 'string', format: 'date-time', description: 'The earliest moment the result can be final under the rules and shown by the source, ISO 8601 in UTC.' },
     resolution_deadline_at: { type: 'string', format: 'date-time', description: 'The resolution deadline, ISO 8601 in UTC.' },
     assumptions: { type: 'array', items: { type: 'string' } },
     standards_violated: { ...VIOLATIONS_SCHEMA, description: 'Empty unless the idea itself breaks a market standard.' },
@@ -195,6 +204,7 @@ Write these fields:
 - source: one URL, from the catalog below whenever the idea fits it. It must serve the deciding value as plain HTML or JSON, without JavaScript, from a public address, with no login. It must show the value for the moment that counts and keep showing it afterwards: a page that only shows the latest value is wrong, because the value will have changed by the time the resolver reads it. It must be the address the publisher updates for this event: a file or page that today holds an earlier event's figures or a template may never be updated (official bodies often publish a new election or release on a new site). When the publisher shows the result on a live page filled in by JavaScript, use the JSON address that page loads, if it serves plain JSON.
 - category: the id of one category below.
 - closes_at: when trading stops, as an ISO 8601 time in UTC such as 2026-11-20T16:00:00Z. At least 15 minutes after the current time, and no later than the moment that decides the market, so nobody can trade on a known result. Never write a question whose answer can become known while trading is still open: whether something happens before or by a date (a launch, a storm, an announcement, a record) is decided the day it happens, which can be long before that date, and a championship can be clinched before its last race. Ask instead about a window that opens when trading closes (the first match kicking off after closes_at, a launch between closes_at and a later date), or about a value at one fixed moment, with trading closing at that moment.
+- decides_at: the earliest moment the result can be final under the rules and shown by the source, as an ISO 8601 time in UTC. The resolver casts no vote before it. For a value at one fixed moment it is that moment when the source shows the value at once, or the time the source publishes it when that is later: the end of a one-minute candle, the end of the UTC day for a daily candle, the publication time of a daily close, a reference rate or a monthly figure. For a window that opens when trading closes, where one outcome becomes final the moment the event happens, it is the start of the window (closes_at), not its end: the resolver may then vote for that outcome as soon as the source shows the event, and its own reading of the rules keeps it from voting for the other outcome before the window has ended. Never before closes_at, and at least 3 hours before resolution_deadline_at. A time before the deciding value exists risks a vote on a figure that is not final; one that is too late only delays the result. For a value at a fixed moment, when unsure between two times, choose the later one.
 - resolution_deadline_at: 7 days after closes_at, or later when the source publishes the value later. Never less than 6 hours after closes_at.
 - assumptions: each choice you made that the idea did not settle (a date, a time, a threshold, a source, a change to the idea), one short sentence each, at most 5. Empty when the idea settled everything.
 - standards_violated: an empty list, unless the idea itself breaks one of the market standards below.
@@ -205,11 +215,11 @@ Categories (id: name): 1: Politics, 2: Sports, 3: Crypto, 4: Culture, 5: AI & Te
 
 Catalog: sources the resolver is known to read well.
 - Crypto price at a minute (Coinbase): https://api.exchange.coinbase.com/products/{BASE}-USD/candles?granularity=60&start={unix}&end={unix+600}
-  {unix} is the minute in Unix seconds. Each candle is [time, low, high, open, close, volume]. The deciding value is the open (fourth number) of the candle whose time is {unix}. Coinbase leaves out a minute with no trades, so the rules say the open of the earliest later candle in the answer counts then. Trading closes at {unix}. Before that minute the API answers HTTP 400 "Start cannot be in the future", which is expected.
+  {unix} is the minute in Unix seconds. Each candle is [time, low, high, open, close, volume]. The deciding value is the open (fourth number) of the candle whose time is {unix}. Coinbase leaves out a minute with no trades, so the rules say the open of the earliest later candle in the answer counts then. Trading closes at {unix}, and decides_at is one minute later, when that candle is complete. Before that minute the API answers HTTP 400 "Start cannot be in the future", which is expected.
 - Stock official close (Nasdaq): https://api.nasdaq.com/api/quote/{SYMBOL}/historical?assetclass=stocks&fromdate={YYYY-MM-DD}&todate={the next day, YYYY-MM-DD}&limit=10
-  The deciding value is the "close" ("Close/Last") of the row dated MM/DD/YYYY. NYSE trading days only, no weekends or holidays. Trading closes at the 16:00 New York closing bell (13:00 on early-close days), written in UTC; the day's row appears some hours later.
+  The deciding value is the "close" ("Close/Last") of the row dated MM/DD/YYYY. NYSE trading days only, no weekends or holidays. Trading closes at the 16:00 New York closing bell (13:00 on early-close days), written in UTC; the day's row appears some hours later, so decides_at is 2 hours after the closing bell.
 - Currency reference rate (Frankfurter, from the European Central Bank): https://api.frankfurter.dev/v1/{YYYY-MM-DD}?from={BASE}&to={QUOTE}
-  The deciding value is rates.{QUOTE}, and only when the answer's date equals the day asked: for a weekend or a TARGET holiday the API answers an earlier date. Rates are published about 16:00 Frankfurt time on business days. Trading closes at 12:00 UTC that day.
+  The deciding value is rates.{QUOTE}, and only when the answer's date equals the day asked: for a weekend or a TARGET holiday the API answers an earlier date. Rates are published about 16:00 Frankfurt time on business days. Trading closes at 12:00 UTC that day, and decides_at is 14:00 UTC that day.
 - Formula 1 driver standings (Jolpica): https://api.jolpi.ca/ergast/f1/{season}/driverStandings.json for the latest standings, final once the season has ended; https://api.jolpi.ca/ergast/f1/{season}/{round}/driverStandings.json for the standings after one round.
   The deciding values are each driver's position and points.
 - Box office weekend (Box Office Mojo): https://www.boxofficemojo.com/weekend/{YYYY}W{NN}/
@@ -246,6 +256,7 @@ time_bounds: do the times work for trading and for resolution?
 - 7 to 9: a sensible order with safe buffers.
 - 4 to 6: feasible, but without the buffers resolution needs, such as a resolution deadline that leaves the source little time to publish.
 - 1 to 3: impossible, or the dates have already passed. Trading that stays open after the deciding moment, so people can bet on a known result, also scores 1 to 3. So does a question that can be decided while trading is still open, such as whether something happens before a date with trading open until that date: it can happen early and be known while people still bet. A window that opens when trading closes, or a value at the moment trading closes, avoids this.
+- When the market gives "Result can be final from": no vote is cast before it, so it must not come before the result exists. From the rules, work out the moment the deciding value comes into being: the measurement time, the end of the candle, the closing bell, the moment of the decision or announcement. If "Result can be final from" is earlier than that moment (often because it was left at the time trading closes while the rules decide on a later moment), a vote could be cast on a figure that is not the deciding one: score 1 to 3 and name the time it should be. If it is at or after that moment but before the source usually publishes the value, say so in a critique and name a later time; that alone does not lower the score. For a window that opens when trading closes, one outcome becomes final as soon as the event happens, so the start of the window is a correct time. A time later than needed only delays the result and costs at most one point.
 
 source_quality: will the resolver find the deciding value in this source?
 - 10: an official API with a direct, unchangeable history.
@@ -348,7 +359,7 @@ function coinbaseMinuteProblem(source: string, closes: number, now: Date): strin
 /** Checks a draft from the model. `draft` is null when anything is wrong; each error says what and how to fix it. */
 export function validateDraft(raw: unknown, now: Date): { draft: MarketDraft | null; errors: string[] } {
   if (!isObject(raw)) {
-    return { draft: null, errors: ['The answer must be a JSON object with question, rules, source, category, closes_at and resolution_deadline_at.'] };
+    return { draft: null, errors: ['The answer must be a JSON object with question, rules, source, category, closes_at, decides_at and resolution_deadline_at.'] };
   }
   const errors: string[] = [];
   const text = (key: string): string => {
@@ -373,7 +384,10 @@ export function validateDraft(raw: unknown, now: Date): { draft: MarketDraft | n
 
   const closes = isoInstant(raw.closes_at);
   const deadline = isoInstant(raw.resolution_deadline_at);
-  for (const [key, ms] of [['closes_at', closes], ['resolution_deadline_at', deadline]] as const) {
+  // Whole seconds, never earlier than the time given: the market stores it to the second.
+  const decidesRaw = isoInstant(raw.decides_at);
+  const decides = decidesRaw === null ? null : Math.ceil(decidesRaw / 1000) * 1000;
+  for (const [key, ms] of [['closes_at', closes], ['decides_at', decides], ['resolution_deadline_at', deadline]] as const) {
     if (ms === null) errors.push(`${key} must be an ISO 8601 time with a zone, such as 2026-11-20T16:00:00Z.`);
   }
   if (closes !== null && closes < now.getTime() + MIN_LEAD_MS) {
@@ -381,6 +395,12 @@ export function validateDraft(raw: unknown, now: Date): { draft: MarketDraft | n
   }
   if (closes !== null && deadline !== null && deadline < closes + MIN_RESOLUTION_GAP_MS) {
     errors.push('The resolution deadline must be at least 6 hours after trading closes; 7 days is the default.');
+  }
+  if (closes !== null && decides !== null && decides < closes) {
+    errors.push('decides_at must not be before closes_at: a result that can be final while trading is open lets people trade on it.');
+  }
+  if (decides !== null && deadline !== null && deadline < decides + MIN_DECIDE_GAP_MS) {
+    errors.push('The resolution deadline must be at least 3 hours after decides_at, so the votes have room; move the deadline later.');
   }
   const minute = source && closes !== null ? coinbaseMinuteProblem(source, closes, now) : null;
   if (minute) errors.push(minute);
@@ -392,7 +412,7 @@ export function validateDraft(raw: unknown, now: Date): { draft: MarketDraft | n
     }
   }
 
-  if (errors.length || closes === null || deadline === null) return { draft: null, errors };
+  if (errors.length || closes === null || deadline === null || decides === null) return { draft: null, errors };
   return {
     draft: {
       question,
@@ -400,6 +420,7 @@ export function validateDraft(raw: unknown, now: Date): { draft: MarketDraft | n
       source,
       category: category as number,
       closes_at: new Date(closes).toISOString(),
+      decides_at: new Date(decides).toISOString(),
       resolution_deadline_at: new Date(deadline).toISOString(),
     },
     errors,
@@ -473,6 +494,7 @@ export function reviewUserPrompt(input: ReviewInput, sourceText: string | null, 
   const market = [
     `Question: ${input.question}`,
     `Trading closes: ${input.closes_at}`,
+    ...(input.decides_at ? [`Result can be final from: ${input.decides_at}`] : []),
     `Resolution deadline: ${input.resolution_deadline_at}`,
     `Resolution source: ${input.source}`,
     'Rules:',
@@ -619,6 +641,7 @@ export function parseReviewRequest(body: unknown): ReviewInput {
     rules: text('rules'),
     source: text('source'),
     closes_at: time('closes_at'),
+    ...(body.decides_at !== undefined && body.decides_at !== null ? { decides_at: time('decides_at') } : {}),
     resolution_deadline_at: time('resolution_deadline_at'),
   };
   if (body.existing === undefined) return input;

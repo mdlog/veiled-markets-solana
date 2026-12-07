@@ -12,7 +12,7 @@ import { hex } from '../util/bytes.js';
 import { ApiError, badRequest, unavailable } from '../util/errors.js';
 import { be32ToBig } from '../veiled/ext.js';
 import {
-  CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_RESOLUTION_MAX_DELAY, isEvidenceAction, isParlayAction, isTurboAction, PARLAY, PARLAY_STATUS_NAMES,
+  CREATE_CLOSE_MAX_DELAY, CREATE_CLOSE_MIN_DELAY, CREATE_DECIDE_MIN_GAP, CREATE_RESOLUTION_MAX_DELAY, isEvidenceAction, isParlayAction, isTurboAction, PARLAY, PARLAY_STATUS_NAMES,
   ROUND_STATUS_NAMES, TURBO, VENUE_ACTION, VENUE_PAUSE, VENUE_STATUS, VENUE_STATUS_NAMES, venueSpendsUsdc, type ParlayGlobalsAccount,
   type ParlayTicketAccount, type TurboRoundAccount, type VenueConfigInfo, type VenueMarket, type VenueProgram,
 } from '../venue/program.js';
@@ -35,6 +35,12 @@ export interface VenueRelayDeps {
    * hash is stored and passed the check (`standards_checked_at`). Absent = not enforced.
    */
   metadataChecked?(hashHex: string): Promise<boolean>;
+  /**
+   * The `decidesAt` of the metadata under this hash, in Unix seconds (the earliest moment the result can be final), or
+   * null when the document has none. MKT_CREATE is refused when it is before close_ts or less than
+   * CREATE_DECIDE_MIN_GAP before the resolution deadline.
+   */
+  metadataDecidesAt?(hashHex: string): Promise<number | null>;
   /** VENUE_HIDDEN_MARKETS (decimal market ids): a hidden launch takes no pledge through this relayer. */
   hidden?: ReadonlySet<string>;
 }
@@ -303,6 +309,30 @@ const proceedsBelowFee = (out: bigint, fee: bigint) =>
     fee: fee.toString(),
   });
 
+/**
+ * A metadata's decidesAt (Unix seconds: the earliest moment the result can be final) against the market's own times,
+ * for MKT_CREATE and a launch proposal alike. Before close_ts people could trade on a known result; less than
+ * CREATE_DECIDE_MIN_GAP before the resolution deadline the votes have no room (none lands after it). Null: it fits, or
+ * the document names no such time.
+ */
+export function decidesAtProblem(
+  decidesAt: number | null, closeTs: number, deadline: number,
+): { reason: 'decides_before_close' | 'decides_too_late'; message: string; details: Record<string, unknown> } | null {
+  if (decidesAt === null) return null;
+  if (decidesAt < closeTs) {
+    return { reason: 'decides_before_close', message: "the metadata's decidesAt must not be before close_ts", details: { reason: 'decides_before_close', decides_at: decidesAt } };
+  }
+  const max = deadline - CREATE_DECIDE_MIN_GAP;
+  if (decidesAt > max) {
+    return {
+      reason: 'decides_too_late',
+      message: `the resolution deadline must be at least ${CREATE_DECIDE_MIN_GAP / 3_600} hours after the metadata's decidesAt`,
+      details: { reason: 'decides_too_late', decides_at: decidesAt, max_decides_at: max },
+    };
+  }
+  return null;
+}
+
 /** MKT_CREATE (`veiled` precheck + venue `create_market`): times, liquidity, pause, and a market that does not exist. */
 async function checkCreate(
   deps: VenueRelayDeps,
@@ -349,6 +379,8 @@ async function checkCreate(
     throw bad(`the resolution deadline must be at least ${minResolution} s after close_ts (2 × vote window + dispute window)`, { min_resolution_delay: minResolution });
   }
   if (resolutionDelay > CREATE_RESOLUTION_MAX_DELAY) throw bad('the resolution deadline must be at most 90 days after close_ts');
+  const late = decidesAtProblem(deps.metadataDecidesAt ? await deps.metadataDecidesAt(hex(hash)) : null, closeTs, deadline);
+  if (late) throw bad(late.message, late.details);
 
   // The pool sends out_amount − fee to the vault; the venue books the creation fee into the market's fee pot and the
   // rest is its liquidity, split evenly over n outcomes.

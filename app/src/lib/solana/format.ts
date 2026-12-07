@@ -115,3 +115,11 @@ export function parseAmount(input: string): number | null {
   const raw = Number(whole) * MICRO + Number((frac + '000000').slice(0, 6))
   return Number.isSafeInteger(raw) ? raw : null
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "7 Dec 2026, 12:00 UTC": a moment to the minute, in UTC whatever the reader's zone (a market's times are UTC). */
+export function utcMinute(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`;
+}

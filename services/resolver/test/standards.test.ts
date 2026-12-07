@@ -295,6 +295,7 @@ const goodDraft = {
   source: 'https://api.frankfurter.dev/v1/2026-12-31?from=USD&to=EUR',
   category: 3,
   closes_at: '2026-12-31T12:00:00Z',
+  decides_at: '2026-12-31T14:00:00Z',
   resolution_deadline_at: '2027-01-07T12:00:00Z',
   assumptions: [],
 };

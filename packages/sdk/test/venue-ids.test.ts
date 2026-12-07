@@ -5,6 +5,7 @@ import { PublicKey } from '@solana/web3.js';
 import { describe, expect, it } from 'vitest';
 import { VENUE_PROGRAM_ID } from '../src/constants.js';
 import {
+  decidesAtSeconds,
   assetIdFromHash, committeePda, committeeVotePda, marketIdFromMetadata, marketPda, metadataBytes,
   metadataHash, parlayGlobalsPda, roundId, ticketId, ticketPda, turboFeedPda, turboRoundPda,
   vaultPda, venueConfigPda, votePda,
@@ -81,6 +82,20 @@ describe('PDAs (§2.3 seed layouts)', () => {
     const tid = ticketId([{ marketId: 1n, outcome: 2 }], new Uint8Array(32).fill(1));
     expect(ticketPda(tid)).toEqual(find([enc('ticket'), tid]));
     expect(ticketPda(9n)).toEqual(find([enc('ticket'), u64ToLeBytes(9n)]));
+  });
+
+  // A market's metadata may name the earliest moment its result can be final (`decidesAt`): one exact form, so the
+  // same document hashes the same everywhere and every reader takes the same instant from it.
+  it('decidesAtSeconds: ISO 8601 UTC to the second, a real calendar time, or null', () => {
+    expect(decidesAtSeconds('2026-12-07T12:00:00Z')).toBe(Date.UTC(2026, 11, 7, 12) / 1000);
+    expect(decidesAtSeconds('2027-01-01T00:00:00Z')).toBe(Date.UTC(2027, 0, 1) / 1000);
+    for (const bad of [
+      undefined, null, 1_796_644_800, '', '2026-12-07', '2026-12-07T12:00Z', '2026-12-07T12:00:00.000Z', '2026-12-07T12:00:00+00:00',
+      '2026-12-07T13:00:00+01:00', '2026-12-07 12:00:00Z', '2026-12-07T12:00:00z', ' 2026-12-07T12:00:00Z', '2026-02-30T12:00:00Z',
+      '2026-13-01T00:00:00Z', '2026-12-07T24:00:00Z', '2026-12-07T12:60:00Z',
+    ]) {
+      expect(decidesAtSeconds(bad), String(bad)).toBeNull();
+    }
   });
 
   it('derivations are under the venue program by default', () => {

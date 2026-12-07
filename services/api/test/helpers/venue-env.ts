@@ -561,6 +561,8 @@ export interface VenueEnv extends Env {
   venueRpc: VenueRpc;
   /** Metadata outcome counts by hash, as the store answers the relayer. */
   metadata: Map<string, number>;
+  /** Metadata hash → its decidesAt in Unix seconds (unset: the document has none). */
+  decides: Map<string, number>;
   setMarket(f: MarketFields, address?: PublicKey): Promise<void>;
   /** Stores a Launch at its PDA and returns that address. */
   setLaunch(f: LaunchFields): PublicKey;
@@ -607,14 +609,19 @@ export async function makeVenueEnv(opts: Partial<RelayerOptions> = {}): Promise<
   };
   const venueState = new VenueState(venueProgram, rpc as never, { configMs: 0, marketsMs: 0, roundsMs: 0, feedsMs: 0, priceMs: 0, chainlinkPriceMs: 0, parlayMs: 0, accountMs: 0 });
   const metadata = new Map<string, number>();
+  const decides = new Map<string, number>();
   const env = (await makeEnv({
-    venue: { program: venueProgram, state: venueState, metadataOutcomes: async (h) => metadata.get(h) ?? null },
+    venue: {
+      program: venueProgram, state: venueState, metadataOutcomes: async (h) => metadata.get(h) ?? null,
+      metadataDecidesAt: async (h) => decides.get(h) ?? null,
+    },
     ...opts,
   })) as VenueEnv;
   env.chain = chain;
   env.venueState = venueState;
   env.venueRpc = rpc as unknown as VenueRpc;
   env.metadata = metadata;
+  env.decides = decides;
   env.setMarket = async (f, address = venueProgram.marketPda(f.id)) => {
     chain.accounts.set(address.toBase58(), { owner: venueProgram.programId, data: await encodeMarketAccount(f) });
   };

@@ -139,6 +139,11 @@ describe('POST/GET /v1/venue/metadata', () => {
     await bad({ ...DOC, category: '2' }, 'category');
     await bad({ ...DOC, resolutionSource: undefined }, 'resolutionSource');
     await bad({ ...DOC, imageUrl: 'http://insecure.example/x.png' }, 'imageUrl');
+    // decidesAt: one exact form (ISO 8601 UTC to the second), so every reader takes the same instant from it.
+    await bad({ ...DOC, decidesAt: '2026-12-07T12:00Z' }, 'decidesAt');
+    await bad({ ...DOC, decidesAt: '2026-12-07T13:00:00+01:00' }, 'decidesAt');
+    await bad({ ...DOC, decidesAt: 1_796_644_800 }, 'decidesAt');
+    await bad({ ...DOC, decidesAt: '2026-02-30T12:00:00Z' }, 'decidesAt');
     await bad({ ...DOC, description: 'é' }, 'description');
     const arr = await post('/v1/venue/metadata', [DOC], '10.0.1.2');
     expect(arr.statusCode).toBe(400);
@@ -148,6 +153,13 @@ describe('POST/GET /v1/venue/metadata', () => {
     const ok = await post('/v1/venue/metadata', img, '10.0.1.3');
     expect(ok.statusCode).toBe(201);
     expect(ok.json().hash).toBe(hex(metadataHash(img)));
+    // The earliest moment the result can be final is part of the document, so the market's hash binds it.
+    const timed = { ...DOC, decidesAt: '2026-12-07T12:00:00Z' };
+    const okTimed = await post('/v1/venue/metadata', timed, '10.0.1.4');
+    expect(okTimed.statusCode).toBe(201);
+    expect(okTimed.json().hash).toBe(hex(metadataHash(timed)));
+    expect(okTimed.json().hash).not.toBe(DOC_HASH);
+    expect((await get(`/v1/venue/metadata/${okTimed.json().hash}`)).json().metadata.decidesAt).toBe('2026-12-07T12:00:00Z');
   });
 
   it('is rate-limited per IP (RATE_METADATA_PER_MIN)', async () => {

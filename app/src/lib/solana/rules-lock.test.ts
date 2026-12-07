@@ -81,4 +81,20 @@ describe('resolutionSchedule', () => {
     expect(rows[3]!.text).toContain('2 committee members must agree within 1 day')
     expect(rows[4]!.at).toBe(1_796_990_400)
   })
+
+  // A market whose metadata names the earliest moment its result can be final (decidesAt) shows it between the close
+  // and the votes: the hosted AI resolver and the team cast no vote before it.
+  it('a market with decidesAt shows when its result can be final, and that no AI or team vote comes before it', () => {
+    const m = { close_ts: 1_796_385_600, resolution_deadline: 1_796_990_400, metadata: { decidesAt: '2026-12-02T14:00:00Z' } }
+    const rows = resolutionSchedule(m, rules)
+    expect(rows.map((r) => r.step)).toEqual(['Trading closes', 'Result known', 'Bonded votes', 'Dispute window', 'Committee', 'Settlement deadline'])
+    expect(rows[1]).toEqual({
+      step: 'Result known', at: Date.UTC(2026, 11, 2, 14) / 1000,
+      text: 'The earliest the result can be final and shown by the source. The AI resolver and the team cast no vote before it.',
+    })
+    // Without the field, or with one that is not in the exact form, the schedule is as before.
+    for (const metadata of [null, {}, { decidesAt: '2 Dec 2026 14:00' }]) {
+      expect(resolutionSchedule({ ...m, metadata }, rules).map((r) => r.step)).not.toContain('Result known')
+    }
+  })
 })

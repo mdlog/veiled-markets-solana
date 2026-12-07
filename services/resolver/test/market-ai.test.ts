@@ -43,6 +43,7 @@ const good = () => ({
   source: COINBASE,
   category: 3,
   closes_at: '2026-11-20T12:00:00Z',
+  decides_at: '2026-11-20T12:01:00Z',
   resolution_deadline_at: '2026-11-27T12:00:00Z',
   assumptions: ['The idea named no time, so the market uses 12:00 UTC.'],
 });
@@ -89,11 +90,17 @@ test('validateDraft accepts a well-formed draft', () => {
     source: COINBASE,
     category: 3,
     closes_at: '2026-11-20T12:00:00.000Z',
+    decides_at: '2026-11-20T12:01:00.000Z',
     resolution_deadline_at: '2026-11-27T12:00:00.000Z',
   });
-  // the limits themselves are allowed: a close exactly 15 minutes away, a deadline exactly 6 h after it
-  const edge = validateDraft({ ...good(), source: FRANKFURTER, closes_at: '2026-11-14T02:15:00Z', resolution_deadline_at: '2026-11-14T08:15:00Z' }, NOW);
-  assert.deepEqual(edge.errors, []);
+  // the limits themselves are allowed: a close exactly 15 minutes away, a deadline exactly 6 h after it, the result
+  // final from the close itself or exactly 3 h before the deadline
+  for (const decides_at of ['2026-11-14T02:15:00Z', '2026-11-14T05:15:00Z']) {
+    const edge = validateDraft({ ...good(), source: FRANKFURTER, closes_at: '2026-11-14T02:15:00Z', decides_at, resolution_deadline_at: '2026-11-14T08:15:00Z' }, NOW);
+    assert.deepEqual(edge.errors, [], decides_at);
+  }
+  // a fraction of a second is rounded up to the next whole second (the market stores whole seconds, never earlier)
+  assert.equal(validateDraft({ ...good(), decides_at: '2026-11-20T12:01:00.250Z' }, NOW).draft?.decides_at, '2026-11-20T12:01:01.000Z');
   // an offset is read as the instant it names
   const offset = validateDraft({ ...good(), closes_at: '2026-11-20T19:00:00+07:00' }, NOW);
   assert.equal(offset.draft?.closes_at, '2026-11-20T12:00:00.000Z');
@@ -107,8 +114,12 @@ test('validateDraft refuses a question without ?, a close under 15 minutes away,
     assert.match(r.errors[0], pattern);
   };
   refused({ question: 'Will ETH trade above $4,000 at 12:00 UTC on Friday, 20 November 2026' }, /end with "\?"/);
-  refused({ source: FRANKFURTER, closes_at: '2026-11-14T02:14:59Z', resolution_deadline_at: '2026-11-21T02:14:59Z' }, /at least 15 minutes from now/);
-  refused({ resolution_deadline_at: '2026-11-20T17:59:59Z' }, /at least 6 hours after trading closes/);
+  refused({ source: FRANKFURTER, closes_at: '2026-11-14T02:14:59Z', decides_at: '2026-11-14T02:14:59Z', resolution_deadline_at: '2026-11-21T02:14:59Z' }, /at least 15 minutes from now/);
+  refused({ decides_at: '2026-11-20T12:00:00Z', resolution_deadline_at: '2026-11-20T17:59:59Z' }, /at least 6 hours after trading closes/);
+  // decides_at: the earliest moment the result can be final. Before the close people could trade on a known result;
+  // within 3 hours of the resolution deadline the votes have no room.
+  refused({ decides_at: '2026-11-20T11:59:59Z' }, /decides_at must not be before closes_at/);
+  refused({ decides_at: '2026-11-27T09:00:01Z' }, /at least 3 hours after decides_at/);
   refused({ rules: `${good().rules}\n- ${'x'.repeat(1_700)}` }, /takes 2,\d{3} bytes; a market stores at most 2,048/);
 });
 
@@ -116,6 +127,8 @@ test('validateDraft refuses a time without a zone, a category outside 1–8, rul
   const errorsOf = (patch: Record<string, unknown>) => validateDraft({ ...good(), ...patch }, NOW).errors;
   assert.match(errorsOf({ closes_at: '2026-11-20T12:00:00' }).join(' '), /closes_at must be an ISO 8601 time with a zone/);
   assert.match(errorsOf({ resolution_deadline_at: 'next Friday' }).join(' '), /resolution_deadline_at must be an ISO 8601 time/);
+  assert.match(errorsOf({ decides_at: undefined }).join(' '), /decides_at must be an ISO 8601 time/);
+  assert.match(errorsOf({ decides_at: 'when the candle is final' }).join(' '), /decides_at must be an ISO 8601 time/);
   assert.match(errorsOf({ category: 9 }).join(' '), /category must be a whole number from 1 to 8/);
   assert.match(errorsOf({ category: 2.5 }).join(' '), /category must be a whole number from 1 to 8/);
   assert.match(errorsOf({ rules: 'Resolves Yes if ETH is above $4,000.' }).join(' '), /must start with: This market will resolve to "Yes" if/);
@@ -294,6 +307,31 @@ test('reviewMarket: an id the model makes up is dropped; the same question word 
   assert.equal(c.ready, false);
   assert.equal(sameQuestion('Slovenía turnout ≥ 50%?', [{ id: 'a', question: 'slovenia turnout 50%' }])?.id, 'a');
   assert.equal(questionWords('EUR/USD at 1.0850 or higher?'), 'eur usd at 10850 or higher');
+});
+
+test('the review takes the market\'s decides_at, shows it to the model and scores a time that is too early', () => {
+  const base = reviewInput();
+  // Optional: a client that does not send it is reviewed as before, and the prompt has no such line.
+  assert.equal(parseReviewRequest(base).decides_at, undefined);
+  assert.ok(!reviewUserPrompt(base, 'text', NOW).includes('Result can be final from'));
+  const withTime = parseReviewRequest({ ...base, decides_at: '2026-11-20T19:01:00+07:00' });
+  assert.equal(withTime.decides_at, '2026-11-20T12:01:00.000Z');
+  const p = reviewUserPrompt(withTime, 'text', NOW);
+  assert.ok(p.includes('Trading closes: 2026-11-20T12:00:00.000Z\nResult can be final from: 2026-11-20T12:01:00.000Z\nResolution deadline: 2026-11-27T12:00:00.000Z'));
+  assert.throws(() => parseReviewRequest({ ...base, decides_at: 'after the candle' }), InvalidRequest);
+  // The scoring guide says what the time is for and how a wrong one scores.
+  const system = reviewSystemPrompt();
+  assert.match(system, /"Result can be final from"/);
+  assert.match(system, /no vote is cast before it/i);
+});
+
+test('the draft prompt and schema ask for decides_at', () => {
+  assert.ok((DRAFT_SCHEMA.required as string[]).includes('decides_at'));
+  assert.deepEqual(Object.keys(DRAFT_SCHEMA.properties as object).slice(4, 7), ['closes_at', 'decides_at', 'resolution_deadline_at']);
+  const system = draftSystemPrompt();
+  assert.match(system, /- decides_at: /);
+  assert.match(system, /never before closes_at/i);
+  assert.match(system, /at least 3 hours before resolution_deadline_at/);
 });
 
 test('parseReviewRequest takes an optional list of open markets and refuses a bad one', () => {

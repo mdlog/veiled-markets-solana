@@ -50,7 +50,7 @@ import { FixedSolUsd, type SolUsdPrice, type SolUsdReading } from './sol-price.j
 import type { RelayInput } from './request.js';
 import { cuLimitFor, isTransientRpcError, SendFailed, SimulationFailed, TxTooLarge, type TxSender } from './sender.js';
 import {
-  checkEvidenceOpen, checkLaunch, checkLaunchExit, checkLaunchMetadata, checkProposeMetadata, checkTurboRound, checkVenueChain, checkVenueMarket, checkVenueShape, evaluateClaim,
+  checkEvidenceOpen, checkLaunch, checkLaunchExit, checkLaunchMetadata, checkProposeMetadata, decidesAtProblem, checkTurboRound, checkVenueChain, checkVenueMarket, checkVenueShape, evaluateClaim,
   evaluateEvidenceClaim, evidenceWrongStake, parlayError, QUOTE_ACTION, quoteError, readParlayTicket, readTurboTarget, requireGlobals, requireItem, requirePot,
   requirePotMarket, slipError,
   VENUE_ERRORS, type VenuePlan, type VenueRelayDeps,
@@ -1324,6 +1324,13 @@ export class RelayService {
       disputeWindow: vcfg.disputeWindow,
     });
     if (problem) throw termsRefusal(problem, now);
+    // The text's decidesAt against the launch's own times, as MKT_CREATE checks it.
+    const decides = decidesAtProblem(venue.metadataDecidesAt ? await venue.metadataDecidesAt(hash) : null, Number(p.closeTs), Number(p.resolutionDeadline));
+    if (decides) {
+      throw badRequest('bad_create_times', `bad create times: ${decides.message}`, {
+        close_ts: Number(p.closeTs), resolution_deadline: Number(p.resolutionDeadline), ...decides.details,
+      });
+    }
 
     if (this.proposing.has(hash)) {
       throw conflict('launch_in_progress', 'a launch of this text is being proposed right now', { market_id: id.toString(), launch: launch.toBase58() });

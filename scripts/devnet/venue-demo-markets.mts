@@ -89,6 +89,13 @@ interface Spec {
   resolutionSource: string;
   closeTs: bigint;
   resolutionDeadline: bigint;
+  /**
+   * The earliest moment the result can be final and shown by the source, "YYYY-MM-DDTHH:MM:SSZ" (the metadata's
+   * decidesAt): not before closeTs, at least 3 hours before resolutionDeadline. The AI resolver and the team cast no
+   * vote before it. Set it on every new spec. A spec that already has a market keeps its text as it is: the market id
+   * is the hash of the metadata, so adding the field would name a different market.
+   */
+  decidesAt?: string;
   /** The contract's category (1 Politics, 2 Sports, 3 Crypto, 4 Culture, 5 AI & Tech, 6 Macro, 7 Science, 8 Climate). */
   category?: number;
 }
@@ -550,6 +557,7 @@ async function ensureNote(amount: bigint) {
 async function create(spec: Spec) {
   const meta = await again('metadata', () => api.postVenueMetadata({
     question: spec.question, outcomeLabels: spec.outcomeLabels, description: spec.description, category: spec.category ?? 3, resolutionSource: spec.resolutionSource,
+    ...(spec.decidesAt ? { decidesAt: spec.decidesAt } : {}),
   }));
   const market = new PublicKey(meta.market_pda);
   const marketId = BigInt(meta.market_id);

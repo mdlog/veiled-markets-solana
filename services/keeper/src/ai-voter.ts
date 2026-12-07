@@ -19,8 +19,8 @@
 // with less than CONFIRM_SEC left before the resolution deadline is a single reading cast.
 import type { PublicKey } from '@solana/web3.js';
 import {
-  type EvidenceAi, type EvidenceApi, type EvidenceChain, MARKET_STATUS, MAX_AI_NOTES, type MarketBrief, type SourceRead, aiFile, aiMarket, decodeMarket,
-  receipt, voteAnswer,
+  type EvidenceAi, type EvidenceApi, type EvidenceChain, MARKET_STATUS, MAX_AI_NOTES, type MarketBrief, type SourceRead, aiFile, aiMarket, decidesAtOf,
+  decodeMarket, receipt, voteAnswer,
 } from './evidence-agent.js';
 import { POT_DISCRIMINATOR } from './evidence-judge.js';
 import type { Logger } from './log.js';
@@ -62,6 +62,8 @@ const VOTABLE = new Set<number>([MARKET_STATUS.ACTIVE, MARKET_STATUS.CLOSED, MAR
 export class VoterState {
   /** Market id → when the model was last asked (unix s). */
   readonly tried = new Map<string, number>();
+  /** Market id → its metadata's decidesAt (Unix seconds) while that is still ahead: the market is not read before it. */
+  readonly notBefore = new Map<string, number>();
   /** Market id → its first reading: an outcome that waits for a second reading to agree (CONFIRM_SEC later). */
   readonly first = new Map<string, FirstReading>();
   /** Markets voted on by this process (a dry run included). */
@@ -115,6 +117,9 @@ export async function voteDue(d: VoterDeps): Promise<number> {
     const id = m.id.toString();
     if (!voteOpen(m, now)) continue;
     if (d.state.done.has(id)) continue;
+    // The market's own floor (metadata decidesAt): nothing is asked before it.
+    const notBefore = d.state.notBefore.get(id);
+    if (notBefore !== undefined && now < notBefore) continue;
     const tried = d.state.tried.get(id);
     // A first reading is read again after the confirmation time, not the whole cooldown.
     const wait = d.state.first.has(id) ? Math.min(d.confirmSec ?? CONFIRM_SEC, cooldownOf(m, now)) : cooldownOf(m, now);
@@ -233,6 +238,16 @@ async function voteOne(d: VoterDeps, m: MarketBrief, now: number, hasPot: boolea
       d.log.warn('no metadata for the market; not voting', ctx);
       return false;
     }
+    // The metadata's decidesAt (the earliest moment the result can be final, bound by the market's metadata hash):
+    // before it nothing is read. The market is taken up again at that moment, with no cooldown in the way.
+    const decidesAt = decidesAtOf(meta);
+    if (decidesAt !== null && now < decidesAt) {
+      d.state.notBefore.set(id, decidesAt);
+      d.state.tried.delete(id);
+      d.log.info('the result is not final yet; the AI does not read the market before it can be', { ...ctx, from: new Date(decidesAt * 1000).toISOString() });
+      return false;
+    }
+    d.state.notBefore.delete(id);
     // A market without a pot has no evidence to read.
     const view = hasPot ? await d.api.evidence(id) : { pot: null, items: [] };
     // An item's files are named (name, type, sha256), never sent: the vote reads the source and the notes.

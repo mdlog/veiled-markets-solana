@@ -34,9 +34,10 @@ import { PUBLIC_CALL_GAS_MICRO, ENABLED_TOKEN_KEYS, tokenLabel, FEATURES, SECOND
 import { isChainTxId } from '@/lib/solana/config'
 import { waitForCreatedMarket } from '@/lib/solana/market-tx'
 import { nearId } from '@/lib/solana/ids'
+import { utcMinute } from '@/lib/solana/format'
 import { MAX_METADATA, metadataBytes } from '@/lib/solana/chain'
 import {
-  CATEGORIES, DRAFT_KEY, METADATA_OUTCOMES, RULES_PATTERN, draftToForm, initialFormData, isTemplateUnedited, normalizeDraft, outcomesError, outcomesOf, venueMetadataOf,
+  CATEGORIES, DRAFT_KEY, METADATA_OUTCOMES, RULES_PATTERN, decidesError, decidesInstant, draftToForm, initialFormData, isTemplateUnedited, normalizeDraft, outcomesError, outcomesOf, venueMetadataOf,
   publishBlocker, reviewBlocker, reviewFellBack, reviewFingerprint, storedMetadata, toLocalFields, type MarketFormData, type ReviewState,
 } from '@/lib/create/form'
 import { draftingAvailable, type DraftResult, type SourceCheck } from '@/lib/create/market-ai-client'
@@ -466,6 +467,7 @@ export function CreateMarketPage() {
   const applyTemplate = (r: TemplateResult) => {
     const closes = toLocalFields(r.closesAt)
     const resolves = toLocalFields(r.resolutionDeadlineAt)
+    const decides = toLocalFields(r.decidesAt)
     updateForm({
       question: r.question,
       description: r.rules,
@@ -475,6 +477,8 @@ export function CreateMarketPage() {
       deadlineTime: closes.time,
       resolutionDeadlineDate: resolves.date,
       resolutionDeadlineTime: resolves.time,
+      decidesDate: decides.date,
+      decidesTime: decides.time,
       origin: 'template',
       templateText: { question: r.question, description: r.rules, resolutionSource: r.source },
     })
@@ -522,6 +526,8 @@ export function CreateMarketPage() {
     if (deadline <= now) { setError('Deadline must be in the future'); return false }
     if (!formData.resolutionDeadlineDate) { setError('Please set a resolution deadline'); return false }
     if (resDeadline <= deadline) { setError('Resolution deadline must be after betting deadline'); return false }
+    const dErr = decidesError(formData)
+    if (dErr) { setError(dErr); return false }
     if (VENUE) {
       const closeTs = Math.floor(deadline.getTime() / 1000)
       const resolutionTs = Math.floor(resDeadline.getTime() / 1000)
@@ -782,6 +788,9 @@ export function CreateMarketPage() {
 
   const deadline = formData.deadlineDate ? new Date(`${formData.deadlineDate}T${formData.deadlineTime}`) : null
   const resolutionDeadline = formData.resolutionDeadlineDate ? new Date(`${formData.resolutionDeadlineDate}T${formData.resolutionDeadlineTime}`) : null
+  // "Result known from": the form's time, or the betting deadline when it gives none (what the market stores).
+  const decidesAt = decidesInstant(formData)
+  const decidesErr = decidesError(formData)
   const selectedCategory = CATEGORIES.find(c => c.id === formData.category)
   const today = new Date().toISOString().split('T')[0]
   const minResDate = formData.deadlineDate || today
@@ -963,6 +972,25 @@ export function CreateMarketPage() {
                           <input type="time" aria-label="Betting deadline time" value={formData.deadlineTime} onChange={(e) => updateForm({ deadlineTime: e.target.value })} disabled={templateLocked} className={cn('input-field', templateLocked && 'opacity-70 cursor-not-allowed')} />
                         </div>
                       </div>
+                      <div data-testid="decides-field">
+                        <label className="text-sm font-medium text-white mb-2 block">Result known from</label>
+                        <p className="text-2xs text-surface-500 mb-3">
+                          {templateLocked
+                            ? 'Set by the template: the earliest moment the source can show the final value. The AI resolver and the team cast no vote before it.'
+                            : 'The earliest moment the result can be final and shown by the source: when a candle is complete, a daily close is listed, a figure is published. The AI resolver and the team cast no vote before it. Leave both empty if that is the betting deadline.'}
+                        </p>
+                        <div className="grid grid-cols-2 gap-3">
+                          <input type="date" aria-label="Result known from date" value={formData.decidesDate} onChange={(e) => updateForm({ decidesDate: e.target.value })} min={formData.deadlineDate || today} disabled={templateLocked} className={cn('input-field', templateLocked && 'opacity-70 cursor-not-allowed')} />
+                          <input type="time" aria-label="Result known from time" value={formData.decidesTime} onChange={(e) => updateForm({ decidesTime: e.target.value })} disabled={templateLocked} className={cn('input-field', templateLocked && 'opacity-70 cursor-not-allowed')} />
+                        </div>
+                        {decidesErr
+                          ? <p className="text-xs text-no-400 mt-2" data-testid="decides-error">{decidesErr}</p>
+                          : decidesAt && (
+                            <p className="text-xs text-surface-300 mt-2" data-testid="decides-note">
+                              No AI or team vote before {utcMinute(decidesAt.getTime())}{formData.decidesDate ? '' : ' (the betting deadline)'}.
+                            </p>
+                          )}
+                      </div>
                       <div>
                         <label className="text-sm font-medium text-white mb-2 block">Resolution Deadline *</label>
                         <p className="text-[10px] text-surface-500 mb-1">Must be resolved by this time. If not, it can be cancelled for refunds.</p>
@@ -1068,6 +1096,7 @@ export function CreateMarketPage() {
                               ]
                             : []),
                           { label: 'Betting Ends', value: deadline?.toLocaleString() || 'Not set' },
+                          { label: 'Result known from', value: decidesAt ? `${decidesAt.toLocaleString()} (no AI or team vote before it)` : 'Not set' },
                           { label: 'Resolution', value: resolutionDeadline?.toLocaleString() || 'Not set' },
                           { label: 'Resolution source', value: formData.resolutionSource || 'Not specified' },
                           crowdMode

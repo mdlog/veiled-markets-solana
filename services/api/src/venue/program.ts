@@ -90,6 +90,12 @@ export const VENUE_PAUSE = { TRADING: 1, CREATE: 2, LP_ADD: 4, TURBO: 8, PARLAY:
 export const CREATE_CLOSE_MIN_DELAY = 3_600;
 export const CREATE_CLOSE_MAX_DELAY = 366 * 86_400;
 export const CREATE_RESOLUTION_MAX_DELAY = 90 * 86_400;
+/**
+ * The least time between a metadata's `decidesAt` (the earliest moment the result can be final) and the market's
+ * resolution deadline: room for the AI's two readings and the team's votes, none of which lands after the deadline.
+ * A rule of this relayer and the app, not of the program.
+ */
+export const CREATE_DECIDE_MIN_GAP = 3 * 3_600;
 /** `Market` account bytes (8 + Market::INIT_SPACE, pinned by the program's `reserved_space_is_zero_and_sizes_are_fixed`). */
 export const MARKET_ACCOUNT_BYTES = 472;
 export const VENUE_CONFIG_BYTES = 526;

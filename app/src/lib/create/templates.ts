@@ -9,6 +9,8 @@ export interface TemplateResult {
   source: string;
   category: number;
   closesAt: Date;
+  /** The earliest moment the result can be final and shown by the source (the metadata's decidesAt): no vote before it. */
+  decidesAt: Date;
   resolutionDeadlineAt: Date;
 }
 
@@ -130,9 +132,11 @@ function leadTime(closes: number, now: Date, message: string): void {
   if (closes < now.getTime() + MIN_LEAD_MS) throw new TemplateError(message);
 }
 
-const result = (r: Omit<TemplateResult, 'closesAt' | 'resolutionDeadlineAt'>, closes: number): TemplateResult => ({
+/** `decidesAfter`: how long after the close the source can show the final value at the earliest. */
+const result = (r: Omit<TemplateResult, 'closesAt' | 'decidesAt' | 'resolutionDeadlineAt'>, closes: number, decidesAfter: number): TemplateResult => ({
   ...r,
   closesAt: new Date(closes),
+  decidesAt: new Date(closes + decidesAfter),
   resolutionDeadlineAt: new Date(closes + RESOLVE_WITHIN_MS),
 });
 
@@ -167,7 +171,8 @@ export function cryptoTemplate(
     ].join('\n'),
     source: `https://api.exchange.coinbase.com/products/${coin}-USD/candles?granularity=60&start=${unix}&end=${unix + 600}`,
     category: 3,
-  }, closes);
+    // The candle is complete a minute after it starts.
+  }, closes, MINUTE);
 }
 
 /** Nasdaq's daily history: will {ticker} close above $X on a trading day? */
@@ -203,7 +208,8 @@ export function stockTemplate(
     ].join('\n'),
     source: `https://api.nasdaq.com/api/quote/${ticker}/historical?assetclass=stocks&fromdate=${date}&todate=${isoDay(day + DAY)}&limit=10`,
     category,
-  }, closes);
+    // Nasdaq lists the day's row some hours after the bell.
+  }, closes, 2 * HOUR);
 }
 
 /** Frankfurter's copy of the ECB reference rates: will {base}/{quote} be above X on a day? */
@@ -238,5 +244,6 @@ export function fxTemplate(
     ].join('\n'),
     source: `https://api.frankfurter.dev/v1/${date}?from=${base}&to=${quote}`,
     category: 6,
-  }, closes);
+    // Trading closes at 12:00 UTC; the ECB publishes about 16:00 Frankfurt time, never before 14:00 UTC.
+  }, closes, 2 * HOUR);
 }

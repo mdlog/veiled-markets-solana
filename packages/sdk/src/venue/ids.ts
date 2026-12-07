@@ -47,6 +47,19 @@ export function metadataHash(metadata: Uint8Array | string | unknown): Uint8Arra
   return sha256(metadataBytes(metadata));
 }
 
+/** A metadata `decidesAt`: ISO 8601 UTC to the second ("2026-12-07T12:00:00Z"), the one form every reader accepts. */
+const DECIDES_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+/**
+ * Unix seconds of a market metadata's `decidesAt` (the earliest moment its result can be final), or null when it is
+ * absent or not in the exact form "YYYY-MM-DDTHH:MM:SSZ" naming a real calendar time.
+ */
+export function decidesAtSeconds(value: unknown): number | null {
+  if (typeof value !== 'string' || !DECIDES_AT.test(value)) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) || new Date(ms).toISOString() !== `${value.slice(0, 19)}.000Z` ? null : ms / 1000;
+}
+
 /**
  * MKT_CREATE carries its create parameters in fields the proof already binds (no circuit change, no new
  * instruction argument): `recipient` = the metadata hash, `side` = n, and `min_output` = this packing of the close

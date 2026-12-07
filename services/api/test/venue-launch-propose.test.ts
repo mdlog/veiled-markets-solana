@@ -12,7 +12,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ApiClientError, VeiledApi } from '../../../packages/sdk/src/api/index.js';
 import { proposeLaunchIx } from '../../../packages/sdk/src/venue/instructions.js';
-import { assetIdFromHash, marketIdFromMetadata, metadataBytes, metadataHash } from '../../../packages/sdk/src/venue/ids.js';
+import { assetIdFromHash, decidesAtSeconds, marketIdFromMetadata, metadataBytes, metadataHash } from '../../../packages/sdk/src/venue/ids.js';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { SendFailed, SimulationFailed } from '../src/relayer/sender.js';
@@ -56,6 +56,8 @@ async function store(d: VenueMetadata, o: { passed?: boolean; relayer?: boolean 
     ...(o.passed ? { standardsCheckedAt: nowSec() - 60, standardsModel: 'test-model' } : {}),
   });
   if (o.relayer !== false) env.metadata.set(hash, d.outcomeLabels.length);
+  const decides = decidesAtSeconds(d.decidesAt);
+  if (decides !== null) env.decides.set(hash, decides);
   if (o.passed) checked?.add(hash);
   return { hash, id };
 }
@@ -291,6 +293,25 @@ describe('POST /v1/venue/launches: refused before anything is sent', () => {
     env.run.mockReset();
     landing();
     expect((await post(terms(hash, { funding_deadline: edge, close_ts: edge + 3_600, resolution_deadline: edge + 3_600 + 3 * DAY }))).statusCode).toBe(201);
+  });
+
+  // The text's decidesAt (the earliest moment the result can be final) against the launch's own times, as MKT_CREATE.
+  it('a text whose decidesAt is before the close, or less than 3 hours before the resolution deadline, is not proposed', async () => {
+    const now = nowSec();
+    const f = now + DAY;
+    const close = f + 2 * DAY;
+    const deadline = close + 4 * DAY;
+    const iso = (sec: number) => `${new Date(sec * 1000).toISOString().slice(0, 19)}Z`;
+    const at = { funding_deadline: f, close_ts: close, resolution_deadline: deadline };
+    const early = await store({ ...doc(), decidesAt: iso(close - 1) });
+    expect((await refused(await post(terms(early.hash, at)), 400, 'bad_create_times')).details).toMatchObject({ reason: 'decides_before_close', decides_at: close - 1 });
+    const late = await store({ ...doc(), decidesAt: iso(deadline - 3 * 3_600 + 1) });
+    expect((await refused(await post(terms(late.hash, at)), 400, 'bad_create_times')).details).toMatchObject({ reason: 'decides_too_late', max_decides_at: deadline - 3 * 3_600 });
+    // At the close itself it is proposed.
+    const ok = await store({ ...doc(), decidesAt: iso(close) });
+    env.run.mockReset();
+    landing();
+    expect((await post(terms(ok.hash, at))).statusCode).toBe(201);
   });
 
   it('the threshold covers 20 × the venue\'s creation fee', async () => {

@@ -4,7 +4,7 @@
 // it validates it strictly (a rewrite would change the hash the client already bound in its proof) and refuses what
 // does not fit.
 import type { PublicKey } from '@solana/web3.js';
-import { assetIdFromHash, metadataBytes, metadataHash, type VenueMetadata } from '../sdk.js';
+import { assetIdFromHash, decidesAtSeconds, metadataBytes, metadataHash, type VenueMetadata } from '../sdk.js';
 import { ApiError, badRequest } from '../util/errors.js';
 import { hex } from '../util/bytes.js';
 
@@ -15,7 +15,7 @@ export const VENUE_CATEGORIES: Record<number, string> = {
   1: 'Politics', 2: 'Sports', 3: 'Crypto', 4: 'Culture', 5: 'AI & Tech', 6: 'Macro', 7: 'Science', 8: 'Climate',
 };
 
-const KEYS = new Set(['question', 'outcomeLabels', 'description', 'category', 'resolutionSource', 'imageUrl']);
+const KEYS = new Set(['question', 'outcomeLabels', 'description', 'category', 'resolutionSource', 'imageUrl', 'decidesAt']);
 // C0 controls, DEL, C1 controls, and the Unicode line/paragraph separators and bidi overrides (they make a question
 // read differently from what was hashed).
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
@@ -68,6 +68,11 @@ export function validateMetadata(body: unknown): VenueMetadata {
         throw bad('imageUrl', 'is not a valid URL');
       }
     }
+  }
+  // The earliest moment the result can be final: one exact form, so every reader takes the same instant from it. It
+  // is checked against the market's own times when the market is created (relayer/venue.ts checkCreate).
+  if (o.decidesAt !== undefined && decidesAtSeconds(o.decidesAt) === null) {
+    throw bad('decidesAt', 'must be an ISO 8601 UTC time to the second, such as 2026-12-07T12:00:00Z');
   }
   return o as unknown as VenueMetadata;
 }

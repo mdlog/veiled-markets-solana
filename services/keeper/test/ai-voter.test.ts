@@ -304,6 +304,42 @@ describe('the AI votes on a second reading that agrees with the first', () => {
   });
 });
 
+// A market's metadata may name the earliest moment its result can be final (decidesAt, bound on chain by the metadata
+// hash). Before it the AI asks nobody: no reading, no receipt, no vote. At that moment it reads at once.
+describe('a market with decidesAt is not read before it', () => {
+  const DECIDES = T0 + 2 * 3_600;
+  const iso = (sec: number) => `${new Date(sec * 1000).toISOString().slice(0, 19)}Z`;
+  beforeEach(() => {
+    api.metadata_.set(hex(META_HASH), { ...METADATA, decidesAt: iso(DECIDES) });
+  });
+
+  it('nothing is asked before decidesAt; the first reading comes at that moment, not a cooldown later, and names the time', async () => {
+    const log = memoryLogger();
+    expect(await voteDue(deps({ log }))).toBe(0);
+    expect(log.entries.find((l) => l.msg === 'the result is not final yet; the AI does not read the market before it can be')?.fields)
+      .toMatchObject({ market: MARKET.toString(), from: new Date(DECIDES * 1000).toISOString() });
+    // Every round until then: still nothing asked, and the wait is said once.
+    for (clock.t = T0 + 60; clock.t < DECIDES; clock.t += 600) expect(await voteDue(deps({ log }))).toBe(0);
+    expect(ai.voteInputs).toHaveLength(0);
+    expect(events).toEqual([]);
+    expect(log.entries.filter((l) => l.msg.startsWith('the result is not final yet'))).toHaveLength(1);
+    // One second before, then at the moment itself.
+    clock.t = DECIDES - 1;
+    expect(await voteDue(deps())).toBe(0);
+    clock.t = DECIDES;
+    expect(await voteDue(deps())).toBe(1);
+    expect(ai.voteInputs).toHaveLength(1);
+    expect(ai.voteInputs[0]!.market.decidesAt).toBe(DECIDES);
+    expect(ai.voteInputs[0]!.now).toBe(new Date(DECIDES * 1000).toISOString());
+  });
+
+  it('a decidesAt that is not in the exact form is not sent, and the market is read as one without it', async () => {
+    api.metadata_.set(hex(META_HASH), { ...METADATA, decidesAt: '2027-01-15 12:00' });
+    expect(await voteDue(deps())).toBe(1);
+    expect('decidesAt' in ai.voteInputs[0]!.market).toBe(false);
+  });
+});
+
 describe('claimBondsDue: the AI takes its bond back once the market is final', () => {
   const VOTED = T0 - 7_200;
   const setVote = () => chain.accounts.set(votePda(marketPda(MARKET, PROGRAM), chain.payer, PROGRAM).toBase58(), { owner: PROGRAM, data: new Uint8Array(8), lamports: 1 });

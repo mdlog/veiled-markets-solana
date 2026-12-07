@@ -3,7 +3,7 @@
 // services/keeper/node_modules at runtime (one copy of @solana/web3.js); vitest.config.ts aliases them to the same
 // copy.
 export {
-  assetIdFromHash, marketPda, roundId, turboFeedPda, turboRoundPda, vaultPda, venueConfigPda, votePda,
+  assetIdFromHash, decidesAtSeconds, marketPda, roundId, turboFeedPda, turboRoundPda, vaultPda, venueConfigPda, votePda,
 } from '../../../packages/sdk/src/venue/ids.js';
 export { MAX_EVIDENCE_BYTES, claimVoterBond, finalizeVotes, voteOutcome } from '../../../packages/sdk/src/venue/instructions.js';
 export {

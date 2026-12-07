@@ -28,6 +28,12 @@ export interface MarketFormData {
   deadlineTime: string;
   resolutionDeadlineDate: string;
   resolutionDeadlineTime: string;
+  /**
+   * "Result known from": the earliest moment the result can be final and shown by the source (the metadata's
+   * decidesAt), in local date and time like the deadlines. Both empty: the moment trading closes.
+   */
+  decidesDate: string;
+  decidesTime: string;
   resolutionSource: string;
   tokenType: 'NEAR' | 'USDCX' | 'USAD';
   thumbnailUrl: string;
@@ -48,6 +54,8 @@ export const initialFormData: MarketFormData = {
   deadlineTime: '23:59',
   resolutionDeadlineDate: '',
   resolutionDeadlineTime: '23:59',
+  decidesDate: '',
+  decidesTime: '',
   resolutionSource: '',
   tokenType: 'NEAR',
   thumbnailUrl: '',
@@ -73,9 +81,47 @@ export function outcomesError(labels: string[]): string | null {
   return null;
 }
 
+const localInstant = (date: string, time: string): Date | null => {
+  const d = new Date(`${date}T${time}`);
+  return date && time && Number.isFinite(d.getTime()) ? d : null;
+};
+
+/** The least time between "Result known from" and the resolution deadline: room for the votes (the API's rule). */
+export const DECIDE_MIN_GAP_MS = 3 * 3_600_000;
+
+/**
+ * When the result can be final at the earliest: the form's "Result known from", or the moment trading closes when
+ * the form gives none. Null until there is a time to go by.
+ */
+export function decidesInstant(f: Pick<MarketFormData, 'deadlineDate' | 'deadlineTime' | 'decidesDate' | 'decidesTime'>): Date | null {
+  if (f.decidesDate || f.decidesTime) return localInstant(f.decidesDate, f.decidesTime);
+  return localInstant(f.deadlineDate, f.deadlineTime);
+}
+
+/** The metadata's `decidesAt`: that instant in UTC to the second ("2026-12-07T12:00:00Z"), or null. */
+export function decidesAtOf(f: Pick<MarketFormData, 'deadlineDate' | 'deadlineTime' | 'decidesDate' | 'decidesTime'>): string | null {
+  const d = decidesInstant(f);
+  return d ? `${d.toISOString().slice(0, 19)}Z` : null;
+}
+
+/** Why "Result known from" cannot stand with the two deadlines, or null. */
+export function decidesError(f: MarketFormData): string | null {
+  if (!f.decidesDate && !f.decidesTime) return null;
+  const decides = localInstant(f.decidesDate, f.decidesTime);
+  if (!decides) return 'Set both the date and the time of "Result known from", or clear both to use the betting deadline.';
+  const closes = localInstant(f.deadlineDate, f.deadlineTime);
+  const deadline = localInstant(f.resolutionDeadlineDate, f.resolutionDeadlineTime);
+  if (closes && decides < closes) return 'The result cannot be known before trading closes: set "Result known from" to the betting deadline or later.';
+  if (deadline && deadline.getTime() - decides.getTime() < DECIDE_MIN_GAP_MS) {
+    return 'The resolution deadline must be at least 3 hours after "Result known from", so the votes have room.';
+  }
+  return null;
+}
+
 /** The metadata a venue market is created with (POST /v1/venue/metadata, then MKT_CREATE binds its hash). */
 export function venueMetadataOf(f: MarketFormData): VenueMetadata {
   const image = f.thumbnailUrl.trim();
+  const decidesAt = decidesAtOf(f);
   return {
     question: f.question.trim(),
     outcomeLabels: outcomesOf(f),
@@ -83,6 +129,7 @@ export function venueMetadataOf(f: MarketFormData): VenueMetadata {
     category: f.category,
     resolutionSource: f.resolutionSource.trim(),
     ...(/^(https|ipfs):\/\//.test(image) && image.length <= 512 ? { imageUrl: image } : {}),
+    ...(decidesAt ? { decidesAt } : {}),
   };
 }
 
@@ -129,6 +176,8 @@ export function normalizeDraft(raw: unknown): MarketFormData | null {
     deadlineTime: str(r.deadlineTime, i.deadlineTime),
     resolutionDeadlineDate: str(r.resolutionDeadlineDate, i.resolutionDeadlineDate),
     resolutionDeadlineTime: str(r.resolutionDeadlineTime, i.resolutionDeadlineTime),
+    decidesDate: str(r.decidesDate, i.decidesDate),
+    decidesTime: str(r.decidesTime, i.decidesTime),
     resolutionSource: str(r.resolutionSource, i.resolutionSource),
     tokenType,
     thumbnailUrl: str(r.thumbnailUrl, i.thumbnailUrl),
@@ -154,6 +203,8 @@ export function toLocalFields(d: Date): { date: string; time: string } {
 export function draftToForm(d: MarketDraft): Partial<MarketFormData> {
   const closes = toLocalFields(new Date(d.closes_at));
   const resolves = toLocalFields(new Date(d.resolution_deadline_at));
+  const decidesMs = d.decides_at ? Date.parse(d.decides_at) : NaN;
+  const decides = Number.isNaN(decidesMs) ? { date: '', time: '' } : toLocalFields(new Date(decidesMs));
   return {
     question: d.question,
     description: d.rules,
@@ -163,6 +214,8 @@ export function draftToForm(d: MarketDraft): Partial<MarketFormData> {
     deadlineTime: closes.time,
     resolutionDeadlineDate: resolves.date,
     resolutionDeadlineTime: resolves.time,
+    decidesDate: decides.date,
+    decidesTime: decides.time,
     origin: 'ai',
     templateText: null,
   };
@@ -170,18 +223,17 @@ export function draftToForm(d: MarketDraft): Partial<MarketFormData> {
 
 /** What POST /review gets for the form: trimmed text and both local times as UTC instants; null until both are set. */
 export function reviewRequestOf(f: MarketFormData): ReviewRequest | null {
-  const instant = (date: string, time: string) => {
-    const d = new Date(`${date}T${time}`);
-    return date && time && Number.isFinite(d.getTime()) ? d.toISOString() : null;
-  };
+  const instant = (date: string, time: string) => localInstant(date, time)?.toISOString() ?? null;
   const closes = instant(f.deadlineDate, f.deadlineTime);
   const resolves = instant(f.resolutionDeadlineDate, f.resolutionDeadlineTime);
   if (!closes || !resolves) return null;
+  const decides = decidesInstant(f);
   return {
     question: f.question.trim(),
     rules: f.description.trim(),
     source: f.resolutionSource.trim(),
     closes_at: closes,
+    ...(decides ? { decides_at: decides.toISOString() } : {}),
     resolution_deadline_at: resolves,
   };
 }
@@ -255,7 +307,7 @@ export function reviewBlocker(s: { templateLocked: boolean; aiEnabled: boolean; 
   return null;
 }
 
-/** What an AI review or the creator's tick covers: the text, the source and both deadlines. */
+/** What an AI review or the creator's tick covers: the text, the source, both deadlines and "Result known from". */
 export function reviewFingerprint(f: MarketFormData): string {
   return JSON.stringify([
     f.question,
@@ -265,5 +317,7 @@ export function reviewFingerprint(f: MarketFormData): string {
     f.deadlineTime,
     f.resolutionDeadlineDate,
     f.resolutionDeadlineTime,
+    f.decidesDate,
+    f.decidesTime,
   ]);
 }

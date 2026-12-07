@@ -82,7 +82,7 @@ export function LaunchRules({ launch, lock, rules }: { launch: VenueLaunch; lock
             )}
             {rules && (
               <ol className="space-y-2">
-                {resolutionSchedule(launch, rules).map((r) => (
+                {resolutionSchedule({ ...launch, metadata: md }, rules).map((r) => (
                   <li key={r.step} className="grid grid-cols-[7.5rem_1fr] gap-x-3">
                     <span className="text-surface-200">{r.step}</span>
                     <span className="text-surface-400">

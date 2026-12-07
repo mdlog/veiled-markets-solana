@@ -20,6 +20,8 @@ describe('cryptoTemplate', () => {
     expect(t.question).toBe('Will BTC trade above $100,000 at 14:30 UTC on November 20, 2026?');
     expect(t.source).toBe('https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60&start=1795185000&end=1795185600');
     expect(t.closesAt.toISOString()).toBe('2026-11-20T14:30:00.000Z');
+    // The one-minute candle is complete a minute after it starts.
+    expect(t.decidesAt.toISOString()).toBe('2026-11-20T14:31:00.000Z');
     expect(t.resolutionDeadlineAt.toISOString()).toBe('2026-11-27T14:30:00.000Z');
     expect(t.category).toBe(3);
     expect(t.rules).toContain('whose time is 1795185000');
@@ -47,6 +49,8 @@ describe('stockTemplate', () => {
     expect(nyCloseUtc('2026-03-09').toISOString()).toBe('2026-03-09T20:00:00.000Z');
     expect(nyCloseUtc('2026-03-06').toISOString()).toBe('2026-03-06T21:00:00.000Z');
     expect(stockTemplate({ ticker: 'NVDA', threshold: 200, date: '2026-11-16' }, now).closesAt.toISOString()).toBe('2026-11-16T21:00:00.000Z');
+    // Nasdaq lists the day's row some hours after the bell: no vote in the first two.
+    expect(stockTemplate({ ticker: 'NVDA', threshold: 200, date: '2026-11-16' }, now).decidesAt.toISOString()).toBe('2026-11-16T23:00:00.000Z');
   });
 
   it('stockTemplate builds the Nasdaq URL with todate the next day', () => {
@@ -89,6 +93,8 @@ describe('fxTemplate', () => {
     expect(t.source).toBe('https://api.frankfurter.dev/v1/2026-11-20?from=USD&to=IDR');
     expect(t.question).toBe('Will the USD/IDR reference rate for November 20, 2026 be above 18,500?');
     expect(t.closesAt.toISOString()).toBe('2026-11-20T12:00:00.000Z');
+    // The ECB publishes in the afternoon: no vote before 14:00 UTC.
+    expect(t.decidesAt.toISOString()).toBe('2026-11-20T14:00:00.000Z');
     expect(t.category).toBe(6);
     expect(t.rules).toContain("rates.IDR in the source, and only if the source's date is 2026-11-20");
     // Trading closes before the ECB publishes: until then the source shows an earlier date, which must mean "wait".

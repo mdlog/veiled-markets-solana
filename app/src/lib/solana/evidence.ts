@@ -30,6 +30,7 @@ import {
 } from './mock/evidence';
 import { noteKeys, refreshNotes, type PrivateStep } from './private';
 import { listVenueMarkets, readVenueVotes } from './venue';
+import { utcMinute } from './format';
 
 // ------------------------------------------------------------------ the API's shapes (services/api venue/evidence.ts)
 
@@ -525,13 +526,7 @@ export function aiReceiptSummary(r: AiReceipt | null): AiReceiptSummary {
   };
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** "7 Dec 2026, 12:00 UTC": a moment to the minute, in UTC whatever the reader's zone (a market's times are UTC). */
-export function utcMinute(ms: number): string {
-  const d = new Date(ms);
-  const two = (n: number) => String(n).padStart(2, '0');
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`;
-}
+export { utcMinute };
 
 /** What a vote rests on, ready to show. */
 export interface VoteBasis {

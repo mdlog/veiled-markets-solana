@@ -403,6 +403,13 @@ export interface VenueMetadata {
   resolutionSource: string;
   /** https:// or ipfs:// (≤ 512). Clients should not fetch it on a viewer's behalf (R-13: keyword thumbnails only). */
   imageUrl?: string;
+  /**
+   * The earliest moment the result can be final under the rules and shown by the source, as ISO 8601 UTC to the second
+   * ("2026-12-07T12:00:00Z", SDK `decidesAtSeconds`): never before the market's close, and at least 3 hours before its
+   * resolution deadline. The hosted AI resolver and the team voters cast no vote before it. Part of the hashed
+   * document, so the market's `metadata_hash` binds it. Absent on markets created before 7 Dec 2026.
+   */
+  decidesAt?: string;
 }
 
 export interface VenueMetadataPostResponse {

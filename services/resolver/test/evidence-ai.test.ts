@@ -439,6 +439,69 @@ describe('a vote waits until its result is final', () => {
   });
 });
 
+// The market's own floor: its metadata may name the earliest moment the result can be final (decidesAt, bound on chain
+// by the metadata hash). Before it there is nothing to read, so the resolver asks nobody and answers 0 itself: this
+// check does not rest on the model reading the rules' times right.
+describe('a market with decidesAt takes no vote before it', () => {
+  const DECIDES = Date.parse('2026-12-07T12:00:00Z') / 1000;
+  const market = { ...MARKET, id: '5701732483348338111', closeTs: DECIDES - 6 * 3_600, resolutionDeadline: DECIDES + 18 * 3_600, decidesAt: DECIDES };
+  const BEFORE = '2026-12-07T11:59:59.000Z';
+  const AT = '2026-12-07T12:00:00.000Z';
+  const TEXT = 'The level at 13:00+01:00 was 89.0 cm.';
+  const setup = (answers: unknown[]) => {
+    const model = fakeModel(answers);
+    const reads: string[] = [];
+    const read: ReadSource = async (url) => {
+      reads.push(url);
+      return { source: { url, final_url: url, status: 200, sha256: 'ef'.repeat(32), bytes: TEXT.length, fetched_at: AT }, sourceText: TEXT };
+    };
+    return { model, reads, deps: { model, read, modelName: 'm' } };
+  };
+  const yes = { source_shows: '89.0 cm at 13:00+01:00', quote: 'The level at 13:00+01:00 was 89.0 cm.', final_at: '2026-12-07T12:00:00Z', outcome: 2, confidence: 0.97, reasoning: 'r' };
+
+  test('before decidesAt both readings answer 0 with the reason, without reading the source or asking the model', async () => {
+    for (const lastCall of [false, true]) {
+      const a = setup([yes]);
+      const b = setup([yes]);
+      const decisions = [
+        await voteDecision({ market, evidence: [], now: BEFORE, ...(lastCall ? { lastCall } : {}) }, a.deps),
+        await teamVoteDecision({ market, now: BEFORE, ...(lastCall ? { lastCall } : {}) }, b.deps),
+      ];
+      for (const d of decisions) {
+        assert.equal(d.outcome, 0);
+        assert.match(d.held ?? '', /can be final only from 2026-12-07T12:00:00\.000Z/);
+        assert.ok(d.held!.includes(BEFORE));
+        assert.deepEqual(d.sources, []);
+        assert.deepEqual(d.promptSha256, []);
+      }
+      assert.equal(a.model.calls.length + b.model.calls.length, 0);
+      assert.deepEqual([...a.reads, ...b.reads], []);
+    }
+  });
+
+  test('from decidesAt on the reading runs as usual, and the model is told the time', async () => {
+    const a = setup([yes]);
+    const d = await voteDecision({ market, evidence: [], now: AT }, a.deps);
+    assert.equal(d.outcome, 2);
+    assert.equal(d.held, undefined);
+    assert.equal(a.reads.length, 1);
+    assert.match(a.model.calls[0]!.user, /Result can be final from: 2026-12-07T12:00:00\.000Z/);
+    // A market without the field (created before 7 Dec 2026) is read as before, and its prompt has no such line.
+    const { decidesAt: _none, ...old } = market;
+    const b = setup([yes]);
+    assert.equal((await voteDecision({ market: old, evidence: [], now: AT }, b.deps)).outcome, 2);
+    assert.doesNotMatch(b.model.calls[0]!.user, /Result can be final from/);
+  });
+
+  test('the request takes decidesAt as unix seconds', () => {
+    assert.equal(parseVoteRequest({ market, evidence: [], now: AT }).market.decidesAt, DECIDES);
+    assert.equal(parseVoteRequest({ market: MARKET, evidence: [], now: AT }).market.decidesAt, undefined);
+    for (const bad of ['2026-12-07T12:00:00Z', 1.5, -1, null]) {
+      assert.throws(() => parseVoteRequest({ market: { ...market, decidesAt: bad }, evidence: [], now: AT }), /market\.decidesAt must be unix seconds/);
+    }
+  });
+});
+
 describe('teamVoteDecision', () => {
   test('reads the source and the rules only: no evidence, no other vote, and a prompt of its own that waits for the times the rules name', async () => {
     const model = fakeModel([{ ...FACTS, outcome: 1, confidence: 0.96, reasoning: 'The press release states a 25 bp cut.' }]);

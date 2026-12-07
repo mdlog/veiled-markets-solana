@@ -8,8 +8,12 @@ shapes as the pre-hackathon NEAR AI resolver (`backend/src/`), so the app's `mar
 - `GET /check-source?url=…` — can the resolver read this source?
 - `POST /draft` — turn an idea into a Yes/No market (`{ idea, category? }`); an idea that breaks a market standard
   answers 422 `{ error: "breaks_market_standards", message, violated }`
-- `POST /review` — score a draft market (`{ question, rules, source, closes_at, resolution_deadline_at }`); the answer
-  carries `standards_violated` and is never `ready` when it is not empty
+- `POST /review` — score a draft market (`{ question, rules, source, closes_at, decides_at?, resolution_deadline_at }`); the answer
+  carries `standards_violated` and is never `ready` when it is not empty. A draft carries `decides_at`: the earliest
+  moment the result can be final under the rules and shown by the source (never before `closes_at`, at least 3 hours
+  before `resolution_deadline_at`), which the app stores as the market metadata's `decidesAt`. The review is shown it
+  ("Result can be final from") and scores `time_bounds` 1 to 3 when it is earlier than the rules or the source's
+  publication time allow
 - `POST /forecast` — the forecast a new market opens at (`src/evidence-ai.ts`)
 - `GET /health` — `{ ok: true, ai, drafting }` (`ai` is whether a model key is configured)
 
@@ -47,7 +51,10 @@ Internal routes (header `x-internal-token`, one shared limiter; 503 without a to
   quotes nothing comes back as `outcome: 0` with the reason in `held`, so the keeper casts nothing and asks again
   (in the last call an answer may quote nothing; a quote it does give must still be in the text). On the 9 markets
   resolved by 7 Dec 2026, read again with the live reader and model, every outcome given (14 readings on 7 markets)
-  matched the result and every quote was found; the other 2 were held as they should be. Until
+  matched the result and every quote was found; the other 2 were held as they should be.
+  `market.decidesAt` (Unix seconds: the metadata's `decidesAt`, which the market's hash binds) is the market's own
+  floor: a reading before it answers `outcome: 0` with `held`, without reading the source or asking the model, in the
+  last call too. So that check does not rest on the model reading the rules' times right. Until
   7 Dec 2026 the answer was written outcome first and nothing checked it against the clock: on the Rhine market the
   AI voted half an hour before the measurement its rules name (a replay of that reading voted early 12 times in 12
   with the old answer shape, 0 times in 12 with this one).
