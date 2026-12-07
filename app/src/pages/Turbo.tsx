@@ -21,6 +21,7 @@ import { listTurboFeeds, listTurboRounds, pythNumber } from '@/lib/solana/turbo'
 import { listSymbols, oraclesName, orderTurboSymbols, TURBO_SYMBOL_ORDER, type TurboOracle } from '@/lib/solana/turbo-oracle'
 import { useTurboPriceSource } from '@/hooks/useTurboPriceSource'
 import { PAGE_CONTAINER } from '@/lib/layout'
+import { Footer } from '@/components/Footer'
 import { cn } from '@/lib/utils'
 
 interface TurboMarketRow {
@@ -136,6 +137,7 @@ export function Turbo() {
         ))}
       </div>
     </div>
+    <Footer />
     </>
   )
 }

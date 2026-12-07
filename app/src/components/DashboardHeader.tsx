@@ -17,8 +17,6 @@ import {
   X,
   Vote,
   Activity,
-  ShieldCheck,
-  Eye,
   Trophy,
 } from 'lucide-react'
 import { useState, useEffect } from 'react'
@@ -33,15 +31,14 @@ import { NotificationBell } from './NotificationBell'
 import { ThemeToggle } from './ThemeToggle'
 
 // The nav entries, each with the feature flag that shows it (NEAR-PORT §4.3: a flagged feature's entry does not
-// render). Radar, Trust and Verify are web's pages, ported into this app.
+// render). Radar is web's page, ported into this app. Trust (/trust) and Verify (/verify) left the nav on 7 Dec 2026:
+// they are linked from the footer ("Trust & Safety", "Verify a disclosure") on every page with this header.
 const baseNavItems = [
   { name: 'Markets', href: '/dashboard', icon: LayoutDashboard, adminOnly: false, flag: null },
   { name: 'Radar', href: '/radar', icon: Activity, adminOnly: false, flag: 'pmamm' },
   { name: 'Portfolio', href: '/portfolio', icon: TrendingUp, adminOnly: false, flag: null },
   { name: 'Leaderboard', href: '/leaderboard', icon: Trophy, adminOnly: false, flag: 'evidence' },
   { name: 'Govern', href: '/governance', icon: Vote, adminOnly: false, flag: 'governance' },
-  { name: 'Trust', href: '/trust', icon: ShieldCheck, adminOnly: false, flag: null },
-  { name: 'Verify', href: '/verify', icon: Eye, adminOnly: false, flag: null },
 ] as const
 
 export function DashboardHeader() {

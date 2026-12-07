@@ -23,6 +23,7 @@ import {
 } from '@/lib/parlay-helpers'
 import { ParlayClaimModal } from '@/components/ParlayClaimModal'
 import { ParlayPoolAdmin } from '@/components/ParlayPoolAdmin'
+import { Footer } from '@/components/Footer'
 import { Link } from 'react-router-dom'
 
 type ParlayTab = 'active' | 'won' | 'lost' | 'all'
@@ -397,6 +398,7 @@ export function MyParlays() {
         onClose={() => setClaimParlay(null)}
       />
     </div>
+    <Footer />
     </>
   )
 }
