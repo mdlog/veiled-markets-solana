@@ -32,6 +32,18 @@ test('a page with 200 characters passes', async () => {
   assert.equal(r.problem, undefined);
 });
 
+test('a readable page whose newest date is long past passes with a warning: it may never be updated', async () => {
+  const template = `{"datum":"2022-11-08T13:25:00Z","slovenija":{"prc":0.4646},"pad":"${'x'.repeat(MIN_TEXT_CHARS)}"}`;
+  const r = await checkSource('https://www.dvk-rs.si/fileadmin/user_upload/udelezba_ZIURS.json', { now, fetch: page(200, template) });
+  assert.equal(r.ok, true);
+  assert.equal(r.newest_date, '2022-11-08');
+  assert.match(r.message, /newest date is 2022-11-08, \d+ days ago/);
+  assert.match(r.message, /the address the publisher updates for this event/);
+  const fresh = await checkSource('https://example.com/table', { now, fetch: page(200, `<p>updated 2026-11-13 ${'a'.repeat(MIN_TEXT_CHARS)}</p>`) });
+  assert.equal(fresh.newest_date, undefined);
+  assert.doesNotMatch(fresh.message, /newest date/);
+});
+
 test('HTTP 403 fails as http_error', async () => {
   const r = await checkSource('https://stooq.com/q/d/?s=nvda.us', { now, fetch: page(403, 'Access denied'.repeat(30)) });
   assert.equal(r.ok, false);

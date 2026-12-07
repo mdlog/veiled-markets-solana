@@ -7,6 +7,7 @@
 // value will appear: the AI review judges that.
 import { sourceUrl } from './net-utils.js';
 import { catalogProbe } from './source-catalog.js';
+import { staleSource } from './source-dates.js';
 import { fetchSource, SourceFetchError, sourceTextOf } from './source-reader.js';
 
 export type CheckProblem = 'not_a_url' | 'private_address' | 'fetch_failed' | 'http_error' | 'too_little_text' | 'unexpected_shape';
@@ -22,6 +23,8 @@ export interface SourceCheck {
   excerpt?: string;
   /** The probe URL, when a catalog API was checked with a past date. */
   checked_with?: string;
+  /** The newest date written in the text (YYYY-MM-DD), when it is more than STALE_AFTER_DAYS old: a warning. */
+  newest_date?: string;
   problem?: CheckProblem;
   message: string;
 }
@@ -85,9 +88,14 @@ export async function checkSource(input: string, opts: { now?: Date; fetch?: typ
         'does not run. Use a page or API that shows the data in its HTML or JSON.',
     };
   }
+  const stale = staleSource(sourceText, opts.now ?? new Date());
   return {
     ...base,
     ok: true,
-    message: `The resolver can read this page (${sourceText.length} characters of text). Check below that it will show the value that decides the market.`,
+    ...(stale ? { newest_date: stale.newest } : {}),
+    message: `The resolver can read this page (${sourceText.length} characters of text). Check below that it will show the value that decides the market.`
+      + (stale
+        ? ` Its newest date is ${stale.newest}, ${stale.days} days ago: it may hold an earlier event's figures or a template and never be updated for this market. Use the address the publisher updates for this event.`
+        : ''),
   };
 }

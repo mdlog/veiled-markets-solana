@@ -222,6 +222,37 @@ describe('voteDecision', () => {
   });
 });
 
+describe('both votes wait while the result can still change', () => {
+  test('the AI vote has the team reading\'s rule: 0 before the times the rules name, a missing-figure rule only once its deadline passed', async () => {
+    const ai = fakeModel([{ outcome: 0, confidence: 0.4, reasoning: 'r' }]);
+    await voteDecision({ market: MARKET, evidence: [], now: NOW }, { model: ai, read, modelName: 'm' });
+    const team = fakeModel([{ outcome: 0, confidence: 0.4, reasoning: 'r' }]);
+    await teamVoteDecision({ market: MARKET, now: NOW }, { model: team, read, modelName: 'm' });
+    for (const system of [ai.calls[0]!.system, team.calls[0]!.system]) {
+      assert.ok(system.includes('Answer 0 whenever the result could still change'));
+      assert.ok(system.includes('applies only once that deadline has passed'));
+      assert.ok(system.includes('nothing before the times the rules name can change it'));
+    }
+    assert.ok(ai.calls[0]!.system.includes('when the evidence or other pages report the result and the source does not show it yet, answer 0'));
+  });
+
+  test('a source whose newest date is long past is flagged after its text, in both votes; a fresh one is not', async () => {
+    const ziurs = { ...MARKET, source: 'https://www.dvk-rs.si/fileadmin/user_upload/udelezba_ZIURS.json' };
+    const stale: ReadSource = async (url) => ({
+      source: { url, final_url: url, status: 200, sha256: 'cd'.repeat(32), bytes: 99, fetched_at: NOW },
+      sourceText: '{"datum":"2022-11-08T13:25:00Z","slovenija":{"prc":0.4646}}',
+    });
+    const ai = fakeModel([{ outcome: 0, confidence: 0.4, reasoning: 'r' }]);
+    await voteDecision({ market: ziurs, evidence: [], now: NOW }, { model: ai, read: stale, modelName: 'm' });
+    const team = fakeModel([{ outcome: 0, confidence: 0.4, reasoning: 'r' }]);
+    await teamVoteDecision({ market: ziurs, now: NOW }, { model: team, read: stale, modelName: 'm' });
+    for (const m of [ai, team]) assert.ok(m.calls[0]!.user.includes('The newest date written in the source text is 2022-11-08'));
+    const fresh = fakeModel([{ outcome: 1, confidence: 0.97, reasoning: 'r' }]);
+    await voteDecision({ market: MARKET, evidence: [], now: NOW }, { model: fresh, read, modelName: 'm' });
+    assert.ok(!fresh.calls[0]!.user.includes('newest date'));
+  });
+});
+
 describe('teamVoteDecision', () => {
   test('reads the source and the rules only: no evidence, no other vote, and a prompt of its own that waits for the times the rules name', async () => {
     const model = fakeModel([{ outcome: 1, confidence: 0.96, reasoning: 'The press release states a 25 bp cut.' }]);

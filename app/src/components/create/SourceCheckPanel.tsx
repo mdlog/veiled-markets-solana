@@ -89,16 +89,24 @@ export function SourceCheckPanel({ url, onResult }: { url: string; onResult(r: S
 
   const r = state.result
   const catalog = Boolean(r.checked_with)
+  // Readable, but its newest date is long past: it may still hold an earlier event's figures or a template.
+  const stale = r.ok && Boolean(r.newest_date)
   return (
     <div className="mt-3 space-y-2" role="status">
       <div
         className={cn(
           'p-3 rounded-xl flex items-start gap-2.5 border',
-          r.ok ? 'bg-yes-500/[0.05] border-yes-500/[0.15]' : 'bg-no-500/[0.05] border-no-500/[0.18]',
+          stale ? 'bg-yellow-400/[0.06] border-yellow-400/[0.15]' : r.ok ? 'bg-yes-500/[0.05] border-yes-500/[0.15]' : 'bg-no-500/[0.05] border-no-500/[0.18]',
         )}
       >
-        {r.ok ? <CheckCircle2 className="w-4 h-4 text-yes-400 flex-shrink-0 mt-0.5" /> : <AlertCircle className="w-4 h-4 text-no-400 flex-shrink-0 mt-0.5" />}
-        <p className={cn('flex-1 min-w-0 text-xs leading-relaxed', r.ok ? 'text-yes-200' : 'text-no-200')}>{r.message}</p>
+        {stale ? (
+          <AlertTriangle className="w-4 h-4 text-yellow-400 flex-shrink-0 mt-0.5" />
+        ) : r.ok ? (
+          <CheckCircle2 className="w-4 h-4 text-yes-400 flex-shrink-0 mt-0.5" />
+        ) : (
+          <AlertCircle className="w-4 h-4 text-no-400 flex-shrink-0 mt-0.5" />
+        )}
+        <p className={cn('flex-1 min-w-0 text-xs leading-relaxed', stale ? 'text-yellow-200' : r.ok ? 'text-yes-200' : 'text-no-200')}>{r.message}</p>
         {canRetryCheck(r) ? (
           <button
             type="button"

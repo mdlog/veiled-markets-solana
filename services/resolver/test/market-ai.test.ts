@@ -359,6 +359,17 @@ test('reviewUserPrompt fences the source text as data', () => {
   assert.match(unread, /could not read the source/);
 });
 
+test('a source that may never be updated: the draft avoids it, the review caps it and is told when its newest date is old', () => {
+  assert.ok(draftSystemPrompt().includes('It must be the address the publisher updates for this event'));
+  assert.ok(draftSystemPrompt().includes('use the JSON address that page loads'));
+  assert.ok(reviewSystemPrompt().includes('may never be updated for this market: score it 4 to 6 at most'));
+  const template = '{"datum":"2022-11-08T13:25:00Z","cas_udelezba":"19:00","slovenija":{"prc":0.4646}}';
+  const p = reviewUserPrompt(reviewInput(), template, NOW);
+  assert.ok(p.includes('The newest date written in the source text is 2022-11-08'));
+  assert.ok(p.indexOf('newest date') > p.indexOf('</source_text>'), 'after the fenced text, from the resolver');
+  assert.ok(!reviewUserPrompt(reviewInput(), 'Close/Last 11/13/2026 $187.20, updated 2026-11-13', NOW).includes('newest date'));
+});
+
 test('the prompts carry the categories, the rules style, the catalog and the scales', () => {
   const draft = draftSystemPrompt();
   for (const needle of [

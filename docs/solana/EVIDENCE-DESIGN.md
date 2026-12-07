@@ -281,7 +281,10 @@ and `POST /internal/team-vote-decision`. The keeper runs them with `AI_AGENT=1`.
   market the API lists without a pot; a market whose pot names another judge is left out. For each one past
   `close_ts`, still open to votes under `vote_outcome`'s own rule (until the resolution deadline; below the quorum
   the program reopens a closed vote window) and not yet voted on by the AI key: read the resolution source and, for a
-  pot's market, the revealed evidence; vote only at confidence ≥ 0.9, with evidence
+  pot's market, the revealed evidence; vote only at confidence ≥ 0.9 (since 7 Dec the AI's prompt has the team
+  reading's waiting rule: no outcome while the result could still change before the times the rules name, and a
+  "none published by the deadline" rule only at that deadline; a source whose newest date is over 180 days old is
+  flagged to the model, `source-dates.ts`), with evidence
   `https://veiledmarkets.xyz/v1/ai/receipts/<sha256>` (≤ 300 B), the receipt stored first. A market it is not sure
   of is asked again after 30 minutes. In the last 3 hours before the resolution deadline (the last call) it is asked
   every 5 minutes and told there is no later reading, so it decides on the source as it stands. Once the market is

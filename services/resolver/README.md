@@ -115,7 +115,7 @@ local Node proxy (`scripts/deploy/serve-web.mjs`), which overwrites that header 
 
 ## Scripts
 
-- `npm test` — vitest (119 tests in 11 files, no network: the model and the source reader are stubbed)
+- `npm test` — vitest (127 tests in 12 files, no network: the model and the source reader are stubbed)
 - `npm run typecheck` — `tsc --noEmit`
 - `npm run build` — esbuild bundle to `dist/server.js`
 - `npm start` — run the built server

@@ -542,3 +542,9 @@ times are UTC, as in `DEVNET.md`.
   passed the standards and trades for 6 hours or more, signed by the venue admin; at most 3 a round and 10 a day. On
   devnet the hosted keeper runs it with the admin key (`POT_OPENER_KEYPAIR_JSON`), so it does not depend on the
   operator's machine; mainnet gives it its own role.
+- 2026-12-07 — **Votes wait; stale sources flagged** (resolver). The AI resolver's vote prompt answers 0 while the
+  result could still change before the times the rules name, as the team reading's already did; a "none published by
+  the deadline" rule applies only from the last call. Prompted by the ZIURS turnout market, voted No two days before its
+  deadline because the rules' file still held DVK's 2022 template (No was right: turnout 49.14%). The newest date in a
+  source's text (`source-dates.ts`): over 180 days old, the source check warns the creator (`newest_date`), the review
+  caps source_quality at 6 and the votes are told. The draft asks for the address the publisher updates for the event.

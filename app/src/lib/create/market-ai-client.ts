@@ -16,6 +16,8 @@ export interface SourceCheck {
   chars?: number;
   excerpt?: string;
   checked_with?: string;
+  /** The newest date in the text when it is over 180 days old: readable, but it may never be updated (a warning). */
+  newest_date?: string;
   problem?: CheckProblem;
   message: string;
 }
