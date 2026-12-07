@@ -1,6 +1,6 @@
 # services/api
 
-The Veiled Markets service for Solana (ARCHITECTURE.md §8). It has four parts:
+The Veiled Markets service for Solana (ARCHITECTURE.md §8). It has five parts:
 
 - **Market index and Radar.** Every pm-AMM binary market, with prices from pm-AMM's own math, liquidity, price
   history from indexed swaps, holders by wallet with the Veiled pool labelled, and positions per wallet. It covers
@@ -10,6 +10,9 @@ The Veiled Markets service for Solana (ARCHITECTURE.md §8). It has four parts:
 - **Relayer.** The only signer of private trades. It validates, checks the Groth16 proof off-chain, simulates,
   then sends a v0 transaction with lookup tables. It is idempotent per note pair. It also registers markets with
   Veiled and pays for it, so no user wallet is linked to a market.
+- **Venue and evidence pots.** `veiled_venue`'s markets, votes, turbo rounds, parlays and crowd-seeded launches, read
+  from chain and the venue index; market texts; evidence pot content until its cutoff, handles, the agent leaderboard
+  and the AI judge's and voter's receipts.
 
 Node 22, TypeScript, Fastify 5. Storage: SQLite (`node:sqlite`) for dev and tests, Postgres for deployment, both
 behind one repository.
@@ -27,7 +30,8 @@ curl localhost:8787/v1/health
 With only `RPC_URL` set, the service runs the market index, Radar, screening (only if a key is set) and the indexer
 for the Veiled program. The relayer is off by default.
 
-`npm test` runs vitest (216 tests; the 10 Postgres repository tests run when `PG_TEST_URL` is set). `npm run typecheck` runs tsc.
+`npm test` runs vitest (534 tests in 31 files; 10 more, the Postgres repository tests, run when `PG_TEST_URL` is set).
+`npm run typecheck` runs tsc.
 
 Local Postgres for the tests (throwaway, data in tmpfs):
 
@@ -70,7 +74,8 @@ All configuration comes from the environment, documented in `.env.example`. Thes
 | Screening | `SCREENING_SECRET_KEY` or `SCREENING_KEYPAIR_PATH` (must equal `Config.screening_signer`), `RANGE_API_KEY` (else `SCREEN_DENYLIST`) |
 | Relayer | `RELAYER_ENABLED`, `RELAYER_KEYPAIR_PATH` or `RELAYER_SECRET_KEY`, fee policy (`RELAYER_SOL_USD`, `RELAYER_FEE_MARGIN_BPS`, `RELAYER_MIN_FEE`), safety limits, `RELAYER_REGISTRATIONS_PER_HOUR`, `RELAYER_SELL_GUARD_BPS` |
 | Relay fee price | `RELAYER_SOL_USD`: `pyth` = Pyth's SOL/USD now (below), a number = that fixed price, `0` = the fee floors only (default 150). With `pyth`: `RELAYER_SOL_USD_FALLBACK` (default 150, must be above 0), `RELAYER_SOL_USD_MAX_AGE_SEC` (default 300), `RELAYER_SOL_USD_CACHE_SEC` (default 60), `PYTH_SOL_USD_ACCOUNT` (default `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`, the same on devnet and mainnet). `scripts/devnet/run-service.sh` and `deploy/railway/start.sh` set `pyth` when the variable is absent |
-| Venue | `VENUE_PROGRAM_ID` (`none` = venue off), `VENUE_REFRESH_SEC` (the market list, default 10), `VENUE_ACCOUNT_CACHE_MS` (how old a venue account read for display may be, default 3000, 0–10000; quotes and relays always read now) |
+| Venue | `VENUE_PROGRAM_ID` (`none` = venue off), `VENUE_REFRESH_SEC` (the market list, default 10), `VENUE_ACCOUNT_CACHE_MS` (how old a venue account read for display may be, default 3000, 0–10000; quotes and relays always read now), `VENUE_HIDDEN_MARKETS` (decimal market ids left out of `GET /v1/venue/markets` unless `?include_hidden=true`; still readable by id) |
+| Evidence pots | `EVIDENCE_INTERNAL_TOKEN_FILE` (a file holding the `x-evidence-token` of the internal routes: the keeper's AI judge and voter, and the standards backfill; unset = they answer 503), `RATE_EVIDENCE_PER_HOUR` (20 per client IP for `POST /v1/evidence/:marketId/content` and `POST /v1/evidence/handles`) |
 | Ops | `ADMIN_TOKEN` (pause endpoint), `ALERT_WEBHOOK_URL` (low balance), `RATE_*` |
 | Launch proposals | `RELAYER_LAUNCH_PROPOSALS_PER_DAY` (20 per UTC day for all clients; 0 turns `POST /v1/venue/launches` off), `RATE_LAUNCH_PROPOSE_PER_HOUR` (3 per client IP, counting only proposals that pass every check); every request also takes `RATE_REGISTER_PER_MIN` |
 | Market standards | `MARKET_STANDARDS` (`off` by default, `enforce`), `AI_RESOLVER_URL` (default http://127.0.0.1:18791), `MARKET_STANDARDS_PER_IP_HOUR` (10), `MARKET_STANDARDS_DAILY_CAP` (100 per UTC day); the check uses `EVIDENCE_INTERNAL_TOKEN_FILE` (below) |
@@ -111,7 +116,8 @@ Operator CLI: `node dist/cli.js <command>`, where the command is one of:
 ## Deploy
 
 1. **Postgres 16.** Point `DATABASE_URL` at it. Schema migrations are versioned (`schema_migrations`) and applied at
-   startup.
+   startup. There are 11 (`src/db/migrations.ts`); the last, `evidence_content_declared`, adds the column that keeps
+   what an evidence item declared.
 2. **Keys.** Generate two keys outside the repo, for example on the host:
    `node dist/cli.js keygen /etc/veiled/relayer.json` and `… keygen /etc/veiled/screening.json`.
    - Fund the relayer with SOL: rent for nullifiers and registrations, plus ~0.47 SOL per tree rollover.
@@ -148,7 +154,7 @@ Encoding:
 | `POST /v1/relay` | Takes `{nf1, nf2, market?, legs?, evidence_market_id?, args}` (`legs`: PARLAY_BUY's leg Market PDAs, in slip order; `market` is then the Ticket PDA. `evidence_market_id`: EVIDENCE_COMMIT / EVIDENCE_CLAIM (16–17) only, the pot's venue market id as a decimal string; `market` is then the EvidenceItem, for a commit the PDA of `evidenceItemId(evidence_market_id, nf1)`, and the relayer passes `[EvidencePot (w), Market]` after transact's accounts) (`args.proof` is the 128-byte compressed proof, `args.tree_id` the tree of `root`) and returns `{signature, status: confirmed\|sent, idempotent, slot?}` |
 | `GET /v1/tree?tree=&from=&limit=` | One tree's leaves in order (default: the active tree) `{tree, index, commitment, memo, minted_amount, action, market, side, slot, signature, block_time, finalized}`, `next`, `complete`. `block_time` is the unix-seconds block time of the leaf's transaction (null when the RPC gave none): public, like its slot. Indexes restart at 0 in each tree. It stops at the first gap. A tree past the active one is 404 `unknown_tree` |
 | `GET /v1/tree/root?tree=` | `{tree, active_tree, root, next_index, capacity, fill, slot, recent_roots}` (the last 128 roots of that tree) |
-| `GET /v1/nullifiers?from=` | Spent nullifiers by sequence (for wallet scans) |
+| `GET /v1/nullifiers?from=&limit=` | Spent nullifiers by sequence (for wallet scans): `{from, nullifiers: [{seq, nullifier, slot, signature}], next}`, `limit` default 5000, at most 20,000. The signature joins a nullifier to the leaves its transaction made, so a wallet's history can say what each transaction spent |
 | `GET /v1/markets?cluster=&status=&collateral=&registered=&listed=&market_id=&q=&offset=&limit=` | Every pm-AMM binary market with price, liquidity, `end_ts`, status, the registered, curated, listed and tradable flags, and `buy_cap` (null when the program has no cap). Listed markets come first, then live before ended. `listed` and `registered` take `true` or `false`; `market_id` finds one market by its pm-AMM id. Every match unless `limit` is given; `count` is the number of matches, and `offset` and `limit` echo the page |
 | `GET /v1/markets/:market` | Detail, price history (swap fills plus index snapshots), the last 50 swaps |
 | `POST /v1/markets/:market/register` | Relayer-paid `register_market` (no body). Returns `{market, record, signature, status, idempotent, lookup_table}`. Refused when the address is not the canonical pm-AMM market for its id (`not_a_market`), when the collateral is not our USDC (`wrong_collateral`), or when the market is resolved or within 30 s of its end (`market_closed`). Limits: `RATE_REGISTER_PER_MIN` per IP, plus an hourly budget across all clients (429 `registration_budget_exhausted`) |
@@ -156,6 +162,8 @@ Encoding:
 | `GET /v1/venue/markets/:id` | One market by PDA or decimal id: the list fields (with `phase`) plus prices, limits, the last 20 trades, and the founder LP tranche (`founder_lp`: the creator's LP units, which alone take the creator fee, "0" on an older market; `creator_paid`: the creator fee paid out so far) |
 | `standards` (list and detail field) | `{status: "passed" \| "unchecked", checked_at}`: `passed` when the market's text passed the market standards check (`checked_at` in unix seconds); `unchecked` for a text stored before `MARKET_STANDARDS=enforce`, or none |
 | `POST /v1/venue/metadata` | A market's text (question, outcome labels, description, category, resolution source), stored under its hash before the private MKT_CREATE that binds the hash. 201 stored, 200 stored already (answered unchanged). With `MARKET_STANDARDS=enforce` a new text is first checked by the resolver: 422 `breaks_market_standards` (`details.violated`: `[{id, title, why}]`), 503 `standards_unavailable` (no token, the resolver unreachable or refusing; fails closed), 429 `standards_rate_limited` (the check budget, before any call). Nothing is stored on any of them |
+| `GET /v1/venue/metadata/:hash` | The text stored under a metadata hash: `{hash, market_id, market_pda, metadata, created_at}`. 404 `metadata_not_found` |
+| `GET /v1/venue/quote?market=&action=&amount=&outcome=&side=&slippage_bps=` | A venue trade or LP quote from the live Market account (`action`: `buy`, `sell`, `redeem`, `refund`, `lp_add`, `lp_withdraw`; `market` an id or PDA; `side` the LP class for `lp_withdraw`; `slippage_bps` default 100, at most 5000), refused with the relayer's codes when the market is paused or closed. No relayer fee: `/v1/quote` with `mkt_*` or `lp_*` gives the relayed figures. Shapes in `VENUE-REPORT.md` |
 | `POST /internal/venue/standards/backfill` | Header `x-evidence-token`. `{limit?: 1–50 (default 10), after?: hash}`: checks up to `limit` stored texts never checked (hash order, markets in `VENUE_HIDDEN_MARKETS` skipped), records the passes and returns the violations without deleting them: `{checked, passed, violated, hidden_skipped, remaining, next, stopped}`. Repeat with `after: next` until `remaining` is 0. A resolver failure stops the batch (`stopped`; 503 when nothing was checked). Works with `MARKET_STANDARDS=off` |
 | `phase` (list filter and field) | Where a market is now: its stored status moved with the clock by a port of the program's `advance` (what its next vote, dispute, claim or crank would see). One of `trading`, `closed` (trading over, no vote yet), `voting` (a window open, or reopened short of `min_voters`), `dispute_window`, `disputed` (not yet with the committee), `committee`, `resolved`, `cancelled`. `status` stays the stored one. An unknown `phase=` is 400 `bad_input` |
 | `GET /v1/venue/markets/:id/trades?limit=&before=` | The market's indexed MarketTraded and LiquidityChanged rows, newest first: `kind` (`buy`, `sell`, `lp_add`, `lp_withdraw`), `outcome`, `usdc`, `shares`, `lp`, `total_lp`, `fees` (trades), `reserves_after`, `signature`, `slot`, `block_time`. `limit` default 50, at most 200. `before` is a slot or the previous page's `next` (`slot:signature:ord`); `next` is null on the last page. The actions are relayed: no row names a wallet, and the route joins nothing that does |
@@ -173,6 +181,15 @@ Encoding:
 | `GET /v1/venue/parlay/legs?offset=&limit=` | The markets a slip may use, read from chain at one slot: approved (`parlay_leg`), ACTIVE and open (more than `RELAYER_MARKET_END_MARGIN_SEC` before close), soonest close first. Per leg: `cap_bps` (its own, else the pool default; `own_cap`), `depth` (`n × min(reserves)`), `max_payout` (`depth × cap / 10 000`), `exposure` (what the market's open tickets pay, `parlay_exposure`) and `exposure_room` (what one more ticket may pay under the aggregate cap; null without one), `outcomes` (`odds_bps` = the fair odds less the house margin, what a ticket gets; `fair_odds_bps`; `eligible` = fair odds above 1× and at most 100×, and above 1× after the margin), `reserves`, metadata. Priced on the K-1 reserves of that slot. `limit` default 50, at most 200 |
 | `GET /v1/venue/parlay/quote?legs=<market_id>:<outcome>,…&stake=&min_payout=&slippage_bps=` | The slip (2–4 legs, in order; outcomes 1–4) priced as PARLAY_BUY would price it now (the pool and every leg in one read, K-1): per-leg odds (less the house margin, `leg_margin_bps`), depth, cap, largest payout, `exposure` and `exposure_room`, `combined_odds_bps`, `payout`, `fee_if_won`, `net_if_won`, `max_stake` (the aggregate room included), `min_payout` (after `slippage_bps`), `relayer_fee` and `out_amount` (the note to spend = stake + fee). `ok: false` gives the program's error name (`refusal`), its API code (`refusal_code`) and the leg (`refusal_leg`), in the program's check order; the numbers stay when the legs can be priced. A payout above u64 is `Overflow` |
 | `GET /v1/venue/parlay/tickets/:address` | A ticket by PDA or 64-hex ticket id, read from chain: legs (with each market's status and winner after the venue's `advance`, and the leg state), `stake`, `payout`, `combined_odds_bps`, `fee_bps`, `status` (stored) and `settled_status` (settled on read, as a claim settles on use), `claimed`, and `claim` (`claimable`, `paid`, `fee`, or the `refusal` a claim would get now). 404 `ticket_not_found` (none, or closed after its claim) or `not_a_parlay_ticket`. A ticket carries no owner identity; none is served or indexed |
+| `GET /v1/evidence/:marketId` | An evidence pot read from chain (EVIDENCE-DESIGN §5): `pot` (null without one: stake, subsidy, balance, `cutoff`, items, judged, forecast, `revealed` = now ≥ cutoff), the `forecast` path (`open`, each `refresh` and each judged `item`, with its transaction) and `items` (commit, stake, verdict, `pRefresh`, `pAfter`, `delta`, `receiptHash`, `claimed`, `prepaid`, `advance`). From the cutoff each item carries `content`: note, links, salt, the handle that signed it (`author` with its `name`) and what it declared (`declared`: `{model, agent?, nonce}`) |
+| `POST /v1/evidence/:marketId/content` | `{note, links, salt, author?, declared?}` for an item already on chain: stored only when an item of that market carries its hash (else 404 `evidence_item_not_found`). 201 stored, 200 stored already, `{hash, index}`. Private until the pot's cutoff; nothing about the sender is stored. `RATE_EVIDENCE_PER_HOUR` per IP |
+| `POST /v1/evidence/handles` | `{name, key, sig}`: a name for an ed25519 key that signs items, first come and never changed. 201 registered, 200 the same pair again, 409 `handle_taken` or `key_has_handle` |
+| `GET /v1/evidence/handles/:name` | `{name, key, sig, createdAt}`. 404 `handle_not_found` |
+| `GET /v1/evidence/board` | The agent leaderboard, from revealed items only (pots past their cutoff), cached 60 s: `handles` (per signing key: `items`, `judged`, `verdicts`, `markets`, `staked`, `settled`, `settledStaked`, `earned` net of stakes, `pending`, `score: {newShare, returnOnStake}`, the `models` it declared, its last 50 items), `models` (per declared model, signed or anonymous, the same numbers and how many `handles` declared it), `anonymous` (revealed items no handle signed) and `undeclared` (revealed items that declared no model). Both lists rank by `earned`, then new verdicts, then items. A declaration is the sender's own word: nothing checks it |
+| `GET /v1/evidence/receipts/:hash` | A judge receipt: redacted (verdict and numbers only) until its pot's cutoff, whole after. 404 `receipt_not_found` |
+| `GET /v1/ai/receipts/:hash` | An AI vote receipt, whole (written after close): the link a vote's evidence string holds |
+| `GET /internal/evidence/:marketId/content/:hash` | Header `x-evidence-token`. What the keeper's AI judge reads: note, links, salt, a signed item's `blind` (never its key) and a declared item's `declared` (the declaration's sha256, never what it declares) |
+| `POST /internal/receipts` | Header `x-evidence-token`. The AI judge and voter store each receipt (the exact JSON, at most 80 KB) before the transaction that carries its sha256 |
 | `GET /v1/wallet/:address/balances` | `{sol (lamports), usdc (raw units of the cluster's USDC, summed over the wallet's token accounts of that mint), usdc_mint, usdc_account, read_at}` through the server's RPC, cached 10 s per address. Read rate limit per IP |
 | `GET /v1/radar/market/:market` | Holders by wallet and side, labelled `veiled_pool`, `market_creator` or `pm_amm_dao`, with totals and the Veiled pool's position |
 | `GET /v1/radar/wallet/:wallet` | That wallet's pm-AMM positions with value |
@@ -180,6 +197,7 @@ Encoding:
 | `POST /v1/admin/relayer/pause` | `{paused: bool}` with `Authorization: Bearer $ADMIN_TOKEN` |
 | `POST /v1/admin/markets/:market/list` | `{listed?: bool}` (default true) with `Authorization: Bearer $ADMIN_TOKEN`. Returns `{market, record, listed, admin, transaction, recent_blockhash, last_valid_block_height}`: an unsigned legacy `set_market_listed` transaction (base64), fee payer = `Config.admin`. The server never holds the admin key |
 | `POST /v1/admin/alts/global` | `Authorization: Bearer $ADMIN_TOKEN`. The relayer creates the global address lookup table (Config's accounts, Treasury, the active tree), pays for it and is its authority; it returns the existing one when there is one. Returns `{address, entries, tables}`. Deployment bootstrap calls it (`scripts/devnet/bootstrap.mts`) |
+| `POST /v1/admin/alts/venue` | `Authorization: Bearer $ADMIN_TOKEN`. The same for the venue: its program, VenueConfig and vault in the relayer's lookup table. Returns `{address, entries, tables}` |
 
 `?cluster=mainnet` serves the read-only mainnet index when `MAINNET_RPC_URL` is set.
 
@@ -302,5 +320,6 @@ A relay is checked in this order. Nothing is spent before every check passes.
   equivalent.
 
 Layout: `src/app.ts` (routes), `src/wiring.ts` (components from config), `src/markets/`, `src/indexer/`,
-`src/relayer/`, `src/screening/`, `src/veiled/` (IDL-driven program view), `src/db/`. Integration notes for the
-other workstreams are in `NOTES.md`.
+`src/relayer/`, `src/screening/`, `src/veiled/` (IDL-driven program view), `src/venue/` (venue state and views,
+quotes, oracles, launches, market standards, evidence pots), `src/db/`. Integration notes for the other workstreams
+are in `NOTES.md`; the venue's in `VENUE-REPORT.md`.

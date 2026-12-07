@@ -1,5 +1,8 @@
 # services/api: notes for the other workstreams
 
+> Notes between workstreams from 2 Dec 2026, kept as written. The API as it is now is described in
+> [README.md](README.md).
+
 ## Devnet bootstrap (round 5)
 
 The deployment is documented in `docs/solana/DEVNET.md`; the scripts are in `scripts/devnet/`.

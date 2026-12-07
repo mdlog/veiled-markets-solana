@@ -1,5 +1,7 @@
 # Port report: NEAR FPMM math to `veiled-fpmm`
 
+> Record of the port of 2 Dec 2026, kept as written. The crate is described in [README.md](README.md).
+
 A pure Rust, `no_std`, dependency-free port of `near/contract/contracts/veiled/src/math.rs` into
 `solana/crates/veiled-fpmm`, plus the arithmetic that `markets.rs` wraps around it (fee splits,
 whole trades, refund and LP pools). Added to `solana/Cargo.toml` as a workspace member.

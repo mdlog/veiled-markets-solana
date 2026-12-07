@@ -1,14 +1,20 @@
 # Private crowd-seeded launch: design
 
-Status: design only, 6 Dec 2026. Nothing here is built. Build it only if the minimal cut (§7) can be green on devnet
-well before the deadline (8 Dec 2026 21:00 UTC). Inspiration: Trueo's Launchpad (docs.trueo.com/proposal-funding).
+Status: written as a design late on 5 Dec 2026 (UTC), when nothing was built, then built: live on devnet since the
+`veiled_venue` upgrade at 00:19 UTC on 6 Dec ([DEVNET.md](DEVNET.md#crowd-seeded-launches-live-6-dec-2026-utc)). The
+text below is the design as written; the update that follows says what was built and what was not, and short notes
+mark where the build differs. Inspiration: Trueo's Launchpad (docs.trueo.com/proposal-funding).
 
-> **Status update, 6 Dec 2026.** The program side is live on devnet (README, DEVNET.md), with the Launching section,
-> the launch page and pledge panel, and the keeper's graduation. Proposing is now built too: `POST /v1/venue/launches`
-> (the relayer signs and pays `propose_launch`, rate-limited per IP and capped per day; services/api/README.md) and,
-> on `/create`, "Launch with the crowd" beside "Fund it yourself" for Yes/No venue markets (§1 step 1). Still not
-> built: `POST /v1/venue/launches/:id/graduate` (the keeper graduates instead), the launch quote route and the indexer
-> history. The devnet script's `propose` still works, with the team key.
+> **Status update, 7 Dec 2026.** Built and live on devnet: the program's minimal cut through the alias (§4, §7), with
+> `cancel_launch`; the SDK twin, builders and IDL; `GET /v1/venue/launches` and `GET /v1/venue/launches/:id`; the
+> relayer's launch checks; the keeper's graduation every 15 s (`KEEPER_GRADUATE`, on by default); the Launching
+> section, the launch page and pledge panel (with auto-tune), and Portfolio's withdrawal and exit. Proposing is built
+> too: `POST /v1/venue/launches` (the relayer signs and pays `propose_launch`, rate-limited per IP and capped per day;
+> services/api/README.md) and, on `/create`, "Launch with the crowd" beside "Fund it yourself" for Yes/No venue
+> markets (§1 step 1). Not built: the dedicated action codes and the `veiled` upgrade (§4 target),
+> `POST /v1/venue/launches/:id/graduate` (the keeper graduates instead), the launch quote route, the
+> `/v1/relayer/fees` launch rows (a pledge is priced as a `turbo_bet`, a withdrawal or exit as a `turbo_claim`), and
+> the indexer's launch events and pledge history. The devnet script's `propose` still works, with the team key.
 
 **In one paragraph.** A proposed Yes/No market does not trade until the crowd funds it. Each pledge is private USDC
 from the note pool on one side. The per-side totals set the opening odds and become the pool. When the total reaches
@@ -33,7 +39,9 @@ wallet seeded which side, so there is nobody to copy.
    no fee except the relayer's. This is also the refund path after the funding deadline or an admin `cancel_launch`.
 4. **Graduate.** Once the gross total reaches the threshold and each side holds at least 5 %, anyone may call
    `graduate_launch` before the deadline. The keeper does it within seconds, and the app's relayer route is the
-   fallback. The Market is created at the opening odds and trades like any other venue market.
+   fallback. The Market is created at the opening odds and trades like any other venue market. (Built: the keeper
+   graduates within a crank of 15 s; the relayer route is not built, so the fallback is anyone sending
+   `graduate_launch` themselves.)
 5. **Exit (after the market is final).** Once the market is resolved (after the winner-claim priority window, 0 s on
    devnet) or cancelled, one private action spends the launch note. It pays, in USDC, the note's shares at the
    result (or the refund ledger, if cancelled) plus its LP slice.
@@ -180,7 +188,9 @@ that, every existing exit applies.
   goes to the pledgers pro rata to their LP, never to a wallet. A later LP_ADD gets regular units and no share of it.
 - **Relayer fees:** a pledge, withdrawal or exit creates no account and costs what a trade costs (0.05 USDC on
   devnet). The relayer also pays the `Launch` rent at propose and the `Market` rent at graduation (1,545,000 lamports
-  on devnet); Treasury's half of the launch fee covers both.
+  on devnet); Treasury's half of the launch fee covers both. (Built: the relayer pays the `Launch` rent, 818,850
+  lamports on devnet, when it proposes through the API; the `Market` rent is paid by whoever sends `graduate_launch`,
+  which is the keeper key.)
 
 ### 2.6 Failure paths
 
@@ -253,8 +263,12 @@ collide in practice. Launches made under the alias keep working after the dedica
 - `src/indexer/parse.ts` and `src/db/migrations.ts`: the six `Launch*` events into a `venue_launch_events` table, for
   the history.
 
+Built of the API list: the decoder, the reads, the relay checks, the list and detail routes (without the pledge
+history) and the propose route. Not built: the fee rows, the graduate route, the quote and the indexer table.
+
 **Keeper (`services/keeper/src/venue.ts`).** Every 15 s: call `graduate_launch` for each eligible launch (the keeper
-key pays the Market rent).
+key pays the Market rent). Built as `services/keeper/src/launches.ts`, which reads every Launch from the chain itself,
+so an API outage does not hold a graduation back.
 
 **SDK (`packages/sdk`).**
 - `src/constants.ts`: `ACTION.LAUNCH_*`, `KIND.LAUNCH`.
@@ -337,6 +351,12 @@ off, fee rows) and `test/venue-launch-routes.test.ts` (list, detail, graduate ro
 
 **App:** `src/lib/solana/launch.test.ts` (preview, clamp, copy), a render test for the Launching section.
 
+As built, the API tests are `test/relayer-launch.test.ts`, `test/venue-launches.test.ts` (list and detail) and
+`test/venue-launch-propose.test.ts` (the propose route); there is no graduate route or indexer table to test. The
+keeper has `test/launches.test.ts`. The app has the Launching section's render test
+(`components/LaunchingSection.test.tsx`) and also tests the pledge panel, the launch page and the create page's choice
+(`components/solana/LaunchPledgePanel.test.tsx`, `pages/Launch.test.tsx`, `components/create/LaunchChoice.test.tsx`).
+
 ## 7. Effort, minimal cut, upgrade, risks
 
 Hours for one strong engineer who knows this codebase:
@@ -371,6 +391,11 @@ not 12**. Adding the pledge panel makes it about 17.
 7. Run `venue-launch.mts` once end to end.
 8. `venue-admin unpause create`. Record the signatures in `DEVNET.md`.
 
+As run on 6 Dec (UTC): create was paused at 00:03, the ProgramData was extended by 81,920 B, not 65,536 B, at 00:04
+(`wS7z4j…`), and the upgrade landed at 00:19 ([DEVNET.md](DEVNET.md#crowd-seeded-launches-live-6-dec-2026-utc) has
+the upgrade and the first launch). The loader then trimmed the ProgramData to the new ELF and its header, so step 3's
+1,016,616 B is out of date: it was 1,095,933 B on 7 Dec, after a second upgrade for Chainlink feeds.
+
 ## 8. Risks
 
 1. **Time.** Two days before the deadline the minimal cut needs a full uninterrupted day, plus a live upgrade of the
@@ -396,3 +421,5 @@ not 12**. Adding the pledge panel makes it about 17.
 **Recommendation.** Build the minimal cut only if one engineer can start by 7 Dec 06:00 UTC with nothing else
 assigned. Stop and keep it a design if the venue module and its LiteSVM tests are not green by 7 Dec 20:00 UTC,
 before any devnet upgrade. Otherwise present this document as the next feature, linked from the README roadmap.
+(Overtaken: the minimal cut was built and upgraded on devnet early on 6 Dec, and most of the full design followed
+the same day; see the status at the top.)

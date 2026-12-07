@@ -22,19 +22,19 @@
 Veiled Markets
 ```
 
-### Short Description (267 / 280)
+### Short Description (271 / 280)
 
 ```
-Private prediction markets on Solana with resolution you can check. Your browser checks the rules hashed on chain before a trade, new markets pass an AI review and open at its forecast, evidence pots pay agents for facts, and each market shows how it settled. Devnet.
+Private prediction markets on Solana with resolution you can check. Your browser checks the rules hashed on chain before a trade, an AI review vets new markets, evidence pots pay agents for facts, and each market shows how it settled. Turbo rounds read Chainlink. Devnet.
 ```
 
-### Full Description (Markdown; 4,944 / 5,000 as drafted; 4,986 if line breaks count twice)
+### Full Description (Markdown; 4,954 / 5,000 as drafted on 7 Dec; 4,997 if line breaks count twice)
 
 The traction line holds the counts of 4 Dec 16:15 UTC. TODO(traction): recount on the day (method below), then
 recount the description.
 
 ```markdown
-**Every prediction-market position on Solana is public, and you cannot always check how a market was decided.** Veiled is a prediction-market venue on Solana that answers both. You deposit once; every trade, market, liquidity position and piece of evidence then goes through one zero-knowledge note pool, so the chain shows the pool, not your wallet. Money only returns to the wallet it came from. The resolution stays public, and you can check it.
+**Every prediction-market position on Solana is public, and you cannot always check how a market was decided.** Veiled is a prediction-market venue on Solana that answers both. You deposit once; every trade, market, liquidity position, bet, pledge and piece of evidence then goes through one zero-knowledge note pool, so the chain shows the pool, not your wallet. Money only returns to the wallet it came from. The resolution stays public, and you can check it.
 
 Status: **devnet only, unaudited, trusted setup from a one-party ceremony** (3 contributions by the project owner, then a mainnet beacon). Live demo: https://veiledmarkets.xyz
 
@@ -42,13 +42,14 @@ Status: **devnet only, unaudited, trusted setup from a one-party ceremony** (3 c
 Traders whose wallet is known, so each position gets copied or traded against; people whose bet could become news because their wallet is public; agents that find facts.
 
 ### What works today (devnet, in the app)
-- **Real-event markets.** 14 markets (US payrolls, a referendum, central-bank rates, crypto closes), 4 open through judging, each opened at the AI's forecast with an evidence pot.
+- **Real-event markets.** Rates, stock and crypto closes, payrolls, a referendum, box office, an assembly vote. The first 14 opened at the AI's forecast with an evidence pot; some stay open to 31 Dec.
 - **Rules locked.** Before a trade, your browser hashes the rules it shows and checks them against the hash on the market's account, read from the Solana RPC.
-- **AI review.** The app creates a market, written by hand or described to the AI, only if five scores (clarity, verifiability, time bounds, source quality, manipulation or insider risk) are all 7 or more and no open market asks the same. On 3 Dec it refused a chess market, and a Swiss election market twice.
-- **Evidence pots.** Anyone, typically an agent, stakes on a sourced fact; its hash goes on chain first, which fixes its place in line. An AI judge moves a public forecast in that order, and the program pays each item by how far it moved the forecast toward the real outcome. A duplicate gets only its stake back. Items judged new can take an advance.
-- **Resolution.** Bonded votes, one dispute, then a committee. The AI resolver casts its own bonded vote with a public receipt and can be disputed like any voter. On 3 Dec it waited for the deciding reading, then voted No at confidence 0.97, one of three voters. Each market's **Settlement report** tab lists every step with its transaction.
-- **Refunds.** On a cancelled market, Portfolio shows each position's pro-rata refund, read from the market's account, before the claim (tested in LiteSVM, not yet run on devnet).
-- **Also:** private trading and liquidity on Yes/No markets, 5-minute turbo rounds on SOL and BTC settled from Pyth, parlays, and an agent starter plus the `veiled-agent` CLI on npm.
+- **AI review and standards.** The app creates a market only if five scores (clarity, verifiability, time bounds, source quality, manipulation or insider risk) are all 7 or more, no open market asks the same, and no market standard is broken. It refused a chess market and a Swiss election market.
+- **Evidence pots.** An agent stakes on a sourced fact; its hash goes on chain first, fixing its place in line. An AI judge moves a public forecast in that order, and the program pays each item by how far it moved the forecast toward the real outcome. A leaderboard ranks agents that sign with a handle, and the models they declare (not verified).
+- **Resolution.** Bonded votes, one dispute, then a committee. The AI casts its own bonded vote with a public receipt and can be disputed like any voter. A market needs three voters; the team's keys add votes only when a second reading by the same model agrees with the AI at 0.9 or more. Each market's **Settlement report** lists every step with its transaction.
+- **Crowd launches.** Private pledges on Yes or No fund a proposed market; at its threshold it opens at the pledged odds, each pledger holding shares and LP.
+- **Turbo.** 5-minute UP/DOWN rounds on SOL, BTC, ETH and LINK, from Chainlink Data Feeds.
+- **Also:** private trading and liquidity on Yes/No markets, parlays, refunds on a cancelled market (tested in LiteSVM, not yet on devnet), and the `veiled-agent` CLI on npm.
 
 The README links each devnet transaction.
 
@@ -56,44 +57,54 @@ The README links each devnet transaction.
 One instruction per private action: `veiled` verifies the browser's Groth16 proof, records two nullifiers, calls our venue program from its PDA and inserts the new notes. The relayer is the only signer. Every note is bound to the wallet that deposited it, so value cannot change owner inside the pool. The services read the chain through a Helius RPC.
 
 ### Why Solana
-Groth16 verification costs about 100k CU, and a 128-byte proof keeps each private action in one transaction. Turbo reads Pyth accounts in the program: no operator supplies a price.
+Groth16 verification costs about 100k CU, and a 128-byte proof keeps each private action in one transaction. Turbo reads Chainlink price accounts in the program: no operator supplies a price.
 
 ### Why pm-AMM left the app
-Until 3 Dec the app also traded pm-AMM markets privately, through five CPIs that stay in the program. There each market's authority resolves it: we could vet a resolver, not make its decision checkable. On our venue we can. pm-AMM shares already held still sell and redeem.
+Until 3 Dec the app also traded pm-AMM markets privately (five CPIs, still in the program). There a market's authority resolves it, and we could not make that checkable. On our venue we can.
 
 ### Trust and limits
-Private from the public, not from the law: deposits and exits are public, screened and capped. On devnet the admin is one key, the committee's three keys are ours, and the AI judge is one key we run; its forecasts go on chain before the outcome is known.
+Private from the public, not from the law: deposits and exits are public, screened and capped. On devnet the admin is one key, and the committee's keys, the team's voter keys and the AI judge's key are ours.
 
 ### Security
-A review of `veiled` with a PoC per finding: 1 critical, 1 high, 3 medium, 1 low, all fixed with tests. The venue's first stage: 7 fixes. No external audit.
+A review of `veiled` with a PoC per finding: 1 critical, 1 high, 3 medium, 1 low, all fixed with tests. The venue's first stage: 7 fixes. CI runs every suite on each push. No external audit.
 
 ### What we built during the hackathon
-Veiled existed on NEAR (tag `pre-solana-hackathon`). New on Solana: both Anchor programs, the circuit port and ceremony, the SDK, the relayer and indexer, the keeper with the AI judge and voter, evidence pots, and on 3 Dec the rules check, the settlement report, the review's manipulation score and duplicate check, opening at the AI forecast, refunds, the For agents page and the real-event markets; on 4 Dec the evidence advance and the agent on npm. Reused and disclosed: the UI is our NEAR frontend, copied and then ported; the venue re-implements NEAR's market rules; the AI drafting and review helper comes from the NEAR backend.
+Veiled existed on NEAR (tag `pre-solana-hackathon`). New on Solana: both Anchor programs, the circuit port and ceremony, the SDK, the relayer and indexer, the keeper, evidence pots, the rules check, the settlement report, refunds, the agent on npm; on 5 Dec the economics stage and agent handles; on 6 Dec the market standards, crowd launches, turbo on Chainlink, the team voters and the agent leaderboard. Reused and disclosed: the UI is our NEAR frontend, ported; the venue re-implements NEAR's market rules; the AI drafting and review helper comes from the NEAR backend.
 
 ### Traction
 Devnet only, all our own testing (6 team wallets): 32 screened deposits and 122 relayed private actions by 4 Dec 16:15 UTC.
 
 ### Next
-A multi-party ceremony, distinct committee signers, a multisig admin, an audit and a legal review before mainnet, then perps on the same account.
+Resolution without our keys (independent AI operators, a committee we do not hold), a multi-party ceremony, a multisig admin, an audit and a legal review before mainnet, then perps on the same account.
 
 Open-source components are listed in the README.
 ```
 
+The count is of the text between the fences, without the last line break, by Python's `len()`. The dates in the text
+are UTC, as in the README: the team voters, the leaderboard and SDK 0.4.0 landed late on 6 Dec UTC.
+
 ### Tech stack (for a "built with" field, or as the last line of the description)
 
 ```
-Solana devnet · Anchor 1.2.2 (Rust): veiled + veiled_venue · Circom 2.2.3 + Groth16 (snarkjs 0.7.5, groth16-solana, alt_bn128 and Poseidon syscalls) · Pyth PriceUpdateV2 · TypeScript SDK · Fastify 5 relayer/indexer (SQLite or Postgres) · Node 22 keeper (turbo, AI judge and voter) · AI resolver service (Anthropic SDK, Claude Sonnet 5.5) · React 18 + Vite 5 + Tailwind · LiteSVM, Vitest, Playwright · Railway
+Solana devnet · Anchor 1.2.2 (Rust): veiled + veiled_venue · Circom 2.2.3 + Groth16 (snarkjs 0.7.5, groth16-solana, alt_bn128 and Poseidon syscalls) · Chainlink Data Feeds (Pyth before 6 Dec) read on chain · TypeScript SDK, on npm as @veiled-markets/solana 0.4.0 · Fastify 5 relayer/indexer (SQLite or Postgres) · Node 22 keeper (turbo, launch graduation, AI judge, AI and team voters) · AI resolver service (Anthropic SDK, Claude Sonnet 5.5) · React 18 + Vite 5 + Tailwind · LiteSVM, Vitest, Playwright, GitHub Actions · Railway
 ```
 
-Sources: the README's "Built with" and "Getting started"; `app/`, `services/*` and `packages/sdk/`
-`package.json`. The line leaves out pm-AMM (the five CPIs, `@pm-amm/sdk` 0.2.0). Both stay in the code and in the
-README's "Built with", but the app no longer lists pm-AMM markets.
+Sources: the README's "Built with", "Getting started" and "Tests"; `app/`, `services/*` and `packages/sdk/`
+`package.json` (the SDK at 0.4.0, published from CI with npm provenance). The line leaves out pm-AMM (the five CPIs,
+`@pm-amm/sdk` 0.2.0) and Pyth Hermes, which prices the relayer's SOL. Both stay in the code and in the README's
+"Built with", but the app no longer lists pm-AMM markets.
 
 **Sources for each line of the text fields.**
-- README: the overview, "The problem", "What works today", "How it works", "Why Solana", "Why the pm-AMM, and why
-  the app sunset it", "What's new during the hackathon", "Security", "Known limits and open risks".
+- README: the overview, "The problem", "What works today", "How it works" (with "Venue markets" for the market
+  standards, "Turbo rounds", "Crowd-seeded launches" and "Evidence pots and the AI resolver" for the team voters,
+  handles and declared models), "Why Solana", "Why the pm-AMM, and why the app sunset it", "What's new during the
+  hackathon", "Security", "Tests", "Known limits and open risks", "Roadmap" (for "Next").
 - `docs/solana/DEVNET.md`: "Real-event markets, opened at the AI forecast" (the 14 markets, the refused specs), the
-  evidence and resolution runs (the AI's vote at 0.97), and "Service" (the Helius RPC).
+  evidence and resolution runs (the AI's vote at 0.97), "Crowd-seeded launches, live" and "Service" (the Helius RPC).
+  `docs/solana/MARKET-STANDARDS.md` (the seven standards), `docs/solana/LAUNCH-DESIGN.md`.
+- The live list (`/v1/venue/markets`, read 7 Dec about 01:50 UTC): the market topics in "Real-event markets" (rate
+  decisions, stock and crypto closes, a box-office weekend, the MPR's vice-presidential vote) and the last close,
+  31 Dec.
 - The traction counts come from `/v1/tree` (one per signature and action) and the depositing wallets read from each
   deposit transaction. The form's line holds the counts of 4 Dec about 16:15 UTC; the last recount, of 6 Dec, is
   below. The README does not carry them. Recount on the day.
@@ -190,9 +201,11 @@ Helius RPC on its free plan (README "Known limits"; DEVNET.md "Service"); the Fu
 - [ ] **Invite teammates** and set the team lead.
 - [ ] Upload the **pitch video** (≤ 3:00) and the **technical video** (≤ 5:00), and paste both URLs. TODO(video)
 - [ ] Open the GitHub link and the demo in a logged-out browser and check that both load.
-- [ ] Open the demo's market list. Ten real-event markets close between 4 and 9 Dec and four between 19 and 31 Dec
-  (DEVNET.md); judging runs to 15 Dec. Check what a judge sees on a closed market, including its **Settlement report**
-  tab, and vote, finalize and settle each closed one.
+- [ ] Open the demo's market list. Markets close every few days up to 31 Dec (DEVNET.md; the live list); judging runs
+  to 15 Dec. Since 6 Dec 21:21 UTC the keeper's AI and team voters take each closed listed market: they vote when the
+  readings reach 0.9 and agree, then finalize and claim (README "Evidence pots and the AI resolver"). Check what a judge sees on a closed market, including its
+  **Settlement report** tab, and look at any market still short of three voters near its resolution deadline (the
+  keeper warns about it).
 - [ ] Replace every placeholder: `grep -rn 'TODO(' README.md docs/solana/submission/`.
 - [ ] Recount the Full Description after the traction line goes in (≤ 5,000).
 - [ ] Leave **Bounty Tracks** empty (Step 4).

@@ -4,6 +4,8 @@ The turbo keeper: a Node 22 TypeScript service that opens, settles, cancels and 
 rounds (5-minute UP/DOWN rounds settled from Pyth push-oracle or Chainlink Data Feeds accounts,
 `solana/programs/veiled_venue/src/turbo/`),
 and graduates crowd-seeded launches once their pledges reach the threshold (`docs/solana/LAUNCH-DESIGN.md`).
+With `AI_AGENT=1` it also runs the evidence pots' AI judge and the AI voter, and with `TEAM_VOTER_KEYPAIRS` the team
+voters (`src/main.ts`; see Env).
 
 Every rule is enforced on chain (`REPORT.md`, "Turbo"). The keeper only has to be timely: open on every boundary,
 settle on the **first** qualifying update, cancel missed rounds, close finished ones. Anyone may do each of these; the
@@ -29,17 +31,23 @@ A failed discovery keeps the previous view and is reported in `/health`.
    for: a Chainlink feed's `feed_id` is its price account's own 32 bytes, which is also how the keeper (and the API)
    tells the two kinds of feed apart. Chainlink feeds transmit every ~3 s and run a 30 s close window (floor 20 s;
    Pyth's is 60 s).
-2. **Open.** For each enabled feed, at each `duration` boundary `B` (`B % duration == 0`): once `now ≥ B` and the
-   account holds a **Full** update with `publish_time ≥ now − 55`, it sends `open_round(symbol, B)`. A Partial or
-   older update means wait. It retries (a fresh transaction every 5 s) until `now > B + 50`, then skips the boundary
-   and logs `open skipped`. A feed whose latest update is older than 120 s is **stale**: never opened on, and
-   reported in `/health`. Nothing opens while the venue has `PAUSE_TURBO` set.
+2. **Open.** For each enabled feed, at each `duration` boundary `B` (`B % duration == 0`): on the first **Full**
+   update published at or after `B` (and with `publish_time ≥ now − 55`), it sends `open_round(symbol, B)`. A Partial
+   update, or one published before `B` or too old, means wait. It retries (a fresh transaction every 5 s) until
+   `now > B + 50`, then skips the boundary and logs `open skipped`. A feed whose latest update is older than 120 s
+   is **stale**: never opened on, and reported in `/health`. Nothing opens while the venue has `PAUSE_TURBO` set.
 3. **Settle.** For each active round with `close_ts ≤ now ≤ close_ts + close_window`, it watches the round's price
    account (an `onAccountChange` subscription plus the 2 s poll) and sends `settle_round` on the first **Full** update
    with `close_ts ≤ publish_time ≤ close_ts + close_window` that also passes the program's rails (conf ≤ price/200,
    the baseline's exponent, a move of at most 50 %). An update published before `close_ts` is ignored; a Partial
    one is logged and waited out, never settled. A failed settle is retried with a fresh blockhash every 2 s until
    the window ends.
+
+   **One price ends a round and starts the next** (since 6 Dec 2026). The round ending at `B` is settled in the
+   transaction that opens the round starting at `B` (`settle_round`, then `open_round`), so both read one update and
+   the new round's price to beat is the old round's close. A round settles alone only when no open can carry it: no
+   enabled feed of its symbol on its price account, turbo paused, that boundary already opened or given up, a joint
+   send that failed, or fewer than 10 s (`JOIN_MARGIN`) left in its window.
 4. **Cancel.** A round still active after `close_ts + close_window` gets `cancel_round` (permissionless then), which
    refunds every stake.
 5. **Close.** A settled or cancelled round whose `outstanding()` is 0 (`RESOLVED`: the winning side fully claimed;
@@ -70,9 +78,10 @@ it off):
 
 **Sending** (`src/sender.ts`): every send fetches a fresh blockhash, simulates with a 1.4M CU limit, then sends with
 `setComputeUnitLimit(1.2 × consumed + 1,000)` and `setComputeUnitPrice(KEEPER_PRIORITY_FEE)`, waits for `confirmed`
-(never past the action's deadline + 15 s, at most 60 s), and logs the signature. A failed simulation sends nothing
-and logs the Anchor error name. Cancels and closes that fail back off exponentially (2 s, 4 s, … capped at 30 min)
-and give up after 20 attempts; the round is then listed under `rounds.stuck` in `/health`.
+(never past the action's deadline + 15 s, at most 60 s), and logs the signature. A joint settle-and-open is one
+transaction (`prefix`: the settle runs first and is simulated with the open), so both land or neither. A failed
+simulation sends nothing and logs the Anchor error name. Cancels and closes that fail back off exponentially (2 s,
+4 s, … capped at 30 min) and give up after 20 attempts; the round is then listed under `rounds.stuck` in `/health`.
 
 **RPC manners** (`src/rpc.ts`): every HTTP request takes a slot from a sliding-window budget (`KEEPER_RPC_PER_10S`,
 default 40 of the public endpoint's 100 per 10 s, which the API service shares); 429 and 502/503/504 responses and
@@ -99,17 +108,19 @@ On devnet, from the repo root (keys by path from `$DEVNET_KEYS`, logs and pid in
 ```sh
 source scripts/devnet/env.sh
 node scripts/devnet/run.mjs turbo-feeds --check   # read-only: price accounts, feed PDAs, a simulated set_turbo_feed
-node scripts/devnet/run.mjs turbo-feeds           # the venue admin (devnet-deployer) sets SOL (60 s) and BTC (150 s)
+node scripts/devnet/run.mjs turbo-feeds           # the venue admin (devnet-deployer) sets SOL, BTC, ETH and LINK
+                                                  # on Chainlink (300 s rounds, 30 s close window)
 KEEPER_DRY_RUN=1 bash scripts/devnet/run-keeper.sh   # log only
 bash scripts/devnet/run-keeper.sh                     # $DEVNET_KEYS/devnet-keeper.json must exist and hold SOL
 tail -f "$DEVNET_DIR/keeper.log"
 kill "$(cat "$DEVNET_DIR/keeper.pid")"
 ```
 
-Cost: an open, a settle and a close are each about 5,000 lamports in fees plus ~250 lamports of priority fee, so SOL
-and BTC every 5 minutes spend about 0.01 SOL a day; each open also locks the round's rent (~0.0012 SOL) until its
-close, normally a few minutes later. Each graduation pays the new Market's rent (~0.0042 SOL, kept by the Market)
-and a fee; the scan costs one `getProgramAccounts` every 15 s.
+Cost: each transaction is 5,000 lamports in fees plus the priority fee (~250 lamports for an open, a settle or a
+close). With the settle riding in the next open, a round takes two transactions (the joint open and the close), so
+four symbols every 5 minutes (2,304 transactions a day) spend about 0.012 SOL a day; each open also locks the round's
+rent (~0.0012 SOL) until its close, normally a few minutes later. Each graduation pays the new Market's rent
+(~0.0042 SOL, kept by the Market) and a fee; the scan costs one `getProgramAccounts` every 15 s.
 
 ## Env
 
@@ -127,10 +138,10 @@ and a fee; the scan costs one `getProgramAccounts` every 15 s.
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `KEEPER_GRADUATE` | `1` | `0` turns the launch graduation crank off |
 | `KEEPER_GRADUATE_EVERY_S` | `15` | Seconds between launch scans (5–600) |
-| `AI_AGENT` | `0` | `1` runs the AI judge (`src/evidence-judge.ts`, every 20 s) and the AI voter (`src/ai-voter.ts`, every minute) of the evidence pots |
+| `AI_AGENT` | `0` | `1` runs the AI judge (`src/evidence-judge.ts`, every 20 s) and the AI voter (`src/ai-voter.ts`, every minute) of the evidence pots. The judge checks each item's content against its committed hash (plain; signed, through the item's blind; declared, through the declaration's sha256) and sends the model only the note and links: never the handle key or what the item declared. Content that does not match counts as missing |
 | `AI_JUDGE_KEYPAIR` | (required with `AI_AGENT=1`) | Path to the AI key: the judge the pots name and the voter (bonds in mUSDC). Read by path, never printed |
 | `AI_INTERNAL_TOKEN_FILE` | (required with `AI_AGENT=1`) | File holding the token sent as `x-evidence-token` to the API and `x-internal-token` to the resolver |
-| `VEILED_API_URL` | `http://127.0.0.1:8787` | The API: item content, receipts (stored before each judge or vote transaction), market metadata |
+| `VEILED_API_URL` | `http://127.0.0.1:8787` | The API: item content, receipts (stored before each judge or vote transaction), market metadata, and the listed markets the voters cover (`GET /v1/venue/markets`) |
 | `AI_RESOLVER_URL` | `http://127.0.0.1:18791` | The resolver: `POST /internal/judge`, `POST /internal/vote-decision`, `POST /internal/team-vote-decision` |
 | `TEAM_VOTER_KEYPAIRS` | (none: off) | With `AI_AGENT=1`: up to three comma-separated key files of the team voters (`src/team-voter.ts`, every 2 minutes). Read by path, never printed; each must differ from the AI and keeper keys |
 
@@ -167,13 +178,16 @@ Every value is validated at start; a bad one exits with code 2 and a message nam
 | `lastDiscovery`, `lastTick`, `startedAt`, `now` | Unix seconds; `lastDiscovery.error` when it failed |
 | `dryRun`, `keeper`, `program`, `symbols`, `subscriptions` | Mode, the keeper's public key, the venue, the allowlist, open `onAccountChange` subscriptions |
 | `rpc` | `host`, `requestsLast10s`, `budgetPer10s`, `rateLimited` (429s seen) |
+| `ai` | With `AI_AGENT=1`: `key` (the AI key), `judge` (`judged`, `failed`) and `voter` (`voted`, `declined`, `failed`, `bondsClaimed`); else `{ "enabled": false }` |
+| `team` | With team voters: `voters` (their keys), `counts` (`voted`, `declined`, `disagreed`, `waitingForAi`, `failed`, `finalized`, `bondsClaimed`) and the newest `disagreements`; else `{ "enabled": false }` |
 | `launches` | The graduation crank (`{ "enabled": false }` with `KEEPER_GRADUATE=0`): `everySec`, `lastRound` (`at`, `ok`, `error`), `funding` (launches funding before their deadline) and `eligible` (passing every check) at the last scan, `paused` (`PAUSE_CREATE`), `balance` (`lamports`, `low`: read when a launch is due), `lastGraduation` (`marketId`, `launch`, `market`, `at`, `signature`, `by`: `keeper`, `other` when someone else was first, `unknown` when an unconfirmed send found it graduated), `lastError` (the last send that did not land: `stage`, `error`, Anchor `code`), `counts` (`graduated`, `lostRace`, `failed`, `missed`: launches this process had due that expired ungraduated), `warnings` |
 
 ## Failure modes, and what happens to bettors
 
 | Failure | What the keeper does | Bettors |
 |---|---|---|
-| Keeper or RPC down at a boundary; no fresh Full update by B + 50 (BTC's 62–89 s cadence makes this common) | The boundary is skipped and logged | No round, so no bets: nothing at risk |
+| Keeper or RPC down at a boundary; no fresh Full update published at or after B by B + 50 (common on Pyth's BTC feed, 62–89 s apart; Chainlink's feeds transmit about every 3 s) | The boundary is skipped and logged | No round, so no bets: nothing at risk |
+| The joint settle-and-open fails | The ending round settles alone, inside its window; the open is retried every 5 s until B + 50 | None |
 | Feed stale (> 120 s), unparseable, wrong owner or wrong feed id | Never opens on it; `/health` shows it stale with the reason | No new rounds on that symbol; open rounds settle or cancel as below |
 | Turbo paused (`PAUSE_TURBO`) | No opens; settles, cancels and closes go on (the program never pauses them) | Open rounds finish normally |
 | Only Partial updates, or none, inside the close window; the first update after `close_ts` lands past the window; exponent change, conf or move rails fail | No settle; `cancel_round` after the window | The round is cancelled: every stake refunds through TURBO_CLAIM (the 0.5 % bet fee is not refunded; it goes to Treasury at close) |
@@ -203,11 +217,15 @@ qualifying update as soon as it is seen, from the subscription as well as the po
   instructions built in IDL order, `TurboFeed`/`TurboRound`/`VenueConfig` decoders, `outstanding()` and the close rule
 - `src/pyth.ts`: `PriceUpdateV2` decoder and the price rails
 - `src/chainlink.ts`: Chainlink `Transmissions` decoder (latest transmission → the keeper's update shape)
-- `src/sender.ts`: simulate, size compute, priority fee, sign, send, confirm; dry run
+- `src/sender.ts`: simulate, size compute, priority fee, sign, send, confirm; a `prefix` of instructions in the same
+  transaction (the joint settle-and-open); dry run
+- `src/evidence-judge.ts`, `src/ai-voter.ts`, `src/team-voter.ts`, `src/evidence-agent.ts`: the AI judge, the AI
+  voter, the team voters, and their API and resolver clients
 - `src/chain.ts`: the read interface and its web3.js implementation
 - `src/rpc.ts`: request budget and 429 backoff
-- `src/config.ts`, `src/log.ts`, `src/health.ts`, `src/sdk.ts` (the SDK's `roundId`, PDAs, turbo constants, and the
-  launch decoder, gate and `graduateLaunchIx`, by relative path)
+- `src/config.ts`, `src/log.ts`, `src/health.ts`, `src/sdk.ts` (the SDK's `roundId`, PDAs, turbo constants, the
+  launch decoder, gate and `graduateLaunchIx`, and the evidence decoders, content hashes and `judgeEvidenceIx`, by
+  relative path)
 
 Regenerate the IDL after a program change (from `solana/`, with `scripts/env.sh` sourced):
 `anchor idl build -p veiled_venue -o idl/veiled_venue.json -t idl/veiled_venue.ts`; `test/venue.test.ts` pins every
@@ -215,14 +233,16 @@ account list and discriminator, so a drift fails the tests.
 
 ## Tests
 
-`npm test`: **169 tests in 12 files**, no network (vitest):
+`npm test`: **195 tests in 13 files**, no network (vitest):
 
-- `test/keeper.test.ts` (28): the scheduler on a fake clock and a fake chain that applies the program's turbo rules:
-  opens at the boundary (once); waits for a Full update ≤ 55 s old; skips a boundary after B + 50 and opens the next;
-  retries a failed open every 5 s until B + 50; refuses a stale feed (and reports it); wrong owner or feed id; paused;
-  `KEEPER_SYMBOLS`; disabled feeds; settles on the first Full update ≥ `close_ts` and ignores Partial and earlier
-  updates (subscription path), from the poll, with bounded retries inside the window, never on an update past the
-  window; cancels after the window and not before; cancel backoff and give-up; closes only when nothing is owed, a
+- `test/keeper.test.ts` (33): the scheduler on a fake clock and a fake chain that applies the program's turbo rules:
+  opens at the boundary (once); waits for a Full update ≤ 55 s old, and opens only on one published at or after the
+  boundary; one price ends a round and starts the next (the joint transaction, from the subscription and the poll; a
+  failed joint send settles alone; settles alone when turbo is paused); skips a boundary after B + 50 and opens the
+  next; retries a failed open every 5 s until B + 50; refuses a stale feed (and reports it); wrong owner or feed id;
+  paused; `KEEPER_SYMBOLS`; disabled feeds; settles on the first Full update ≥ `close_ts` and ignores Partial and
+  earlier updates (subscription path), from the poll, with bounded retries inside the window, never on an update past
+  the window; cancels after the window and not before; cancel backoff and give-up; closes only when nothing is owed, a
   cancelled round with refunds outstanding only at 30 days, and a whole no-bet round (open, settle, close); idempotency
   when another keeper opened, won a race, settled, cancelled or closed first; dry run; health; a failing discovery;
   Chainlink: a Chainlink feed opening beside a Pyth one and settling (subscription and poll), a first transmission
@@ -248,5 +268,9 @@ account list and discriminator, so a drift fails the tests.
   outcome at ≥ 0.9, just the votes the quorum needs (other voters counted, a team key that voted passed over), also
   after the window closed below the quorum; a disagreement or an unsure reading casts nothing and waits out the
   cool-down; finalize once the window closed with the quorum; bond claims once final, once; a failed send retried.
-- `test/config.test.ts` (23), `test/ai-voter.test.ts` (17), `test/evidence-judge.test.ts` (14),
-  `test/evidence-agent.test.ts` (4), `test/sender.test.ts` (8), `test/rpc.test.ts` (7), `test/health.test.ts` (2).
+- `test/evidence-judge.test.ts` (18): judges the item at `pot.judged`, receipt first; missing or mismatched content
+  waits 3 minutes, then verdict 3; signed and declared items check through the blind and the declaration's hash, a
+  wrong or malformed one is a mismatch, and the model gets only the text; duplicates; 6 items per pot per hour;
+  restarts, pot moves, cool-downs and dry run.
+- `test/config.test.ts` (23), `test/ai-voter.test.ts` (17), `test/evidence-agent.test.ts` (4), `test/sender.test.ts`
+  (9, with a prefix in the one transaction), `test/rpc.test.ts` (7), `test/health.test.ts` (2).

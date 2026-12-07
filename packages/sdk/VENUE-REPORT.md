@@ -1,5 +1,7 @@
 # Venue SDK support (W5, part 1) — report
 
+> Record of 2 Dec 2026, kept as written. The SDK as it is now is described in [README.md](README.md).
+
 ## What was added (all under `packages/sdk/`)
 
 | File | What |

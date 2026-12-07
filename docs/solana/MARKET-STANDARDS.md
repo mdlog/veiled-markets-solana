@@ -34,12 +34,23 @@ elections.
    (`POST /internal/standards`) before it stores a new document. A violation is HTTP 422 `breaks_market_standards`
    and nothing is stored. If the resolver cannot answer (unreachable, 5xx, 429, no token) the API answers 503
    `standards_unavailable` and stores nothing: it fails closed. A pass is stored with `standards_checked_at` and
-   `standards_model`, and the market views show `standards: { status: "passed" | "unchecked", checked_at }`.
+   `standards_model`, and the market views show `standards: { status: "passed" | "unchecked", checked_at }`. The
+   live API runs with `MARKET_STANDARDS=enforce` (`deploy/railway/start.sh` sets it unless the service overrides
+   it). Checks that reach the model have their own budget, by default 10 per client IP per hour and 100 per UTC day
+   (`MARKET_STANDARDS_PER_IP_HOUR`, `MARKET_STANDARDS_DAILY_CAP`); past it the API answers 429
+   `standards_rate_limited` and stores nothing.
 3. **Relayer refuses the create.** With `MARKET_STANDARDS=enforce`, a `MKT_CREATE` whose metadata hash has no stored
    row with `standards_checked_at` is refused before anything is signed: HTTP 400 `metadata_not_checked`.
-4. **Not listed.** A market created on chain some other way has no stored text: `/v1/venue/markets` serves it with
+4. **Launches follow the same rule** (since 6 Dec 2026). `POST /v1/venue/launches` proposes only a stored Yes/No
+   text that passed (with enforce) and whose market id is not hidden (`metadata_unknown`, `metadata_not_checked`,
+   `launch_not_binary`, 403 `market_hidden`). The relayer takes a pledge only for a launch whose stored text is Yes/No
+   and passed (400 `metadata_unknown`, `metadata_not_checked` or `metadata_outcome_mismatch`), and
+   `GET /v1/venue/launches` lists only those, never a hidden market id. A launch proposed directly on chain with any
+   other text is neither listed nor funded through the relayer, and the admin can cancel it (`cancel_launch`), after
+   which every pledge is withdrawn in full.
+5. **Not listed.** A market created on chain some other way has no stored text: `/v1/venue/markets` serves it with
    `metadata: null` and `standards.status: "unchecked"`, and the app can only call it "Venue market #id".
-5. **A market that slips through** (the model passed it, or it was relayed by hand) is hidden from the market list
+6. **A market that slips through** (the model passed it, or it was relayed by hand) is hidden from the market list
    (`VENUE_HIDDEN_MARKETS`) and cancelled by the admin before any bonded vote is cast; a cancel refunds every
    position. That power already exists and is disclosed on `/trust`.
 
@@ -52,8 +63,11 @@ elections.
   question, rules, source and outcomes; the market text is fenced and labelled as data, but it is still a judgement.
 - **No appeal on devnet.** A creator who thinks a refusal is wrong can only contact the operator.
 - **Budget.** Each new metadata document costs one model call. `/internal/standards` shares the internal limiter with
-  the keeper's AI judge (`AI_INTERNAL_PER_HOUR`, `AI_INTERNAL_DAILY_CAP`); once it is used up, new metadata is refused
-  with 503 `standards_unavailable` until the window resets.
+  the keeper's AI judge, AI voter and team voters (`AI_INTERNAL_PER_HOUR`, `AI_INTERNAL_DAILY_CAP`); once it is used
+  up, new metadata is refused with 503 `standards_unavailable` until the window resets.
+- **Texts stored before enforcement** show as unchecked until the operator's backfill
+  (`POST /internal/venue/standards/backfill`, run with `venue-standards backfill`) checks them, and the relayer
+  creates no market and takes no launch pledge from one until it passes.
 
 ## Contract
 
@@ -82,5 +96,6 @@ Resolver, public:
   `{ "error": "breaks_market_standards", "message": "This idea breaks the market standards: S1 …", "violated": [...] }`.
 
 API (`services/api`): `POST /v1/venue/metadata` 422 `breaks_market_standards` with `details.violated`, 503
-`standards_unavailable`; relayer 400 `metadata_not_checked`; `standards` on `/v1/venue/markets` and
-`/v1/venue/markets/:id`. `MARKET_STANDARDS` defaults to `off`, which behaves exactly as before.
+`standards_unavailable`, 429 `standards_rate_limited`; relayer 400 `metadata_not_checked`; `standards` on
+`/v1/venue/markets`, `/v1/venue/markets/:id` and the launch views. `MARKET_STANDARDS` defaults to `off`, which behaves
+exactly as before; the Railway start script turns it to `enforce`.

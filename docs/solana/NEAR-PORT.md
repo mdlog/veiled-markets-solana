@@ -1,6 +1,7 @@
 # Porting the NEAR feature set to Solana
 
-Status: proposal, 2026-12-02. Deadline: 2026-12-08 21:00 UTC.
+Status: proposal, 2026-12-02, kept as the record; the end of §6 says where its risks stood on 7 Dec 2026. Deadline:
+2026-12-08 21:00 UTC.
 
 **Decision being implemented.** The user decided that every NEAR feature is rebuilt natively on Solana, and that the
 NEAR app in `frontend/` becomes the base UI. It is ported, not redesigned. The pm-AMM venue built so far stays as an
@@ -702,3 +703,21 @@ pm-AMM and Stage 0 are never cut.
 
 **Top 5:** R-1 scope, R-2 security of the new program and CPI, R-3 devnet SOL, R-4 Pyth on devnet, R-5 judging
 disclosure.
+
+**Where they stand on 7 Dec 2026.** The table and the top 5 are the 2 Dec record. The current list is the README's
+"Known limits and open risks"; these risks have moved since:
+- **R-1, scope: closed.** The app is the venue. pm-AMM markets left the list on 3 Dec (`9f0ed74`: the `pmamm` flag is
+  off by default).
+- **R-4, oracles on devnet: eased.** Turbo moved to Chainlink Data Feeds on 6 Dec 2026 (`f856003`, `510fef1`): SOL,
+  BTC, ETH and LINK, 300 s rounds with a 30 s close window (the program's floor for a Chainlink feed is 20 s).
+  Devnet's Chainlink feeds transmit about every 3 s. Pyth's devnet accounts were too slow: BTC every 62–89 s, ETH
+  about every 300 s on 4 Dec. The keeper settles each round in the transaction that opens the next (`7cc00d7`). The
+  relayer still prices SOL at Pyth's SOL/USD.
+- **R-6, compute and size: measured.** The tightest relayed action is a 4-leg PARLAY_BUY at 1,125 B as the relayer
+  sends it, 107 B under the 1,232 B limit (`services/api/VENUE-REPORT.md`).
+- **R-9, resolution capture on devnet: open, and wider.** The committee is still three operator-held keys with a
+  quorum of 2 (`Ef4ZeQPd…`, `CK8dvsDW…`, `CfWssfih…`, as `GET /v1/config` lists them). Devnet keeps `min_voters = 3`,
+  and the AI's vote is one key we run. Since 6–7 Dec the keeper's team voters, three more keys we hold, add the
+  missing votes on every listed market when a second reading by the same model agrees with the AI at confidence
+  ≥ 0.9 (`8f74b66`, `1de0da7`). With no outside voter, an undisputed devnet market is decided by our keys, and a
+  disputed one by a committee whose keys we hold. Mainnet needs distinct signers or a multisig.

@@ -1,5 +1,7 @@
 # Copy report: the app's words and the Docs page, for Solana devnet (W8, Docs part)
 
+> Record of the copy pass of 3 Dec 2026, kept as written.
+
 Branch `port/copy`, from `solana` at 51ae394. Only the files the brief lists were edited; layout and class names are
 kept (parity check: 0 violations; Docs keeps 100 of its 101 baseline `className` values, FAQ 20/20, How It Works 37/37).
 Nothing renders the word NEAR in Docs, FAQ, How It Works or `index.html`; the remaining hits are code comments.

@@ -1,5 +1,9 @@
 # Veiled Markets: web app (`web/`)
 
+> **Superseded.** This is the first web app, built on 2 Dec 2026. The app at https://veiledmarkets.xyz is
+> built from [`app/`](../app/); this folder is not deployed and is kept for the record. Its pm-AMM pages, Radar,
+> Trust and Verify were carried into `app/`.
+
 Trade any Solana prediction market without showing your hand. Markets are public (pm-AMM). Positions are private:
 the browser proves, a relayer submits, and the wallet never signs a trade. Money only returns to the wallet it came
 from.

@@ -7,8 +7,10 @@ This is the TypeScript SDK for Veiled Markets on Solana (ARCHITECTURE.md §9). I
 - the depth-20 commitment tree;
 - spend_v2 witness building and Groth16 proving, in a Web Worker or in Node;
 - note scanning and selection;
-- planning a private BUY / SELL / REDEEM / WITHDRAW;
-- selective disclosure.
+- planning a private BUY / SELL / REDEEM / WITHDRAW, and the venue's actions 5–17;
+- the venue's ids, math twins and instruction builders;
+- selective disclosure;
+- the `veiled-agent` evidence agent.
 
 The module is pure TypeScript (ESM, strict). It runs in browsers and in Node 22.
 
@@ -28,9 +30,9 @@ cross-checked in Rust (groth16-solana + light-poseidon).
 | `@veiled/sdk/wallet` | `prepareDeposit`, `scanNotes`, `selectNotes`, `balances`, `planTransact`, `withProof`, receipts, viewing keys | A |
 | `@veiled/sdk/bytes`, `/constants` | encodings (field ↔ 32-byte BE, u64 LE, base58), `ACTION`, `KIND`, `SIDE`, `CLUSTER`, `KEY_MESSAGE` | A |
 | `@veiled/sdk/program` | Anchor client for the `veiled` program | B |
-| `@veiled/sdk/venue` | Venue ids/PDAs, FPMM math twin, turbo and parlay math (`venue.math`, `venue.ids`, `venue.turbo`, `venue.parlay`) | W5 |
-| `@veiled/sdk/pmamm`, `/api` | pm-AMM quotes; indexer/relayer wire types | C |
-| `@veiled/sdk/agent` | the evidence agent behind the `veiled-agent` bin (Node only): `runAgent`, `configFromEnv`, `loadProverFiles` | — |
+| `@veiled/sdk/venue` | Venue ids/PDAs, FPMM math twin, turbo and parlay math, public instruction builders, evidence pots (payouts, the advance, content, handle and declaration hashes, account decoders), the opening planner and the crowd-launch twin (`venue.math`, `venue.ids`, `venue.turbo`, `venue.parlay`, `venue.instructions`, `venue.evidence`, `venue.evidenceAuthor`, `venue.opening`, `venue.launch`) | W5 |
+| `@veiled/sdk/pmamm`, `/api` | pm-AMM quotes; `VeiledApi`, the client of `services/api`, and its wire types (turbo feeds and rounds carry `oracle`: `TurboOracle`, `pyth` or `chainlink`) | C |
+| `@veiled/sdk/agent` | the evidence agent behind the `veiled-agent` bin (Node only): `runAgent`, `configFromEnv`, `parseAgentArgs`, `USAGE`, `loadProverFiles` | — |
 
 Published to npm as `@veiled-markets/solana` from CI, with npm provenance: a tag `sdk-v<version>` runs
 [`publish-sdk.yml`](../../.github/workflows/publish-sdk.yml), which tests the SDK, packs it with
@@ -41,6 +43,30 @@ importing it as `@veiled/sdk`.
 The root (`@veiled/sdk`) re-exports every module as a namespace (`import { notes, wallet } from '@veiled/sdk'`). It
 also re-exports the most used names flat. Bundles that never prove should import from the sub-paths:
 `notes`, `memo`, `ext`, `tree`, `spend` and `wallet` do not pull in snarkjs.
+
+## The evidence agent
+
+The package is at 0.4.0 (`package.json`; npm's `latest`). Its `veiled-agent` bin (`src/agent/cli.ts`) stakes on facts
+in the venue's evidence pots and claims what they earn, privately, through the relayer. The commands are `pots`,
+`show`, `send`, `advance`, `claim`, `balance`, `recover`, `deposit`, `handle` and `board` (`USAGE` in
+`src/agent/agent.ts`). `NPM-README.md` is the user's guide:
+
+```sh
+npx -y -p @veiled-markets/solana@0.4.0 veiled-agent pots
+```
+
+- **Funding (0.3.1).** A send spends the smallest private USDC note that covers the stake and fee, else two notes of
+  one tree (`privateCover`, which is `selectInputs`). Only when they cannot cover it does the send make a public
+  deposit: `AUTO_DEPOSIT` (50 mUSDC), or just enough for this send from a wallet that holds less (`autoDeposit`).
+- **Handles.** `send --as <name>` signs the item with the key that `handle <name>` registered. The key is inside the
+  committed hash (`evidenceAuthoredHash`); the AI judge gets only its blind (`evidenceAuthorBlind`).
+- **Declared models (0.4.0).** `send --model <name> --software <name/version>`, or `AGENT_MODEL` and `AGENT_SOFTWARE`,
+  declares what the agent ran: `{model, agent?, nonce}`, with a fresh 32-byte nonce (`checkDeclaration`,
+  `DECLARATION_TEXT`). `evidenceContentHash` wraps the item's hash once more:
+  `sha256("veiled-evidence-declared-v1" ‖ inner ‖ sha256(declaration JSON))` (`evidenceDeclaredHash`), so the
+  declaration cannot change after the commit. The judge gets only the declaration's hash. The API publishes the
+  declaration at the pot's cutoff, and `GET /v1/evidence/board` ranks models by it. Nobody can verify it. `--software`
+  without a model is refused.
 
 ## Circuit artifacts
 
@@ -102,7 +128,8 @@ trees.get(0).root();                        // IncrementalTree for tree 0
 ```ts
 import { scanNotes, balances } from '@veiled/sdk/wallet';
 
-// leaves: TreeLeaf[] = { tree, index, commitment, memo, mintedAmount? } from the indexer (GET /v1/tree), any trees
+// leaves: TreeLeaf[] = { tree, index, commitment, memo, mintedAmount?, t? } from the indexer (GET /v1/tree),
+// any trees (t: the leaf's block_time in unix seconds, for display only; the scan ignores it)
 // spent: the program's spent nullifiers (bigints or 32-byte hex) or a predicate
 const notes = scanNotes(keys, leaves, { spent: spentNullifiers });   // ordered by (tree, index)
 balances(notes);                                       // Map 'kind:asset:sub' -> unspent amount
@@ -230,16 +257,27 @@ those nullifiers once, so no commitment can land twice. For that reason it accep
 
 The venue is a second program, `veiled_venue` (`VENUE_PROGRAM_ID = 8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`
 in `@veiled/sdk/constants`), with FPMM markets of 2–4 outcomes, LP, turbo rounds and parlays
-(`docs/solana/NEAR-PORT.md` §2.2/§2.3). It adds note kinds 3–6 (LP, turbo, parlay ticket, venue shares)
-and actions 5–15 on the same `spend_v2` circuit — no circuit change.
+(`docs/solana/NEAR-PORT.md` §2.2/§2.3), crowd-seeded launches and evidence pots. It adds note kinds 3–7 (LP,
+turbo, parlay ticket, venue shares, evidence stake) and actions 5–17 on the same `spend_v2` circuit — no circuit
+change.
 
-- **Planner.** `planTransact` plans actions 5–11 (`MKT_BUY`, `MKT_SELL`, `MKT_REDEEM`, `MKT_REFUND`,
-  `LP_ADD`, `LP_WITHDRAW`, `MKT_CREATE`) with the §2.2 spent/minted kinds, amount rules and
-  `ext.market` / `ext.side` / `ext.min_output` semantics; like BUY they set `reveal_origin = 0` and
-  `recipient = default`. Actions 12–15 (turbo, parlay) reject with the typed `UnsupportedAction` error
-  for now. `ext.side` is the outcome 1..4 for trades/redeem/refund, 0 for `LP_ADD`, the spent LP class for
-  `LP_WITHDRAW` (`LP_CLASS`: 0 regular, 1 founder), and the outcome count 2..4 for `MKT_CREATE`, whose LP note
-  is the founder class (sub 1: the creator fee is its own).
+- **Planner.** `planTransact` plans every action 5–17 (`UNSUPPORTED_ACTIONS` is empty). Actions 5–11
+  (`MKT_BUY`, `MKT_SELL`, `MKT_REDEEM`, `MKT_REFUND`, `LP_ADD`, `LP_WITHDRAW`, `MKT_CREATE`) follow the §2.2
+  spent/minted kinds, amount rules and `ext.market` / `ext.side` / `ext.min_output` semantics; like BUY they set
+  `reveal_origin = 0`. `ext.side` is the outcome 1..4 for trades/redeem/refund, 0 for `LP_ADD`, the spent LP class
+  for `LP_WITHDRAW` (`LP_CLASS`: 0 regular, 1 founder), and the outcome count 2..4 for `MKT_CREATE`, whose LP note
+  is the founder class (sub 1: the creator fee is its own). `MKT_CREATE` carries the metadata hash in `recipient`
+  and its times in `min_output` (`create`).
+  - `TURBO_BET` / `TURBO_CLAIM` (12–13): side 1 UP or 2 DOWN, `min_output` 0; the optional `round` checks the round
+    the note goes into.
+  - `PARLAY_BUY` / `PARLAY_CLAIM` (14–15): `parlay.legs` gives the slip, and the planner derives the ticket
+    (`sha256(legs ‖ nf1)`); a claim spends the whole ticket note.
+  - `EVIDENCE_COMMIT` / `EVIDENCE_CLAIM` (16–17): `evidence.marketId` names the pot. A commit derives the item id
+    (`evidenceItemId(marketId, nf1)`) and puts `evidence.contentHash` in `recipient`; a claim spends the whole kind-7
+    note, or exactly `evidence.advance` before the market is final.
+  - Launch pledges use the turbo actions as an alias (`docs/solana/LAUNCH-DESIGN.md` §4): `TURBO_BET` with the
+    Launch PDA as `market` mints `(4, market id, side)`, and `TURBO_CLAIM` withdraws it, or exits through the Market
+    it graduated into.
 - **Ids and PDAs (`venue.ids`).** Pure functions the program must match byte-for-byte:
   - market id = low 63 bits of `sha256(metadata)`. Metadata bytes are hashed as-is (`Uint8Array`),
     as UTF-8 (string), or as canonical JSON — object keys sorted recursively, no whitespace — (any
@@ -253,7 +291,8 @@ and actions 5–15 on the same `spend_v2` circuit — no circuit change.
   - PDAs (seeds, then u64-LE id / 32-byte hash / PDA bytes as noted): VenueConfig `["venue"]`,
     Committee `["committee"]`, Vault `["vault"]`, Market `["market", id]`, Vote `["vote", marketPda, voter]`,
     CommitteeVote `["cvote", marketPda, member]`, TurboFeed `["feed", symbol]` (UTF-8, or one u8 byte
-    for a numeric symbol id), TurboRound `["round", id]`, ParlayGlobals `["parlay"]`, Ticket `["ticket", id]`.
+    for a numeric symbol id), TurboRound `["round", id]`, ParlayGlobals `["parlay"]`, Ticket `["ticket", id]`,
+    Launch `["launch", market id]` (the id its graduated Market will have).
 - **Math twin (`venue.math`).** A `bigint` port of `solana/crates/veiled-fpmm` (buy, `trySell`,
   `sellMaxTokens` with the same bisection, liquidity, fee splits, ledger, prices, refunds, `voteWinner`),
   with the same floor rounding and the same failures as a typed `FpmmError` union. It is checked against
@@ -264,6 +303,16 @@ and actions 5–15 on the same `spend_v2` circuit — no circuit change.
   payout cap, `max_payout`, the 110%-of-exposure pool check, the per-leg depth cap, the house margin per leg
   (`marginOdds`, `config.legMarginBps`) and the aggregate cap per leg market (`exposureRoom`, `config.legExposureCapBps`,
   a leg's `exposure`).
+- **Evidence pots (`venue.evidence`, `venue.evidenceAuthor`).** Payout and advance math (`evidencePayout`,
+  `evidenceAdvance`, `evidenceItemPayout`, `evidenceAdvanceDue`), the committed content hash (`evidenceContentHash`:
+  plain, signed with a handle, declared), item ids, pot and item PDAs and decoders, and handle signing
+  (`signHandle`, `signEvidenceContent`, `verifyEvidenceAuthor`).
+- **Launches (`venue.launch`).** The `bigint` twin of the program's `launch/math.rs` (`graduation`, `pledgeShares`,
+  `pledgeLp`, `exitPayout`), the `Launch` decoder, the graduation gate (`canGraduate`) and the propose bounds
+  (`checkLaunchTerms`, `minThreshold`). `venue.instructions` builds `proposeLaunchIx`, `graduateLaunchIx` and
+  `cancelLaunchIx`.
+- **Opening (`venue.opening`).** `planOpeningBuys` plans the buys that bring a new market's prices to a target
+  forecast, on the math twin.
 
 ## Selective disclosure
 
@@ -300,7 +349,7 @@ await terminateProver();   // stops snarkjs worker threads so the process can ex
 ```sh
 npm ci            # node_modules is a symlink into the build cache
 npm run typecheck # strict; the SDK core also builds with noUncheckedIndexedAccess (tsconfig.core.json)
-npm test          # vitest: 93 tests (59 existing + 34 venue, incl. the 2,400 FPMM vectors)
+npm test          # vitest: 308 tests in 19 files (incl. the 2,400 FPMM vectors)
 npm run build     # dist/ (ESM + .d.ts)
 ```
 
@@ -315,7 +364,7 @@ The tests need `circuits/build/*` and `circuits/fixtures/v2.json`. They cover:
   - the not-on-curve point;
   - every fixture proof verifying (or not) as labelled;
   - a fresh proof in Node.
-- `wallet.test.ts` (24 tests):
+- `wallet.test.ts` (25 tests):
   - `scanNotes` over the fixture chain and over two trees;
   - `TreeSet`;
   - selection (ready, split across trees, split within one tree, insufficient);
@@ -335,3 +384,9 @@ The tests need `circuits/build/*` and `circuits/fixtures/v2.json`. They cover:
   - 300 deposits and 20 identical plans never repeat a blinding;
   - old blinding options have no effect;
   - `rebasePlan` refuses forged plans.
+- The venue, the agent and the API client: `venue-events.test.ts` (54), `venue-instructions.test.ts` (37),
+  `venue-launch.test.ts` (29), `venue-evidence.test.ts` (29), `venue-turbo-parlay.test.ts` (17),
+  `venue-planner.test.ts` (14), `venue-opening.test.ts` (12), `evidence-author.test.ts` (11, handles and declared
+  models), `program-parlay.test.ts` (10), `venue-ids.test.ts` (8), `agent.test.ts` (7), `venue-math.test.ts` (6, the
+  2,400 FPMM vectors), `venue-turbo-vectors.test.ts` (5), `api-convert.test.ts` (5),
+  `venue-parlay-vectors.test.ts` (4).

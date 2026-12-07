@@ -1,5 +1,8 @@
 # Venue services report (W6): relayer actions 5–11, indexer, `/v1/venue/*`, metadata, IDL sync
 
+> Record of the venue services workstream (2–6 Dec 2026), kept as written. The API as it is now is described
+> in [README.md](README.md).
+
 Branch `port/services`. Nothing is committed and nothing is deployed. The brief is
 `briefs/services-venue.md` and the design reference is `docs/solana/NEAR-PORT.md` §2.1–2.4.
 

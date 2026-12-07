@@ -949,3 +949,135 @@ LAUNCH_WITHDRAW 209,228 CU, LAUNCH_EXIT 213,661–215,111 CU. The dispatch costs
 - `veiled.so`: unchanged, 632,960 bytes, sha256 `647960af…`.
 - The devnet venue ProgramData (1,016,616 B) must be extended by at least 75,205 B (the ELF plus the loader's 45-byte
   header) before the upgrade: one 65,536 B extend is not enough; 81,920 B is.
+
+# Turbo on Chainlink Data Feeds (f856003, 6 Dec)
+
+Turbo rounds read Chainlink Data Feeds as well as Pyth. Devnet's sponsored Pyth accounts update about every 32 s
+(SOL) and 62–89 s (BTC), and ETH/USD was stale, so turbo needed 60–150 s close windows and could not offer ETH
+(`docs/solana/research/pyth-devnet.md` §2). Devnet's Chainlink feeds for SOL, BTC, ETH and LINK update about every
+3 s (`docs/solana/research/chainlink-devnet.md` §3). No account layout, instruction argument, account list or error
+changed, and `veiled` is untouched. The files:
+- `src/turbo/oracle.rs` (new): `read_price` checks the account's key against the feed (open) or the round (settle),
+  then the account's owner picks the parser: the Pyth receiver → `pyth.rs`, the Chainlink store → `chainlink.rs`,
+  anything else `TurboBadPriceAccount`. Both return one `OraclePrice { price, conf, exponent, publish_time }`.
+  `check_price` (positive, conf ≤ price/200) and `check_move` (≤ 50 %) moved here from `pyth.rs` unchanged.
+- `src/turbo/chainlink.rs` (new): the feed identity check, the parse, and the mapping below.
+- `src/turbo/pyth.rs`: the same checks as before, now returning an `OraclePrice`.
+- `src/turbo/constants.rs`: `CHAINLINK_STORE` (`HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny`),
+  `CHAINLINK_MIN_CLOSE_WINDOW` (20 s) and `CHAINLINK_MAX_DECIMALS` (18).
+- `src/turbo/instructions.rs`: `set_turbo_feed`'s close-window floor (below); `open_round` and `settle_round` call
+  `oracle::read_price`, `check_price` and `check_move`.
+- `lib.rs`, `state.rs`, `events.rs`, `turbo/mod.rs`: doc comments only. The IDL (`solana/idl/veiled_venue.json`)
+  changed in those docs only.
+- `Cargo.toml`: the path dependency `veiled-chainlink`, a new workspace crate (`solana/crates/veiled-chainlink`,
+  `no_std`, no dependencies).
+
+## The parser (`veiled-chainlink`)
+
+It reads the store's `Transmissions` account as `chainlink-solana`'s `contracts/programs/store/src/state.rs` lays it
+out (Anchor, Borsh, little-endian): the discriminator (`sha256("account:Transmissions")[..8]`), `version` (only 2),
+`state`, `decimals` at byte 138, `latest_round_id` at 143, the live ring's length and cursor at 148 and 152, and the
+ring from byte 200 in 48-byte `Transmission`s (`slot u64`, `timestamp u32`, `answer i128`). The latest round is
+`live[(live_cursor + live_length − 1) % live_length]`. `parse` refuses a short account, another discriminator or
+version, `latest_round_id == 0`, an empty ring and a cursor out of range. The devnet feed accounts are 248 B with one
+live entry. `latest_no_older_than(now, max_age)` is Pyth's freshness rule: a future timestamp counts as fresh.
+
+## How a Chainlink round becomes a turbo price (`chainlink::read_price`)
+
+| Step | Rule | Error |
+|---|---|---|
+| Identity | `feed_id` must equal the account's own 32 bytes (a `Transmissions` account carries no feed id) | `TurboWrongFeedId` |
+| Parse | as above | `TurboBadPriceUpdate` |
+| Decimals | ≤ 18 | `TurboBadPriceUpdate` |
+| Freshness | the open's baseline at most 60 s old; settle bounds `timestamp` by the window instead | `TurboStalePrice` |
+| Price | `answer > 0` and ≤ `i64::MAX` | `TurboBadPrice` |
+| Mapping | `price = answer`, `conf = 0`, `exponent = −decimals`, `publish_time = timestamp` | |
+
+The account is read directly, as Chainlink's `chainlink_solana::v2::read_feed_v2` does: no CPI into the store, no
+extra account. Everything after the read is shared with Pyth: the conf rail (always met at conf 0), the baseline's
+exponent at settle (`TurboExpoMismatch`), the 50 % move rail, and `close_ts ≤ publish_time ≤ close_ts + close_window`.
+
+## Feeds and close windows
+
+`set_turbo_feed` picks the floor by the convention: `feed_id == price_account` (a Chainlink feed) → 20 s; the Pyth
+BTC/USD feed id → 150 s; any other feed → 60 s. The maximum stays 300 s. A Chainlink account set under any other
+feed id gets the Pyth floor and cannot open a round (`TurboWrongFeedId`).
+
+| Symbol | Devnet feed account | Decimals | Duration | `close_window` |
+|---|---|---|---|---|
+| SOL/USD | `99B2bTijsU6f1GCT73HmdR7HCFFjGMBcPZY6jZ96ynrR` | 8 | 300 s | 30 s |
+| BTC/USD | `6PxBx93S8x3tno1TsFZwT5VqP8drrRCbCXygEXYNkFJe` | 8 | 300 s | 30 s |
+| ETH/USD | `669U43LNHx7LsVj95uYksnhXUfWKDsdzVqev3V4Jpw3P` | 8 | 300 s | 30 s |
+| LINK/USD | `HXoZZBWv25N4fm2vfSKnHXTeDJ31qaAcWZe3ZKeM6dQv` | 8 | 300 s | 30 s |
+
+Accounts and decimals: the research note §2. Duration, window and `enabled`: `GET /v1/venue/turbo/feeds` on
+7 Dec 2026. The venue was upgraded on devnet on 6 Dec at 07:47 UTC (slot 530,032,839, upgrade `646Frt…TB9o`); every
+round opened since 07:50 UTC reads Chainlink.
+
+## Choices
+
+- **The owner picks the oracle, not a flag.** No `TurboFeed` or `TurboRound` field was added, so the deployed accounts
+  read as before. The two owners are constants: Chainlink bytes under the Pyth receiver, or Pyth bytes under the
+  store, fail to parse (`open_refusals_on_chainlink`).
+- **A round keeps its oracle.** A round copies `price_account`, `feed_id` and `close_window` at open, so a round
+  opened on Pyth settles on its own Pyth account, within its own 60 s window, after `set_turbo_feed` moves the
+  symbol to Chainlink. It refuses the new Chainlink account, and a Chainlink round refuses the Pyth one.
+- **The flagged state is not checked.** Devnet feeds run with `flagging_threshold` 0, so every transmission sets
+  `state` to 1. It marks a deviation for off-chain monitoring and says nothing about freshness, which comes from
+  `timestamp`.
+- **A 30 s window over the 20 s floor.** At ~3 s per transmission the first update after the close lands within
+  seconds; 30 s leaves about ten intervals for a slow update or a late settle, and an unsettled round becomes
+  cancellable 30 s after its close instead of 60–150 s.
+
+## Residual risks
+
+- **Choice of update inside the window.** As for Pyth, any transmission with `timestamp` in
+  `[close_ts, close_ts + close_window]` settles, so whoever settles first can choose among about ten real prices.
+  The keeper narrows this: since 7cc00d7 it settles the ending round on the first update at or after the boundary,
+  in the transaction that opens the next round.
+- **Trust in the store's writer.** The program trusts a store-owned account at the configured address. It does not
+  read the feed's `owner` or `writer` fields, and a Chainlink price carries no confidence interval, so the conf rail
+  gives no protection; the 50 % move rail still applies.
+- **Decimals that change under a round** fail the exponent check (`TurboExpoMismatch`); the round is then cancelled
+  after its window and every stake refunds.
+
+## Tests
+
+`turbo_chainlink.rs`, 7 venue-only tests on the captured devnet bytes (`crates/veiled-chainlink/fixtures/`, patched
+per test), with the solvency rule after every step that moves USDC:
+- `chainlink_feed_window_floor_is_20s`: 20 and 300 s pass, 19 and 301 fail; Chainlink BTC has no 150 s floor; Pyth
+  keeps 60 and 150 s; a Chainlink account under a Pyth feed id gets the Pyth floor.
+- `open_reads_the_chainlink_baseline`: the baseline, `RoundOpened` (conf 0, exponent −8).
+- `every_devnet_capture_opens_at_its_own_time`: SOL, BTC, ETH and LINK, unpatched.
+- `open_refusals_on_chainlink`: stale (61 s), wrong owner, Chainlink bytes under the Pyth receiver and Pyth bytes
+  under the store, another feed's account, `feed_id` not the account, answers 0, −1 and above `i64::MAX`, 19
+  decimals, another version, no round, an empty ring, a cursor out of range, a truncated account, garbage; the
+  edges that pass (exactly 60 s old, flagged, 18 decimals, a timestamp ahead of the clock).
+- `settle_up_and_down_on_chainlink`: UP, DOWN, and a tie going DOWN, with `RoundSettled`.
+- `settle_rules_and_windows_on_chainlink`: before the close, a price too early or too late, a call after the window,
+  other accounts and owners, decimals changed under the round, the price and move rails, the last second of the
+  window, settle once.
+- `a_pyth_round_still_settles_on_pyth_after_the_switch`.
+
+The LiteSVM suite: **270 passed, 0 failed** (the 263 of the launch stage plus these 7), and the venue's 37 unit tests,
+in CI run 47704498985 (commit 1de0da7; nothing under `solana/` changed after f856003).
+
+`crates/veiled-chainlink/tests/parse.rs`, 16 tests: the store's constants, every header field and the latest round,
+trailing bytes, negative and wide answers, truncation, discriminator, version, the unchecked state, no round, an
+empty ring, a cursor out of range, the wraparound of a 3-entry ring, freshness, the description, and `fixtures_parse`
+(the four devnet captures, taken together at slot 530,023,700, checked against each capture's JSON). Run with
+`cargo test -p veiled-chainlink`; CI's crate step runs `--lib` only, which does not include them.
+
+## Compute and size
+
+| Instruction | Chainlink | Pyth |
+|---|---|---|
+| `open_round` | 16,496 CU, 398 B | 16,484 CU, 398 B |
+| `settle_round` | 6,681 CU, 283 B | 6,669 CU, 283 B |
+
+Legacy transactions, from the same CI run. TURBO_BET and TURBO_CLAIM do not read the oracle and are unchanged.
+
+## Binaries
+
+- `veiled_venue.so`: the CI build of 1de0da7 has sha256 `58d5b504…`. Its size is not recorded here.
+- `veiled.so`: unchanged, sha256 `647960af…`.

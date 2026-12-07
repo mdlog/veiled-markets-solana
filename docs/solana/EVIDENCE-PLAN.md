@@ -1,5 +1,7 @@
 # Evidence pots and the AI resolver vote: implementation plan
 
+Status: the plan of 3–4 Dec 2026, kept as a record. The current design is [`EVIDENCE-DESIGN.md`](EVIDENCE-DESIGN.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or
 > superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

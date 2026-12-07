@@ -1,5 +1,8 @@
 # Resolver service report (W6, N-13/N-14/N-15)
 
+> Record of the resolver workstream (2–4 Dec 2026), kept as written. The service as it is now is described in
+> [README.md](README.md).
+
 New package `services/resolver/`: the NEAR AI-resolver create-page endpoints rebuilt on Solana with the same
 request/response shapes, so `app/src/lib/create/market-ai-client.ts` works unchanged.
 

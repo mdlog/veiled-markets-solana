@@ -7,10 +7,13 @@ Each item below differs from, or adds to, §5–§7 of `docs/solana/ARCHITECTURE
 1. **Events are self-CPIs (§12, 2 Dec).**
    - `Deposited`, `Leaves`, `Withdrawn` and `Settled` use `emit_cpi!`. `deposit`, `transact` and `settle` gain two
      trailing accounts, `event_authority` (PDA `["__event_authority"]` = `2bZ5ESJM…`) and `program`.
-   - `transact` now has 26 accounts (25 before §12's `input_tree`; `relayer_usdc` became `treasury_usdc`).
+   - `transact` had 26 accounts after this (25 before §12's `input_tree`; `relayer_usdc` became `treasury_usdc`).
+     The venue stage added four optional ones (item 15), so it has 30.
    - `Leaves` and `Withdrawn` carry `nf1` and `nf2`.
    - `MarketRegistered`, `ConfigChanged`, `ConfigProposed` and `TreeAdvanced` stay log events.
-   - Cost: ~1.6k CU per event; +3 B per v0 transaction (the event authority is in the protocol ALT).
+   - Cost: each event self-CPI uses 421 CU inside the callee plus about 1k CU of invoke overhead (`perf.rs`, CI run
+     47704498985, 6 Dec; 580 CU when first measured); +3 B per v0 transaction (the event authority is in the
+     protocol ALT).
 2. **Amount rule (§12).**
    - BUY, REDEEM and WITHDRAW need `out_amount > fee`.
    - SELL needs `out_amount > 0` and USDC proceeds > fee after the swap. Shares are not compared with micro-USDC.
@@ -61,6 +64,24 @@ Each item below differs from, or adds to, §5–§7 of `docs/solana/ARCHITECTURE
     inline (`claim_winnings`). After that the accounts are only checked against the record.
 14. **Tree rollover** replaced the single tree (§12 F-02); see "Security review fixes". A full tree still fails with
     `TreeFull` at 2^20 leaves, but rollover is allowed from `ROLLOVER_MARGIN` free leaves on.
+15. **Venue actions 5–17 (2–3 Dec).** `transact` also runs the private actions of `veiled_venue` by CPI: markets 5–11,
+    turbo 12–13 (since 6 Dec also the launch pledge, withdrawal and exit), parlays 14–15 and evidence pots 16–17. The
+    venue's own report is `programs/veiled_venue/REPORT.md`.
+    - Four optional accounts follow the pm-AMM ones: `venue_market`, `venue_program`, `venue_config`, `venue_vault`.
+      PARLAY_BUY / PARLAY_CLAIM and EVIDENCE_COMMIT / EVIDENCE_CLAIM add remaining accounts (the legs and the parlay
+      globals; the pot and its market). `TransactArgs` is unchanged.
+    - Five more note kinds, each derived from the action and the venue account, never from the caller: 3 venue LP
+      (sub = LP class: 0 regular from LP_ADD, 1 founder from MKT_CREATE), 4 turbo stake or launch pledge (sub = side),
+      5 parlay ticket, 6 venue shares (sub = outcome), 7 evidence item. The asset is the id at byte 8 of the venue
+      account (`venue::market_id_of`), or, for an account the action creates, the id derived from bound fields
+      (MKT_CREATE's metadata hash, PARLAY_BUY's ticket, EVIDENCE_COMMIT's market id and `nf1`). The circuit did not
+      change.
+    - The proof's bound fields carry the new parameters, so the ext hash did not change: `recipient` is MKT_CREATE's
+      metadata hash, PARLAY_BUY's outcomes (byte i = leg i) and EVIDENCE_COMMIT's content hash; it must be zero for
+      every other action 5–17. MKT_CREATE's `side` is the outcome count and its `min_output` packs the close time
+      and the resolution deadline; PARLAY_BUY's `side` is the leg count.
+    - The CPI target is the constant `VENUE_PROGRAM_ID`, the return data is read only from it, and both USDC deltas
+      (Pool USDC and the venue vault) are measured: invariants V1–V7 (REPORT.md "V1–V7").
 
 ## Security review fixes (§12, review of 2 Dec)
 
@@ -141,6 +162,11 @@ Interface as in ARCHITECTURE §12 unless noted. Error codes appended (existing c
   admin the upgrade authority.
 - Address lookup tables are written directly in the table format, then the slot is advanced by one.
 - Third-party binaries are dumped from devnet: pm-AMM, SPL Token (p-token, as on devnet and mainnet) and Metaplex.
+- Both programs run: `veiled.so` and `veiled_venue.so` (`VEILED_SO`, `VENUE_SO`; `scripts/test.sh` builds them when
+  missing). The through-`veiled` suites set the venue's caller authority to `veiled`'s Authority PDA, as on devnet;
+  the venue-only suites use a test key.
+- Oracle accounts are captured devnet bytes, patched per test: Pyth `PriceUpdateV2` (`crates/veiled-pyth/fixtures`)
+  and Chainlink `Transmissions` (`crates/veiled-chainlink/fixtures`), written with their real owners.
 - Proofs come from `circuits/scripts/prove-cli.mjs` (A's prover) with the current `circuits/build` artifacts.
 - `fixtures.rs` checks A's `circuits/fixtures/v2.json` on chain, with the clock inside its `submitClockWindow`
   (`valid_until` is fixed at 2,000,000,000; I-07).
@@ -180,3 +206,24 @@ Details, formulas and tests: `programs/veiled_venue/REPORT.md` "Launches".
   `LaunchPledged`, `LaunchWithdrawn`, `LaunchGraduated`, `LaunchCancelled`, `LaunchExited` (log events).
 - **Upgrade:** the venue ELF is 1,091,776 B, over the devnet ProgramData (1,016,616 B): extend by ≥ 75,205 B
   (one 65,536 B extend is not enough). `veiled.so` is byte-identical to the economics build.
+
+## Venue: turbo on Chainlink Data Feeds (6 Dec, f856003)
+
+Details and tests: `programs/veiled_venue/REPORT.md` "Turbo on Chainlink Data Feeds"; the feeds and the cadence:
+`docs/solana/research/chainlink-devnet.md`.
+
+- **No new account, instruction, argument or error.** `open_round` and `settle_round` read the price account through
+  `turbo/oracle.rs`, which picks the parser by the account's owner: the Pyth receiver (`PriceUpdateV2`, as before)
+  or the Chainlink store `HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny` (`Transmissions`, read directly, no CPI).
+  Any other owner is `TurboBadPriceAccount`.
+- **A Chainlink feed's `feed_id` is its account's own 32 bytes** (the account carries no feed id;
+  `TurboWrongFeedId` otherwise). Its latest round maps to `price = answer`, `conf = 0`, `exponent = −decimals`
+  (≤ 18), `publish_time = timestamp`; every other round rule is shared with Pyth.
+- **Close window floor:** 20 s for a Chainlink feed (`feed_id == price_account`), 60 s for Pyth, 150 s for Pyth
+  BTC/USD. Devnet runs SOL, BTC, ETH and LINK on Chainlink with a 30 s window.
+- **New crate** `crates/veiled-chainlink` (`no_std`, no dependencies), a workspace member and a path dependency of
+  the venue. CI's crate step (`--lib`) does not run its 16 tests in `tests/parse.rs`.
+- **Rounds keep their oracle:** a round copies the price account at open, so rounds opened on Pyth before the switch
+  settle on Pyth.
+- **Upgrade:** `veiled_venue` on devnet on 6 Dec at 07:47 UTC (slot 530,032,839, `646Frt…TB9o`). `veiled` did not
+  change (sha256 `647960af…`, as in the launch build).

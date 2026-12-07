@@ -11,12 +11,14 @@ checked against the code. The parameters that differ between devnet and mainnet 
 | Trader | 0.5 % protocol + 0.5 % creator fee on every buy and sell, 1 % LP fee on a sell, a relayer fee per action | Winning shares redeem at 1 USDC | `veiled_venue` (`market_ops.rs`) |
 | Market creator | A 5 USDC creation fee and the opening liquidity (at least 10 USDC) | The whole creator fee, through the founder LP class; the LP fee on sells; the liquidity back at the end, less the cost of the price move | `market_ops.rs` `create`, `lp_withdraw_split` |
 | Later LP | The liquidity it adds | Its share of the pool and of the sell fees; never the creator fee | `lp_withdraw_split` |
+| Launch pledger | Its pledge, a relayer fee per pledge, withdrawal and exit, and at graduation a 5 % launch fee on each side | Shares of its side and a slice of the founder LP (so a share of the creator and LP fees), paid out once the market is final; a pledge withdrawn before graduation comes back whole | `launch/` (`math.rs`, `execute.rs`), `market_ops.rs` `seed_launch` |
+| Launch proposer | Nothing: the relayer signs and pays `propose_launch` | Nothing | `POST /v1/venue/launches` |
 | Voter | A bond: max(1 USDC, 1 % of the market's collateral) | Bond back, a pro-rata share of the losing bonds, and a pro-rata share of the resolver reward (50 % of the market's fee pot) | `advance.rs` `voter_reward`, `winning_share` |
 | Disputer | 3 × the total bonded | The same as a voter if the committee agrees with it | `instructions/votes.rs` |
 | Evidence sender | A stake per item | Stake back plus `stake·Δ` when its item moved the forecast toward the result; loses `stake·|Δ|` when it moved it away | `evidence/math.rs` |
 | Turbo bettor | 0.5 % of each bet | A pari-mutuel share of the losing side | `turbo/` |
 | Parlay bettor | The stake and a relayer fee | The payout at the margined odds, less a 2 % win fee | `parlay/math.rs` |
-| Operator (Treasury) | AI calls, RPC, hosting, the evidence subsidy, the parlay pool's capital, the relayer's SOL | See the next section | `TREASURY_USDC`, the only place protocol money can go |
+| Operator (Treasury) | AI calls, RPC, hosting, the evidence subsidy, the parlay pool's capital, the relayer's SOL, the rent of each proposed launch and of the market it graduates into, the bonds of its AI and team voter keys | See the next section | `TREASURY_USDC`, the only place protocol money can go |
 
 ## Where the operator's money comes from
 
@@ -27,7 +29,9 @@ Every protocol fee can leave the venue's vault only for `veiled`'s Treasury USDC
    `withdraw_fees`, which refuses a market that is not final, so the voters' half cannot be taken first. Net to
    Treasury: 0.25 % of volume.
 2. **The creation fee**, 5 USDC per market, opens that fee pot. Half pays the market's voters and half goes to
-   Treasury, so every market pays for its own resolution even with no trades. A cancelled market keeps the fee.
+   Treasury, so every market pays for its own resolution even with no trades. A cancelled market keeps the fee. A
+   market that graduates from a launch pays no creation fee: its 5 % launch fee opens the pot instead, split the same
+   way, and `propose_launch` requires the threshold's 5 % to cover the creation fee.
 3. **The relayer fee** on every private action: the action's network cost × 1.2, paid to Treasury. The relayer is
    reimbursed its SOL from it; the 20 % margin is the operator's.
 4. **Turbo**: 0.5 % of each bet, and any stake still unclaimed 30 days after the round, swept by `close_round`.
@@ -37,7 +41,10 @@ Every protocol fee can leave the venue's vault only for `veiled`'s Treasury USDC
    by the permissionless `sweep_evidence_pot`.
 
 The operator's costs are the AI's model calls, RPC and hosting, the evidence subsidies it chooses to fund, and the
-parlay pool's losses when bettors win.
+parlay pool's losses when bettors win. Since 6 Dec 2026 it also pays the rent of every launch proposed through the
+API (the relayer, 818,850 lamports on devnet) and of the market each launch graduates into (the keeper key,
+1,545,000 lamports on devnet); the proposer pays nothing, so the API limits proposals (by default 3 per client IP
+per hour and 20 a day for everyone).
 
 ## One market, worked through
 
@@ -77,6 +84,12 @@ bonds (`winning_share`), and a pro-rata share of the resolver reward (`voter_rew
 The shares add up to the reward exactly, whatever the claim order. With no trades the reward is half the creation fee,
 2.5 USDC for the market's voters; it grows by 0.25 % of the market's volume. A wrong voter loses its bond to the
 correct ones. The AI resolver votes as one ordinary bonded voter, only at confidence ≥ 0.9, and can lose its bond.
+
+On devnet the team's three voter keys fill a market's quorum after the AI's vote, cast by the keeper since 6 Dec
+2026 (`services/keeper/src/team-voter.ts`). They bond and claim like any voter, so on a market nobody else votes on,
+the voters' half of the fee pot goes to keys the operator holds. On market 8937046106035693382 the AI and two team
+keys voted No and each claimed back its 1 mUSDC bond plus a third of the 0.008063 mUSDC resolver reward (1.002687 or
+1.002688; the market predates the creation fee).
 
 ## Evidence pots
 
@@ -118,7 +131,8 @@ mainnet 690,880, 3,048,000, 1,757,680, 1,544,320 and 1,488,440.
 `fee = network cost in SOL × SOL/USD × 1.2`, at least the 0.01 USDC floor. The SOL/USD price is Pyth's, read live
 (`RELAYER_SOL_USD=pyth`: Pyth's Hermes API when `PYTH_API_KEY` is set, else the on-chain account), cached 60 s, with
 the last good price and then 150 as fallbacks; never 0. Devnet's column is `/v1/relayer/fees` on 5 Dec 2026 at 10:10
-UTC.
+UTC. A launch pledge is relayed as a turbo bet and a withdrawal or exit as a turbo claim (the same action codes), so
+they pay the `turbo_bet` and `turbo_claim` fees; `/v1/relayer/fees` has no launch rows of its own.
 
 | Action | Devnet, SOL $57.21 | Mainnet, SOL $70 | Mainnet, SOL $150 |
 |---|---|---|---|
@@ -148,8 +162,10 @@ measurements:
 | Resolution vote | ≈ $0.05 |
 | A market with 5 evidence items | ≈ $0.40–0.50 |
 
-Treasury's half of the creation fee, 2.5 USDC, covers this several times over. The resolver caps model calls per hour
-and per day, so the cost per day is bounded whatever the traffic.
+Treasury's half of the creation fee, 2.5 USDC, covers this several times over. On devnet a market the team voters
+complete adds a call like the resolution vote, without the evidence: the team's own reading of the rules and the
+source, asked again after 30 minutes while it is unsure (every 5 minutes in the last 3 hours). The resolver caps
+model calls per hour and per day, so the cost per day is bounded whatever the traffic.
 
 ## Parameters
 
@@ -157,6 +173,8 @@ and per day, so the cost per day is bounded whatever the traffic.
 |---|---|---|---|
 | Protocol / creator / LP fee | 50 / 50 / 100 bps | same | timelocked config |
 | Creation fee | 5 USDC | 5 USDC | `set_creation_fee` (immediate, ≤ 100 USDC) |
+| Launch fee | 5 % of each side, at graduation | same | program constant (`LAUNCH_FEE_BPS`) |
+| Launch threshold / pledge / smaller side | ≥ 100 / ≥ 1 USDC / ≥ 5 % of the pledges | same | program constants (`launch/constants.rs`) |
 | Minimum liquidity / trade | 10 / 0.1 USDC | same | timelocked config |
 | Vote bond | max(1 USDC, 1 % of collateral) | same | timelocked config |
 | Resolver reward | 50 % of the fee pot | same | timelocked config |
@@ -176,6 +194,8 @@ and per day, so the cost per day is bounded whatever the traffic.
   is not built.
 - **The nullifier rent** makes small private trades expensive. It is the price of the privacy design: two accounts
   per action that can never be closed.
-- **The committee and the admin are operator keys on devnet**, so a disputed market is decided by the operator.
+- **The committee and the admin are operator keys on devnet**, so a disputed market is decided by the operator. So
+  are the AI's key and the team's three voter keys: a market nobody else votes on is decided by the operator's keys,
+  and its voters' reward is paid to them.
 - **Markets created before the economics upgrade** (5 December 2026) keep the old LP rule: their creator fee is shared
   by every LP unit.

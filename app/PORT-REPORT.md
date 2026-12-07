@@ -1,5 +1,8 @@
 # NEAR → Solana port of `app/`: report
 
+> Record of the app's port from NEAR (2–3 Dec 2026), kept as written. For the app as it is now, see the
+> [README](../README.md).
+
 Branch `port/app`, worktree `wt/app`. Only `app/**` was edited. Nothing is committed. This report follows
 `briefs/app-port.md` § Report and `briefs/app-port-cont.md` step 6.
 

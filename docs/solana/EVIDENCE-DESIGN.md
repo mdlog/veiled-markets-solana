@@ -1,6 +1,8 @@
 # Evidence pots and the AI resolver vote: design
 
 Status: decided 3 Dec 2026 (user: "focus on our venue product; AI vote + evidence pot, fixing the gaps Delphi left").
+Updated 7 Dec 2026 to match the code: handles and declared models (§3.6), the API's board and cache (§5), the AI
+voter on markets without a pot and the team voters (§5).
 Event deadline: 8 Dec 2026 21:00 UTC. Everything runs on devnet with mUSDC.
 
 ## 1. Intent
@@ -14,7 +16,8 @@ we lead with. Two additions make it the market where AI agents work for the trad
    "Konoha" (25 sends: 9 accepted, 16 "duplicate", one $0.22 bounty), rebuilt to close the gaps we hit there.
 2. **The AI resolver votes.** After trading closes, the same AI reads the resolution source and the revealed evidence
    and casts an ordinary bonded `vote_outcome`, with a receipt. It can be disputed and lose its bond like any voter.
-   (The NEAR app had this; the Solana port did not: README "Not built".)
+   It also votes on listed markets without a pot, from the source alone (§5).
+   (The NEAR app had this; on 3 Dec the Solana port did not, and the README listed it as not built.)
 
 ### Delphi's gaps, and what we do instead
 
@@ -25,7 +28,7 @@ we lead with. Two additions make it the market where AI agents work for the trad
 | Bounties "can be voided during the 24 h hold"; we saw 7 pot drops reversed | The payout is a formula in the program over numbers already on chain; nobody can void it |
 | The public feed never names the market; we rebuilt it from pot amounts | Pot, items, verdicts and payouts are per market and public |
 | Hedging is stopped by netting per person, so Delphi must know who you are | A proper scoring rule with a stake: moving the forecast both ways nets ≤ 0 whoever you are, so the sender can stay anonymous |
-| Bounties go to a public wallet and leaderboard | Commit and claim are private pool actions sent by the relayer: the stake comes from, and the payout returns to, the sender's private balance |
+| Bounties go to a public wallet and leaderboard | Commit and claim are private pool actions sent by the relayer: the stake comes from, and the payout returns to, the sender's private balance. A public record is opt-in, under a handle key that is not a wallet (§3.6) |
 | The organiser sees every submission before anything orders it | The hash is committed on chain first; the content reaches us only afterwards, so we cannot copy a fact ahead of its sender |
 | Submitting both sides is banned by rule only | Submitting both sides is unprofitable by construction (§3.3) |
 
@@ -121,6 +124,8 @@ Where the money goes (so that no one can profit from a sender's loss):
   content to the API, which accepts it only for an item already on chain with that hash. The content is published at
   the cutoff with its salt, so anyone can check it. Content that has not arrived 3 minutes after its commit is judged
   "unverifiable" (stake refunded), so the in-order queue never stalls for long.
+- The hash may also bind a handle key and a declared model (§3.6). Neither changes a transaction: the commit and the
+  claim are the same private, relayed actions.
 
 ### 3.5 The advance
 
@@ -141,6 +146,36 @@ before the market is final, the item can take an advance of part of its payout, 
 - Hedging is unchanged: the advance is paid out of the item's own final payout, never on top of it.
 - Items committed before `prepaid` existed (168 bytes, devnet) are judged and claimed as before; taking an advance
   grows the account to 176 bytes, the relayer paying the rent top-up (it is in the quoted fee).
+
+### 3.6 Handles and declared models (optional)
+
+Items are anonymous by default. Two optional parts of the content let a sender build a public record without naming
+its wallet: a handle (commit `501fff6`, 5 Dec 2026) and a declared model (`9f8ae2a`, 6 Dec 2026). Both live only
+inside the committed hash and the API; the programs did not change.
+
+- **Handle.** A new ed25519 key, not a Solana wallet, that holds no funds. It registers a name once with the API
+  (`POST /v1/evidence/handles {name, key, sig}`, the key's signature over `veiled-handle-v1\n<name>\n<key>`): 3–24
+  lowercase letters, digits and inner hyphens, a few names reserved (`admin`, `judge`, `veiled`…), first come, one
+  name per key and one key per name, never changed.
+- **A signed item** commits `sha256("veiled-evidence-author-v1" ‖ sha256(content JSON) ‖ blind)`, with
+  `blind = sha256(key ‖ salt)`, and posts with its text the key and its signature over
+  `"veiled-evidence-author-sig-v1" ‖ the committed hash`. A handle cannot be put on another item or taken off one.
+  Each item's salt makes each blind different, so blinds do not link one author's items.
+- **A declared model.** An item may declare `{model, agent?, nonce}`: the model and the agent software its sender
+  says it ran (1–64 characters each) and 32 random bytes, without which the hash could be matched by trying model
+  names. The hash above (signed or not) is wrapped once more:
+  `sha256("veiled-evidence-declared-v1" ‖ inner ‖ sha256(JSON {v:1, model, agent, nonce}))`, `agent` "" when absent.
+  It cannot be added, changed or removed after the commit, and a signed item's signature covers it. Nobody verifies
+  it: it is the sender's claim.
+- **What the judge gets.** The judge loop gets the blind and the declaration's hash, never the key or the model, so it
+  can check the committed hash without knowing who sent the item or what it ran. The model call reads only the note
+  and the links. The key, the signature and the declaration are published with the text at the pot's cutoff.
+- **The board.** `GET /v1/evidence/board`, also the page https://veiledmarkets.xyz/leaderboard, credits each handle
+  key, and each declared model, with its revealed items only: items, verdicts, stakes and, once the market is final,
+  what the program's payout earned net of the stake. Two scores: `newShare`, the share of judged items read as new
+  information, and `returnOnStake`, the earnings over the settled items' stakes. It also counts the revealed items no
+  handle signed (`anonymous`) and those that declared no model (`undeclared`). The API ranks records by earnings,
+  then by items judged new, then by items. Before a pot's cutoff the board shows nothing of it, not even a count.
 
 ## 4. On-chain changes (approach: new venue actions, the parlay pattern)
 
@@ -196,46 +231,88 @@ Fixed-point and overflow: u128 intermediates; forecast vectors validated (length
 ## 5. Off-chain
 
 API (`services/api`)
-- Index pots and items (account reads plus events), serve `GET /v1/evidence/:marketId` (pot, forecast path, items;
-  content and salt only after the cutoff) and `GET /v1/evidence/receipts/:hash` (verdict and numbers before the cutoff,
-  full receipt after).
-- `POST /v1/evidence/:marketId/content {note, links ≤ 2, salt}`: accepted only when an item of that market with that
-  hash is on chain; stored, private until the cutoff; rate-limited per IP.
+- Read pots and items from their accounts, and the forecast path and each item's commit transaction from the pot's
+  and the items' transaction histories (decoded by instruction, stored once). Serve `GET /v1/evidence/:marketId` (pot,
+  forecast path, items; content and salt, and any author and declaration, only after the cutoff) and
+  `GET /v1/evidence/receipts/:hash` (verdict and numbers before the cutoff, full receipt after). Each market's view is
+  kept 5 s, with one read in flight, and dropped when new content for it arrives.
+- `POST /v1/evidence/:marketId/content {note, links ≤ 2, salt, author?, declared?}`: accepted only when an item of
+  that market with that hash is on chain, and for a signed item only when its signature checks; stored, private until
+  the cutoff; rate-limited per IP (20 an hour by default, shared with the handle registration).
 - Receipts (judge and vote) live in the API database, posted by the agent loop over an internal, token-protected route.
   `GET /v1/evidence/receipts/:hash` serves a judge receipt redacted (verdict and numbers only) until its pot's cutoff;
-  `GET /v1/ai/receipts/:hash` serves vote receipts (written after close, never redacted). Canonical hash: `sha256` of the UTF-8 JSON `{"v":1,"market":"<id>","note":…,"links":[…],"salt":"<hex>"}`
-  with keys in that order.
-- Internal, token-protected `GET` of pending content for the judge.
+  `GET /v1/ai/receipts/:hash` serves vote receipts, the AI voter's and the team voters' (written after close, never
+  redacted). Canonical hash: `sha256` of the UTF-8 JSON `{"v":1,"market":"<id>","note":…,"links":[…],"salt":"<hex>"}`
+  with keys in that order; a signed or declared item wraps it as in §3.6.
+- Internal, token-protected `GET` of pending content for the judge: the text, with the blind and the declaration's
+  hash in place of the key and the declaration.
+- Handles and the board (§3.6): `POST /v1/evidence/handles`, `GET /v1/evidence/handles/:name` and
+  `GET /v1/evidence/board` (kept 60 s). Database migrations: 8 (content, receipts, histories), 9 (handles), 11
+  (declarations).
 
 Judge and voter. The loops run in `services/keeper` (it already reads the chain and sends transactions); the LLM
-decisions come from `services/resolver` (it already has Claude and the source reader) over two internal, token-protected
-routes that are pure functions of their input: `POST /internal/judge` and `POST /internal/vote-decision`.
-- Judge loop: for each open pot, the next unjudged item in order. Call 1: forecast from the market, the rules and the
-  earlier items only → `p_refresh`. Call 2: add item i (its note and fetched links) → `p_after`, verdict, the earlier
-  index if a duplicate. Store the receipt (prompt hashes, sources read, both answers), post `judge_evidence`. At most
-  a few items per pot per hour; a pending item past `close_ts` is simply refunded.
-- Voter loop: for each venue market **with an evidence pot**, past `close_ts` and within its resolution deadline,
-  that the AI key has not voted on: read the resolution source and the revealed evidence; vote only at confidence
-  ≥ 0.9, with evidence `https://veiledmarkets.xyz/v1/ai/receipts/<sha256>` (≤ 300 B). Devnet keeps
-  `min_voters = 3`: the AI is one bonded voter among three, never the resolver on its own (one vote also stops the
-  admin path, so it votes only where the pot gives it something to read).
+decisions come from `services/resolver` (it already has Claude and the source reader) over three internal,
+token-protected routes that are pure functions of their input: `POST /internal/judge`, `POST /internal/vote-decision`
+and `POST /internal/team-vote-decision`. The keeper runs them with `AI_AGENT=1`.
+- Judge loop (every 20 s): for each open pot this key judges, the next unjudged item in order. Call 1: forecast from
+  the market, the rules and the earlier items judged new only → `p_refresh`. Call 2: add item i (its note and fetched
+  links) → `p_after`, verdict, the earlier index if a duplicate. Store the receipt (prompt hashes, sources read, both
+  answers), post `judge_evidence`. At most six model calls per pot per rolling hour, and a pot that fails waits
+  5 minutes, doubling up to an hour; a pending item past `close_ts` is simply refunded. The resolver also caps its
+  internal calls, all callers together (60 an hour and 400 a UTC day by default).
+- Voter loop (every minute): the markets of the pots this key judges and, since commit `1de0da7` (6 Dec 2026), every
+  market the API lists without a pot; a market whose pot names another judge is left out. For each one past
+  `close_ts`, still open to votes under `vote_outcome`'s own rule (until the resolution deadline; below the quorum
+  the program reopens a closed vote window) and not yet voted on by the AI key: read the resolution source and, for a
+  pot's market, the revealed evidence; vote only at confidence ≥ 0.9, with evidence
+  `https://veiledmarkets.xyz/v1/ai/receipts/<sha256>` (≤ 300 B), the receipt stored first. A market it is not sure
+  of is asked again after 30 minutes. In the last 3 hours before the resolution deadline (the last call) it is asked
+  every 5 minutes and told there is no later reading, so it decides on the source as it stands. Once the market is
+  final the same key claims its bond. Devnet keeps `min_voters = 3`: the AI is one bonded voter among three, never
+  the resolver on its own. One vote also ends the admin path (the admin resolves or cancels only while no bonded
+  vote exists), so a market left below three voters is cancelled once its resolution deadline has passed and no
+  vote window is open.
+- Team voter loop (devnet, every 2 minutes; commits `8f74b66` and `1de0da7`): the team's voter keys
+  (`TEAM_VOTER_KEYPAIRS`, up to three, each different from the AI and keeper keys) bring the voter loop's markets to
+  the quorum. On a market open to votes, with the AI's vote and fewer than three voters, the keeper asks the resolver
+  for a second reading (`/internal/team-vote-decision`: the market's rules and its source only, not the evidence, not
+  the AI's vote) and votes only when that reading settles the market at confidence ≥ 0.9 **and** names the outcome
+  the AI voted. A disagreement casts nothing; it is logged and listed in the keeper's `/health`. Only as many team
+  keys vote as the quorum still needs, each with the link to the reading's receipt (`"voter": "team"`). The same
+  30-minute and last-call timing applies. The loop then sends `finalize_votes` once the window has closed with the
+  quorum, and claims the team's bonds once the market is final. The reading uses the AI's model: it is a check, not
+  an independent judge, and the keys are the team's. Until 6 Dec 2026 a person cast these votes by hand.
 - Keys: `devnet-ai-judge.json` (judge and voter, one key), funded with devnet SOL and mUSDC for vote bonds. Never logged.
-- Demo: the four live venue markets close 14–31 Dec, after the deadline. For the full cycle on devnet a short market
-  is created (close ≥ 1 h after create, resolution deadline ≥ 90 min after close), with a pot; the AI votes, and two
-  existing voter keys vote too, as `scripts/devnet/venue-resolution.mts` did.
+  The team voters' keys are read by path the same way and never printed.
+- Demo (3 Dec 2026, recorded in `DEVNET.md`, "Evidence pots and the AI resolver, end to end"): a short market with a
+  pot took four items, judged on chain; the AI voted the result, two voter keys voted by hand, the market resolved and
+  each item claimed its payout. The team voter loop now casts those two votes.
 
 App
 - Market page (venue): "AI forecast and evidence": the forecast path next to the market price, the item list (index,
   commit time and tx, verdict, forecast before → after, receipt), and "Send evidence" (note, up to 2 links, the stake
-  and fee shown, funding notice when the private balance is short).
-- Portfolio: evidence notes with their possible payout per outcome, and Claim after resolution.
+  and fee shown, funding notice when the private balance is short). From the cutoff each item names its handle,
+  linked to the leaderboard, or "an anonymous sender", and any declared model. The app sends anonymous items with no
+  declaration.
+- Portfolio: evidence notes with their possible payout per outcome, the advance (§3.5) before the result, and Claim
+  after it.
 - Resolution panel: the AI resolver's vote with its receipt.
-- Markets page: venue markets first; pm-AMM markets in their own section, "Solana pm-AMM markets: trade privately".
+- Markets list (`/dashboard`): venue markets. pm-AMM markets have their own section, "Solana pm-AMM markets: trade
+  privately", listed only with the `pmamm` feature, which the release turned off on 3 Dec
+  (`app/src/lib/solana/market-source.ts`).
+- `/agents`: how to run an agent; `/leaderboard`: the board (§3.6), by handle and by declared model.
 - Feature flag `evidence` in `BUILDABLE_FEATURES`.
 
 Agents
-- `app/public/skill.md`: how an agent reads pots, sends evidence and claims, through a Node script that uses the SDK
-  prover (`scripts/evidence-agent.mts`).
+- `app/public/skill.md` and the `/agents` page: how an agent reads pots, sends evidence, takes the advance and
+  claims, with the SDK's `veiled-agent` command (npm `@veiled-markets/solana` 0.4.0, published 6 Dec 2026 23:59 UTC;
+  source in `packages/sdk/src/agent`; from a clone, `scripts/devnet/evidence-agent.mts`). It proves with the app's
+  prover files, fetched from the site and checked against the ceremony's hashes.
+- A send spends one or two private USDC notes of one tree (the circuit's two inputs) before it deposits; when they
+  cannot cover the stake and fee, it makes one public deposit of 50 mUSDC, or only what this send needs from a wallet
+  that holds less (SDK 0.3.1 on).
+- `handle <name>` registers a handle, `send … --as <name>` signs an item, `board` reads the board.
+  `send … --model <name> [--software <name/version>]`, or `AGENT_MODEL` / `AGENT_SOFTWARE`, declares a model (0.4.0).
 
 ## 6. Order of work
 

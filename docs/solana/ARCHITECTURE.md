@@ -1,6 +1,7 @@
 # Veiled Markets on Solana — Architecture and interface contracts (v1)
 
-Status: locked 2026-12-02 for the build. Product scope: `PRD.md`. Evidence for every number here:
+Status: locked 2026-12-02 for the build. §1–§11 were brought up to the code on 2026-12-07; §12 keeps the dated
+record of every change since the lock. Product scope: `PRD.md`. Evidence for every number here:
 `spikes/solana-zk/README.md`, `spikes/pmamm-cpi/README.md`, `research/03-feasibility-compliance.md`.
 Any change to a section marked **CONTRACT** must be agreed by every workstream that consumes it and recorded in
 §12 (change log). Everything else is the owning workstream's call.
@@ -8,11 +9,17 @@ Any change to a section marked **CONTRACT** must be agreed by every workstream t
 ## 1. Repository layout
 
 ```
-solana/              Anchor workspace: programs/veiled (the program), tests (Rust, LiteSVM/Mollusk + pm-AMM .so)
+solana/              Anchor workspace: programs/veiled (the note pool), programs/veiled_venue (the venue), crates
+                     veiled-fpmm / veiled-pyth / veiled-chainlink, IDLs, LiteSVM tests with the pm-AMM and p-token .so
 circuits/            spend_v2.circom, circuit tests, build + ceremony scripts, exported vk for the program
-packages/sdk/        TypeScript SDK (ESM) shared by web, services and e2e tests
-services/api/        Node 22 service: relayer, indexer, screening, market + radar API
-web/                 Frontend (Vite, React, TypeScript)
+packages/sdk/        TypeScript SDK (ESM) shared by the app, services, scripts and e2e tests; on npm as
+                     @veiled-markets/solana, with the veiled-agent command
+services/api/        Node 22 service: relayer, indexer, screening, market, venue and evidence API
+services/keeper/     Node 22 service: turbo rounds, launch graduation, the AI judge and voter, the team voters
+services/resolver/   Node 22 service: AI drafting, review, source check, market standards, the AI's model calls
+app/                 The live frontend (Vite, React, TypeScript): the pre-hackathon NEAR UI ported to Solana
+web/                 The first Solana frontend (2 Dec), superseded by app/
+deploy/railway/      The Railway deployment kit; scripts/ holds devnet, e2e and deploy scripts
 docs/solana/         Product, architecture, runbooks, trust model
 spikes/              Evidence from 2 Dec (read-only reference)
 ```
@@ -23,15 +30,18 @@ folders left the branch on 5 Dec 2026. Code reused from it says so in its first 
 Build caches go on the external drive (`/home` is nearly full): `CARGO_TARGET_DIR` and `node_modules` under
 `/media/mdlog/mdlog/build-cache/veiled-solana/<workstream>/` (symlink `node_modules` if needed, as the NEAR repo did).
 
-Toolchain: Rust 1.95 (host) / `cargo-build-sbf` 3.1.14 (platform-tools v1.52), `anchor-lang` 1.2.2,
-Node 22, circom 2.1.x + snarkjs 0.7.5, circomlib 2.0.5. Cluster for v1: **devnet**.
+Toolchain: `cargo-build-sbf` 3.1.14 with platform-tools v1.58 (SBPFv3 builds, which devnet requires since 2 Dec;
+`solana/scripts/build.sh`), Rust 1.98.1 for the LiteSVM tests (`solana/scripts/test.sh`), `anchor-lang` 1.2.2,
+Node 22, circom 2.2.3 + snarkjs 0.7.5, circomlib 2.0.5. Cluster for v1: **devnet**.
 
 ## 2. External programs and constants (CONTRACT)
 
 | Name | Value |
 |---|---|
 | Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (keypair outside the repo, `build-cache/veiled-solana/keys/`) |
+| Venue program `veiled_venue` | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (`VENUE_PROGRAM_ID` in `veiled`: the only CPI target of actions 5–17) |
 | pm-AMM program (devnet + mainnet) | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
+| Turbo oracles (owners the venue reads) | Chainlink Data Feeds store `HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny`; Pyth receiver `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ` |
 | Devnet collateral (mUSDC, 6 dp) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
 | pm-AMM DAO fee owner | `4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph` (devnet ATA for mUSDC `8b3zL2mX…m7Dp`, see spike README) |
 | SPL Token | `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA` (p-token on clusters) |
@@ -60,6 +70,14 @@ and a withdrawal can only pay the wallet whose `origin` the notes carry (B1, §7
 |---|---|---|---|---|
 | 1 | private USDC balance | 1 | 0 | micro-USDC |
 | 2 | outcome shares | pm-AMM `market_id` (u64) | 1 = YES, 2 = NO | outcome token base units |
+| 3 | venue LP | venue market id | LP class: 0 regular (LP_ADD), 1 founder (MKT_CREATE) | LP units |
+| 4 | turbo stake, or launch pledge | round asset id, or the launch's market id | 1 = UP / Yes, 2 = DOWN / No | micro-USDC staked |
+| 5 | parlay ticket | ticket asset id | 0 | the ticket's payout |
+| 6 | venue shares | venue market id | outcome 1–4 | shares |
+| 7 | evidence item | item id | 0 | the stake |
+
+Kinds 3–7 came with the venue (§5.5, NEAR-PORT §2.2, EVIDENCE-DESIGN §3.4). The circuit did not change: the program
+derives every kind, asset and sub from the action and the venue account, never from the caller.
 
 Memo (per leaf, opaque on chain, ≤ 96 bytes): `iv(12) || AES-256-GCM(key, plaintext) || tag(16)` with
 `key = HKDF-SHA256(ikm = sha256(walletSignature), salt = "veiled", info = "memo-v2", 32)`.
@@ -69,7 +87,8 @@ A wallet finds its notes by trial-decrypting memos (the indexer serves them in o
 
 ## 4. Circuit `circuits/spend_v2.circom` (CONTRACT)
 
-Changes from `near/circuits/spend.circom`: origin binding, minted-note binding, origin reveal for withdrawals.
+Changes from `near/circuits/spend.circom` (at the tag `pre-solana-hackathon`): origin binding, minted-note binding,
+origin reveal for withdrawals.
 Everything else (two inputs of the same (kind, asset, sub), dummy second input with amount 0, 128-bit ranges,
 change for the same owner) is unchanged.
 
@@ -101,15 +120,16 @@ program/SDK tests (deposit + buy + sell + redeem + withdraw proofs against a kno
 
 ## 5. Program `veiled` (CONTRACT for accounts, instructions, events)
 
-Anchor 1.2.2. Proof format on chain: `A(negated, 64) || B(128, c1||c0 per coordinate) || C(64)`, big-endian
-(conversion as in `spikes/solana-zk/native`). Verification via `groth16-solana` 0.3.1 with the v2 vk.
+Anchor 1.2.2. Proof format on chain: 128 B, `A (negated, compressed G1, 32) || B (compressed G2, x.c1 || x.c0, 64) ||
+C (compressed G1, 32)`, big-endian, decompressed on chain with canonical checks (§12, "compressed proof"; it was the
+256 B uncompressed form until then). Verification via `groth16-solana` 0.3.1 with the v2 vk.
 
 ### 5.1 Accounts and seeds
 
 | Account | Seeds | Contents |
 |---|---|---|
-| Config | `["config"]` | admin, guardian, screening_signer (ed25519 pubkey), usdc_mint, pmamm_program, dao_usdc, tree, authority + bump, pool_usdc, treasury_usdc, min_fee, max_deposit, wallet_cap_24h, tvl_cap, tvl, deposits_paused, cluster u8, version u8 |
-| Tree | `["tree"]` | zero-copy: next_index u64, filled[20], roots[128], root_index |
+| Config | `["config"]` | version u8, cluster u8, bump, authority_bump, admin, pending_admin, guardian, screening_signer (ed25519 pubkey), usdc_mint, pmamm_program, dao_usdc, authority, pool_usdc, treasury_usdc, active_tree u32, min_fee, max_fee, min_deposit, max_deposit, wallet_cap_24h, tvl_cap, max_buy_bps u16, attestation_max_ttl, deposits_paused, pending_eta, pending (the timelocked change, §12 F-04) |
+| Tree | `["tree", id u32 LE]` | zero-copy, 66,880 B: next_index u64, root_index u64, id u32, pad, filled[20], zeros[21], roots[2048] (§12 F-02, F-03) |
 | Authority | `["authority"]` | system-owned, data-less; signs every pm-AMM CPI and owns pool token accounts |
 | Pool USDC | `["usdc"]` | token account, owner = Authority (note backing only) |
 | Treasury USDC | `["treasury"]` | token account, owner = Authority (curated-market liquidity, creator fees, protocol fees) |
@@ -118,41 +138,50 @@ Anchor 1.2.2. Proof format on chain: `A(negated, 64) || B(128, c1||c0 per coordi
 | Nullifier | `["nf", nullifier]` | empty; existence = spent (canonical bump only) |
 | Depositor | `["dep", wallet]` | window_start i64, amount_in_window u64 |
 
+The venue's accounts (VenueConfig, its vault, markets, votes, turbo feeds and rounds, launches, parlay tickets,
+evidence pots and items) are in `solana/programs/veiled_venue/REPORT.md`.
+
 ### 5.2 Instructions
 
 | Instruction | Signer(s) | Effect |
 |---|---|---|
-| `initialize(params)` | admin | create Config, Tree, Authority, Pool USDC, Treasury USDC |
-| `update_config(params)` | admin | caps, fees, screening_signer, guardian, admin (two-step: `propose_admin` / `accept_admin`) |
+| `initialize(params)` | admin, who must be the program's upgrade authority | create Config, Authority, Pool USDC, Treasury USDC (tree 0 comes from `advance_tree(0)`) |
+| `advance_tree(id)` | anyone (payer) | create or grow tree `id` by 10,240 B; 7 calls make a tree. `id = 0` after `initialize`, `id = active + 1` once the active tree is nearly full (§12 F-02) |
+| `update_config(update)` | admin | immediate: guardian, min_deposit, max_deposit, wallet_cap_24h, tvl_cap, max_buy_bps, dao_usdc |
+| `propose_config(update)` / `apply_config()` / `cancel_config()` | admin | timelocked: screening_signer, attestation_max_ttl, min_fee, max_fee (§12 F-04) |
+| `propose_admin` / `accept_admin` | admin, then the new admin | two-step admin transfer |
 | `set_deposits_paused(bool)` | guardian or admin | pause/unpause deposits only (withdrawals and trades never pausable) |
-| `register_market()` | anyone (payer) | checks the pm-AMM market (owner, collateral mint = config, not resolved, end_ts in the future), creates MarketRecord + pool YES/NO |
-| `set_market_listed(bool)` | admin | delist a market for new buys (sells/redeems always allowed) |
-| `deposit(amount, inner, memo)` | depositor | requires an Ed25519 screening attestation instruction immediately before (§7); enforces caps; transfers USDC to Pool USDC; `commitment = P(1,1,0,amount,P(inner, origin(depositor)))`; inserts (commitment, 0) |
-| `transact(nf1, nf2, args)` | relayer (fee payer) | one private action: BUY, SELL, REDEEM, WITHDRAW (§5.3) |
+| `register_market()` | anyone (payer; the relayer in practice) | checks the pm-AMM market (canonical PDA, collateral mint = config, not resolved, end_ts in the future), creates MarketRecord + pool YES/NO; unlisted unless curated (§12 F-05) |
+| `set_market_listed(bool)` | admin | list or delist a market for new buys (sells/redeems always allowed) |
+| `deposit(amount, inner, memo)` | depositor | requires an Ed25519 screening attestation instruction immediately before (§7); enforces caps; transfers USDC to Pool USDC; `commitment = P(1,1,0,amount,P(inner, origin(depositor)))`; inserts (commitment, 0) into the active tree |
+| `transact(nf1, nf2, args)` | relayer (fee payer) | one private action: BUY, SELL, REDEEM, WITHDRAW (§5.3), or a venue action 5–17 (§5.5) |
 | `settle()` | anyone | after pm-AMM resolution: CPI `claim_winnings` for the pool's whole position; sets settled + winning_side |
 | `create_curated_market(params)` | admin | CPI pm-AMM `initialize_market` (authority = Authority PDA) + `deposit_liquidity` from Treasury; registers the market with curated = true |
 | `resolve_curated_market(side)` | admin | CPI pm-AMM `resolve_market` for a curated market after expiry |
-| `withdraw_treasury(amount, to)` | admin | move treasury funds (never Pool USDC) |
+| `withdraw_treasury(amount)` | admin | move treasury funds to the account `to` (never Pool USDC or the Treasury itself) |
 
 ### 5.3 `transact`
 
-`TransactArgs { proof[256], root[32], change_commitment[32], out_amount u64, action u8, side u8, min_output u64,
-fee u64, mint_owner_blind[32], reveal_origin u8, origin_out[32], valid_until i64, recipient Pubkey, new_memo bytes,
-change_memo bytes }`, nullifiers passed as separate args first (as in the spike).
+`TransactArgs { proof[128], root[32], tree_id u32, change_commitment[32], out_amount u64, action u8, side u8,
+min_output u64, fee u64, mint_owner_blind[32], reveal_origin u8, origin_out[32], valid_until i64, recipient Pubkey,
+new_memo bytes, change_memo bytes }`, nullifiers passed as separate args first (as in the spike).
 
-Checks common to every action: nf1 ≠ nf2; root known; `fee ≥ min_fee`; `now ≤ valid_until`; public inputs rebuilt
-by the program (kind/asset/sub derived from action + MarketRecord, never taken from the caller); proof verifies;
-nullifier PDAs created (fails if spent).
+Checks common to every action: nf1 ≠ nf2; root known in `input_tree` (tree `tree_id`); `min_fee ≤ fee ≤ max_fee`;
+the fee account is Treasury USDC; `now ≤ valid_until ≤ now + 3,600`; public inputs rebuilt by the program
+(kind/asset/sub derived from the action and the MarketRecord or venue account, never taken from the caller); proof
+verifies; nullifier PDAs created (fails if spent); new leaves go into the active tree.
 
 | action | spends (kind, asset, sub) | reveal_origin | effect | minted leaf |
 |---|---|---|---|---|
-| 1 BUY | (1, 1, 0) | 0, origin_out = 0 | swap `out_amount − fee` USDC → side via pm-AMM (min_output), fee to relayer | shares note (2, market_id, side, delta of pool side account) |
+| 1 BUY | (1, 1, 0) | 0, origin_out = 0 | swap `out_amount − fee` USDC → side via pm-AMM (min_output), fee to Treasury USDC | shares note (2, market_id, side, delta of pool side account) |
 | 2 SELL | (2, market_id, side) | 0 | swap `out_amount` shares → USDC (min_output), fee from proceeds | USDC note (1, 1, 0, got − fee) |
 | 3 REDEEM | (2, market_id, side) | 0 | settles inline if needed; side must be the winner; 1 share = 1 micro-USDC | USDC note (1, 1, 0, out_amount − fee) |
 | 4 WITHDRAW | (1, 1, 0) | 1 | requires `origin_out == origin(recipient)` and a fresh screening attestation for `recipient`; pays `out_amount − fee` to the recipient's USDC ATA | none (inserts (change, 0)) |
 
-Listed check: BUY requires `listed`; SELL/REDEEM/WITHDRAW never blocked. Market expiry: the relayer refuses BUY/SELL
-after `end_ts` (pm-AMM would revert).
+Listed check: BUY requires `listed`, and `out_amount − fee ≤ max_buy_bps × the market vault's USDC / 10,000`
+(§12 F-05); SELL/REDEEM/WITHDRAW never blocked. Market expiry: the relayer refuses BUY/SELL after `end_ts` (pm-AMM
+would revert). Since 3 Dec the app lists no pm-AMM market and sends no new BUY; SELL and REDEEM of held shares still
+work.
 
 Accounting invariant (tested): Pool USDC balance ≥ USDC backing of all unspent kind-1 notes; Pool YES/NO balances ≥
 unspent kind-2 notes of that market and side (until settlement). Creator fees of curated markets go straight to
@@ -162,14 +191,55 @@ pm-AMM pays the creator half there inside the same CPI and Pool USDC holds only 
 ### 5.4 Events
 
 ```
-Deposited   { index u64, commitment [32], amount u64, depositor Pubkey, memo bytes, root [32] }
-Leaves      { index u64, left [32], right [32], action u8, market Pubkey, side u8, minted_amount u64,
-              root [32], memo_a bytes, memo_b bytes }          // right = 0 for WITHDRAW
-Withdrawn   { recipient Pubkey, amount u64, fee u64 }
+Deposited   { tree u32, index u64, commitment [32], amount u64, depositor Pubkey, memo bytes, root [32] }
+Leaves      { tree u32, index u64, nf1 [32], nf2 [32], left [32], right [32], action u8, market Pubkey, side u8,
+              minted_amount u64, root [32], memo_a bytes, memo_b bytes }   // right = 0 for WITHDRAW
+Withdrawn   { nf1 [32], nf2 [32], recipient Pubkey, amount u64, fee u64 }
 Settled     { market Pubkey, winning_side u8, amount u64 }
 MarketRegistered { market Pubkey, market_id u64, curated bool }
 ConfigChanged    { field string }
+ConfigProposed   { update TimelockedUpdate, eta i64 }
+TreeAdvanced     { tree u32 }
 ```
+
+`Deposited`, `Leaves`, `Withdrawn` and `Settled` are self-CPI events (`emit_cpi!`, §12); the rest are log events.
+For a venue action, `market` in `Leaves` is the venue account. The venue's own events are in its IDL
+(`solana/idl/veiled_venue.json`).
+
+### 5.5 Venue actions 5–17 (added 2–6 Dec)
+
+For actions 5–17 `transact` calls `veiled_venue::execute(VenueCall { action, amount_in, side, min_output, extra })` by
+CPI, with the Authority PDA as signer, and reads back `VenueResult { minted, usdc_out }`. It passes four optional
+accounts after the pm-AMM ones (`venue_market`, `venue_program`, `venue_config`, `venue_vault`); parlays add
+`[ParlayGlobals, leg 1 … n]` and evidence `[EvidencePot, Market]` as remaining accounts. `TransactArgs` and the
+circuit did not change.
+
+| action | venue account | spends | mints |
+|---|---|---|---|
+| 5 MKT_BUY | Market | (1, 1, 0) | (6, market id, outcome) |
+| 6 MKT_SELL, 7 MKT_REDEEM, 8 MKT_REFUND | Market | (6, market id, outcome) | USDC |
+| 9 LP_ADD | Market | (1, 1, 0) | (3, market id, 0) |
+| 10 LP_WITHDRAW | Market | (3, market id, class) | USDC |
+| 11 MKT_CREATE | the new Market | (1, 1, 0) | (3, market id, 1): the creator's founder LP |
+| 12 TURBO_BET | TurboRound, or a Launch (a pledge) | (1, 1, 0) | (4, id, side) |
+| 13 TURBO_CLAIM | TurboRound; a Launch (a withdrawal) or its launched Market (an exit) | (4, id, side) | USDC |
+| 14 PARLAY_BUY | the new Ticket | (1, 1, 0) | (5, ticket asset id, 0) of the payout |
+| 15 PARLAY_CLAIM | Ticket | (5, ticket asset id, 0) | USDC |
+| 16 EVIDENCE_COMMIT | the new EvidenceItem | (1, 1, 0) | (7, item id, 0) of the stake |
+| 17 EVIDENCE_CLAIM | EvidenceItem | (7, item id, 0) | USDC; the advance is a claim of part of the note |
+
+- **Bound parameters.** The new parameters ride in fields §6 already binds. `recipient` is MKT_CREATE's metadata hash,
+  PARLAY_BUY's outcomes (byte i = leg i) and EVIDENCE_COMMIT's content hash, and zero for every other action 5–17.
+  MKT_CREATE's `side` is the outcome count and its `min_output` is `(close_ts u32) << 32 | resolution_deadline u32`;
+  PARLAY_BUY's `side` is the leg count.
+- **Invariants V1–V7** (NEAR-PORT §2.2, each with a LiteSVM negative test): the venue account is owned by the venue;
+  the classes come from the action and that account; a USDC note mints only the measured pool increase less the
+  fee; a USDC-spending action lowers Pool USDC by exactly `out_amount` and raises the vault by `out_amount − fee`;
+  the CPI target is the constant `VENUE_PROGRAM_ID`; return data is read only from it; `execute` requires the
+  Authority's signature.
+- **Fees.** The relayer fee is USDC to Treasury USDC: off the USDC put in, or out of the measured payout (a payout not
+  above the fee is refused).
+- The venue's instructions, rules and residual risks: `solana/programs/veiled_venue/REPORT.md`.
 
 ## 6. extDataHash v2 (CONTRACT)
 
@@ -182,42 +252,88 @@ extDataHash = sha256(
 ) with the top 3 bits of byte 0 cleared, read big-endian.
 ```
 cluster: 1 = devnet, 2 = mainnet, 3 = localnet. `mint_owner_blind`, `reveal_origin` and `origin_out` are public
-inputs, not in ext.
+inputs, not in ext. The encoding has not changed since the lock, but three fields carry more now: `market` is the
+venue account for actions 5–17, `fee_recipient_token_account` must be Treasury USDC (§12 F-01), and `recipient` is
+also non-zero for MKT_CREATE, PARLAY_BUY and EVIDENCE_COMMIT (§5.5).
 
 ## 7. Compliance controls (A1–A5 + B1)
 
 | Control | Where | Rule |
 |---|---|---|
-| A1 Screened deposits | services/api + program | `GET /v1/screen?address=` returns `{address, expires_at, signature}`; message = `"veiled-screen-v1" || address(32) || expires_at i64 LE || cluster u8`, signed by `screening_signer`. The deposit transaction carries the Ed25519 program instruction right before `deposit`; the program checks it via the instructions sysvar. Provider: Range risk API when a key is configured (reject score ≥ 7), else a local deny list (devnet). |
-| A2 Caps | program | `max_deposit` per tx, `wallet_cap_24h` per depositor (Depositor PDA), `tvl_cap` on Config.tvl |
+| A1 Screened deposits | services/api + program | `GET /v1/screen?address=` returns `{address, expires_at, signature, signer, cluster, message}`; message = `"veiled-screen-v1" || program_id(32) || address(32) || expires_at i64 LE || cluster u8` (89 B, §12 I-01), signed by `screening_signer` (or the proposed one while a rotation is pending), `expires_at − now ≤ attestation_max_ttl`. The deposit transaction carries the Ed25519 program instruction right before `deposit`; the program checks it via the instructions sysvar. Provider: Range risk API when a key is configured (reject score ≥ 7), else a local deny list (devnet). |
+| A2 Caps | program | `min_deposit` and `max_deposit` per tx, `wallet_cap_24h` per depositor (Depositor PDA), `tvl_cap` against the Pool USDC balance (§12 F-06) |
 | A3 Screened exits | program | WITHDRAW requires an attestation for `recipient` |
-| A4 Pause deposits only | program | guardian/admin; trades, redeems and withdrawals never pausable |
+| A4 Pause deposits only | program | guardian/admin; trades, redeems and withdrawals never pausable in `veiled`. The venue's own pause (`set_paused`, admin or guardian) stops only its entries: trading (MKT_SELL included), market creation and launch pledges, LP adds, turbo bets, parlay buys. REDEEM, REFUND, LP withdrawal, the claims and WITHDRAW are never paused |
 | A5 Selective disclosure | sdk + web | per-note receipt (opening + leaf index, verifiable against chain); full-history export (memo key + note list) |
 | B1 Origin-bound notes | circuit + program | §3/§4: value never changes owner; exits only to the origin wallet |
 
 ## 8. Services `services/api` (CONTRACT for HTTP)
 
-Node 22, TypeScript. Storage: Postgres in deployment, SQLite for local/dev, behind one repository interface.
-Chain data via an RPC URL from env (Helius devnet). Secrets only from env, never logged.
+Node 22, TypeScript, Fastify 5. Storage: SQLite (`node:sqlite`) or Postgres, behind one repository interface, with
+numbered migrations (11 so far, `src/db/migrations.ts`). The live devnet API runs SQLite on a Railway volume
+(`deploy/railway/README.md`). Chain data via an RPC URL from env. Secrets only from env or files, never logged.
+
+The routes, grouped. Every request and response shape, and every refusal code, is in `services/api/README.md`
+("Endpoints"); the venue's are also in `services/api/VENUE-REPORT.md`.
 
 | Method + path | Purpose |
 |---|---|
-| `GET /v1/config` | program id, cluster, mints, fees, caps, paused flag, relayer fee account, ALT addresses |
-| `GET /v1/screen?address=` | attestation (A1/A3) or 403 with reason |
-| `POST /v1/relay` | body `{ nf1, nf2, args (hex/base64 fields), market? }` → validates (root known, nullifiers unused, valid_until, market live, fee ≥ quote), simulates, sends v0 tx with the ALTs, returns `{ signature }`; idempotent on (nf1, nf2) |
-| `GET /v1/quote?market=&action=&amount=&side=` | expected output + fee (uses pm-AMM math) |
-| `GET /v1/tree?from=` | leaves `[ {index, commitment, memo, minted_amount, action, market, side, slot, block_time} ]` in order |
-| `GET /v1/tree/root` | current root + next index |
-| `GET /v1/markets` | all pm-AMM binary markets on the cluster with price, liquidity, end_ts, resolved, curated, registered |
-| `GET /v1/markets/:market` | detail + price history (from indexed swaps) |
-| `GET /v1/radar/market/:market` | holders by wallet (side, amount), Veiled pool labelled |
-| `GET /v1/radar/wallet/:wallet` | that wallet's pm-AMM positions |
-| `GET /v1/health` | indexer lag, relayer balance, last relay, RPC status |
+| `GET /v1/config` | program id, cluster, PDAs, `active_tree`, mints, `fees {min_fee, max_fee}`, caps, paused flag, `pending_change` (the timelocked change), relayer fee payer, `fee_account` (Treasury USDC), ALT addresses; `venue` (VenueConfig: fees, bounds, resolution, committee, pause bits, parlay limits) |
+| `GET /v1/relayer/fees` | every action's relayer fee now (pm-AMM and venue), with rent and network cost |
+| `GET /v1/screen?address=` | attestation (A1/A3) or 403 `screening_refused`; 503 when screening is down (fails closed) |
+| `GET /v1/quote?action=&amount=&market=&side=&slippage_bps=&recipient=` | expected output, `min_output`, relayer fee, fee split, suggested `valid_until`; for actions 1–4 and every venue action 5–17 |
+| `POST /v1/relay` | body `{ nf1, nf2, market?, legs?, evidence_market_id?, args }` (`args.proof` 128 B, `args.tree_id`) → validates, verifies the proof off-chain, simulates, sends a v0 tx with the ALTs, returns `{ signature, status, idempotent, slot? }`; idempotent on (nf1, nf2) |
+| `GET /v1/tree?tree=&from=&limit=` | one tree's leaves in order `{tree, index, commitment, memo, minted_amount, action, market, side, slot, signature, block_time, finalized}` (default: the active tree) |
+| `GET /v1/tree/root?tree=` | root, next index, capacity, fill, the last 128 roots |
+| `GET /v1/nullifiers?from=&limit=` | spent nullifiers `{seq, nullifier, slot, signature}`; the signature joins them to the leaves of the same transaction |
+| `GET /v1/markets`, `GET /v1/markets/:market`, `POST /v1/markets/:market/register` | pm-AMM binary markets (price, liquidity, flags, `buy_cap`), detail and history; relayer-paid `register_market` |
+| `GET /v1/radar/market/:market`, `GET /v1/radar/wallet/:wallet` | pm-AMM holders by wallet (Veiled pool labelled); a wallet's pm-AMM positions |
+| `GET /v1/venue/markets[/:id[/trades\|/votes\|/history]]`, `GET /v1/venue/activity`, `GET /v1/venue/votes?voter=` | venue markets with `phase` and resolution state, the market standards status, trades, votes, price history, the newest trades across markets, one wallet's public resolution actions |
+| `POST /v1/venue/metadata`, `GET /v1/venue/metadata/:hash` | a market's text, stored under the hash MKT_CREATE binds; checked against the market standards first under `MARKET_STANDARDS=enforce` |
+| `GET /v1/venue/quote` | a venue trade or LP quote without the relayer fee |
+| `GET /v1/venue/launches[/:id]`, `POST /v1/venue/launches` | crowd-seeded launches; a proposal the relayer signs and pays (`propose_launch`), so no proposer wallet is on chain |
+| `GET /v1/venue/rounds[/:id]`, `GET /v1/venue/turbo/feeds` | turbo rounds (per-side aggregates only) and feeds, with the oracle (`pyth` or `chainlink`) and the on-chain price |
+| `GET /v1/venue/parlay`, `/parlay/legs`, `/parlay/quote`, `/parlay/tickets/:address` | the parlay pool, eligible legs, a slip's price, a ticket |
+| `GET /v1/evidence/:marketId`, `POST /v1/evidence/:marketId/content`, `POST /v1/evidence/handles`, `GET /v1/evidence/handles/:name`, `GET /v1/evidence/board`, `GET /v1/evidence/receipts/:hash`, `GET /v1/ai/receipts/:hash` | evidence pots, item content (private until the cutoff), handles, the agent leaderboard with declared models, judge and vote receipts |
+| `GET /v1/wallet/:address/balances` | a wallet's SOL and USDC |
+| `GET /v1/health` | RPC, DB, indexer lag, relayer balance, last relay, market index age, screening, tree fill and alarm |
+| `/internal/*` (header `x-evidence-token`) | what the keeper's AI judge reads, receipt storage, the market standards backfill |
+| `POST /v1/admin/*` (Bearer `ADMIN_TOKEN`) | relayer pause, an unsigned `set_market_listed` transaction, the global and venue ALTs |
 
-Relayer: fee payer key from env; simulate before send (a revert burns ~0.6M CU); per-IP and per-nullifier rate
-limits; maintains one global ALT + per-market ALT entries (extend on `register_market`); creates missing
-`creator_usdc` / recipient ATAs when needed (pays rent, recovers via fee). Indexer: subscribes to program logs,
-parses Anchor events, backfills from signatures, reorg-safe at `confirmed` with a `finalized` sweep.
+Relayer: fee payer key from env or a file; checks every rule the program will check, in a fixed order, before
+anything is sent; verifies the Groth16 proof off-chain; simulates before send (a revert burns ~0.6M CU); per-IP and
+per-nullifier rate limits; maintains one global ALT (with the venue's three accounts) + per-market ALT entries
+(extend on `register_market`); creates a missing `creator_usdc` or recipient ATA when needed (pays rent, recovers
+via fee). Indexer: one instance per program (`veiled` and `veiled_venue`), each polling its address and backfilling
+from signatures; one parser decodes both programs' events; reorg-safe at `confirmed` with a `finalized` sweep.
+
+### 8.1 Keeper `services/keeper` (added 2–7 Dec)
+
+Node 22, TypeScript, no state on disk (a restart rereads the chain). Every rule it serves is enforced on chain;
+anyone may do what it does. `services/keeper/README.md` has the details and the env.
+
+- **Turbo rounds** (every 2 s): opens a round on each feed's `duration` boundary on the first Full update at or after
+  it; since 6 Dec the round ending at that boundary is settled in the same transaction (`settle_round`, then
+  `open_round`), so one price ends a round and starts the next; a round settles alone only when no open can carry it
+  or fewer than 10 s of its window are left. Cancels missed rounds, closes finished ones. Reads Pyth or Chainlink by
+  the price account's owner, as the program does.
+- **Launch graduation** (every `KEEPER_GRADUATE_EVERY_S`, default 15 s; `KEEPER_GRADUATE=0` turns it off): sends
+  `graduate_launch` for each funding launch that passes the program's gate, read from chain.
+- **AI judge and AI voter** (`AI_AGENT=1`): judges evidence pot items (every 20 s) and votes on their markets (every
+  minute), each receipt stored in the API before the transaction that carries its hash.
+- **Team voters** (`TEAM_VOTER_KEYPAIRS`, every 2 min, since 7 Dec; a person voted by hand before): bring a market
+  the AI voted on to the devnet quorum (`min_voters = 3`) when a separate reading by the resolver names the same
+  outcome at confidence ≥ 0.9, then send `finalize_votes` and claim their bonds. They and the AI voter cover every
+  market the API lists, with or without a pot, and in the last 3 h before the resolution deadline (the last call)
+  both retry every 5 min instead of 30.
+
+### 8.2 Resolver `services/resolver` (added 2–7 Dec)
+
+Node 22, TypeScript, holds the model key. Public: `GET /check-source`, `POST /draft`, `POST /review`,
+`POST /forecast`, `GET /health` (the NEAR AI resolver's shapes, for the create page). Internal (header
+`x-internal-token`): `/internal/judge`, `/internal/vote-decision` (the keeper's AI), `/internal/team-vote-decision`
+(the team voters: the rules and the source only, never the evidence or the AI's vote) and `/internal/standards` (the
+API's market standards check, `docs/solana/MARKET-STANDARDS.md`). `services/resolver/README.md` has the details.
 
 ## 9. SDK `packages/sdk` (CONTRACT for exported names)
 
@@ -227,21 +343,41 @@ notes:    deriveKeys(signature) → { sk, pk, memoKey }; origin(pubkey); inner(p
 memo:     encryptMemo(memoKey, plain) / decryptMemo(memoKey, bytes)
 ext:      encodeExt(fields) → bytes; extDataHash(fields) → bigint
 tree:     IncrementalTree (pairs), pathFor(index)
-prover:   proveSpend(inputs, { wasmUrl, zkeyUrl, onProgress }) → { proof256, publicSignals } (Web Worker in web)
+prover:   proveSpend(inputs, { wasmUrl, zkeyUrl, onProgress }) → { proof128, proof256, publicSignals } (Web Worker)
 program:  ix.deposit / ix.transact / ix.registerMarket / ix.settle …, PDAs, IDL types
 pmamm:    listMarkets(conn), readMarket(conn, market), quoteBuy/quoteSell (via @pm-amm/sdk/math)
 wallet:   scanNotes(memoKey, leaves) → owned notes with spent status
 api:      client for §8
 ```
 
+Added since the lock (current version 0.4.0, 7 Dec; published on npm as `@veiled-markets/solana` by
+`packages/sdk/scripts/pack-npm.mjs`):
+
+```
+spend, bytes, constants   proofTo128 / proofFrom128 / proofTo256, byte helpers, the shared constants
+prover-worker             the Web Worker entry of prover
+program                   also VENUE_IDL, the venue event decoders, venueLookupTableAddresses, transact's `venue` param
+venue                     math (the FPMM twin of crates/veiled-fpmm), ids, turbo, parlay, instructions, evidence,
+                          evidenceAuthor, opening, launch
+agent                     the evidence agent behind the `veiled-agent` command (Node only)
+wallet                    also planTransact / rebasePlan / proveAndSubmit, note selection, balances
+```
+
 ## 10. Trusted setup and keys
 
 - Phase 2 ceremony for `spend_v2`: at least three independent contributors (snarkjs `zkey contribute`), then a random
   beacon from a future Solana slot hash; transcript and hashes published in `circuits/ceremony/` and on the Trust page.
-  Until then the UI says "single-contributor setup".
+  Run on 2 Dec (`circuits/ceremony/RESULT.md`): three contributions, all by one party (the project owner, on two
+  machines), then a Solana mainnet blockhash beacon announced in advance. The shipped key says
+  `SETUP_LEVEL = "ceremony"`, and the devnet program uses it. The Trust page says "one party". Before mainnet the
+  ceremony must be run again with independent contributors.
 - Program upgrade authority and Config.admin: one key on devnet (`DcrXynX…`, DEVNET.md), as the Trust page says;
-  mainnet needs a multisig (Squads) for both. Guardian: a separate key. Relayer and screening keys: env only, rotated
-  by `update_config`. The venue committee on devnet is three operator-held keys, quorum 2 (NEAR-PORT R-9).
+  mainnet needs a multisig (Squads) for both. The same key is `veiled_venue`'s upgrade authority and admin. Guardian:
+  a separate key. Relayer and screening keys: env or key files, never in the repo; a new screening signer goes through
+  the timelocked `propose_config` / `apply_config` (§12 F-04). The venue committee on devnet is three operator-held
+  keys, quorum 2 (NEAR-PORT R-9). The keeper key, the AI key (the pots' judge and the AI voter) and up to three team
+  voter keys are separate keys, read from files by path and never printed (`services/keeper/README.md`, "Env"); on
+  Railway, `deploy/railway/start.sh` writes them to files from the service's secret variables.
 - Never commit keypairs; program keypairs live outside the repo (`/media/mdlog/mdlog/build-cache/veiled-solana/keys/`).
 
 ## 11. Testing
@@ -249,11 +385,15 @@ api:      client for §8
 | Layer | Tests |
 |---|---|
 | circuit | circom_tester / snarkjs: positive + negative cases in §4 |
-| program | Rust, LiteSVM or Mollusk with the dumped pm-AMM and p-token binaries: every instruction, every check, invariants, CU budget assertions (BUY worst case < 1.2M CU) |
-| sdk | vitest: cross-checks against circuit fixtures (commitment, nullifier, ext hash, tree root) |
-| services | vitest + localnet: relay happy path and every rejection |
+| program | Rust, LiteSVM with the dumped pm-AMM, p-token and Metaplex binaries and both programs: every instruction, every check, invariants, V1–V7, CU budget assertions (BUY worst case < 1.2M CU), packet sizes; the crates' unit tests (`veiled-venue`, `veiled-fpmm`, `veiled-pyth`) |
+| sdk | vitest: cross-checks against circuit fixtures (commitment, nullifier, ext hash, tree root) and the FPMM vectors |
+| services | vitest for the API (relay happy path and every rejection, with real proofs and a faked chain), the keeper and the resolver; the API against a real validator is the e2e row |
 | e2e | `solana-test-validator` with pm-AMM + p-token loaded: deposit → buy → sell → resolve → settle → redeem → withdraw |
-| web | Playwright on the e2e stack: F1–F11 from the PRD |
+| app | vitest; Playwright for the flows (`app/tests/e2e`), with opt-in specs against devnet (`playwright.devnet.config.ts`) |
+
+CI (`.github/workflows/ci.yml`) runs every row above except the e2e row and the app's Playwright specs; it does not
+run `web/` (superseded by `app/`, §1). The commands and current counts are in `README.md` ("Tests") and, for the
+programs, `solana/README.md`.
 
 ## 12. Change log
 
@@ -344,3 +484,54 @@ api:      client for §8
   (FeeTooHigh, TreeMismatch, TreeNotFull, ValidityTooLong, BuyTooLarge, NoPendingConfig, TimelockNotExpired,
   BadProofEncoding). alt_bn128 compression feature `EJJewYSddEEtSZHiqugnvhQHiWyZKjkFDQASd7oKSagn` is active on devnet
   (epoch 716) and mainnet (epoch 641).
+
+The entries below are recorded after the fact (7 Dec), from the commits. Dates are commit dates in UTC+8; devnet
+times are UTC, as in `DEVNET.md`.
+
+- 2026-12-02/03 — **The venue, actions 5–15** (d192543, 283a9e6, 54a45de, 81bed8f; NEAR-PORT §2). A second program,
+  `veiled_venue` (§2), holds FPMM markets with 2–4 outcomes, resolution by bonded vote, dispute and committee, turbo
+  rounds and parlays. `veiled` calls it by CPI (§5.5): `transact` gains four optional accounts (30 in all), and note
+  kinds 3–6 are added (§3). The circuit, `TransactArgs` and the ext encoding did not change. Details per stage:
+  `solana/programs/veiled_venue/REPORT.md`.
+- 2026-12-03 — **SBPFv3** (e12c8db). Devnet refuses SBPFv0–v2 deploys since 2 Dec (feature `B8JJXCy5…`, slot
+  528,768,000). Both programs build as SBPFv3 with platform-tools v1.58 and are upgraded with
+  `scripts/devnet/upgrade-program.mts`, because the `solana` CLI 3.1.14 cannot parse those ELFs.
+- 2026-12-03 — **Evidence pots, actions 16–17** (d08a320, c25047c; EVIDENCE-DESIGN). Note kind 7; remaining
+  accounts `[EvidencePot, Market]`; `recipient` carries the content hash. The API indexes pots and holds item content;
+  the keeper runs the AI judge and the AI voter.
+- 2026-12-03 — **pm-AMM sunset in the app** (9f0ed74). The `pmamm` flag is off by default: the app lists no pm-AMM
+  market and sends no new BUY; held shares still sell and redeem. `veiled` is unchanged.
+- 2026-12-04 — **Evidence advance** (648e707). EVIDENCE_CLAIM may take part of an item's payout before the result;
+  the SDK gains `veiled-agent`.
+- 2026-12-05 — **Economics stage** (834274e … d33b8e3). A creation fee per market, founder LP (kind 3, class 1),
+  every correct voter sharing the resolver reward, `sweep_evidence_pot`, and the parlay exposure cap and house margin.
+  No account changed size.
+- 2026-12-05 — **Handles** (501fff6). An evidence item may be signed by a handle key, not a wallet;
+  `/v1/evidence/handles` and `/v1/evidence/board`.
+- 2026-12-05 — **Baseline removed** (6909784). The pre-hackathon NEAR/Aleo folders left the tree; they stay at tag
+  `pre-solana-hackathon` (§4's reference).
+- 2026-12-06 — **Market standards** (8e0d9ab, 2946ab0; MARKET-STANDARDS). The resolver checks a market's text
+  (`/internal/standards`). With `MARKET_STANDARDS=enforce` the API stores a new text only after it passes, and the
+  relayer creates only markets whose text passed (API migration 10).
+- 2026-12-06 — **Crowd-seeded launches** (90d51cf, 47388e7, 8f05b02, bc4c95d; LAUNCH-DESIGN). A Launch takes private
+  pledges through TURBO_BET (kind 4) and gives them back, or exits them on the graduated Market, through TURBO_CLAIM.
+  The keeper graduates funded launches every 15 s; `POST /v1/venue/launches` proposes one, signed and paid by the
+  relayer. Venue upgraded at 00:19 UTC.
+- 2026-12-06 — **Leaf times** (291d2bf). `/v1/tree` leaves carry `block_time`.
+- 2026-12-06 — **Turbo on Chainlink Data Feeds** (f856003, 510fef1, 5d1166f). The price account's owner picks the
+  parser (Pyth or Chainlink, §2); a Chainlink feed's id is its account's bytes; the close window floor is 20 s for
+  Chainlink. Devnet's SOL, BTC, ETH and LINK feeds read Chainlink with a 30 s window. No account, instruction or error
+  changed. Venue upgraded at 07:47 UTC (slot 530,032,839).
+- 2026-12-06 — **Nullifiers by signature** (9232200). `/v1/nullifiers` rows carry their transaction's signature, so
+  a wallet's history joins what a transaction spent to the leaves it made.
+- 2026-12-06 — **Venue activity** (5b6d8ec). `GET /v1/venue/activity`: the newest trades across venue markets.
+- 2026-12-06 — **One price ends a round and starts the next** (7cc00d7). The keeper settles the round ending at a
+  boundary in the transaction that opens the next round (§8.1).
+- 2026-12-07 — **Team voters** (8f74b66). The keeper's team voter keys bring a market to the devnet quorum when the
+  resolver's separate reading agrees with the AI vote (§8.1).
+- 2026-12-07 — **Every listed market, and the last call** (1de0da7). The AI and team voters also take listed
+  markets without a pot, follow `vote_outcome`'s window, and retry every 5 min in the last 3 h.
+- 2026-12-07 — **Declared models** (9f8ae2a). An evidence item may declare the model and agent software its sender
+  ran (in the committed hash, hidden from the judge); `/v1/evidence/board` ranks handles and models (API migration
+  11).
+- 2026-12-07 — **SDK 0.4.0** (b7c6d03), on npm as `@veiled-markets/solana`: `veiled-agent send --model / --software`.

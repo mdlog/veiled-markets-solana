@@ -1,12 +1,15 @@
 # Veiled on devnet
 
 Bootstrapped on 2 December 2026, 09:49–09:58 UTC. A smoke test ran at 09:59 UTC, and its private round trip
-passed. The service runs on `127.0.0.1:18790`, reads the chain through a Helius devnet RPC since 3 Dec, and is served
-publicly at https://veiledmarkets.xyz/v1.
+passed. The service ran on `127.0.0.1:18790` until 4 Dec; since then the API, the AI resolver and the keeper run on
+Railway ([Hosting](#hosting-railway-since-4-dec-2026)). The API reads the chain through a Helius devnet RPC (since
+3 Dec) and is served publicly at https://veiledmarkets.xyz/v1.
 
-Every figure below comes from the run's state files, which live outside the repo:
+The bootstrap figures come from the run's state files, which live outside the repo:
 - `/media/mdlog/mdlog/build-cache/veiled-solana/c/devnet/bootstrap.json`
 - `/media/mdlog/mdlog/build-cache/veiled-solana/c/devnet/smoke.json`
+
+Later entries name their own record (a `$DEVNET_DIR` file, or the chain and the public API, read at the time given).
 
 Explorer links use `https://explorer.solana.com/tx/<signature>?cluster=devnet`.
 
@@ -30,8 +33,11 @@ node scripts/devnet/run.mjs venue-resolution   # a Pyth question resolved end to
 node scripts/devnet/run.mjs venue-standards status     # each market's market standards check: passed or unchecked (read-only)
 node scripts/devnet/run.mjs venue-standards backfill   # check the stored texts never checked; lists the ones to hide (one model call each)
 node scripts/devnet/run.mjs upgrade-program venue <so>  # buffer → write → Upgrade through the loader, for SBPFv3 ELFs (see below)
-node scripts/devnet/run.mjs turbo-feeds --check  # Pyth accounts and feed PDAs (read-only); without --check: set_turbo_feed
+node scripts/devnet/run.mjs turbo-feeds --check  # Chainlink price accounts (since 6 Dec) and feed PDAs (read-only); without --check: set_turbo_feed
 bash scripts/devnet/run-keeper.sh                # the turbo keeper, detached (KEEPER_DRY_RUN=1 to simulate only)
+node scripts/devnet/run.mjs venue-launch demo --question "…" --source <url>   # a crowd launch: propose, four private pledges, graduate
+node scripts/devnet/run.mjs venue-launch status [<market id>]   # read-only; propose / pledge / withdraw / graduate / exit one step at a time
+node scripts/devnet/run.mjs venue-vote status <market id>       # bonded votes by hand with the devnet voter keys; vote / finalize / settle / claim-bond
 node scripts/devnet/run.mjs resolve short   # evidence → resolve_curated_market → settle → private REDEEM (--check: read-only)
 node scripts/devnet/run.mjs veiled-admin status   # the pool's fee bounds and pending change; propose-fees <min> <max> | apply | cancel
 bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash scripts/devnet/stop.sh stops it
@@ -73,12 +79,14 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 | mUSDC mint (pm-AMM devnet collateral) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
 | pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
 | pm-AMM DAO mUSDC (`dao_usdc`, ATA of `4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph`) | `8b3zL2mXyVC33xuobCRcDhSGxzFHm61HJvZWDEyYm7Dp` |
-| Venue program `veiled_venue` (deployed 2 Dec; upgraded on 2 Dec (UTC) to e04dc17, then later that day to the parlay build: SBPFv3 ELF sha256 `40ae8bd1…` = commit e12c8db, 876,120 B, upgrade `4XQzi7KN…`; to `d08a320` on 3 Dec and `648e707` on 4 Dec (below); on 5 Dec 08:11 UTC (slot 529,679,430) to the economics-stage build of `d33b8e3`, after extending the ProgramData by 65,536 B (`H5Er96EQ…`): upgrade [`4Fx3MTbb…`](https://explorer.solana.com/tx/4Fx3MTbb89jFSCv9u9UUSLNPh3ao9Tcyq8V7NsZC63n4hoax2FnKavTSwq6wCFwc5paGuMpvTMKC5H2Gop2oUEfT?cluster=devnet); upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 1,016,616 B) |
+| Venue program `veiled_venue` (deployed 2 Dec; upgraded on 2 Dec (UTC) to e04dc17, then later that day to the parlay build: SBPFv3 ELF sha256 `40ae8bd1…` = commit e12c8db, 876,120 B, upgrade `4XQzi7KN…`; to `d08a320` on 3 Dec and `648e707` on 4 Dec (below); on 5 Dec 08:11 UTC (slot 529,679,430) to the economics-stage build of `d33b8e3`, after extending the ProgramData by 65,536 B (`H5Er96EQ…`): upgrade [`4Fx3MTbb…`](https://explorer.solana.com/tx/4Fx3MTbb89jFSCv9u9UUSLNPh3ao9Tcyq8V7NsZC63n4hoax2FnKavTSwq6wCFwc5paGuMpvTMKC5H2Gop2oUEfT?cluster=devnet); on 6 Dec for crowd launches at 00:19 UTC ([`kLyMuG…VePd`](https://explorer.solana.com/tx/kLyMuGZpNsZXdDYKgZo8brFKbzdqH5DQhPTLn89DMa5adfEEmtzYKQwhbz22JjN3F7gYVYBkzHoFP7cKEkLVePd?cluster=devnet), below) and for Chainlink Data Feeds at 07:47 UTC (slot 530,032,839, [`646Frt…TB9o`](https://explorer.solana.com/tx/646FrtpQWSPgUp9kWApeqG6fN43nKva1tyyM82LyA47gneD4TeFWpTcRAU5vUGCh5RYD3f1eeQvqAR7HAdVSTB9o?cluster=devnet), below); upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 1,095,933 B on 7 Dec) |
 | Venue committee (2 Dec UTC; operator-held devnet keys `devnet-committee-{1,2,3}`, quorum 2, disclosed: NEAR-PORT R-9) | `BCNiToqHjkSTsf3JxzPQcav7dbny7LczLNaVyyDW7u5m` (members `Ef4ZeQPd…`, `CK8dvsDW…`, `CfWssfih…`) |
 | Venue bond floor (2 Dec UTC, timelocked `propose_config` → `apply_config`) | `bond_floor_bps` = 100: a vote's bond is max(1 mUSDC, 1 % of the market's collateral) |
 | Parlay pool `["parlay"]` (2 Dec 22:17 UTC, `venue-admin parlay-init` then `parlay-fund 300`) | `Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes`: enabled; 300 mUSDC from the admin (init `3iR8m8Vg…`, fund `2a5qhHNr…`). NEAR's limits (min stake 0.1, win fee 2 %, combined odds ≤ 1,000×, default leg cap 1 % of depth) except max payout 250 mUSDC. Demo legs get a 25 % cap. House margin and aggregate leg cap 0 (fair odds, no aggregate cap) until `venue-admin parlay-risk <margin_bps> <exposure_cap_bps>` sets them. |
-| Turbo feeds (2 Dec UTC, `set_turbo_feed`) | SOL `DtTYpS6W36s41TR2icN1wbAiVM3grT7WFtJrGV3ZQCAA` (Pyth `7UVimffx…`, 300 s rounds, close window 60 s); BTC `HWnPwGYmWRexw4w51EpmVKDaq7DkLHXbDw53YetJU6Vk` (Pyth `4cSM2e6r…`, window 150 s) |
-| Turbo keeper (`services/keeper`, `scripts/devnet/run-keeper.sh`, health 127.0.0.1:18792) | `DVss8NtavX2i5JPUYmjZqpHdvrHyGLE728vFBM6jQo3r`; first rounds opened, settled and closed 2 Dec 16:00–16:06 UTC (SOL settle `3JemTMzu…`, BTC open `66ENxzzZ…`) |
+| Turbo feeds (`set_turbo_feed`; Chainlink Data Feeds since 6 Dec 07:48 UTC, 300 s rounds, close window 30 s) | SOL `DtTYpS6W36s41TR2icN1wbAiVM3grT7WFtJrGV3ZQCAA` (Chainlink `99B2bTijsU6f1GCT73HmdR7HCFFjGMBcPZY6jZ96ynrR`); BTC `HWnPwGYmWRexw4w51EpmVKDaq7DkLHXbDw53YetJU6Vk` (`6PxBx93S8x3tno1TsFZwT5VqP8drrRCbCXygEXYNkFJe`); ETH `68z2zgspZr14gML9XBkZcM9JyyAi6uUz3AKuG2iZTNfv` (`669U43LNHx7LsVj95uYksnhXUfWKDsdzVqev3V4Jpw3P`); LINK `Gohp7nBbpmhwURMJES7PZt4sjn3Gw8gSev8uhrgfi5ik` (`HXoZZBWv25N4fm2vfSKnHXTeDJ31qaAcWZe3ZKeM6dQv`). From 2 Dec to 6 Dec: SOL on Pyth `7UVimffx…` (close window 60 s) and BTC on Pyth `4cSM2e6r…` (150 s) |
+| Turbo keeper (`services/keeper`; on Railway since 4 Dec, before that `scripts/devnet/run-keeper.sh`, health 127.0.0.1:18792) | `DVss8NtavX2i5JPUYmjZqpHdvrHyGLE728vFBM6jQo3r`; first rounds opened, settled and closed 2 Dec 16:00–16:06 UTC (SOL settle `3JemTMzu…`, BTC open `66ENxzzZ…`). Since 6 Dec the same key graduates launches and is the devnet script's launch proposer |
+| AI judge and voter (the keeper with `AI_AGENT=1`) | `2W4b5Vx3xyaBPsTTsiUBn12aUWxke2zqvcc2krvFi7VQ` |
+| Team voters (`devnet-voter-{1,2,3}`, made for the 3 Dec resolution run; cast by the keeper since 6 Dec) | `BREBMpUhMhKWfQfMnme4ABGBiAydGiEukQrooDH3oGfr`, `4fGMoNadt6989cyTB4gFx4buj4DbSdNGL54KKCjukwBL`, `Fm6gGjfk4WvGkQKDkHgZFEg2pWWEV1gC4WdZfbXQ9432` |
 | VenueConfig `["venue"]` (526 B; `caller_authority` = the Authority PDA above) | `fS5RpBUikiyLWo1ZCQ252aFmN3ix1bU4zJyVYNiejgB` |
 | Venue vault `["vault"]` (mUSDC token account owned by the VenueConfig PDA) | `C5NwwBJ5CBtwayrKvRvYcwjmZp97VW2wEjWCURHuyNmz` |
 
@@ -289,6 +297,113 @@ The first launch, `node scripts/devnet/run.mjs venue-launch demo` (record: `$DEV
 - With no trading after the launch the twin values the positions at: 40 Yes → 58.9 if Yes, 19.0 if No; 25 No → 11.87
   / 34.55; the split → 28.97 / 46.20. The exits run after the market resolves (its candle is final at 00:00 UTC on
   8 December).
+
+Later the same day (read from the chain and `GET /v1/venue/launches` on 7 Dec):
+- **Graduation by the keeper.** The keeper's crank (`8f05b02`, committed at 01:02 UTC) sends `graduate_launch` for
+  each funded launch every 15 s, signed and paid by the keeper key `DVss8N…`, which the devnet script also uses.
+  Launch `1808403917719493186`, proposed by the script at 01:39 UTC, graduated with that key at 02:34 UTC, 5 s after
+  the pledge that funded it:
+  [`graduate_launch` `5H3Mn3…pTgq`](https://explorer.solana.com/tx/5H3Mn3XRrHyCwT7KYZGVBNo1cJ8AH6g6AjwPshboS9KuUvnHHTvB2xexv7DzLQStEzjxpQHB1zMr3pz7X7LjpTgq?cluster=devnet).
+- **Proposal through the API.** `POST /v1/venue/launches` (`bc4c95d`, committed at 04:53 UTC) has the relayer sign
+  and pay `propose_launch`. Launch `143106278283593726` was proposed that way at 05:02 UTC, signed by `WryP7s…`, so
+  no proposer's wallet appears:
+  [`propose_launch` `3dFhJe…TtX3`](https://explorer.solana.com/tx/3dFhJeUWQx2pUmmtLRwW6pnNtZTVdHs1zvvcVy1H6impajNT8RZQ9Zj7acJhe8PxV3MJRkLPTUXrBgsVEXqqTtX3?cluster=devnet).
+  It graduated at 06:19 UTC with the keeper key, 1 s after its last pledge:
+  [`4XD9po…cRC`](https://explorer.solana.com/tx/4XD9poSi4vJMh5yk1RdqeeYSwL5HT9dwdjXLjHqnavLLFJzQ9jTNFqrKai8cq4seUQhnuJ86tNbiQ7snebtzUcRC?cluster=devnet).
+
+## Turbo on Chainlink Data Feeds (6 Dec 2026, UTC)
+
+`veiled_venue` was upgraded to read Chainlink Data Feeds as well as Pyth (`f856003`). The owner of a feed's price
+account picks the parser: Chainlink's store `HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny` (a `Transmissions`
+account) or the Pyth receiver. A Chainlink feed's close window may be as short as 20 s. The ProgramData was extended
+by 16,384 B at 07:30 UTC ([`2qCFbj…pUi9`](https://explorer.solana.com/tx/2qCFbjZDV16q9o78wkcfyGS2j8zA4J4MwykH8DuhtGoxewdGgyQXWY23pnv1svnDrhewvswfpLNsJrESgrsSpUi9?cluster=devnet)),
+and the upgrade landed at 07:47 UTC, slot 530,032,839 ([`646Frt…TB9o`](https://explorer.solana.com/tx/646FrtpQWSPgUp9kWApeqG6fN43nKva1tyyM82LyA47gneD4TeFWpTcRAU5vUGCh5RYD3f1eeQvqAR7HAdVSTB9o?cluster=devnet)).
+The pool program did not change. Both 6 Dec upgrades left the ProgramData exactly the size of the new ELF plus its
+45-byte header and returned the rest of its rent to the admin with the buffer's (17,386,400 lamports at the launch
+upgrade, 31,600,400 at this one), so it is 1,095,933 B now, not the sum of the extensions.
+
+At 07:48 UTC `turbo-feeds` pointed the four feeds at Chainlink, each with 300 s rounds and a 30 s close window
+(`set_turbo_feed`, signed by the admin): [SOL](https://explorer.solana.com/tx/4jhxKwh5KZwd5CmkNc8xG55zymXqVh34Z9QUUFeW9x9Qy2TcW3eeUPSz9vxpjcRSMNBYATqgUNUCJvMZ3yqJvikk?cluster=devnet) ·
+[BTC](https://explorer.solana.com/tx/2rfZCMEaRcfopPtWbrBQ2DF9ZA7aXnXu7hzXrP1SNyKhT8eQLNSbA1Mk6TJub8JvQfaLoVQ2g9VmYWgoaMamrLg2?cluster=devnet) ·
+[ETH](https://explorer.solana.com/tx/bWu3baTJDwzJYfPQ11rK8BiFwEhX6wXFe7oWrqvgAikRnZQdMEnvbCPGWcwVQEHyMCNK67mKPZJTX5YAQuCFNoG?cluster=devnet) ·
+[LINK](https://explorer.solana.com/tx/4FmKuuVsStpMbw6C8ajBR3Mws3vFHpXMrcCt2TxFJ96C5eH8sMurL1zG2ajcyHDSVSQ6wdD5PTcf6bX5GVbDB19k?cluster=devnet)
+(the ETH and LINK feed accounts are new; addresses in the table above). The last Pyth rounds opened at 07:45 UTC (SOL
+and BTC), and the first Chainlink rounds at 07:50 UTC on all four (`GET /v1/venue/rounds`, `oracle`). The API's Pyth
+Hermes stream now carries Pyth feeds only, so `live` is null on every feed, and the Turbo chart polls the feed's
+on-chain answer each second.
+
+**One price ends a round and starts the next** (`7cc00d7`). Since 12:20 UTC the keeper settles the round that ends at
+a boundary in the transaction that opens the next one, on the first update published at or after the boundary, so a
+round's price to beat is the previous round's close. The first such SOL transaction,
+[`wi45sJ…F1Nd`](https://explorer.solana.com/tx/wi45sJTtQ1a8GMcVirum8ZmT3yBse3AkF1hL2ZpSeEKJicHs4qLaPUvHapyq5EZhMxMNjcuWdHaCAcpsX1gF1Nd?cluster=devnet),
+settled the 12:15 round and opened the 12:20 round at the same $60.414744. At 12:15 the two were still separate
+transactions. A round settles on its own only when no open can carry it.
+
+## More event markets (5 and 6 Dec 2026, UTC)
+
+`venue-demo-markets --events --review --open` created seven more markets privately from the demo user's notes,
+each relayed by `WryP7s…`, and moved each to the resolver's house forecast with private buys (`claude-sonnet-5-5`,
+kept in `$DEVNET_DIR/venue-event-forecasts.json`). The three of 5 Dec each got an evidence pot (stake 5, subsidy
+50 mUSDC, judge `2W4b5V…`). The four of 6 Dec (`adc3e6b`, Culture and Politics) have no pot; the AI and team voters
+cover them as listed markets without one. All seven passed the market standards check.
+
+| Market | Question | Trading closes (UTC) | AI forecast | Create |
+|---|---|---|---|---|
+| 5015384663213071497 | Will Nvidia (NVDA) close at or above $140.00 on Monday 7 December 2026? | 07 Dec 14:00 | 42 % / 58 % | [`izvdLa…eAyuG`](https://explorer.solana.com/tx/izvdLaWQA549ECBpVvjbwt3eWQPrsAqMVjsXqrx1HULPc7VWDxd4b1FESctyBBVUkBk5By7pRgu6zq2dcUeAyuG?cluster=devnet) |
+| 1112349465146661420 | Will Advanced Micro Devices (AMD) close at or above $460.00 on Tuesday 8 December 2026? | 08 Dec 14:00 | 38 % / 62 % | [`pMb6W9…k54E`](https://explorer.solana.com/tx/pMb6W9eisDBneKyv2RYEcyti51vmuiyp4se8gNpRV214ApU5gb9vCCXYo5DwXNs5FwWYMk1akaML9xqL6F9k54E?cluster=devnet) |
+| 1363010329361028415 | Will Broadcom (AVGO) close at or above $320.00 on Wednesday 9 December 2026? | 09 Dec 14:00 | 47 % / 53 % | [`3jx1Md…FgNN`](https://explorer.solana.com/tx/3jx1MdzFH2nBxiQ7yEMPJCZ6pA5mawCEG8sRS8f69C7U4VU2WEFZyLRaU58oSxZmX56GrUCBzYuMxxFMT6sqFgNN?cluster=devnet) |
+| 7060226434927277586 | Will Avengers: Doomsday beat Spider-Man: Brand New Day's $360.1 million record for the biggest domestic opening weekend? | 14 Dec 07:00 | 50 % / 50 % | [`2Xb1QE…MCgo`](https://explorer.solana.com/tx/2Xb1QEVZaZepHVuQfCGgu5oVS53m9W7CMFJQMYSW58m8hx66N8f94TMS6QkwFF3ZRMNJchZ1jG8c34iLSB6tMCgo?cluster=devnet) |
+| 4261845406805031778 | Which film will be No. 1 at the domestic box office on the weekend of 11-13 December 2026? (Sunrise on the Reaping, Zero A.D., Hexed, Another film) | 10 Dec 07:00 | 62 / 8 / 22 / 8 % | [`eNBwjc…xaFNK`](https://explorer.solana.com/tx/eNBwjcPTPJ23iQarJZz8UxvAdvaSTTdobYpmXSgjBWiz2chUWZhAbJv7z3pvuxUjJeHeNd6EEwUKCmvSdexaFNK?cluster=devnet) |
+| 7060815467330854122 | Will the Senate pass full-year fiscal 2027 funding for the whole federal government in a roll call vote between 14 and 23 December 2026? | 14 Dec 05:00 | 10 % / 90 % | [`4Rwf9H…RAHX`](https://explorer.solana.com/tx/4Rwf9Huu5nmxyVZogvpgAkCja92RP7WYkuK2W2YUVURPPFozcx4yk5q63DLvF2WnjY4tUHXrPDZqunS39PmRHAHX?cluster=devnet) |
+| 8690171585663956700 | Who will the MPR elect Vice President of Indonesia at the plenary set for 11 December 2026: Sugiono or Amran Sulaiman? | 10 Dec 17:00 | 50 % / 50 % | [`ex8uu2…9b3y3`](https://explorer.solana.com/tx/ex8uu2shS7Ms3vc4h4dbFCwv8k9vchC2ShrfrKAeTiCn1FJ1VXoF9eTLFvekosSBWQnH3jgYM6pt2r6yS19b3y3?cluster=devnet) |
+
+The box office market has four outcomes. The script creates it directly (the program takes 2–4 outcomes; the create
+page makes Yes/No only), and it is listed.
+
+## Team voters on the keeper (6–7 Dec 2026, UTC)
+
+Devnet keeps `min_voters = 3`, and a market still short of three voters at its resolution deadline is cancelled. The
+team's three voter keys (the ones made for the 3 Dec resolution run; addresses above) add the missing votes. From
+3 to 6 Dec a person cast them by hand (`venue-vote`), for example
+[`3P87Vi…xJd2`](https://explorer.solana.com/tx/3P87Visrv5j3QJBaXUY1Wd3K3rpvZxWjjWHkiVfwmUWqDbhwmH2q115fZTiZRUmk1brC78tN6CTbG77yHVF3xJd2?cluster=devnet)
+on the Formula 1 market at 16:48 UTC on 6 Dec. Since late on 6 Dec the keeper casts them (`8f74b66` and `1de0da7`,
+committed at 21:19 and 21:30 UTC; the first votes it cast are below). The keys are the keeper's Railway variables
+`TEAM_VOTER_{1,2,3}_KEYPAIR_JSON`, set by `deploy/railway/secrets.sh <project> team-voters`. Every 2 minutes:
+- On each closed market the AI voter covers (its pots' markets and, since `1de0da7`, the listed markets without a
+  pot) that has the AI's vote and fewer than three voters, it asks the resolver for a separate reading
+  (`POST /internal/team-vote-decision`: the rules and the source only, not the evidence and not the AI's vote).
+- It votes only when that reading names the AI's outcome at confidence ≥ 0.9, with only as many keys as the quorum
+  needs. A disagreement casts nothing. An unsure reading is asked again after 30 minutes, and every 5 minutes in the
+  last 3 hours before the resolution deadline, when the reading is told it is the last call.
+- Once the vote window closes it sends `finalize_votes`, and once the market is final it claims the team's bonds.
+
+The reading runs on the same model as the AI voter, so it is a check, not an independent judge, and the keys are the
+operator's (README, Known limits).
+
+The first market the keeper completed, 8937046106035693382 ("Will SOL-USD close at or above $65.00 on Coinbase on
+Sunday 6 December 2026 (UTC)?", trading closed 23:00 UTC on 6 Dec), read from the chain and
+`GET /v1/venue/markets/8937046106035693382/votes`:
+
+| Step (7 Dec, UTC) | Signed by | Signature |
+|---|---|---|
+| 00:00:46 the AI votes No ([receipt](https://veiledmarkets.xyz/v1/ai/receipts/e833fe65162bae85ba96d500e9e2b88a213f2fc66c2011a3f977793be89d9696)) | `2W4b5V…` | [`48po2h…Jc4KM`](https://explorer.solana.com/tx/48po2hMvfH7ZqH9U1jBqi1ErNVVPJ7pvY1PNunC5AFjK7koMMeFUbU5J52sb6HBuo3v5xjcfyM47sjaMQBJPc4KM?cluster=devnet) |
+| 00:01:41 team vote No | `BREBMp…` | [`4xDwMb…Ciuc`](https://explorer.solana.com/tx/4xDwMbiiFp7VgEfhyCHkgAdYqerXUZWxzBWq3UBCyGEyypoci9uHEdbCRQZudJARAEVaxhZMxav7PghjRmYCiQnc?cluster=devnet) |
+| 00:01:42 team vote No | `4fGMoN…` | [`4TpZUg…ZD9u`](https://explorer.solana.com/tx/4TpZUgh1y4jLhVke8Vk6v11URTo1zD7DfMBMHGfPpDBfs96sdaR7g5mPC3rnWVpHgzBrCntTwfNrtcz61f9nZD9u?cluster=devnet) |
+| 00:31:38 `finalize_votes`: 3 voters, all No | `BREBMp…` | [`31X39D…rxHXx`](https://explorer.solana.com/tx/31X39DRT7aiC3VrxSQfNzMZisMaWEvHPjS1euyotu2VizRifj4PG3nK1fafAyQGfa3cLs7unDFBt5M3RD4YrxHXx?cluster=devnet) |
+| 01:01:38–40 bond claims, 1.002687 or 1.002688 mUSDC each | each voter | [`43SMRr…AWPcn`](https://explorer.solana.com/tx/43SMRrqU4WVhd6UDcDrxNNVx19o9MaXY5UR33GnKpDPsGLfa87VMBk6VvX6Lz3hn1A6nPjRbTxbJaTZV5Q9AWPcn?cluster=devnet) · [`xveo41…5U1Fi`](https://explorer.solana.com/tx/xveo418KaZD9mctkUzXytKJZfTX16BHfPTVr4nUj78r4SWvAAY5spT97KpmiFmEWkqCzNVWRTtENqx83Gm5U1Fi?cluster=devnet) · [`XtKh4V…G3Kk`](https://explorer.solana.com/tx/XtKh4VqXhqRFu5GzSR7AmDJrdWmKjzorBukRBjcS7RSshqstMGCeTvNWZKbjnKVC5UShxZUWscVcGVEWDBQG3Kk?cluster=devnet) |
+
+Both team votes link one team reading as their evidence:
+[receipt `23ac13…3179`](https://veiledmarkets.xyz/v1/ai/receipts/23ac13b0649e6a81d5449a05a64874a55c4055a540d6660d76855c070c383179)
+(`claude-sonnet-5-5`, confidence 0.93: Coinbase's daily candle for 6 Dec closed at $61.15, below $65.00). The market
+resolved No by the votes (`resolved_by: votes`) after the 30-minute dispute window. Each claim is the 1 mUSDC bond
+plus a third of the 0.008063 mUSDC resolver reward (the market predates the creation fee).
+
+The same pot also holds the first evidence item that declares its model (`9f8ae2a`): item #3,
+[commit `3hHoMB…eu5J`](https://explorer.solana.com/tx/3hHoMB1X67cX1Jfh4gcD5WpakyfSMFuPhSdTJQmd9Dj9zLfB6JWHZCdspwSvHvK7aMPmFSZyANVv8xNHfyidu5eJ?cluster=devnet),
+relayed at 22:38 UTC on 6 Dec, declared `claude-opus-5-5` and `veiled-agent/0.4.0`. The judge found it new
+information (Yes 3 % → 2 %), its receipt names only the judge's own model, and the declaration became public at the
+23:00 cutoff (`GET /v1/evidence/8937046106035693382`, `GET /v1/evidence/board`). `@veiled-markets/solana` 0.4.0,
+whose `veiled-agent send --model` makes such a declaration, was published to npm at 23:59 UTC (`b7c6d03`).
 
 ## SBPFv3: devnet refuses v0/v1/v2 deploys since 2 Dec
 
@@ -524,7 +639,8 @@ question that was already settled. It shows the payout path, not a fair price.
 
 ## Service
 
-The service listens on `http://127.0.0.1:18790`, detached:
+At the bootstrap (2 Dec) the service listened on `http://127.0.0.1:18790`, detached (since 4 Dec it runs on Railway,
+below):
 - **Process.** `setsid nohup`, with the pid in `$DEVNET_DIR/api.pid` and logs in `$DEVNET_DIR/api.log`.
 - **Mode.** `CLUSTER=devnet`. The indexer and the relayer are both on.
 - **Keys and token.** The relayer and screening keys are passed by path. `ADMIN_TOKEN` is read from
@@ -555,7 +671,8 @@ endpoint, which saves the plan's credits for the service. The pm-AMM market inde
 - **Fix.** `services/api/src/indexer/indexer.ts` now ignores that signature. Any hint the RPC cannot serve is
   retried for 12 passes and then dropped, and it never blocks the scan. There is a test for this in
   `indexer.test.ts`.
-- **Still to do.** The running service gets the fix on its next `run-service.sh` restart.
+- **Still to do** (on 2 Dec). The running service gets the fix on its next `run-service.sh` restart. Done: the
+  service on Railway runs it, and on 7 Dec `/v1/health` reported the indexer `ok` with `lag_slots: 0`.
 
 Setting `HELIUS_RPC_URL` before `run-service.sh` switches the service to Helius. The scripts never echo that URL.
 
@@ -569,7 +686,8 @@ They now run as one Railway project with four services, so the deployment does n
 - `api`, with its SQLite database on a volume: moved at 09:52 UTC by stopping the desktop API and copying its
   database (snapshot `20261204T095250-61d8327a`), so no evidence text or AI receipt was lost;
 - `resolver`, and `keeper` with the AI judge and voter (`AI_AGENT=1`), started after the desktop ones were stopped, so
-  there is one of each. As before, the API reads Helius's devnet RPC and the keeper the public endpoint.
+  there is one of each. As before, the API reads Helius's devnet RPC and the keeper the public endpoint. Since 6 Dec
+  the keeper also graduates funded launches (`KEEPER_GRADUATE`, on by default) and casts the team voters' votes.
 
 Keys and tokens are Railway variables, set from the operator's machine through stdin (`deploy/railway/secrets.sh`).
 https://veiled.mdloglabs.org still answers: its pages move to https://veiledmarkets.xyz with a 308, and `/v1` and `/ai`
@@ -580,7 +698,9 @@ pass to Railway, so links in votes cast before the move keep working. Both names
 each turbo feed's price from it as `live` in `GET /v1/venue/turbo/feeds`; the Turbo chart polls it each second. Before,
 the chart showed the on-chain Pyth account, which devnet's sponsored feed updates about every 30 s for SOL and 60 s for
 BTC (measured: 2 and 1 changes in a minute), so the line barely moved. Rounds still open and settle on that account.
-Hermes refuses requests without a key (HTTP 401).
+Hermes refuses requests without a key (HTTP 401). Since 6 Dec at 07:48 UTC every turbo feed reads Chainlink
+([above](#turbo-on-chainlink-data-feeds-6-dec-2026-utc)): Hermes streams Pyth feeds only, so `live` is null, and the
+chart polls the feed's on-chain answer each second instead.
 
 **Model.** From 4 Dec 2026 the resolver's AI steps (drafting, review, opening forecasts, the AI judge's verdicts and
 the AI voter's decisions) run on Claude Sonnet 5.5 (`claude-sonnet-5-5`, the `MARKET_AI_MODEL` default) instead of
