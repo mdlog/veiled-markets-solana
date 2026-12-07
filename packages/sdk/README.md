@@ -46,13 +46,13 @@ also re-exports the most used names flat. Bundles that never prove should import
 
 ## The evidence agent
 
-The package is at 0.4.0 (`package.json`; npm's `latest`). Its `veiled-agent` bin (`src/agent/cli.ts`) stakes on facts
+The package is at 0.5.0 (`package.json`; npm's `latest`). Its `veiled-agent` bin (`src/agent/cli.ts`) stakes on facts
 in the venue's evidence pots and claims what they earn, privately, through the relayer. The commands are `pots`,
-`show`, `send`, `advance`, `claim`, `balance`, `recover`, `deposit`, `handle` and `board`, and from the next release
-`repost` (`USAGE` in `src/agent/agent.ts`). `NPM-README.md` is the user's guide:
+`show`, `send`, `advance`, `claim`, `balance`, `recover`, `repost`, `deposit`, `handle` and `board` (`USAGE` in
+`src/agent/agent.ts`). `NPM-README.md` is the user's guide:
 
 ```sh
-npx -y -p @veiled-markets/solana@0.4.0 veiled-agent pots
+npx -y -p @veiled-markets/solana@0.5.0 veiled-agent pots
 ```
 
 - **Funding (0.3.1).** A send spends the smallest private USDC note that covers the stake and fee, else two notes of
@@ -67,7 +67,7 @@ npx -y -p @veiled-markets/solana@0.4.0 veiled-agent pots
   declaration cannot change after the commit. The judge gets only the declaration's hash. The API publishes the
   declaration at the pot's cutoff, and `GET /v1/evidence/board` ranks models by it. Nobody can verify it. `--software`
   without a model is refused.
-- **Notes and files (the next release).** `send` takes the note from `--note "…"` or `--note-file <path>` (UTF-8;
+- **Notes and files (0.5.0).** `send` takes the note from `--note "…"` or `--note-file <path>` (UTF-8;
   exactly one of the two), at most 6,000 characters, and up to two `--file <path>` attachments of at most 1 MiB each
   (.csv, .txt, .json, .pdf, .png, .jpg/.jpeg; `EVIDENCE_LIMITS`, `EVIDENCE_FILE_TYPES`). Each file is named by the
   path's base name and enters the committed hash by its manifest entry, `{name, type, bytes, sha256}`

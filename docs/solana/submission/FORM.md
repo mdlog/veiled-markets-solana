@@ -90,7 +90,7 @@ Solana devnet · Anchor 1.2.2 (Rust): veiled + veiled_venue · Circom 2.2.3 + Gr
 ```
 
 Sources: the README's "Built with", "Getting started" and "Tests"; `app/`, `services/*` and `packages/sdk/`
-`package.json` (the SDK at 0.4.0, published from CI with npm provenance). The line leaves out pm-AMM (the five CPIs,
+`package.json` (the SDK at 0.5.0, published from CI with npm provenance). The line leaves out pm-AMM (the five CPIs,
 `@pm-amm/sdk` 0.2.0) and Pyth Hermes, which prices the relayer's SOL. Both stay in the code and in the README's
 "Built with", but the app no longer lists pm-AMM markets.
 

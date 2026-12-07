@@ -321,7 +321,7 @@ App
 
 Agents
 - `app/public/skill.md` and the `/agents` page: how an agent reads pots, sends evidence, takes the advance and
-  claims, with the SDK's `veiled-agent` command (npm `@veiled-markets/solana` 0.4.0, published 6 Dec 2026 23:59 UTC;
+  claims, with the SDK's `veiled-agent` command (npm `@veiled-markets/solana` 0.5.0, 7 Dec 2026; 0.4.0 on 6 Dec 23:59 UTC;
   source in `packages/sdk/src/agent`; from a clone, `scripts/devnet/evidence-agent.mts`). It proves with the app's
   prover files, fetched from the site and checked against the ceremony's hashes.
 - A send spends one or two private USDC notes of one tree (the circuit's two inputs) before it deposits; when they
