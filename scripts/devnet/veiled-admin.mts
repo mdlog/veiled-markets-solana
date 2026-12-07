@@ -18,8 +18,9 @@ import { Keypair, PublicKey, Transaction, sendAndConfirmTransaction, type Transa
 import { MAX_FEE_CEILING } from '../../packages/sdk/src/constants.js';
 import { CONFIG_TIMELOCK, PROGRAM_ID, configPda, decodeConfig, ix } from '../../packages/sdk/src/program/index.js';
 import { patientConnection } from './rpc.mjs';
+import { DEVNET_KEYS } from './paths.mjs';
 
-const KEYS = process.env.DEVNET_KEYS ?? '/media/mdlog/mdlog/build-cache/veiled-solana/keys';
+const KEYS = DEVNET_KEYS;
 const RPC = process.env.DEVNET_RPC ?? 'https://api.devnet.solana.com';
 const ADMIN = new PublicKey('DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R');
 const conn = patientConnection(RPC);

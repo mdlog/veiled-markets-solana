@@ -27,7 +27,7 @@ The design system is in [DESIGN.md](DESIGN.md).
 
 ```bash
 cd web
-npm install                # node_modules is a symlink to /media/mdlog/mdlog/build-cache/veiled-solana/d/
+npm install                # node_modules may be a symlink into $VEILED_CACHE/d/ (default ~/.cache/veiled-solana)
 cp .env.example .env.local # optional; defaults work against a local API
 npm run dev                # http://localhost:5173 (predev copies circuits/build -> public/zk)
 ```

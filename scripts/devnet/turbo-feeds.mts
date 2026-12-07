@@ -28,8 +28,9 @@ import {
 } from '@solana/web3.js';
 import { patientConnection } from './rpc.mjs';
 import { type FeedSettings, checkPriceAccount, chainlinkFeed } from './turbo-oracles.mjs';
+import { DEVNET_KEYS } from './paths.mjs';
 
-const KEYS = process.env.DEVNET_KEYS ?? '/media/mdlog/mdlog/build-cache/veiled-solana/keys';
+const KEYS = DEVNET_KEYS;
 const RPC = process.env.DEVNET_RPC ?? 'https://api.devnet.solana.com';
 const check = process.argv.includes('--check');
 

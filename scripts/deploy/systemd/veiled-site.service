@@ -3,8 +3,8 @@ Description=Veiled Markets web (app/ build) + /v1 and /ai proxy on 127.0.0.1:879
 After=network-online.target
 
 [Service]
-WorkingDirectory=/home/mdlog/Project-MDlabs/veiled-markets-solana
-Environment=WEB_DIST=/media/mdlog/mdlog/build-cache/veiled-solana/web-releases/current
+WorkingDirectory=%h/Project-MDlabs/veiled-markets-solana
+Environment=WEB_DIST=%h/.cache/veiled-solana/web-releases/current
 Environment=API_URL=http://127.0.0.1:18790
 Environment=AI_URL=http://127.0.0.1:18791
 Environment=HOST=127.0.0.1

@@ -1,10 +1,12 @@
 # Shared settings for the devnet deployment scripts (bootstrap.mts, run-service.sh, smoke.mts). Source it; override any
 # variable in your shell. Keys are read by path from $DEVNET_KEYS (mode 600, outside the repo) and never printed;
-# everything the scripts write (service DB, logs, state, admin token) goes to $DEVNET_DIR, outside the repo.
+# everything the scripts write (service DB, logs, state, admin token) goes to $DEVNET_DIR, outside the repo. Both sit
+# under $VEILED_CACHE (default ~/.cache/veiled-solana; make it a symlink to put everything on another drive).
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export REPO
-export DEVNET_KEYS="${DEVNET_KEYS:-/media/mdlog/mdlog/build-cache/veiled-solana/keys}"
-export DEVNET_DIR="${DEVNET_DIR:-/media/mdlog/mdlog/build-cache/veiled-solana/c/devnet}"
+export VEILED_CACHE="${VEILED_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/veiled-solana}"
+export DEVNET_KEYS="${DEVNET_KEYS:-$VEILED_CACHE/keys}"
+export DEVNET_DIR="${DEVNET_DIR:-$VEILED_CACHE/c/devnet}"
 # HELIUS_RPC_URL (it carries an API key: never echo it) replaces the rate-limited public endpoint when set.
 export DEVNET_RPC="${HELIUS_RPC_URL:-https://api.devnet.solana.com}"
 if [ -n "${HELIUS_RPC_URL:-}" ]; then export DEVNET_RPC_NAME=helius; else export DEVNET_RPC_NAME=public; fi

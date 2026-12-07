@@ -5,7 +5,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-WorkingDirectory=/home/mdlog/Project-MDlabs/veiled-markets-solana
+WorkingDirectory=%h/Project-MDlabs/veiled-markets-solana
 ExecStart=/usr/bin/env bash scripts/deploy/devnet-boot.sh
 TimeoutStartSec=600
 

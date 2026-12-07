@@ -76,4 +76,4 @@ Nothing renders the word NEAR in Docs, FAQ, How It Works or `index.html`; the re
 
 All pass (3 Dec 2026, after the last edit): `npx tsc --noEmit -p .` clean; `npx vitest run` 142/142; `npm run build`
 exit 0; `npx playwright test smoke` 34 passed (system Chrome, `channel: 'chrome'`, Playwright's temporary profiles);
-parity 0 violations; the NEAR grep finds comments only. Logs: `/media/mdlog/mdlog/build-cache/veiled-solana/wt/logs/copy-*.log`.
+parity 0 violations; the NEAR grep finds comments only. Logs: `$VEILED_CACHE/wt/logs/copy-*.log` (outside the repo).

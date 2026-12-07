@@ -30,8 +30,9 @@ import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, sendAndConfirmTr
 import { decodeEvidencePot, evidenceAccountDiscriminator, evidencePotAddress } from '../../packages/sdk/src/venue/evidence.js';
 import { openEvidencePotIx, sweepEvidencePotIx } from '../../packages/sdk/src/venue/instructions.js';
 import { patientConnection } from './rpc.mjs';
+import { DEVNET_KEYS } from './paths.mjs';
 
-const KEYS = process.env.DEVNET_KEYS ?? '/media/mdlog/mdlog/build-cache/veiled-solana/keys';
+const KEYS = DEVNET_KEYS;
 const RPC = process.env.DEVNET_RPC ?? 'https://api.devnet.solana.com';
 const REPO = process.env.REPO ?? new URL('../..', import.meta.url).pathname;
 const ADMIN_KEY_PATH = process.env.EVIDENCE_ADMIN_KEYPAIR ?? `${KEYS}/devnet-deployer.json`;

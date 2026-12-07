@@ -27,7 +27,7 @@ API, Anthropic SDK (claude-sonnet-5-5; claude-opus-5-5 until 4 Dec 2026), React 
 - Scores and deltas are `i64` scaled by `SCORE_ONE = 100_000_000`.
 - `EvidenceItem.item_id` sits at byte offset 8 of the account (where `Market.id` sits).
 - Devnet defaults: stake 5 USDC (5_000_000), subsidy 50 USDC (50_000_000).
-- Workers never touch `/media/mdlog/mdlog/build-cache/veiled-solana/keys`, `~/.config`, `~/.ssh`, `~/.claude`; never run
+- Workers never touch `$DEVNET_KEYS` (the keys under `$VEILED_CACHE`), `~/.config`, `~/.ssh`, `~/.claude`; never run
   git commit/push/remote, the solana CLI, devnet transactions, deploys or service restarts. They report; the reviewer
   commits.
 - Shared `node_modules`: run `node scripts/sdk-types.mjs` in `app/` before `tsc` (another worktree may have

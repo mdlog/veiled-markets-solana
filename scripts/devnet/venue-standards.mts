@@ -16,9 +16,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { VeiledApi } from '../../packages/sdk/src/api/index.js';
 import type { VenueMarketSummary } from '../../packages/sdk/src/api/types.js';
+import { DEVNET_DIR } from './paths.mjs';
 
 const API = (process.env.DEVNET_API ?? 'http://127.0.0.1:18790').replace(/\/+$/, '');
-const DIR = process.env.DEVNET_DIR ?? '/media/mdlog/mdlog/build-cache/veiled-solana/c/devnet';
+const DIR = DEVNET_DIR;
 const TOKEN_FILE = process.env.AI_INTERNAL_TOKEN_FILE ?? `${DIR}/ai-internal-token`;
 const api = new VeiledApi({ baseUrl: API, timeoutMs: 60_000 });
 const iso = (s: number | null | undefined) => (s ? new Date(s * 1000).toISOString().replace('.000Z', 'Z') : '-');

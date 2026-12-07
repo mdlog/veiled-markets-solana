@@ -17,8 +17,9 @@ import { PM_AMM_USDC } from '../../packages/sdk/src/pmamm/index.js';
 import { parseVenueEvents } from '../../packages/sdk/src/program/index.js';
 import { claimVoterBond, finalizeVotes, settleMarket, voteOutcome } from '../../packages/sdk/src/venue/instructions.js';
 import { patientConnection } from './rpc.mjs';
+import { DEVNET_KEYS } from './paths.mjs';
 
-const KEYS = process.env.DEVNET_KEYS ?? '/media/mdlog/mdlog/build-cache/veiled-solana/keys';
+const KEYS = DEVNET_KEYS;
 const RPC = process.env.DEVNET_RPC ?? 'https://api.devnet.solana.com';
 const API = process.env.DEVNET_API ?? 'https://veiled.mdloglabs.org';
 const MUSDC = new PublicKey(PM_AMM_USDC.devnet);

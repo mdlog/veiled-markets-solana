@@ -27,8 +27,9 @@ spikes/              Evidence from 2 Dec (read-only reference)
 The pre-hackathon NEAR/Aleo baseline (`frontend/`, `backend/`, `near/`, `sdk/`) is the tag `pre-solana-hackathon`; its
 folders left the branch on 5 Dec 2026. Code reused from it says so in its first line and in the commit message.
 
-Build caches go on the external drive (`/home` is nearly full): `CARGO_TARGET_DIR` and `node_modules` under
-`/media/mdlog/mdlog/build-cache/veiled-solana/<workstream>/` (symlink `node_modules` if needed, as the NEAR repo did).
+Build caches, keys and devnet state live outside the repo under `$VEILED_CACHE` (default `~/.cache/veiled-solana`,
+set by the `env.sh` scripts; on the authors' machine a symlink to an external drive): `CARGO_TARGET_DIR` and
+`node_modules` under `$VEILED_CACHE/<workstream>/` (symlink `node_modules` if needed, as the NEAR repo did).
 
 Toolchain: `cargo-build-sbf` 3.1.14 with platform-tools v1.58 (SBPFv3 builds, which devnet requires since 2 Dec;
 `solana/scripts/build.sh`), Rust 1.98.1 for the LiteSVM tests (`solana/scripts/test.sh`), `anchor-lang` 1.2.2,
@@ -378,7 +379,7 @@ wallet                    also planTransact / rebasePlan / proveAndSubmit, note 
   keys, quorum 2 (NEAR-PORT R-9). The keeper key, the AI key (the pots' judge and the AI voter) and up to three team
   voter keys are separate keys, read from files by path and never printed (`services/keeper/README.md`, "Env"); on
   Railway, `deploy/railway/start.sh` writes them to files from the service's secret variables.
-- Never commit keypairs; program keypairs live outside the repo (`/media/mdlog/mdlog/build-cache/veiled-solana/keys/`).
+- Never commit keypairs; program keypairs live outside the repo (`$VEILED_CACHE/keys/`).
 
 ## 11. Testing
 

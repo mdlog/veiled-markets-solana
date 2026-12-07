@@ -3,6 +3,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 vk="$(realpath "$1")"; zkey="$(realpath "$2")"; out="$(realpath -m "$3")"
-export CARGO_HOME="${CARGO_HOME:-/media/mdlog/mdlog/build-cache/veiled-solana/a/cargo-home}"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/media/mdlog/mdlog/build-cache/veiled-solana/a/cargo-target}"
+VEILED_CACHE="${VEILED_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/veiled-solana}"
+export CARGO_HOME="${CARGO_HOME:-$VEILED_CACHE/a/cargo-home}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$VEILED_CACHE/a/cargo-target}"
 cargo run --quiet --release --manifest-path "$here/vkgen/Cargo.toml" --bin gen-vk-rs -- "$vk" "$zkey" "$out"

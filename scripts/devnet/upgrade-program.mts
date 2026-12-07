@@ -18,8 +18,9 @@ import {
   TransactionInstruction, sendAndConfirmTransaction,
 } from '@solana/web3.js';
 import { patientConnection } from './rpc.mjs';
+import { DEVNET_KEYS } from './paths.mjs';
 
-const KEYS = process.env.DEVNET_KEYS ?? '/media/mdlog/mdlog/build-cache/veiled-solana/keys';
+const KEYS = DEVNET_KEYS;
 const RPC = process.env.DEVNET_RPC ?? 'https://api.devnet.solana.com';
 const LOADER = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111');
 const PROGRAMS: Record<string, PublicKey> = {

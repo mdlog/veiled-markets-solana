@@ -15,7 +15,7 @@ veiled_venue = "8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos"
 
 [provider]
 cluster = "devnet"
-wallet = "/media/mdlog/mdlog/build-cache/veiled-solana/keys/deployer.json"
+wallet = "~/.cache/veiled-solana/keys/deployer.json"
 
 [scripts]
 test = "bash scripts/test.sh"

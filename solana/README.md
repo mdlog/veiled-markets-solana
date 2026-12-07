@@ -33,7 +33,8 @@ This workspace holds the on-chain half of Veiled Markets on Solana: two Anchor p
                               # (after an interface change)
 ```
 
-`scripts/env.sh` puts every build artifact under `$VEILED_B` (`/media/mdlog/mdlog/build-cache/veiled-solana/b`). This
+`scripts/env.sh` puts every build artifact under `$VEILED_B` (default `$VEILED_CACHE/b`, that is
+`~/.cache/veiled-solana/b`). This
 covers `CARGO_HOME`, `CARGO_TARGET_DIR`, the npm cache and anchor-cli 1.2.2 (`cargo install --locked`). The scripts
 need the Solana CLI with `cargo-build-sbf` on `PATH`.
 

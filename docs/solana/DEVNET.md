@@ -5,9 +5,10 @@ passed. The service ran on `127.0.0.1:18790` until 4 Dec; since then the API, th
 Railway ([Hosting](#hosting-railway-since-4-dec-2026)). The API reads the chain through a Helius devnet RPC (since
 3 Dec) and is served publicly at https://veiledmarkets.xyz/v1.
 
-The bootstrap figures come from the run's state files, which live outside the repo:
-- `/media/mdlog/mdlog/build-cache/veiled-solana/c/devnet/bootstrap.json`
-- `/media/mdlog/mdlog/build-cache/veiled-solana/c/devnet/smoke.json`
+The bootstrap figures come from the run's state files, which live outside the repo (`$DEVNET_DIR`, default
+`~/.cache/veiled-solana/c/devnet`, set by `scripts/devnet/env.sh`):
+- `$DEVNET_DIR/bootstrap.json`
+- `$DEVNET_DIR/smoke.json`
 
 Later entries name their own record (a `$DEVNET_DIR` file, or the chain and the public API, read at the time given).
 
