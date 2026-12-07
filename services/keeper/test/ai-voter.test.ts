@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { Keypair } from '@solana/web3.js';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { CONFIRM_SEC, RECEIPT_BASE_URL, VOTE_COOLDOWN_SEC, VoterState, claimBondsDue, voteDue, type VoterDeps } from '../src/ai-voter.js';
+import { CONFIRM_SEC, RECEIPT_BASE_URL, UNREAD_RETRIES, UNREAD_RETRY_SEC, VOTE_COOLDOWN_SEC, VoterState, claimBondsDue, voteDue, type VoterDeps } from '../src/ai-voter.js';
 import { memoryLogger } from '../src/log.js';
 import { marketPda, votePda } from '../src/sdk.js';
 import {
@@ -287,6 +287,54 @@ describe('the AI votes on a second reading that agrees with the first', () => {
     clock.t += CONFIRM_SEC;
     expect(await voteDue(two())).toBe(1);
     expect(ai.voteInputs).toHaveLength(4);
+  });
+
+  it('a source that could not be read at the second reading is no reading: the first is kept, and it is read again after UNREAD_RETRY_SEC', async () => {
+    const HELD = 'The source could not be read just now (HTTP 429).';
+    ai.voteAnswer = () => voteDecision({ outcome: 1 });
+    expect(await voteDue(two())).toBe(0);
+    clock.t += CONFIRM_SEC;
+    ai.voteAnswer = () => voteDecision({ outcome: 0, confidence: 1, held: HELD, unread: true });
+    const log = memoryLogger();
+    expect(await voteDue(two({ log }))).toBe(0);
+    expect(log.entries.find((l) => /could not be read/.test(l.msg))?.fields).toMatchObject({ held: HELD, againInSec: UNREAD_RETRY_SEC });
+    expect(state.counts).toMatchObject({ declined: 0, unread: 1 });
+    clock.t += UNREAD_RETRY_SEC - 1;
+    expect(await voteDue(two())).toBe(0);
+    expect(ai.voteInputs).toHaveLength(2);
+    clock.t += 1;
+    ai.voteAnswer = () => voteDecision({ outcome: 1 });
+    expect(await voteDue(two())).toBe(1);
+    expect(JSON.parse(api.receipts[0]!.body).firstReading).toMatchObject({ at: T0, outcome: 1 });
+  });
+
+  it('a source that stays unreadable, or a resolver that does not answer, is tried UNREAD_RETRIES times soon, then at the cooldown', async () => {
+    for (const answer of [
+      () => voteDecision({ outcome: 0, confidence: 1, held: 'The source could not be read just now (HTTP 503).', unread: true }),
+      () => { throw new Error('fetch failed'); },
+    ]) {
+      state = new VoterState();
+      ai.voteInputs.length = 0;
+      clock.t = T0;
+      ai.voteAnswer = answer;
+      for (let i = 0; i <= UNREAD_RETRIES; i++) {
+        expect(await voteDue(two())).toBe(0);
+        clock.t += UNREAD_RETRY_SEC;
+      }
+      expect(ai.voteInputs).toHaveLength(UNREAD_RETRIES + 1);
+      expect(await voteDue(two())).toBe(0);
+      expect(ai.voteInputs).toHaveLength(UNREAD_RETRIES + 1);
+      clock.t = T0 + UNREAD_RETRIES * UNREAD_RETRY_SEC + VOTE_COOLDOWN_SEC;
+      expect(await voteDue(two())).toBe(0);
+      expect(ai.voteInputs).toHaveLength(UNREAD_RETRIES + 2);
+    }
+  });
+
+  it('a reading that does not settle the market is logged with the reason it gave', async () => {
+    ai.voteAnswer = () => voteDecision({ outcome: 0, confidence: 0.6, reasoning: 'The source lists no row for 17:35 UTC yet.' });
+    const log = memoryLogger();
+    expect(await voteDue(two({ log }))).toBe(0);
+    expect(log.entries.find((l) => l.msg === 'the AI does not vote yet')?.fields).toMatchObject({ outcome: 0, why: 'The source lists no row for 17:35 UTC yet.' });
   });
 
   it('with less than CONFIRM_SEC left before the resolution deadline there is no second reading to wait for', async () => {

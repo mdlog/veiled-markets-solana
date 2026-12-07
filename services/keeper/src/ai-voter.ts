@@ -17,6 +17,12 @@
 // or more after the first, that gives the same outcome; the receipt is the second reading's and names the first. A
 // reading with another outcome becomes the new first one, and one that does not settle the market forgets it. Only
 // with less than CONFIRM_SEC left before the resolution deadline is a single reading cast.
+//
+// A try that read nothing is no reading: the resolver could not fetch the source (its answer says `unread`; it asked
+// nobody) or did not answer at all. It keeps a first reading, and is made again after UNREAD_RETRY_SEC instead of the
+// cooldown, UNREAD_RETRIES times in a row at most (7 Dec 2026, market 5917683242549842856: two minutes after the AI's
+// vote a team reading answered 0 at confidence 0.6, the answer the model gives when the fetch failed, while 15 readings
+// of the readable source gave the outcome at 0.96; the team then waited its 30-minute cooldown, the whole voting window).
 import type { PublicKey } from '@solana/web3.js';
 import {
   type EvidenceAi, type EvidenceApi, type EvidenceChain, MARKET_STATUS, MAX_AI_NOTES, type MarketBrief, type SourceRead, aiFile, aiMarket, decidesAtOf,
@@ -34,6 +40,21 @@ export const VOTE_MIN_CONFIDENCE = 0.9;
 export const VOTE_COOLDOWN_SEC = 1_800;
 /** The least time between the two readings a vote rests on, and how soon a first reading is read again. */
 export const CONFIRM_SEC = 600;
+/** How soon a try that read nothing (the source could not be fetched, the resolver did not answer) is made again… */
+export const UNREAD_RETRY_SEC = 120;
+/** …and how many such tries in a row are made that soon; after them the usual wait applies until a reading is made. */
+export const UNREAD_RETRIES = 3;
+/** The wait after a try: `unread` is how many tries in a row read nothing (undefined when the last one was a reading). */
+export const waitAfter = (unread: number | undefined, wait: number) =>
+  unread !== undefined && unread <= UNREAD_RETRIES ? Math.min(UNREAD_RETRY_SEC, wait) : wait;
+/** Counts a try that read nothing, and returns the wait before the next one. */
+export function noteUnread(unread: Map<string, number>, id: string, wait: number): number {
+  const n = (unread.get(id) ?? 0) + 1;
+  unread.set(id, n);
+  return waitAfter(n, wait);
+}
+/** A reading's reason as the log keeps it. */
+export const whyOf = (reasoning: string) => (reasoning.length > 240 ? `${reasoning.slice(0, 239)}…` : reasoning);
 /** The last hours before a market's resolution deadline: votes are retried more often and the reading is told. */
 export const LAST_CALL_SEC = 3 * 3_600;
 export const LAST_CALL_COOLDOWN_SEC = 300;
@@ -66,12 +87,14 @@ export class VoterState {
   readonly notBefore = new Map<string, number>();
   /** Market id → its first reading: an outcome that waits for a second reading to agree (CONFIRM_SEC later). */
   readonly first = new Map<string, FirstReading>();
+  /** Market id → how many tries in a row read nothing (waitAfter); cleared by a reading. */
+  readonly unread = new Map<string, number>();
   /** Markets voted on by this process (a dry run included). */
   readonly done = new Set<string>();
   /** Markets whose bond this process claimed (or found nothing to claim on). */
   readonly claimed = new Set<string>();
   usdcMint: PublicKey | undefined;
-  readonly counts = { voted: 0, declined: 0, waiting: 0, failed: 0, bondsClaimed: 0 };
+  readonly counts = { voted: 0, declined: 0, waiting: 0, unread: 0, failed: 0, bondsClaimed: 0 };
 }
 
 /** A reading that settled the market and waits for a second one: when it was made, its outcome and what it read. */
@@ -122,7 +145,7 @@ export async function voteDue(d: VoterDeps): Promise<number> {
     if (notBefore !== undefined && now < notBefore) continue;
     const tried = d.state.tried.get(id);
     // A first reading is read again after the confirmation time, not the whole cooldown.
-    const wait = d.state.first.has(id) ? Math.min(d.confirmSec ?? CONFIRM_SEC, cooldownOf(m, now)) : cooldownOf(m, now);
+    const wait = waitAfter(d.state.unread.get(id), usualWait(d, m, now));
     if (tried !== undefined && now - tried < wait) continue;
     due.push(m);
   }
@@ -228,6 +251,10 @@ export async function claimBondsDue(d: VoterDeps): Promise<number> {
   return sent;
 }
 
+/** The wait after a reading: a first reading is read again after the confirmation time, not the whole cooldown. */
+const usualWait = (d: VoterDeps, m: MarketBrief, now: number) =>
+  d.state.first.has(m.id.toString()) ? Math.min(d.confirmSec ?? CONFIRM_SEC, cooldownOf(m, now)) : cooldownOf(m, now);
+
 async function voteOne(d: VoterDeps, m: MarketBrief, now: number, hasPot: boolean): Promise<boolean> {
   const id = m.id.toString();
   const ctx = { market: id };
@@ -266,15 +293,24 @@ async function voteOne(d: VoterDeps, m: MarketBrief, now: number, hasPot: boolea
       });
     } catch (e) {
       d.state.counts.failed++;
-      d.log.warn('the AI vote decision failed', { ...ctx, error: (e as Error).message });
+      d.log.warn('the AI vote decision failed', { ...ctx, error: (e as Error).message, againInSec: noteUnread(d.state.unread, id, usualWait(d, m, now)) });
       return false;
     }
+    // The source could not be fetched: no reading was made, so a first reading stands and the market is read again soon.
+    if (decision.unread) {
+      d.state.counts.unread++;
+      d.log.info('the source could not be read; the AI reads the market again', {
+        ...ctx, held: decision.held ?? decision.reasoning, againInSec: noteUnread(d.state.unread, id, usualWait(d, m, now)),
+      });
+      return false;
+    }
+    d.state.unread.delete(id);
     const { outcome, confidence } = decision;
     if (!Number.isInteger(outcome) || outcome < 1 || outcome > m.n || !(confidence >= VOTE_MIN_CONFIDENCE && confidence <= 1)) {
       d.state.counts.declined++;
       // The two readings a vote rests on follow each other: this one settles nothing, so the first is forgotten.
       d.state.first.delete(id);
-      d.log.info('the AI does not vote yet', { ...ctx, outcome, confidence, ...(decision.held ? { held: decision.held } : {}) });
+      d.log.info('the AI does not vote yet', { ...ctx, outcome, confidence, ...(decision.held ? { held: decision.held } : { why: whyOf(decision.reasoning) }) });
       return false;
     }
 

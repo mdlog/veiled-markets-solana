@@ -152,7 +152,10 @@ voters bring the AI voter's markets to the quorum: those of its pots and, since 
 without a pot (launch, politics, culture; no evidence to read). A market whose metadata names `decidesAt` (the earliest
 moment its result can be final) is not read before that moment: the AI voter asks nothing until then and reads it at
 once when it comes. A reading that settles the market is not yet a vote: the AI votes when a second reading,
-`CONFIRM_SEC` (10 minutes) or more later, gives the same outcome, and its receipt names both. Both follow `vote_outcome`'s own window: below the
+`CONFIRM_SEC` (10 minutes) or more later, gives the same outcome, and its receipt names both. A try that read nothing
+(the resolver could not fetch the source and says `unread`, or did not answer) is no reading: it keeps a first reading
+and is made again after `UNREAD_RETRY_SEC` (2 minutes), `UNREAD_RETRIES` (3) times in a row at most, then at the
+usual wait; the log line carries the reason (`held`, or `why` for an answer of 0). Both follow `vote_outcome`'s own window: below the
 quorum the program takes votes until the resolution deadline, reopening a closed window. In the last 3 hours before the
 deadline (the last call) both readings are retried every 5 minutes instead of 30 and are told there is no later chance,
 so they decide on the source as it stands; a market still short of the quorum then is logged as a warning. On each market past close with the AI's vote present and fewer
@@ -309,7 +312,7 @@ account list and discriminator, so a drift fails the tests.
   already there, a market the chain says closed or closing; per-round and per-day caps; the mUSDC reserve and the SOL
   floor; a key that is not the admin; a failed open retried after an hour; dry run; the API read; the config, on its
   own and inside the keeper (`POT_OPENER_KEYPAIR`).
-- `test/team-voter.test.ts` (12, with listed markets without a pot and the last call): the reading gets no evidence and no AI vote; votes only after the AI's and on its
+- `test/team-voter.test.ts` (15, with listed markets without a pot, the last call, and the soon retry of a source that could not be read): the reading gets no evidence and no AI vote; votes only after the AI's and on its
   outcome at ≥ 0.9, just the votes the quorum needs (other voters counted, a team key that voted passed over), also
   after the window closed below the quorum; a disagreement or an unsure reading casts nothing and waits out the
   cool-down; finalize once the window closed with the quorum; bond claims once final, once; a failed send retried.
@@ -321,5 +324,5 @@ account list and discriminator, so a drift fails the tests.
   sha256 or size, a renamed, dropped, added or unserved file, bad base64 and a .pdf that is not a PDF are mismatches;
   a resolver that does not list the files read (or leaves out `read`) gets nothing sent, a file listed `read: false`
   goes into the receipt as unread; the last 40 earlier items.
-- `test/config.test.ts` (23), `test/ai-voter.test.ts` (25, with a revealed item's files named without bytes, the second reading a vote waits for, and the wait for a market's `decidesAt`), `test/evidence-agent.test.ts` (4), `test/sender.test.ts`
+- `test/config.test.ts` (23), `test/ai-voter.test.ts` (28, with a revealed item's files named without bytes, the second reading a vote waits for, the wait for a market's `decidesAt`, and the soon retry of a source that could not be read), `test/evidence-agent.test.ts` (4), `test/sender.test.ts`
   (9, with a prefix in the one transaction), `test/rpc.test.ts` (7), `test/health.test.ts` (2).

@@ -9,6 +9,7 @@ import type { VoteDecision } from '../src/evidence-agent.js';
 import { memoryLogger } from '../src/log.js';
 import { marketPda, votePda } from '../src/sdk.js';
 import type { Sender } from '../src/sender.js';
+import { UNREAD_RETRIES, UNREAD_RETRY_SEC } from '../src/ai-voter.js';
 import { LAST_CALL_COOLDOWN_SEC, MIN_VOTERS, TEAM_COOLDOWN_SEC, TEAM_RECEIPT_BASE_URL, TeamState, teamRound, type TeamAi, type TeamDeps } from '../src/team-voter.js';
 import { FakeApi, FakeEvidenceChain, hex, META_HASH, METADATA, PROGRAM, STATUS, venue, voteDecision } from './helpers/evidence-fake.js';
 
@@ -128,6 +129,60 @@ describe('team votes', () => {
     }
     expect(chain.sent).toHaveLength(0);
     expect(state.counts.declined).toBe(2);
+  });
+
+  // 7 Dec 2026, market 5917683242549842856: the AI voted at 17:46, the team reading at 17:48 answered 0 at 0.6 (as the
+  // model does when the fetch failed), and the team then waited its 30-minute cooldown, the whole voting window.
+  it('a source that could not be read is no reading: the log says why, and the team reads again after UNREAD_RETRY_SEC', async () => {
+    const HELD = 'The source could not be read just now (HTTP 429).';
+    ai.answer = () => voteDecision({ outcome: 0, confidence: 1, held: HELD, unread: true });
+    expect(await teamRound(deps())).toMatchObject({ voted: 0 });
+    expect(log.entries.find((e) => /could not be read/.test(e.msg))?.fields).toMatchObject({ held: HELD, againInSec: UNREAD_RETRY_SEC });
+    expect(state.counts).toMatchObject({ declined: 0, unread: 1 });
+    clock.t += UNREAD_RETRY_SEC - 1;
+    await teamRound(deps());
+    expect(ai.inputs).toHaveLength(1);
+    // The source is back two minutes later: the team votes inside the voting window.
+    clock.t += 1;
+    ai.answer = () => voteDecision();
+    expect(await teamRound(deps())).toMatchObject({ voted: 2 });
+    expect(clock.t - T0).toBeLessThan(TEAM_COOLDOWN_SEC);
+  });
+
+  it('a source that stays unreadable, or a resolver that does not answer, is tried UNREAD_RETRIES times soon, then at the cooldown', async () => {
+    expect([UNREAD_RETRY_SEC, UNREAD_RETRIES]).toEqual([120, 3]);
+    for (const answer of [
+      () => voteDecision({ outcome: 0, confidence: 1, held: 'The source could not be read just now (HTTP 503).', unread: true }),
+      () => { throw new Error('fetch failed'); },
+    ]) {
+      state = new TeamState();
+      ai.inputs.length = 0;
+      clock.t = T0;
+      ai.answer = answer;
+      for (let i = 0; i <= UNREAD_RETRIES; i++) {
+        await teamRound(deps());
+        clock.t += UNREAD_RETRY_SEC;
+      }
+      expect(ai.inputs).toHaveLength(UNREAD_RETRIES + 1);
+      await teamRound(deps());
+      expect(ai.inputs).toHaveLength(UNREAD_RETRIES + 1);
+      clock.t = T0 + UNREAD_RETRIES * UNREAD_RETRY_SEC + TEAM_COOLDOWN_SEC;
+      await teamRound(deps());
+      expect(ai.inputs).toHaveLength(UNREAD_RETRIES + 2);
+      // A reading ends the run: an unsure one waits the cooldown again.
+      ai.answer = () => voteDecision({ outcome: 0, confidence: 0.3 });
+      clock.t += TEAM_COOLDOWN_SEC;
+      await teamRound(deps());
+      clock.t += UNREAD_RETRY_SEC;
+      await teamRound(deps());
+      expect(ai.inputs).toHaveLength(UNREAD_RETRIES + 3);
+    }
+  });
+
+  it('an unsure reading is logged with the reason the reading gave', async () => {
+    ai.answer = () => voteDecision({ outcome: 0, confidence: 0.6, reasoning: 'The source lists no row for 17:35 UTC yet.' });
+    await teamRound(deps());
+    expect(log.entries.find((e) => e.msg === 'the team reading does not settle the market yet')?.fields).toMatchObject({ outcome: 0, confidence: 0.6, why: 'The source lists no row for 17:35 UTC yet.' });
   });
 
   it('counts every voter: with two already (the AI and someone else) one team key votes, and a team key that voted is passed over', async () => {

@@ -18,7 +18,9 @@
 // TEAM_COOLDOWN_SEC; within LAST_CALL_SEC of the resolution deadline after LAST_CALL_COOLDOWN_SEC, and the reading is
 // told it is the last call. A market still below the quorum then is logged as a warning each round.
 import type { PublicKey } from '@solana/web3.js';
-import { LAST_CALL_COOLDOWN_SEC, MIN_VOTERS, type VoterMarket, decodeVoterMarket, lastCall, voteOpen, voterMarkets } from './ai-voter.js';
+import {
+  LAST_CALL_COOLDOWN_SEC, MIN_VOTERS, type VoterMarket, decodeVoterMarket, lastCall, noteUnread, voteOpen, voterMarkets, waitAfter, whyOf,
+} from './ai-voter.js';
 import {
   type EvidenceApi, type EvidenceChain, MARKET_STATUS, type VoteDecision, aiMarket, receipt, voteAnswer,
 } from './evidence-agent.js';
@@ -51,13 +53,15 @@ export interface Disagreement {
 export class TeamState {
   /** Market id → when the team reading was last asked (unix s). */
   readonly tried = new Map<string, number>();
+  /** Market id → how many tries in a row read nothing (ai-voter.ts waitAfter); cleared by a reading. */
+  readonly unread = new Map<string, number>();
   /** Markets finalized by this process. */
   readonly finalized = new Set<string>();
   /** `${market}:${voter}` whose bond this process claimed (or found nothing to claim). */
   readonly claimed = new Set<string>();
   readonly disagreements: Disagreement[] = [];
   usdcMint: PublicKey | undefined;
-  readonly counts = { voted: 0, declined: 0, disagreed: 0, waitingForAi: 0, failed: 0, finalized: 0, bondsClaimed: 0 };
+  readonly counts = { voted: 0, declined: 0, disagreed: 0, waitingForAi: 0, unread: 0, failed: 0, finalized: 0, bondsClaimed: 0 };
 }
 
 export interface TeamDeps {
@@ -157,7 +161,8 @@ async function voteOn(d: TeamDeps, m: TeamMarket, now: number): Promise<number> 
   const aiOutcome = voteOutcomeOf(d.venue, aiVote.data);
   if (aiOutcome === null) throw new Error('the AI Vote account does not decode');
   const tried = d.state.tried.get(id);
-  if (tried !== undefined && now - tried < (lastCall(m, now) ? LAST_CALL_COOLDOWN_SEC : TEAM_COOLDOWN_SEC)) return 0;
+  const cooldown = lastCall(m, now) ? LAST_CALL_COOLDOWN_SEC : TEAM_COOLDOWN_SEC;
+  if (tried !== undefined && now - tried < waitAfter(d.state.unread.get(id), cooldown)) return 0;
   d.state.tried.set(id, now);
 
   const meta = await d.api.metadata(m.metadataHash);
@@ -172,13 +177,24 @@ async function voteOn(d: TeamDeps, m: TeamMarket, now: number): Promise<number> 
     });
   } catch (e) {
     d.state.counts.failed++;
-    d.log.warn('the team reading failed', { ...ctx, error: (e as Error).message });
+    d.log.warn('the team reading failed', { ...ctx, error: (e as Error).message, againInSec: noteUnread(d.state.unread, id, cooldown) });
     return 0;
   }
+  // The source could not be fetched: no reading was made, so the team reads again soon (ai-voter.ts UNREAD_RETRY_SEC).
+  if (decision.unread) {
+    d.state.counts.unread++;
+    d.log.info('the source could not be read; the team reads the market again', {
+      ...ctx, held: decision.held ?? decision.reasoning, againInSec: noteUnread(d.state.unread, id, cooldown),
+    });
+    return 0;
+  }
+  d.state.unread.delete(id);
   const { outcome, confidence } = decision;
   if (!Number.isInteger(outcome) || outcome < 1 || outcome > m.n || !(confidence >= TEAM_MIN_CONFIDENCE && confidence <= 1)) {
     d.state.counts.declined++;
-    d.log.info('the team reading does not settle the market yet', { ...ctx, outcome, confidence, ...(decision.held ? { held: decision.held } : {}) });
+    d.log.info('the team reading does not settle the market yet', {
+      ...ctx, outcome, confidence, ...(decision.held ? { held: decision.held } : { why: whyOf(decision.reasoning) }),
+    });
     return 0;
   }
   if (outcome !== aiOutcome) {

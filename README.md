@@ -384,7 +384,9 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
   the keeper reads the source again 10 minutes later and votes only if that second reading gives the same outcome
   (`CONFIRM_SEC`), and the receipt carries the quote, the time and both readings. A market's metadata can name the
   earliest moment its result can be final (`decidesAt`, set on the create page as "Result known from", bound on chain
-  by the metadata hash): before it the AI and the team read nothing and cast nothing. It retries every 30 minutes, and every 5 minutes in the last 3 hours before the resolution deadline, when
+  by the metadata hash): before it the AI and the team read nothing and cast nothing. A source that could not be
+  fetched is not a reading: the resolver asks nobody, and the keeper reads again 2 minutes later (three times in a
+  row at most). It retries every 30 minutes, and every 5 minutes in the last 3 hours before the resolution deadline, when
   it is told there is no later chance. It can be disputed and lose its bond like any voter, and the market still needs
   three voters. Once the market is final it claims its bond back, with its share of any slashed bonds.
 - **The team voters.** Devnet keeps `min_voters = 3`, and a market short of three voters is cancelled at its
@@ -782,8 +784,8 @@ source, so run `cd packages/sdk && npm ci` before their tests.
 | App, end to end (Playwright): `npm run e2e` runs the flow and smoke specs; 69 tests exist, 11 of them in the opt-in devnet specs | `cd app && npm run e2e` | 45 | `npx playwright test --list` |
 | SDK (and the npm pack) | `cd packages/sdk && npm ci && npm test` | 328 | CI |
 | Services API (12 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 556 | CI |
-| Keeper | `cd services/keeper && npm ci && npm test` | 235 | CI |
-| Resolver | `cd services/resolver && npm ci && npm test` | 145 | CI |
+| Keeper | `cd services/keeper && npm ci && npm test` | 241 | CI |
+| Resolver | `cd services/resolver && npm ci && npm test` | 148 | CI |
 | Both programs, LiteSVM with the real pm-AMM, p-token and Metaplex binaries (from a clean clone, as CI runs it) | `(cd circuits && npm ci) && ./solana/scripts/fetch-programs.sh && ./solana/scripts/build.sh && ./solana/scripts/test.sh` | 270 | CI |
 | Program crates, unit (`veiled-venue`, `veiled-fpmm`, `veiled-pyth`) | `cd solana && cargo test -p veiled-venue -p veiled-fpmm -p veiled-pyth --lib` | 37 | CI |
 | Circuit | `cd circuits && npm ci && npm test` | 32 | CI |

@@ -206,6 +206,8 @@ export interface VoteDecision {
   finalAt?: string;
   /** Why the resolver did not let the answer's outcome through (its time has not passed, its quote is not in the source). */
   held?: string;
+  /** True when the source was fetched and could not be read: no reading was made (`held` says why) and nobody was asked. */
+  unread?: true;
   promptSha256: string[];
   sources: SourceRead[];
 }

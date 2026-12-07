@@ -393,8 +393,12 @@ describe('a vote waits until its result is final', () => {
     const unread: ReadSource = async (url) => ({ source: { url, fetched_at: LATER, error: 'HTTP 503' }, sourceText: null });
     const early = await voteDecision({ market: rhine, evidence: [], now: EARLY }, { model: fakeModel([answer({ quote: 'not in the source' })]), read, modelName: 'm' });
     assert.match(early.held ?? '', /final only from/);
+    // Outside the last call nobody is asked about a source that could not be read; in the last call the answer's quote
+    // cannot stand in a text that was not read.
     const d = await voteDecision({ market: rhine, evidence: [], now: LATER }, { model: fakeModel([answer()]), read: unread, modelName: 'm' });
-    assert.deepEqual({ outcome: d.outcome, held: d.held }, { outcome: 0, held: 'The quoted figure is not in the source text read just now.' });
+    assert.deepEqual({ outcome: d.outcome, held: d.held, unread: d.unread }, { outcome: 0, held: 'The source could not be read just now (HTTP 503).', unread: true });
+    const last = await voteDecision({ market: rhine, evidence: [], now: LATER, lastCall: true }, { model: fakeModel([answer()]), read: unread, modelName: 'm' });
+    assert.deepEqual({ outcome: last.outcome, held: last.held }, { outcome: 0, held: 'The quoted figure is not in the source text read just now.' });
     const noSource = await voteDecision({ market: { ...rhine, source: null }, evidence: [], now: LATER }, { model: fakeModel([answer()]), read, modelName: 'm' });
     assert.equal(noSource.outcome, 0);
   });
@@ -442,6 +446,53 @@ describe('a vote waits until its result is final', () => {
 // The market's own floor: its metadata may name the earliest moment the result can be final (decidesAt, bound on chain
 // by the metadata hash). Before it there is nothing to read, so the resolver asks nobody and answers 0 itself: this
 // check does not rest on the model reading the rules' times right.
+describe('a source that could not be read is no reading', () => {
+  const NOW = '2026-12-07T17:48:20.000Z';
+  const market = { ...MARKET, id: '5917683242549842856', closeTs: Date.parse('2026-12-07T17:25:00Z') / 1000, resolutionDeadline: Date.parse('2026-12-07T21:35:00Z') / 1000 };
+  const setup = (answers: unknown[], fail: 'error' | 'throw') => {
+    const model = fakeModel(answers);
+    const read: ReadSource = async (url) => {
+      if (fail === 'throw') throw new Error('socket hang up');
+      return { source: { url, fetched_at: NOW, error: 'HTTP 429' }, sourceText: null };
+    };
+    return { model, deps: { model, read, modelName: 'm' } };
+  };
+  const unsure = { source_shows: 'none', quote: 'none', final_at: 'none', outcome: 0, confidence: 0.6, reasoning: 'The source could not be read.' };
+
+  test('both readings answer 0 with the reason and ask nobody: there is nothing to decide from', async () => {
+    for (const fail of ['error', 'throw'] as const) {
+      const a = setup([unsure], fail);
+      const b = setup([unsure], fail);
+      const decisions = [await voteDecision({ market, evidence: [], now: NOW }, a.deps), await teamVoteDecision({ market, now: NOW }, b.deps)];
+      for (const d of decisions) {
+        assert.equal(d.outcome, 0);
+        assert.equal(d.unread, true);
+        assert.match(d.held ?? '', fail === 'error' ? /could not be read just now \(HTTP 429\)/ : /could not be read just now \(socket hang up\)/);
+        assert.deepEqual(d.promptSha256, []);
+        assert.equal(d.sources.length, 1);
+        assert.equal(d.sources[0]!.error, fail === 'error' ? 'HTTP 429' : 'socket hang up');
+      }
+      assert.equal(a.model.calls.length + b.model.calls.length, 0);
+    }
+  });
+
+  test('the last call still asks: the evidence, or a rule for a figure that never appeared, may settle it', async () => {
+    const a = setup([unsure], 'error');
+    const d = await voteDecision({ market, evidence: [], now: NOW, lastCall: true }, a.deps);
+    assert.equal(a.model.calls.length, 1);
+    assert.match(a.model.calls[0]!.user, /could not read the source just now \(HTTP 429\)/);
+    assert.equal(d.outcome, 0);
+    assert.equal(d.unread, undefined);
+  });
+
+  test('a market that names no source is asked as before', async () => {
+    const a = setup([unsure], 'error');
+    const d = await voteDecision({ market: { ...market, source: null }, evidence: [], now: NOW }, a.deps);
+    assert.equal(a.model.calls.length, 1);
+    assert.equal(d.unread, undefined);
+  });
+});
+
 describe('a market with decidesAt takes no vote before it', () => {
   const DECIDES = Date.parse('2026-12-07T12:00:00Z') / 1000;
   const market = { ...MARKET, id: '5701732483348338111', closeTs: DECIDES - 6 * 3_600, resolutionDeadline: DECIDES + 18 * 3_600, decidesAt: DECIDES };

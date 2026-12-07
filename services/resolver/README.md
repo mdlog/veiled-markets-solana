@@ -54,7 +54,11 @@ Internal routes (header `x-internal-token`, one shared limiter; 503 without a to
   matched the result and every quote was found; the other 2 were held as they should be.
   `market.decidesAt` (Unix seconds: the metadata's `decidesAt`, which the market's hash binds) is the market's own
   floor: a reading before it answers `outcome: 0` with `held`, without reading the source or asking the model, in the
-  last call too. So that check does not rest on the model reading the rules' times right. Until
+  last call too. So that check does not rest on the model reading the rules' times right. A source that could not
+  be fetched (a timeout, HTTP 429) is no reading: outside the last call the answer is `outcome: 0` with `held` and
+  `unread: true`, and the model is not asked, since without the source text no quote could be found (asked about a
+  source it was told could not be read, the model answers "not settled" at a confidence anywhere from 0.5 to 0.97,
+  which the keeper could not tell from a reading; on 7 Dec 2026 such an answer cost the team voters a whole cooldown). Until
   7 Dec 2026 the answer was written outcome first and nothing checked it against the clock: on the Rhine market the
   AI voted half an hour before the measurement its rules name (a replay of that reading voted early 12 times in 12
   with the old answer shape, 0 times in 12 with this one).
