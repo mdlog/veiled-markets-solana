@@ -398,7 +398,8 @@ describe('privacy: nothing stored or served links two bets or two claims', () =>
     expect(tables).toContain('venue_round_bets');
     for (const t of tables) {
       const dump = JSON.stringify(await db.all(`SELECT * FROM ${t}`));
-      for (const x of secrets) expect(dump.includes(x), `${t} holds ${x}`).toBe(false);
+      // Whole numbers only: a timestamp from the clock (1796617263) may contain a fee's digits (6172) by chance.
+      for (const x of secrets) expect(new RegExp(`(?<![0-9])${x}(?![0-9])`).test(dump), `${t} holds ${x}`).toBe(false);
     }
     await repo.close();
   });
