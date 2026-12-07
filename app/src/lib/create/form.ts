@@ -204,7 +204,8 @@ export function draftToForm(d: MarketDraft): Partial<MarketFormData> {
   const closes = toLocalFields(new Date(d.closes_at));
   const resolves = toLocalFields(new Date(d.resolution_deadline_at));
   const decidesMs = d.decides_at ? Date.parse(d.decides_at) : NaN;
-  const decides = Number.isNaN(decidesMs) ? { date: '', time: '' } : toLocalFields(new Date(decidesMs));
+  // The form holds whole minutes: up to the next one, never back, so no vote comes before the time the draft named.
+  const decides = Number.isNaN(decidesMs) ? { date: '', time: '' } : toLocalFields(new Date(Math.ceil(decidesMs / 60_000) * 60_000));
   return {
     question: d.question,
     description: d.rules,

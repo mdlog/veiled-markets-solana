@@ -83,6 +83,10 @@ describe('AI draft and review requests', () => {
     expect(decidesAtOf(none)).toBe('2026-11-20T12:00:00Z');
     expect(venueMetadataOf(none).decidesAt).toBe('2026-11-20T12:00:00Z');
     expect(reviewRequestOf(none)?.decides_at).toBe('2026-11-20T12:00:00.000Z');
+    // The form holds whole minutes: a draft's time with seconds is moved up to the next minute, never back (a vote
+    // must not come before the time the draft named).
+    const late = { ...initialFormData, ...draftToForm({ ...draft, decides_at: '2026-11-20T12:01:30.000Z' }) };
+    expect(decidesAtOf(late)).toBe('2026-11-20T12:02:00Z');
     // A draft from a resolver that names no such time leaves the fields empty.
     const { decides_at: _none, ...older } = draft;
     expect(draftToForm(older)).toMatchObject({ decidesDate: '', decidesTime: '' });
