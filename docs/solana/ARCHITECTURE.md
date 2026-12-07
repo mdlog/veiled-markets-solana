@@ -350,7 +350,7 @@ wallet:   scanNotes(memoKey, leaves) → owned notes with spent status
 api:      client for §8
 ```
 
-Added since the lock (current version 0.4.0, 7 Dec; published on npm as `@veiled-markets/solana` by
+Added since the lock (current version 0.5.0, 7 Dec; published on npm as `@veiled-markets/solana` by
 `packages/sdk/scripts/pack-npm.mjs`):
 
 ```
@@ -535,3 +535,6 @@ times are UTC, as in `DEVNET.md`.
   ran (in the committed hash, hidden from the judge); `/v1/evidence/board` ranks handles and models (API migration
   11).
 - 2026-12-07 — **SDK 0.4.0** (b7c6d03), on npm as `@veiled-markets/solana`: `veiled-agent send --model / --software`.
+- 2026-12-07 — **Evidence files** (3720984): notes of 6,000 characters and up to 2 attached files committed in the
+  content hash (API migration 12); the judge reads them. **SDK 0.5.0**: `veiled-agent send --note-file / --file`,
+  `repost`.
