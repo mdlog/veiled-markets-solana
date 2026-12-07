@@ -34,7 +34,7 @@ circomlib's (section 2, MEASURED).
 
 1. **Scope:** ≈ 175 focused hours of core work.
    - Four engineers are needed; one engineer cannot do it.
-   - Mitigation: cut turbo and parlays, and freeze on 7 Dec (6.2, 6.3).
+   - Mitigation: cut turbo and multis, and freeze on 7 Dec (6.2, 6.3).
 2. **"Mixer" perception.** Recipients and `new_owner_blind` are free today, so value can move between people.
    - Mitigation: ship tier A on day 2–3.
    - Pitch B1 and Rings as the path forward (section 5, 4.4).
@@ -56,7 +56,7 @@ NEAR audit `docs/SECURITY-AUDIT-NEAR-2026-11.md`.
 - A note is a hidden UTXO: `pk = Poseidon(sk)`, `ownerBlind = Poseidon(pk, blinding)`,
   `commitment = Poseidon(kind, asset, sub, amount, ownerBlind)`, `nullifier = Poseidon(sk, commitment)`.
   Kinds: 1 balance (asset = token slot), 2 outcome shares (asset = market id, sub = outcome 1..4), 3 LP, 4 turbo,
-  5 parlay ticket. Amounts are 6-decimal micro units (USDC base units).
+  5 multi ticket. Amounts are 6-decimal micro units (USDC base units).
 - `sk` is the first 31 bytes of `sha256(signature)` over a fixed message signed with the wallet (NEP-413 on NEAR;
   ed25519 is deterministic, so the same wallet recovers the same key anywhere). The memo key is `HKDF(seed)`.
 - Every leaf carries an encrypted memo (AES-256-GCM, JSON payload, base64 text, under 300 bytes) so a wallet finds its
@@ -116,13 +116,13 @@ The user's account never signs a private action. Optional gasless USDC deposits 
 - Markets: public creation (creator funds liquidity, receives a private LP note), bonded multi-voter resolution
   with dispute window and committee escalation, "settlement on use" (`MarketState::advance`), early close by an AI
   resolver whose model runs in a TEE. Turbo: pari-mutuel UP/DOWN rounds priced from a Pyth-compatible oracle.
-  Parlays: 2–4 legs paid from an operator pool. Governance: two-step owner, committee, upgrade via raw wasm.
+  Multis: 2–4 legs paid from an operator pool. Governance: two-step owner, committee, upgrade via raw wasm.
 - The trade itself is public (market, outcome, amount; the pool is public state). What is hidden is which wallet
   holds which position. Deposit and withdraw are public.
 
 ### 1.8 Known NEAR audit findings that carry over (`docs/SECURITY-AUDIT-NEAR-2026-11.md`)
 
-K-1 parlay pool drain, K-2 cheap resolution capture, T-3 state paid by the contract + two-zero-input spends accepted +
+K-1 multi pool drain, K-2 cheap resolution capture, T-3 state paid by the contract + two-zero-input spends accepted +
 tree capacity 524,288 ops, T-4 relayer drain (fee only on withdraw), T-5 note key in plain `localStorage`,
 S-3 32-root window, S-4 client tree drift, S-7 deposit-then-bet timing link. Several of these become cheaper or more
 expensive on Solana (section 6.4); none blocks the port.
@@ -619,7 +619,7 @@ Design choices, each tied to a measured or cited fact:
 - **Scope cut for six days**: FPMM markets (create, buy, sell, add/withdraw LP, redeem, refund), deposit, withdraw,
   resolution by bonded proposal + dispute window + committee multisig (the AI resolver proposes; this also answers
   audit K-2 by making the final say a multisig, not a bond race). Turbo rounds only if time remains (Pyth pull
-  oracle). Parlays are dropped (audit K-1).
+  oracle). Multis are dropped (audit K-1).
 
 ### 6.2 Component by component
 
@@ -634,7 +634,7 @@ Design choices, each tied to a measured or cited fact:
 | Markets `markets.rs` (1,352 lines) | State machine logic, fee rules, collateral ledger | Storage as PDAs, metadata off-chain with on-chain hash, simplified resolution | 22 | Yellow (volume) |
 | Resolution | Rules doc, AI resolver logic | Proposal/bond/dispute/committee on Solana; Squads as committee | 10 | Yellow |
 | Turbo (Pyth) | Round logic | Pyth pull-oracle reads | 12 (stretch) | Yellow, optional |
-| Parlays, NEAR governance, 1Click, NEP-366 | — | Dropped (Squads replaces governance; Kora replaces NEP-366) | 0 | — |
+| Multis, NEAR governance, 1Click, NEP-366 | — | Dropped (Squads replaces governance; Kora replaces NEP-366) | 0 | — |
 | Program tests | Behaviour test cases as a spec | Mollusk/LiteSVM Rust tests + TS e2e on localnet | 14 | Green |
 | Browser prover | `prover.worker.ts`, `prove.ts`, snarkjs 0.7.x, zk files | Input builder for new `ext`; proof/inputs to big-endian bytes | 4 | Green |
 | Note keys | `notes/keys.ts` logic (seed = sha256(signature)) | Solana `signMessage` adapter; domain-bound message (audit T-5) | 3 | Yellow (wallet determinism, 6.5) |

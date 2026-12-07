@@ -49,7 +49,7 @@ Traders whose wallet is known, so each position gets copied or traded against; p
 - **Resolution.** Bonded votes, one dispute, then a committee. The AI casts its own bonded vote with a public receipt and can be disputed like any voter. A market needs three voters; the team's keys add votes only when a second reading by the same model agrees with the AI at 0.9 or more. Each market's **Settlement report** lists every step with its transaction.
 - **Crowd launches.** Private pledges on Yes or No fund a proposed market; at its threshold it opens at the pledged odds, each pledger holding shares and LP.
 - **Turbo.** 5-minute UP/DOWN rounds on SOL, BTC, ETH and LINK, from Chainlink Data Feeds.
-- **Also:** private trading and liquidity on Yes/No markets, parlays, refunds on a cancelled market (tested in LiteSVM, not yet on devnet), and the `veiled-agent` CLI on npm.
+- **Also:** private trading and liquidity on Yes/No markets, multis (parlays), refunds on a cancelled market (tested in LiteSVM, not yet on devnet), and the `veiled-agent` CLI on npm.
 
 The README links each devnet transaction.
 

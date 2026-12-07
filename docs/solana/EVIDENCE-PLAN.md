@@ -9,7 +9,7 @@ Status: the plan of 3–4 Dec 2026, kept as a record. The current design is [`EV
 bonded vote on Veiled's venue markets, working on devnet through the app.
 
 **Architecture:** Two new private venue actions (16 EVIDENCE_COMMIT, 17 EVIDENCE_CLAIM) in the pool and venue
-programs, following the parlay pattern; judge instructions on the venue; an API index and content store; a judge and
+programs, following the multi pattern; judge instructions on the venue; an API index and content store; a judge and
 voter loop in `services/resolver`; an evidence panel in the app.
 
 **Tech Stack:** Anchor 1.2.2 (SBPF v3), LiteSVM tests with the real prover, TypeScript SDK (`@veiled/sdk`), Fastify
@@ -143,7 +143,7 @@ API, Anthropic SDK (claude-sonnet-5-5; claude-opus-5-5 until 4 Dec 2026), React 
 
 **Files:**
 - Modify: `packages/sdk/src/constants.ts` (`KIND.EVIDENCE`, `ACTION.EVIDENCE_COMMIT`, `ACTION.EVIDENCE_CLAIM`),
-  `packages/sdk/src/venue/evidence.ts`, `packages/sdk/src/venue/instructions.ts`, the parlay-equivalent action
+  `packages/sdk/src/venue/evidence.ts`, `packages/sdk/src/venue/instructions.ts`, the multi-equivalent action
   planning under `packages/sdk/src/program/`; run `solana/scripts/sync-sdk-idl.sh`
 - Test: `packages/sdk/test/venue-evidence.test.ts`, `solana/sdk-tests/program.test.ts` (evidence case)
 

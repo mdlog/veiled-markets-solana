@@ -19,7 +19,7 @@ publik. Yang tersembunyi hanya *wallet mana memegang posisi apa*. Uang hanya bis
 
 **[7 Des] Posisi yang berlaku sejak 3 Des: "Veiled — pasar prediksi privat di Solana, dengan resolusi yang bisa
 dicek."** Veiled kini **venue dengan pasar dan likuiditasnya sendiri**: pasar Ya/Tidak dari peristiwa nyata,
-peluncuran yang didanai crowd, ronde turbo 5 menit, dan multi (parlay), semuanya lewat akun privat yang sama. Aturan tiap
+peluncuran yang didanai crowd, ronde turbo 5 menit, dan multi, semuanya lewat akun privat yang sama. Aturan tiap
 pasar di-hash on-chain, review AI dan standar pasar menyaring pasar baru, pot bukti membayar agen untuk fakta, AI
 memberi satu vote ber-jaminan dengan receipt publik, dan tiap pasar menunjukkan bagaimana ia diputuskan. Harga,
 volume, setiap trade, dan resolusi tetap publik; yang tersembunyi tetap *wallet mana memegang posisi apa*. Uang tetap
@@ -36,7 +36,7 @@ untuk "positions private", tidak lagi untuk "the same public liquidity".
 
 | Fakta | Sumber | Akibat |
 |---|---|---|
-| 36 dari 47 repo peserta memakai pm-AMM; pasar Ya/Tidak (~15), ronde 5–15 menit (~7), parlay, resolver AI sudah ramai | riset 02 §3 | Fitur pasar Veiled tidak unik. **Hanya lapisan privasinya yang unik**; tidak ada satu pun entri yang memakai privasi. |
+| 36 dari 47 repo peserta memakai pm-AMM; pasar Ya/Tidak (~15), ronde 5–15 menit (~7), multi, resolver AI sudah ramai | riset 02 §3 | Fitur pasar Veiled tidak unik. **Hanya lapisan privasinya yang unik**; tidak ada satu pun entri yang memakai privasi. |
 | Produk privasi yang menumpang likuiditas yang sudah ada bertahan (Railgun, OffMarket, Paradex); venue privat berdiri sendiri mati (Renegade, Penumbra, Darklake) | riset 02 §2 | Jangan jadi venue sendiri. Bungkus likuiditas publik. |
 | pm-AMM hidup di devnet **dan** mainnet dengan program ID sama; YES/NO adalah token SPL; `ix.*` tersedia untuk CPI | dicek 2 Des via RPC + llms.txt | Pool Veiled bisa memegang outcome token atas nama note. Tidak perlu memport AMM, pasar, dan resolusi (komponen KUNING di riset 03). |
 | Pembuat pasar pm-AMM me-resolve pasarnya dan menerima separuh dari fee 2% | llms.txt pm-AMM | Veiled bisa membuat pasar terkurasi sendiri (resolver AI + voting tetap terpakai) dan mendapat 1% volume untuk membiayai relayer. |
@@ -67,7 +67,7 @@ langsung ke tiga juri: Solflare (celah Private Mode), Solana Foundation (tesis "
 positions"), World (buku tetap publik: "No hidden books" tidak dilanggar), Phoenix (akun yang sama → perps di v2).
 
 **[7 Des]** Pada 3 Des tim memilih arah B (venue sendiri), dengan pembeda yang tidak ada di slate ini: resolusi yang
-bisa dicek dan pot bukti yang membayar agen. Fitur pasar yang dulu dinilai "ramai" (Ya/Tidak, turbo, parlay, resolver
+bisa dicek dan pot bukti yang membayar agen. Fitur pasar yang dulu dinilai "ramai" (Ya/Tidak, turbo, multi, resolver
 AI) kini ada di venue, karena aturan dan resolusinya milik Veiled sendiri.
 
 ## Produk v1 (siap produksi; demo di devnet)
@@ -95,7 +95,7 @@ sumber resolusi tertulis, resolver AI + voting ber-jaminan dari versi NEAR, fee 
   pertama dibuka pada perkiraan AI, masing-masing dengan pot bukti;
 - peluncuran yang didanai crowd: janji (pledge) privat Ya/Tidak, lalu pasar dibuka pada peluang hasil janji;
 - ronde turbo 5 menit pada SOL, BTC, ETH dan LINK, dihargai dari Chainlink Data Feeds sejak 6 Des;
-- multi (parlay) 2–4 kaki melawan pool house.
+- multi 2–4 kaki melawan pool house.
 
 Resolusinya: vote ber-jaminan, satu dispute, lalu komite. AI memberi satu vote ber-jaminan dengan receipt publik;
 pasar butuh tiga voter. Di devnet, kunci komite, kunci juri AI, dan tiga kunci voter tim dipegang tim; kunci tim
@@ -123,8 +123,8 @@ privasi Solana sendiri (Privacy Rings, Solflare Private Mode) menjadi rel keluar
 per aksi privat di bawah batas 1.232 byte, dan turbo membaca akun harga Chainlink (atau Pyth) di dalam program, jadi
 operator tidak pernah memasok harga (README, "Why Solana"). Privacy Rings sebagai rel keluar belum dibangun.
 
-**Dibuang dari v1:** ronde Turbo dan parlay (ramai), multi-token (USDC saja), governance penuh (diganti multisig).
-**[7 Des]** Turbo dan multi (parlay) kini ada di venue. Yang tetap di luar v1: multi-token (USDC saja) dan perps. Halaman
+**Dibuang dari v1:** ronde Turbo dan multi (ramai), multi-token (USDC saja), governance penuh (diganti multisig).
+**[7 Des]** Turbo dan multi kini ada di venue. Yang tetap di luar v1: multi-token (USDC saja) dan perps. Halaman
 Govern disembunyikan di build rilis; komite tetap berjalan, dan admin masih satu kunci di devnet.
 
 ## Bounty yang diikuti (maks 3 track per submisi)

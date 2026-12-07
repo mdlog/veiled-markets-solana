@@ -61,7 +61,7 @@
 - Interface only: Rust `prices_bps` writes into a caller array; `pricesBps` returns a fresh `bigint[]`
   of length `n`. `voteWinner` clamps `n` to 4 like the crate.
 - Planner: actions 12–15 are deliberately not planned yet (`UnsupportedAction`), per the brief.
-- Parlay `priceLegs`/`quoteParlay` are pure pricing: NEAR's on-chain checks that need chain state
+- Multi `priceLegs`/`quoteParlay` are pure pricing: NEAR's on-chain checks that need chain state
   (leg approval, market open/resolved status) stay with the program/indexer; every arithmetic check
   (odds, caps, pool capacity, exposure) is ported and tested.
 - Turbo times: NEAR ticks become unix seconds at the program layer; the payout math ported here is

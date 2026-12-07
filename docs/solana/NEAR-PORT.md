@@ -18,8 +18,8 @@ The Solana references cite `solana/programs/veiled/src/**`, `circuits/spend_v2.c
 **Labels.** Numbers are **measured** unless marked **EST** (an estimate, to be measured) or **UNVERIFIED** (not
 checked). The PRD's flows F1–F11 keep their names; NEAR features are numbered **N-01 … N-54**.
 
-**What this changes.** PRD §4 lists turbo, parlays, multi-outcome markets and LP from the private balance as out of
-scope, and `submission/JUDGE_QA.md:187,262` says the NEAR AMM, turbo, parlays, governance and AI resolver were
+**What this changes.** PRD §4 lists turbo, multis, multi-outcome markets and LP from the private balance as out of
+scope, and `submission/JUDGE_QA.md:187,262` says the NEAR AMM, turbo, multis, governance and AI resolver were
 dropped. Both must be rewritten once this plan is accepted (workstream W0, §5).
 
 ---
@@ -42,7 +42,7 @@ dropped. Both must be rewritten once this plan is accepted (workstream W0, §5).
 ## 1. Feature inventory (NEAR)
 
 NEAR primer, from the code:
-- **One contract.** `v1.veiled-markets.testnet` holds the note pool, markets, resolution, turbo, parlays and governance in one state struct (`lib.rs:104-130`).
+- **One contract.** `v1.veiled-markets.testnet` holds the note pool, markets, resolution, turbo, multis and governance in one state struct (`lib.rs:104-130`).
 - **Time.** "Height" is a virtual 4-second tick (`frontend/src/lib/near/config.ts` `SECONDS_PER_TICK 4`).
 - **Units and tokens.** Amounts are 6-decimal micro units. Tokens are 1 NEAR, 2 USDCX (retired mock) and 3 Circle testnet USDC (`lib.rs:41-43`).
 - **Note kinds** (`lib.rs:35-39`):
@@ -50,7 +50,7 @@ NEAR primer, from the code:
   - 2 outcome shares (asset = market id, sub = outcome 1..4)
   - 3 LP (asset = market, sub 0)
   - 4 turbo (asset = round, sub 1 UP / 2 DOWN, amount = net stake)
-  - 5 parlay ticket (asset = parlay id, amount = potential payout)
+  - 5 multi ticket (asset = multi id, amount = potential payout)
 - **Private actions** (`types.rs:45-57`): Withdraw, Buy, Sell, AddLiquidity, Redeem, Refund, WithdrawLp, TurboBuy, TurboClaim, ParlayBuy, ParlayClaim.
 - **Relayer fee.** It is charged on Withdraw only (`lib.rs:237`).
 - **How the UI talks to the chain.** It is the Aleo UI kept unchanged through three seams:
@@ -115,13 +115,13 @@ Columns: **Contract** = methods and state (file:line). **UI** = `frontend/src/�
 | N-31 | Price stream and round chain | — | SSE `/stream` (TurboMarketPanel :501); `/chain/symbol` (Dashboard :108, TurboDetail :126, TurboRollingView :86); `/chain` (landing/data.ts :116); `/health` (`useTurboPriceSource`) | oracle `:4090` | — |
 | N-32 | Turbo verify page and audit log | — | `pages/VerifyTurbo.tsx`: audit `/rest/v1/turbo_oracle_audit` :81; Pyth Hermes `/v2/updates/price/<ts>` :41-51; API key in localStorage :60-74 | `turbo-audit.jsonl` (`chain` hard-coded to `near-testnet`), optional Supabase mirror | — |
 
-### 1.5 Parlays
+### 1.5 Multis
 
 | N | Feature | Contract | UI | Services | Private |
 |---|---|---|---|---|---|
-| N-33 | Parlay slip and quote: 2–4 legs, leg odds ≤ 100×, combined odds ≤ 1000× | parlay.rs `MIN_LEGS`/`MAX_LEGS` :32-33; `leg_odds_bps` :190; `combine_odds` :198; `price_legs` :435; `quote_parlay` :329 | `ParlaySlip` (mounted when `FEATURES.parlays`, App.tsx:186); `ParlayConfirmModal` `quoteParlay` :95; `lib/parlay-store.ts`, `lib/parlay-helpers.ts` | — | — |
-| N-34 | Private parlay buy. The pool must cover ≥ 110 % of exposure; payout ≤ depth × leg cap | `act_parlay_buy` :516-562; `SAFETY_BPS` 11,000; `leg_depth` :69 | `ParlayConfirmModal` `placeParlay` :141 | relayer | 1 → 5 |
-| N-35 | Parlay settle and claim (2 % fee on wins) | `settle_parlay` :228; `settle_legs` :471; `act_parlay_claim` :565-599 | `ParlayClaimModal` `claimParlay` :95 | relayer | 5 → 1 |
+| N-33 | Multi slip and quote: 2–4 legs, leg odds ≤ 100×, combined odds ≤ 1000× | parlay.rs `MIN_LEGS`/`MAX_LEGS` :32-33; `leg_odds_bps` :190; `combine_odds` :198; `price_legs` :435; `quote_parlay` :329 | `ParlaySlip` (mounted when `FEATURES.parlays`, App.tsx:186); `ParlayConfirmModal` `quoteParlay` :95; `lib/parlay-store.ts`, `lib/parlay-helpers.ts` | — | — |
+| N-34 | Private multi buy. The pool must cover ≥ 110 % of exposure; payout ≤ depth × leg cap | `act_parlay_buy` :516-562; `SAFETY_BPS` 11,000; `leg_depth` :69 | `ParlayConfirmModal` `placeParlay` :141 | relayer | 1 → 5 |
+| N-35 | Multi settle and claim (2 % fee on wins) | `settle_parlay` :228; `settle_legs` :471; `act_parlay_claim` :565-599 | `ParlayClaimModal` `claimParlay` :95 | relayer | 5 → 1 |
 | N-36 | House pool: fund, withdraw, config | `fund_parlay_pool` :241; `withdraw_parlay_pool` :249; `set_parlay_config` :264; `ParlayGlobals` :97-107 | `ParlayPoolAdmin` (`near-wallet.callContract` :63-70) | — | — |
 | N-37 | Leg approval and per-leg payout cap (default 1 % of depth). This is the K-1 fix | `set_parlay_leg` :358, `set_parlay_leg_cap` :369, `is_parlay_leg` :375 | No UI; `MarketCard` shows approval | operator script `parlay-legs` | — |
 | N-38 | MyParlays page (nav entry is `adminOnly`, reachable from MyBets :668) | `get_parlays` :301 | `pages/MyParlays.tsx`; syncs every 30 s | — | — |
@@ -158,7 +158,7 @@ imported only by the unimported barrel `components/index.ts`. On NEAR, operators
 | N | Feature | Where |
 |---|---|---|
 | N-53 | Landing: orrery, live markets, turbo board, protocol facts | `pages/Landing.tsx`, `components/landing/*`. Data: `landing/data.ts` (`useProtocolFacts` reads `get_tree_info` and the config) |
-| N-54 | Docs, FAQ, How it works, Brand kit, Bug bounty, legal pages | `pages/Docs.tsx` (1,619 lines; NEAR-specific sections :186-232); `FAQ`, `HowItWorks`, `BrandKit`, `BugBounty`; `TermsOfService` (13 sections), `PrivacyPolicy` (11), `RiskDisclosure` (with 2a Turbo, 2b Parlay), `CookiesPolicy` |
+| N-54 | Docs, FAQ, How it works, Brand kit, Bug bounty, legal pages | `pages/Docs.tsx` (1,619 lines; NEAR-specific sections :186-232); `FAQ`, `HowItWorks`, `BrandKit`, `BugBounty`; `TermsOfService` (13 sections), `PrivacyPolicy` (11), `RiskDisclosure` (with 2a Turbo, 2b Multi), `CookiesPolicy` |
 
 **Count: 54 features.** Of these, 33 are on-chain or private and 21 are UI or service only.
 
@@ -242,7 +242,7 @@ CPI'd, and one crate is shared by every agent. Use it only if a second deploy is
 | 2 | pm-AMM shares (exists) | pm-AMM `market_id` | 1 YES / 2 NO | shares |
 | 3 | Venue LP | venue market id | 0 | LP units |
 | 4 | Turbo stake | round id | 1 UP / 2 DOWN | net stake |
-| 5 | Parlay ticket | ticket id | 0 | potential payout (as on NEAR) |
+| 5 | Multi ticket | ticket id | 0 | potential payout (as on NEAR) |
 | 6 | Venue outcome shares | venue market id | outcome 1..4 | shares |
 
 **Venue ids are deterministic before proving.** The memo, which carries `asset`, is encrypted and bound into
@@ -303,8 +303,8 @@ The PDA seeds use these ids, so `init` fails on a collision.
 |---|---|---|---|---|---|
 | VenueConfig | `["venue"]` | admin (two-step), fees (≤ 1,000 bps total), min trade/liquidity, resolution params (seconds), `max_buy_bps`, pause flags, oracle operator, trading closer, resolver reward bps, timelocked pending change | ~400 B | 0.0014 SOL | admin |
 | Committee | `["committee"]` | ≤ 15 members, quorum | ~520 B | 0.0017 | admin |
-| Vault | `["vault"]` (SPL USDC, owner = venue PDA) | all venue USDC. Ledgers live in the accounts; solvency invariant: Σ market collateral + bonds + fee pots + turbo pools + parlay pool = vault balance | 165 B | 0.0008 | admin |
-| Market | `["market", id]` | creator-less (D-4), n, reserves[4], LP supply, `outcome_collateral[4]` (T-1), fee pots, status, timestamps, winner, tally summary, dispute, `metadata_hash`, parlay-leg flag and cap, `snap_reserves` plus `snap_slot` (K-1) | ~520 B | 0.0017 | relayer (fee floor) |
+| Vault | `["vault"]` (SPL USDC, owner = venue PDA) | all venue USDC. Ledgers live in the accounts; solvency invariant: Σ market collateral + bonds + fee pots + turbo pools + multi pool = vault balance | 165 B | 0.0008 | admin |
+| Market | `["market", id]` | creator-less (D-4), n, reserves[4], LP supply, `outcome_collateral[4]` (T-1), fee pots, status, timestamps, winner, tally summary, dispute, `metadata_hash`, multi-leg flag and cap, `snap_reserves` plus `snap_slot` (K-1) | ~520 B | 0.0017 | relayer (fee floor) |
 | Vote | `["vote", market, voter]` | outcome, bond, evidence ≤ 300 B, reward accrued | ~380 B | 0.0013 | voter |
 | CommitteeVote | `["cvote", market, member]` | outcome | ~80 B | 0.0005 | member |
 | TurboFeed | `["feed", symbol]` | Pyth `PriceUpdateV2` account and feed id | ~110 B | 0.0006 | admin |
@@ -412,7 +412,7 @@ Column **Stage** refers to §5.
 | N-32 | VV + W | The audit log moves on chain: `RoundOpened`/`RoundSettled` events carry the Pyth account, price, expo and publish_time. VerifyTurbo reads them from the indexer `/v1/venue/rounds/:id`; the Hermes cross-check stays optional. Closes R-11 | — | 3 |
 | N-33 | VV + S + W | `quote_parlay` as an SDK function over the indexed Market accounts. On-chain pricing uses `snap_reserves` (state at the start of the slot), so a same-slot leg trade cannot move the odds (K-1) | — | 3 |
 | N-34 | V + VV | PARLAY_BUY: pool ≥ 110 % of exposure, payout ≤ depth × leg cap, approved legs only | 1 → 5, action 14 | 3 |
-| N-35 | V + VV | PARLAY_CLAIM settles the legs (reads ≤ 4 Market accounts) and pays from the parlay pool; 2 % fee on wins | 5 → 1, action 15 | 3 |
+| N-35 | V + VV | PARLAY_CLAIM settles the legs (reads ≤ 4 Market accounts) and pays from the multi pool; 2 % fee on wins | 5 → 1, action 15 | 3 |
 | N-36 | VV | `fund_parlay_pool` / `withdraw_parlay_pool` signed by the admin wallet; ParlayPoolAdmin re-pointed | — | 3 |
 | N-37 | VV | `set_parlay_leg(market, approved, cap_bps)` admin-only; UI toggle added to the admin view | — | 3 |
 | N-38 | W | MyParlays from kind-5 notes plus Ticket accounts | — | 3 |
@@ -474,10 +474,10 @@ an env of the NEAR oracle). That costs SOL per update and adds moving parts.
 
 - **Market list.** One list. Each card has a venue badge: "Veiled AMM · 2–4 outcomes" (native) or "pm-AMM · Spark". pm-AMM rows keep the curated/listed/buy-cap markers. Filter `?venue=`.
 - **Routes.** `/market/:id` resolves by id format. Venue ids are decimal u64; pm-AMM markets are base58 addresses, as in web `/markets/:address`. Native → the NEAR `MarketDetail` (trade, LP, resolve, creator panels) through the shim. pm-AMM → `PmAmmMarket`, which is web's `MarketDetail` with `TradePanel`, `YourPosition` and Radar link, re-skinned.
-- **Portfolio.** It merges kinds 2 and 6 as "positions", with kinds 3 (LP), 4 (turbo) and 5 (parlays) in their own tabs. One private USDC balance (kind 1) funds every venue.
+- **Portfolio.** It merges kinds 2 and 6 as "positions", with kinds 3 (LP), 4 (turbo) and 5 (multis) in their own tabs. One private USDC balance (kind 1) funds every venue.
 - **Radar** stays pm-AMM-only: those positions are public SPL tokens. A Radar view of a venue market shows only the vault, because every venue position is a note. The Landing pitch can use that: "Veiled AMM: there is nothing to radar."
-- **Parlays and turbo** are venue-only. pm-AMM markets cannot be parlay legs: their prices live in another program and are not snapshot-protected.
-- **Demo order.** pm-AMM stays the hero for the pm-AMM bounty: Radar → private BUY on pm-AMM. The venue (create, resolve, turbo, parlay) is the "everything else in the same private account" segment.
+- **Multis and turbo** are venue-only. pm-AMM markets cannot be multi legs: their prices live in another program and are not snapshot-protected.
+- **Demo order.** pm-AMM stays the hero for the pm-AMM bounty: Radar → private BUY on pm-AMM. The venue (create, resolve, turbo, multi) is the "everything else in the same private account" segment.
 
 ---
 
@@ -488,7 +488,7 @@ Prior mapping: `research/03` §6.4.
 
 | ID | NEAR finding (status there) | Solana design |
 |---|---|---|
-| K-1 | Parlay pool drain through cheap or mispriced legs (`parlay.rs:161-166,378-393,467`). Fixed with leg approval and a 1 % depth cap | Keep approval, the cap and pool ≥ 110 % of exposure. **New**: odds priced from `snap_reserves` (reserves at the first trade of the current slot), so a same-slot (Jito-bundled) leg trade cannot skew odds. `transact` is permissionless (`transact.rs:55`, any relayer signer), so bundling is realistic. Payout ≤ min(leg cap × depth, `max_payout`) |
+| K-1 | Multi pool drain through cheap or mispriced legs (`parlay.rs:161-166,378-393,467`). Fixed with leg approval and a 1 % depth cap | Keep approval, the cap and pool ≥ 110 % of exposure. **New**: odds priced from `snap_reserves` (reserves at the first trade of the current slot), so a same-slot (Jito-bundled) leg trade cannot skew odds. `transact` is permissionless (`transact.rs:55`, any relayer signer), so bundling is realistic. Payout ≤ min(leg cap × depth, `max_payout`) |
 | K-2 | Cheap resolution capture (`markets.rs:275-333`). Partial: no reward for correct voters or disputers beyond the bond; committee = 5 owner subaccounts | Bond in USDC with a per-market minimum scaled to collateral (e.g. ≥ 1 % of collateral, **proposal**). Losing bonds are slashed to the winning side's voters and disputer. Committee is the final word. **Residual on devnet**: committee keys are operator-held; disclose on Trust. Mainnet: distinct signers or Squads |
 | T-1 | Refund by shares instead of collateral (fixed for new markets) | `outcome_collateral[4]` from the start. Property test: Σ refunds = collateral |
 | T-2 | Easy cancellation (fixed except dispute timeout → cancel) | A dispute timeout escalates to committee first. Cancel only if the committee has not acted after `disputed_timeout` (documented) |
@@ -557,7 +557,7 @@ with `brand/bullish/bearish`.
 
 **Adapter.** Everything goes through `@veiled/sdk` via the web engine's `PrivateEngine` (`web/src/private/engine.ts:120-133`).
 W5 and W7 add one method, `venue(action, args, onStep)`, which keeps the same `StepEvent` and `ActionResult`
-contracts. All UI progress uses web's `ProofProgress` steps. This also fixes NEAR's gap: parlay, claim, LP and turbo
+contracts. All UI progress uses web's `ProofProgress` steps. This also fixes NEAR's gap: multi, claim, LP and turbo
 modals had no step text.
 
 ### 4.2 File classes in `app/src` (after the copy)
@@ -625,9 +625,9 @@ switches with `WEB_DIST=app/dist`. `web/` stays buildable as the rollback until 
 | **W0** Lead / integrator | `docs/solana/{ARCHITECTURE,PRD,NEAR-PORT}.md`, `docs/solana/submission/**`, root `README.md`, `solana/{Anchor.toml,Cargo.toml}`, `solana/programs/veiled_venue/src/{lib.rs,state.rs}` (skeleton frozen day 1, then handed to W3), `scripts/devnet/venue-*.mts`, deploys, ALTs, devnet SOL | Freezes interfaces I-1…I-3, deploys, flips flags, writes the disclosure |
 | **W1** Frontend port | `app/**` except the paths owned by W7 and W8 | Stage 0 port and parity gate; shell, routes, flags, pm-AMM pages, portfolio, private balance |
 | **W2** `veiled` extension | `solana/programs/veiled/**`, `solana/tests/tests/veiled_*.rs`, `perf.rs` | Actions 5–15, CPI, invariants V1–V7, LiteSVM tests, CU/size assertions |
-| **W3** Venue: markets, resolution, parlays | `solana/programs/veiled_venue/src/{math.rs,markets/**,resolution/**,parlay/**,admin/**,events.rs,errors.rs}`, `solana/tests/tests/venue_*.rs` (not turbo) | FPMM port with shared vectors; `advance()`; votes, disputes, committee; parlays; admin and timelock |
+| **W3** Venue: markets, resolution, multis | `solana/programs/veiled_venue/src/{math.rs,markets/**,resolution/**,parlay/**,admin/**,events.rs,errors.rs}`, `solana/tests/tests/venue_*.rs` (not turbo) | FPMM port with shared vectors; `advance()`; votes, disputes, committee; multis; admin and timelock |
 | **W4** Turbo and keeper | `solana/programs/veiled_venue/src/turbo/**`, `services/keeper/**`, `solana/tests/tests/turbo_*.rs` | Pyth parsing, rounds, keeper with rolling chain, SSE and `/chain` |
-| **W5** SDK | `packages/sdk/src/**`, `packages/sdk/test/**` | Constants, planner rules, `venue/` (IDL, instruction builders, decoders, math twin, `advance()` twin, parlay quote, turbo payout), API client |
+| **W5** SDK | `packages/sdk/src/**`, `packages/sdk/test/**` | Constants, planner rules, `venue/` (IDL, instruction builders, decoders, math twin, `advance()` twin, multi quote, turbo payout), API client |
 | **W6** Services | `services/api/src/**`, `services/api/test/**`, `services/resolver/**` (copied from `backend/src`, with the copy disclosed in the commit) | Relayer action tables, quotes, venue ALT; indexer venue events; `/v1/venue/*`; metadata store; AI draft, review, source check and resolver |
 | **W7** Frontend venue wiring | `app/src/lib/solana/venue/**` (shim mappings, executor dispatch, records for kinds 3–6), venue-only components (`LiquidityPanel`, `ResolvePanel`, `CreatorFeesPanel`, `Turbo*`, `Parlay*`, `VenueGovernance`, `CreateMarket` page) | Stage 2–3 UI on the venue |
 | **W8** QA, review, release | `app/tests/e2e/venue-*.spec.ts`, `docs/solana/reviews/venue-review-*.md`, video assets | Independent review of the `veiled` diff and the venue; e2e; pitch and tech videos; the Docs page rewrite (by PR to W1) |
@@ -655,14 +655,14 @@ with a patch (`App.tsx` routes/flags → W1; `lib.rs` instruction list after fre
 | Dec 2 PM → Dec 3 18:00 | **0. Port with today's features** | `app/` passes the parity gate on devnet and is served. In parallel: W0 freezes I-1…I-3; W3 math port plus vectors; W2 action skeleton; W4 Pyth spike (BTC/ETH accounts, parser); W5 constants and math twin; W0 secures ≥ 3 devnet SOL | W1 (critical), W0, W2, W3, W4, W5 |
 | Dec 3 → Dec 4 24:00 | **1. Venue core on devnet** | `veiled_venue` deployed; `veiled` upgraded with actions 5–8 (BUY, SELL, REDEEM, REFUND); LiteSVM invariants and perf pass; relayer and quotes accept them; SDK plans them; `settle`, `advance`, config, admin | W2, W3, W5, W6, W0 |
 | Dec 5 | **2. Venue markets in the app** | Create (11), trade, LP (9, 10), close, vote, dispute, claims live behind flags; venue list merged; e2e green; flags on | W7, W1, W6, W3 |
-| Dec 5 → Dec 6 | **3. Turbo, parlays, AI, committee** | Turbo rounds plus keeper plus verify; parlays plus pool admin; AI draft, review and source check; AI resolver votes; committee UI. Each flag is flipped independently when its e2e passes | W4, W3, W6, W7, W5 |
+| Dec 5 → Dec 6 | **3. Turbo, multis, AI, committee** | Turbo rounds plus keeper plus verify; multis plus pool admin; AI draft, review and source check; AI resolver votes; committee UI. Each flag is flipped independently when its e2e passes | W4, W3, W6, W7, W5 |
 | Dec 7, freeze 12:00 | **4. Review and release** | Independent review of the `veiled` diff and the venue, with fixes; numbers re-measured into README; Docs page; disclosure; pitch and tech videos | W8, W0, everyone on fixes |
 | Dec 8 | Buffer | Submit by **18:00 UTC** (3 h margin) | W0 (the user does the final submit if the form is human-only) |
 
 **Cut order** if a stage slips (keep the earlier stages intact):
 1. Committee UI (keep the admin resolve).
 2. AI resolver votes (keep AI draft and review).
-3. Parlays.
+3. Multis.
 4. Turbo BTC/ETH (keep SOL).
 5. LP add/withdraw (keep creator liquidity only).
 6. Native multi-outcome (binary only).
@@ -676,7 +676,7 @@ pm-AMM and Stage 0 are never cut.
 | W0 | 12–16 | spread across all days |
 | W1 | 18–24 | port plus parity gate is the critical path for Dec 3 |
 | W2 | 10–14 | small diff, heavy tests |
-| W3 | 26–34 | largest: FPMM, resolution, parlays |
+| W3 | 26–34 | largest: FPMM, resolution, multis |
 | W4 | 14–18 | Pyth parser, rounds, keeper |
 | W5 | 14–18 | |
 | W6 | 18–24 | relayer, indexer, endpoints, resolver copy |
@@ -691,7 +691,7 @@ pm-AMM and Stage 0 are never cut.
 | # | Risk | Evidence | Mitigation |
 |---|---|---|---|
 | R-1 | **Scope against time.** A new unaudited program, 11 new private actions, a keeper and a port, in 6 days | ~142–188 agent-hours (§5.4) | Stages with flags; cut order (§5.3); Stage 0 alone is a complete submission |
-| R-2 | **Security of the new program and the `veiled` CPI change.** B1 bypass through the venue; trust in return data; vault solvency; parlay and resolution economics (K-1, K-2) | The 2 Dec review found 1 Critical and 1 High in `veiled` alone | Invariants V1–V7 with negative tests; vault solvency property test; an independent review on Dec 7 (W8, not the authors); disclose "unaudited" on Trust |
+| R-2 | **Security of the new program and the `veiled` CPI change.** B1 bypass through the venue; trust in return data; vault solvency; multi and resolution economics (K-1, K-2) | The 2 Dec review found 1 Critical and 1 High in `veiled` alone | Invariants V1–V7 with negative tests; vault solvency property test; an independent review on Dec 7 (W8, not the authors); disclose "unaudited" on Trust |
 | R-3 | **Devnet SOL** for the venue deploy, upgrades and keeper | Admin 1.8316 SOL, relayer 0.9931 SOL (DEVNET.md :257-260). `veiled.so` is 675,672 B ≈ 1.74 SOL programdata. A 350–550 KB venue ≈ 0.9–1.4 SOL, plus a same-size temporary buffer per deploy or upgrade. A `veiled` upgrade needs a buffer of about 1.74 SOL, plus `extend` if it grows past its programdata length | Get ≥ 3 SOL on Dec 3 (faucets are rate-limited); size-optimised build; close buffers on failure; fallback D-1 (modules inside `veiled`) |
 | R-4 | **Pyth on devnet** | Only the SOL/USD sponsored account is verified; ~30 s cadence; Hermes/Benchmarks return 401 without a key; receiver SDK vs Anchor 1.2.2 **UNVERIFIED** | Hand parser; close window ≥ 60 s; SOL-only turbo if BTC/ETH are missing; VerifyTurbo reads on-chain events, not Hermes |
 | R-5 | **Judging disclosure and story.** The NEAR UI is pre-hackathon and not scored. The copy inflates the "added files" count. `FORM.md:75` and `JUDGE_QA.md:187,253-264` currently say the NEAR features were dropped. Two AMMs may dilute the pm-AMM bounty, where pm-AMM must be core | `RULES_2026-12-02.md`: "judges score what you build during the hackathon, so make it clear what's new" | One verbatim copy commit; README splits "copied from NEAR (pre-hackathon)" vs "written in the hackathon", with `git diff pre-solana-hackathon:frontend HEAD:app` and per-directory line counts; rewrite FORM/JUDGE_QA/RUBRIC; pm-AMM stays the demo hero (§2.8) |

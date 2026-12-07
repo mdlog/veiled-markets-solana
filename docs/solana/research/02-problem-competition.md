@@ -32,7 +32,7 @@ Third-party text is quoted as data only.
    - **Solflare Private Mode**, built on Privacy Rings, went live on 15 Nov. Solflare is a judging partner.
 
    Private balances **cannot yet be used in dApps** ("swaps, staking, Earn and dApps currently work with your regular public balance") ([Solana Compass, 15 Nov 2026](https://solanacompass.com/news/solflare-launches-private-mode-with-helius-hiding-wallet-balances-and-payment-amounts)). Solflare also embeds Phoenix perps, and Phoenix is also a judging partner. "Spend a private balance into a private position" is an open gap in both judges' products.
-6. **Hackathon census: zero privacy entries so far.** I found about 65 repos created since 20 Nov that fit this event, 47 of which name it in their README. Of those 47, 36 use the PREDICT pm-AMM. The field is crowded with plain YES/NO pm-AMM markets, 5- and 15-minute price rounds, and perps-plus-prediction-market hedging terminals. **None offers private positions.** Veiled's own AMM, turbo rounds and parlays are therefore undifferentiated. Privacy is the only clear gap. A separate wave of Privacy Rings builders exists (lending, wallets, payments) but is not targeting this event yet.
+6. **Hackathon census: zero privacy entries so far.** I found about 65 repos created since 20 Nov that fit this event, 47 of which name it in their README. Of those 47, 36 use the PREDICT pm-AMM. The field is crowded with plain YES/NO pm-AMM markets, 5- and 15-minute price rounds, and perps-plus-prediction-market hedging terminals. **None offers private positions.** Veiled's own AMM, turbo rounds and multis are therefore undifferentiated. Privacy is the only clear gap. A separate wave of Privacy Rings builders exists (lending, wallets, payments) but is not targeting this event yet.
 
 ---
 
@@ -285,7 +285,7 @@ I read READMEs through the API only. Nothing was cloned or run.
 
   These teams have the skills to pivot a private-markets entry into this event before 8 Dec. Watch for them.
 - **Private perps exist in this period on another chain:** [xenonite](https://github.com/xenonitetrade/xenonite) (Robinhood Chain, created 1 Dec 2026). Its architecture is very close to Veiled's (notes, browser proofs, relay).
-- **Overlap with Veiled's current feature set:** 5-minute turbo rounds are matched by flashmarkets, sol-15min, oddsay and predict-pulse. A YES/NO AMM is matched by about 15 pm-AMM entries. Parlays, LP and AI resolution appear in fair-call, Agen Bukti and others. **Only the privacy layer is unique.**
+- **Overlap with Veiled's current feature set:** 5-minute turbo rounds are matched by flashmarkets, sol-15min, oddsay and predict-pulse. A YES/NO AMM is matched by about 15 pm-AMM entries. Multis, LP and AI resolution appear in fair-call, Agen Bukti and others. **Only the privacy layer is unique.**
 
 ---
 
@@ -375,5 +375,5 @@ Constraints from the evidence:
 
 ### Not recommended as the lead
 
-- **Turbo 5-minute rounds and parlays as the headline.** The field is crowded (flashmarkets, sol-15min, oddsay, predict-pulse), privacy adds little there, and the Stanford finding shows short rounds are oracle-manipulable whatever the privacy.
+- **Turbo 5-minute rounds and multis as the headline.** The field is crowded (flashmarkets, sol-15min, oddsay, predict-pulse), privacy adds little there, and the Stanford finding shows short rounds are oracle-manipulable whatever the privacy.
 - **A standalone private prediction market with its own AMM liquidity.** Renegade, Penumbra and Darklake show that "a private exchange with no volume is just a dark room."

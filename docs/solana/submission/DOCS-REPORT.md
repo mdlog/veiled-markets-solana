@@ -43,7 +43,7 @@ Re-list every placeholder with `grep -rn 'TODO(' README.md docs/solana/submissio
 - **`JUDGE_QA.md`.** 25 questions. New: why drop pm-AMM (Q1), pm-AMM shares still held (Q2), the rules-locked
   check (Q3), the settlement report (Q4), the AI review and its refusals (Q5), evidence-pot payouts (Q6), the AI judge
   and voter (Q7), refunds (Q8), agents (Q9). Rewritten for the venue: the committee (now with the 3 Dec run), users,
-  mixer, insider trading, freezes, creator rugs, turbo (a bet ran in the app), parlays, what's new, revenue (the
+  mixer, insider trading, freezes, creator rugs, turbo (a bet ran in the app), multis, what's new, revenue (the
   pm-AMM creator fee removed). Removed: the Spark Q&A, "why aren't markets in the app", the pm-AMM entries row.
 - **`RUBRIC.md`.** Re-scored at `e213b02`: real product 3.5, real user and problem 3, demo 4, Solana 4, execution 4,
   what's new 4.5. The Spark table is replaced by one line (not entered). New ranked gaps: the real-event markets close
@@ -65,7 +65,7 @@ Re-list every placeholder with `grep -rn 'TODO(' README.md docs/solana/submissio
 | The create proof binds a hash of "the question, outcomes, rules and source" | TECH_VIDEO shot 5 | README "Private creation" (the metadata hash); `rules-lock.ts` (what the hash covers) | — |
 | The AI review runs off chain; the program does not check it | JUDGE_QA Q5; FORM ("The app creates a market … only if") | README "AI review" row ("Off chain") | The Full Description says "the app", not "a market", on purpose |
 | A committee that misses its deadline ends in a cancel | JUDGE_QA Q8 | `solana/programs/veiled_venue/REPORT.md` state machine, row 3c | Not in the README |
-| The evidence pots have no review on record | JUDGE_QA Q12; RUBRIC | No review document mentions them | The README names only the resolution, turbo and parlay stages |
+| The evidence pots have no review on record | JUDGE_QA Q12; RUBRIC | No review document mentions them | The README names only the resolution, turbo and multi stages |
 | The `/risk-disclosure` NEAR-era items are gone | RUBRIC "Closed" | `grep` of `app/src/pages/RiskDisclosure.tsx` at `e213b02` | — |
 | UI labels (Settlement report steps, Rules locked on chain, the five review labels, For agents sections, the refund line) | PITCH_VIDEO, TECH_VIDEO | `app/src/lib/solana/settlement-report.ts`, `LockedRules.tsx`, `AiReviewPanel.tsx`, `Agents.tsx`, `PrivateAccount.tsx` | Other sunset branches may change copy; re-check on the recording day |
 | The settled market shows a **Resolve** tab with the AI's vote | PITCH_VIDEO shot 7 | README "AI resolver" row | Not checked on a settled market; the script has a fallback |
@@ -88,7 +88,7 @@ Re-list every placeholder with `grep -rn 'TODO(' README.md docs/solana/submissio
 |---|---|---|
 | The venue transaction links (MKT_CREATE `4wsCs3…`, MKT_BUY `CrS2jM…`, MKT_SELL `g8DTQS…`, LP_ADD `5UabYg…`) | `/v1/tree` leaves (action 11 on market `9fjasR…`; actions 5, 6 and 9 on the smoke market `33nMFd8K…`) | Not in DEVNET.md |
 | Traction: 10 deposits; 29 relayed actions (BUY 9, SELL 5, REDEEM 1, WITHDRAW 5, MKT_CREATE 5, MKT_BUY 1, MKT_SELL 1, LP_ADD 1, PARLAY_BUY 1) | `/v1/tree`, distinct signatures by `action`, about 22:30 UTC; unchanged at 22:45 | Counted by hand; the API has no `/v1/stats` |
-| Venue: 5 markets, 2 trades, 4.688424 mUSDC; parlay pool 302 mUSDC, exposure 12 | `/v1/venue/markets`, `/v1/venue/parlay` | 2 Dec counts; the README dates them |
+| Venue: 5 markets, 2 trades, 4.688424 mUSDC; multi pool 302 mUSDC, exposure 12 | `/v1/venue/markets`, `/v1/venue/parlay` | 2 Dec counts; the README dates them |
 | 10 turbo rounds settled from Pyth, all with no bets | `/v1/venue/rounds` at 22:45 UTC | Earlier rounds are not in the index, so this undercounts |
 | 881 added + 1 modified files; the copy commit `08192e9` with 263 files; +22,228 / −26,045 | `git diff --name-status pre-solana-hackathon..solana` at `33a7052`; `git show --stat 08192e9` | — |
 | Tag `7dab99f` 15 Nov; first Solana commit `98e1e48` at 2 Dec 01:34 UTC; event opened 1 Dec 13:30 UTC | `git log`; RULES | — |

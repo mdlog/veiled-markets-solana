@@ -58,7 +58,7 @@ cannot move between people inside the pool, and users can disclose their own his
 - Perps (same private account, Phoenix adapter: v2).
 - Other venues and tokens; multi-outcome groups (pm-AMM groups); LP from private balance.
 - Mainnet with real funds (gated on a multi-party ceremony, external audit and legal review).
-- Turbo rounds and parlays from the NEAR version (crowded in this event).
+- Turbo rounds and multis from the NEAR version (crowded in this event).
 
 ## 5. Core flows and acceptance criteria
 

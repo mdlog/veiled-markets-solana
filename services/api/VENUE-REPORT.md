@@ -690,7 +690,7 @@ The 10 skipped tests are the Postgres repository suite, which needs `TEST_DATABA
 
 ## W2.7 Left out, deviations, and why
 
-- **Actions 14–15 (parlay)** are left out, as the brief says. ParlayPlaced and ParlaySettled are not in
+- **Actions 14–15 (multi)** are left out, as the brief says. ParlayPlaced and ParlaySettled are not in
   the IDL, so they stay in the generic log as `Unknown`.
 - **The SDK instruction builder.** `packages/sdk/src/program/instructions.ts` still refuses actions above
   11. That file is not on this wave's edit list. The relayer builds its own `transact` instruction, and
@@ -717,13 +717,13 @@ The 10 skipped tests are the Postgres repository suite, which needs `TEST_DATABA
 - **What was not done.** Nothing was committed or deployed. The live API on port 18790 was not restarted.
   No devnet writes were made.
 
-# Wave 3: parlays (actions 14 PARLAY_BUY and 15 PARLAY_CLAIM)
+# Wave 3: multis (actions 14 PARLAY_BUY and 15 PARLAY_CLAIM)
 
 Branch `port/services2`. Nothing is committed and nothing is deployed, and the live API on port 18790 was not
 touched. No devnet transaction was sent. No devnet read was made either: `ParlayGlobals` has not been reported as
 initialized yet, so every check runs on fixtures encoded with the venue IDL coder. The brief is
-`briefs/services-parlay.md`. The sources were `solana/programs/veiled_venue/REPORT.md` "Parlays", `src/parlay/*`
-and `veiled`'s parlay binding.
+`briefs/services-parlay.md`. The sources were `solana/programs/veiled_venue/REPORT.md` "Multis", `src/parlay/*`
+and `veiled`'s multi binding.
 
 ## W3.1 What changed
 
@@ -772,7 +772,7 @@ writable when the ticket is ACTIVE, and absent once it is settled. The test chec
   - won: the payout less the ticket's win fee;
   - cancelled: the stake.
 
-**Simulation errors.** The 29 parlay error names map by Anchor name, `veiled`'s ParlayTicketMismatch included.
+**Simulation errors.** The 29 multi error names map by Anchor name, `veiled`'s ParlayTicketMismatch included.
 
 | Action | CU limit | Measured (program report, LiteSVM) | Size here (v0, one combined table) |
 | --- | --- | --- | --- |
@@ -836,7 +836,7 @@ Changed existing tests:
 - `relayer.test.ts` now uses action 16 as invalid (14 is valid now);
 - `venue-api.test.ts` uses an unknown name instead of `parlay_buy`;
 - `relayer-turbo.test.ts` now checks the 12–13 CU limits instead of "14 has none";
-- `helpers/venue-env.ts` gains globals and ticket encoders, a slot, every memcmp filter, `withContext`, and parlay
+- `helpers/venue-env.ts` gains globals and ticket encoders, a slot, every memcmp filter, `withContext`, and multi
   proofs.
 
 ## W3.7 Twin disagreement, left out
@@ -849,7 +849,7 @@ Changed existing tests:
   - No vector covers the case.
 - **CU** is cited from the program report, not measured on chain.
 - **No devnet reads.** They wait for the reviewer to say ParlayGlobals exists.
-- **No parlay index.** There are no ticket tables. The parlay events stay in the generic log, keyed to the ticket,
+- **No multi index.** There are no ticket tables. The multi events stay in the generic log, keyed to the ticket,
   as merged before this wave.
 
 # Wave 4: trades, the venue settings, votes by wallet, the market phase, fewer RPC calls
@@ -864,7 +864,7 @@ cluster in `test/helpers/venue-env.ts`. The brief is `briefs/services-wave4.md`.
 | Where | What |
 | --- | --- |
 | `src/chain/account-cache.ts` (new) | `AccountCache`: one short-lived cache of accounts read with `getMultipleAccountsInfoAndContext`. It batches reads, at most 100 keys per call. It coalesces concurrent identical reads, keeps entries bounded, and keeps stats. Details in W4.2. |
-| `src/venue/state.ts` | Every single-account read goes through one `AccountCache`. That covers VenueConfig, the committee, markets, rounds, tickets, ParlayGlobals, slips, Pyth prices and Vote PDAs. Each read is `'fresh'` (the default) or `'view'`. The getProgramAccounts lists (markets, rounds, feeds, parlay legs) now ask `withContext` and put each account into the cache. New: `viewMarkets`, `viewAccounts`, `accountStats`. `invalidateMarkets` clears every cached account; `invalidateConfig` clears VenueConfig and the committee. |
+| `src/venue/state.ts` | Every single-account read goes through one `AccountCache`. That covers VenueConfig, the committee, markets, rounds, tickets, ParlayGlobals, slips, Pyth prices and Vote PDAs. Each read is `'fresh'` (the default) or `'view'`. The getProgramAccounts lists (markets, rounds, feeds, multi legs) now ask `withContext` and put each account into the cache. New: `viewMarkets`, `viewAccounts`, `accountStats`. `invalidateMarkets` clears every cached account; `invalidateConfig` clears VenueConfig and the committee. |
 | `src/config.ts`, `src/wiring.ts`, `.env.example` | `VENUE_ACCOUNT_CACHE_MS`: default 3000, range 0–10000. |
 | `src/relayer/venue.ts`, `src/relayer/relayer.ts`, `src/app.ts` | Relays and quotes read VenueConfig fresh, in the same batch as their market (or slip). Display routes read with `'view'`, and they ask for VenueConfig and the committee together with the market. |
 | `src/venue/advance.ts` | `Advanced.tier`: the escalation tier after the pass |
@@ -877,7 +877,7 @@ cluster in `test/helpers/venue-env.ts`. The brief is `briefs/services-wave4.md`.
 
 **Batching.**
 - The reads asked for within 2 ms go out together, at most 100 keys per call.
-- A request of at most 100 keys stays in one call, so it answers at one slot. K-1 parlay pricing depends on that.
+- A request of at most 100 keys stays in one call, so it answers at one slot. K-1 multi pricing depends on that.
 - A larger request is split, and its slot is the lowest of its calls.
 
 **Coalescing and storage.**
@@ -892,11 +892,11 @@ cluster in `test/helpers/venue-env.ts`. The brief is `briefs/services-wave4.md`.
 | --- | --- | --- |
 | VenueConfig, in relays (`checkVenueChain`), `/v1/quote` (venue actions), `/v1/venue/quote`, `/v1/venue/parlay/quote` | fresh | read now |
 | The market, round, slip (ParlayGlobals + legs + ticket) or ticket that a relay or a quote acts on | fresh | read now |
-| VenueConfig and the committee, for display (`/v1/config`, the market list, detail, votes, parlay pool, votes by wallet) | view | ≤ 15 s old (as before) |
+| VenueConfig and the committee, for display (`/v1/config`, the market list, detail, votes, multi pool, votes by wallet) | view | ≤ 15 s old (as before) |
 | A market for display (detail, votes, history and trades when not indexed, votes by wallet), a round (`/v1/venue/rounds/:id`), a ticket and its legs (`/v1/venue/parlay/tickets/:id`), Vote PDAs | view | ≤ `VENUE_ACCOUNT_CACHE_MS` (3 s) |
 | ParlayGlobals for `/v1/venue/parlay` and `/legs` | view | ≤ 5 s (as before) |
 | Turbo prices (`/v1/venue/turbo/feeds`) | view | Pyth ≤ 5 s (as before), Chainlink ≤ 1 s |
-| The lists (markets, rounds, feeds, parlay legs) | getProgramAccounts, cached as before | 10 s (`VENUE_REFRESH_SEC`), 5 s, 30 s, 5 s |
+| The lists (markets, rounds, feeds, multi legs) | getProgramAccounts, cached as before | 10 s (`VENUE_REFRESH_SEC`), 5 s, 30 s, 5 s |
 
 `fresh` never uses the cache or a read already in flight. It may share a call that has not gone out yet, because that
 call starts after it was asked. A relay never acts on a cached account. After a venue relay, and on every indexed
@@ -948,7 +948,7 @@ So the index is unchanged, as the brief asks when no test can prove the behaviou
   no wallet column, and the route joins nothing else. A test checks the exact key set of a row, and that no
   voter, disputer or committee key appears in the body.
 - **Votes by wallet.** It serves only actions the wallet signed itself, which `/v1/venue/markets/:id/votes` already
-  lists per market: votes, disputes, committee votes and bond claims. Trades, LP, turbo bets and parlays are never
+  lists per market: votes, disputes, committee votes and bond claims. Trades, LP, turbo bets and multis are never
   looked up. Migration 7 adds only indexes.
 
 ## W4.6 Test counts (observed)
@@ -974,7 +974,7 @@ Changed existing tests:
 
 ## W4.7 Left out, deviations
 
-- **More VenueConfig reads in some relays.** A relay of MKT_CREATE, turbo or parlay now reads VenueConfig at relay
+- **More VenueConfig reads in some relays.** A relay of MKT_CREATE, turbo or multi now reads VenueConfig at relay
   time; it was cached for up to 15 s before. That is one more call each. Market actions 5–10 add it to their market
   read at no extra call.
 - **Veiled (pm-AMM) program state is not in this cache.** That covers `VeiledState` config, records and nullifiers.

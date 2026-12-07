@@ -897,7 +897,7 @@ market ids are disjoint 63-bit hashes.
 
 ## Solvency
 
-`vault = Σ market books + Σ round holdings + parlay pool and fees + Σ pot balances + Σ pledged of every launch not
+`vault = Σ market books + Σ round holdings + multi pool and fees + Σ pot balances + Σ pledged of every launch not
 graduated` (funding, expired or cancelled: their pledges stay until withdrawn). At graduation the pledges become the
 market's `market_credits` (A′) and `protocol_fees` (the launch fee) and `reserves[k] + outcome_shares[k] =
 market_credits` for both outcomes. Exits never over-claim: `Σ floor(0.95 u) ≤ Y'` and `Σ lp(u, s) ≤ lp_half[s]`; the

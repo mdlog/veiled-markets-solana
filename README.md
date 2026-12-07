@@ -167,7 +167,7 @@ flowchart LR
   end
   subgraph chain["Solana devnet"]
     veiled["veiled<br/>note pool"]
-    venue["veiled_venue<br/>markets, launches, resolution,<br/>turbo, parlays, evidence pots"]
+    venue["veiled_venue<br/>markets, launches, resolution,<br/>turbo, multis, evidence pots"]
     pmamm["pm-AMM"]
     pyth["Chainlink and Pyth<br/>price accounts"]
   end
@@ -203,7 +203,7 @@ flowchart LR
  your browser ─(2) Groth16 proof─▶ relayer ─tx─▶ veiled.transact:
                                                   verify ▸ nullify ▸ CPI ▸ insert notes   (one instruction)
                                                      │ actions 1–4  ─▶ pm-AMM (swap, claim_winnings)
-                                                     │ actions 5–17 ─▶ veiled_venue.execute (markets, LP, turbo, parlays, evidence)
+                                                     │ actions 5–17 ─▶ veiled_venue.execute (markets, LP, turbo, multis, evidence)
                                                   your position is an encrypted note; the chain sees the pool
  your wallet ◀─(3) WITHDRAW: screened, and only to the wallet that deposited──────────────────────────────
 ```

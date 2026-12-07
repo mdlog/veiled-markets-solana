@@ -69,7 +69,7 @@ No value differs from NEAR. Interface differences, all where NEAR had only a pan
 The audit report itself (`docs/SECURITY-AUDIT-NEAR-2026-11.md`) is not in this worktree (nor in the
 repo's git history), so this goes by the summary in
 `docs/solana/research/03-feasibility-compliance.md` §1.8 and §6.4: K-1, K-2, T-3, T-4, T-5, S-3,
-S-4, S-7. None of them is in the market math: they are in the parlay pool, resolution economics,
+S-4, S-7. None of them is in the market math: they are in the multi pool, resolution economics,
 note/tree handling, the relayer and the client. `vote_winner` is the only function here that any of
 them could reach, and it is unchanged (highest bond, ties to the lower outcome).
 

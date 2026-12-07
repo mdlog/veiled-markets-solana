@@ -77,11 +77,11 @@ nav entries do not render. Every file is kept, and each one imports from `lib/so
   - Verify: the Turbo oracle item becomes the pm-AMM program.
   - HeroOrrery plaque, and LiveMarkets' TurboBoard (replaced by the pool board).
 - **Other pages.**
-  - FAQ page: the venue categories (Liquidity, Governance, Turbo) and the parlay, early-end, dispute and cancel
+  - FAQ page: the venue categories (Liquidity, Governance, Turbo) and the multi, early-end, dispute and cancel
     questions are hidden.
   - How It Works: the venue mechanism cards become their pm-AMM counterparts.
 - **Venue functions in `lib/solana`.** These are the typed functions for votes, disputes, committee, LP, create,
-  turbo and parlays (`venue-unavailable.ts`, `venue-inputs.ts`, `governance*.ts`, `parlay.ts`, `lp-*.ts`). They throw
+  turbo and multis (`venue-unavailable.ts`, `venue-inputs.ts`, `governance*.ts`, `parlay.ts`, `lp-*.ts`). They throw
   `VenueUnavailableError` until workstream W7 wires `veiled_venue`. None returns fake or NEAR data.
 
 ## 3. Seam map (NEAR export → Solana implementation)
@@ -179,7 +179,7 @@ app-parity: 96 baseline files compared, 0 violation(s)
   `/v1/wallet/:address/balances` endpoint, or a configured RPC, would avoid that.
 - **Per-market volume and trade count in `/v1/markets`.** The NEAR cards show the volume and the number of trades.
   The pm-AMM summary carries neither, so the app shows zeros (see §8).
-- **Venue (W7).** Create, LP, resolution, committee, turbo and parlays need `veiled_venue` and the SDK actions 5–15
+- **Venue (W7).** Create, LP, resolution, committee, turbo and multis need `veiled_venue` and the SDK actions 5–15
   (NEAR-PORT §2). The UI is wired to throw `VenueUnavailableError` until then.
 
 ## 8. Known issues
@@ -465,14 +465,14 @@ Tests (logs in `wt/logs/w7-*.log`):
 | `venue-live-resolve.png` | Live API: its Resolve tab (Close Market next, the bond notice) |
 | `venue-live-governance.png` | Live API: Governance with devnet's venue markets and settings (committee 3/2, 1 % bond floor) |
 
-## Stage 3: turbo and parlays (W8, branch `port/w8`, worktree `wt/w8`)
+## Stage 3: turbo and multis (W8, branch `port/w8`, worktree `wt/w8`)
 
 Brief `briefs/w8-turbo-parlay-ui.md`, plus the coordinator's additions (copy, deposit UX, the deposit dialog, API
 wave 4, the done state). Built on `solana` 689de91, which includes the vault fix 902a5fc (background rescans, "Locked"
 instead of 0); that behaviour is kept. Nothing is committed. No key was read, no devnet transaction was sent, and the
 SDK is untouched.
 
-Turn it on with `VITE_FEATURES=turbo,parlays` (parlay legs are venue markets, so add `venueMarkets`; resolution and
+Turn it on with `VITE_FEATURES=turbo,parlays` (multi legs are venue markets, so add `venueMarkets`; resolution and
 committee as in stage 2). Both flags are in `BUILDABLE_FEATURES`. With the flags off (the default build), smoke still
 checks that `/turbo` and `/my-parlays` redirect.
 
@@ -495,7 +495,7 @@ checks that `/turbo` and `/my-parlays` redirect.
   round and Pyth account links; the Hermes check needs the verifier's own Pyth key (no CoinGecko, no operator feed).
 - The demo (`?source=mock`, `mock/turbo.ts`) runs the same rules on 90-second SOL and BTC rounds.
 
-**Parlays** (`lib/solana/parlay.ts`):
+**Multis** (`lib/solana/parlay.ts`):
 
 - The slip takes legs only from `/v1/venue/parlay/legs` (`parlayLeg` on a market); a market that is not a leg says why
   (closed, not approved). The live quote is `/v1/venue/parlay/quote`, and a refusal is shown in words
@@ -503,8 +503,8 @@ checks that `/turbo` and `/my-parlays` redirect.
 - **PARLAY_BUY (14)** as `scripts/devnet/parlay-smoke.mts` does it: the ticket PDA and its asset id derived from the
   ticket id, min payout from the quote's slippage. The ticket address is stored at buy time (`rememberTicket`) for
   notes whose leaf does not name it.
-- **My Parlays** lists kind-5 notes plus `/v1/venue/parlay/tickets/:address` (legs, settle state, claim state).
-  **PARLAY_CLAIM (15)** pays a win or refunds a cancelled ticket privately. The Parlays nav entry now shows when the
+- **My Multis** lists kind-5 notes plus `/v1/venue/parlay/tickets/:address` (legs, settle state, claim state).
+  **PARLAY_CLAIM (15)** pays a win or refunds a cancelled ticket privately. The Multis nav entry now shows when the
   flag is on (it was `adminOnly` on NEAR).
 - **ParlayPoolAdmin** is read only: the pool, what open tickets could pay, the 110 % kept back, the room for new
   payouts, the rules (legs, minimum stake, largest payout, fee on a won ticket) and the paused flag, from
@@ -512,7 +512,7 @@ checks that `/turbo` and `/my-parlays` redirect.
 
 **Deposit first, never silently** (coordinator 2, `lib/solana/funding.ts`, `FundingNotice`, `deposit-prompt.ts`):
 
-- The venue buy (MarketDetail), the turbo bet (TurboMarketPanel) and the parlay buy (ParlaySlip, ParlayConfirmModal)
+- The venue buy (MarketDetail), the turbo bet (TurboMarketPanel) and the multi buy (ParlaySlip, ParlayConfirmModal)
   spend private notes only. Short of them:
   - if the wallet's public mUSDC covers the shortfall, the ticket says so and offers **"Deposit X USDC privately
     first"** (the shortfall rounded up to whole USDC, at least the minimum deposit). It opens the one Deposit dialog,
@@ -575,7 +575,7 @@ Written at the W8 merge; since then the API serves each of them and the app read
   - bonds: losing bonds go to the winning voters and the disputer, the treasury only when nobody bonded the winner;
     the resolver reward is half the protocol fees;
   - fees: venue fees change only through the timelock (`propose_config` → `apply_config`; 10 minutes on devnet, 72 h
-    on mainnet); the parlay fee is set directly but fixed per ticket; the turbo fee is fixed;
+    on mainnet); the multi fee is set directly but fixed per ticket; the turbo fee is fixed;
   - "Account Registration" and "Two-Step Trades" became "Withdrawals Go to Your Wallet", "Deposit First" and "Key in
     Memory Only".
   - **Still stale, blocked by the 90 % line budget:** line 62 ("BTC, ETH and SOL"), 67 ("Once the operator
@@ -594,10 +594,10 @@ Written at the W8 merge; since then the API serves each of them and the app read
   `hooks/useTurboPriceSource.ts`, `pages/Turbo.tsx`, `pages/TurboDetail.tsx`, `pages/VerifyTurbo.tsx`,
   `components/TurboMarketPanel.tsx`, `components/TurboRollingView.tsx`, `components/landing/data.ts`,
   `pages/Dashboard.tsx`.
-- **Parlays:** `lib/solana/parlay.ts`, `lib/solana/mock/parlay.ts` (new), `lib/parlay-store.ts`,
+- **Multis:** `lib/solana/parlay.ts`, `lib/solana/mock/parlay.ts` (new), `lib/parlay-store.ts`,
   `lib/parlay-helpers.ts`, `components/ParlaySlip.tsx`, `ParlayConfirmModal.tsx`, `ParlayClaimModal.tsx`,
   `ParlayPoolAdmin.tsx` (read only), `pages/MyParlays.tsx` (the nav, USDC labels), `TransactionLink.tsx` (Solana
-  Explorer), `DashboardHeader.tsx` and `MobileNav.tsx` (the Parlays entry).
+  Explorer), `DashboardHeader.tsx` and `MobileNav.tsx` (the Multis entry).
 - **Engine and notes:** `engine.ts`, `mock-engine.ts`, `relayer.ts`, `positions.ts`, `wallet-records.ts`,
   `components/solana/PrivateAccount.tsx` (kinds 4 and 5), `ClaimWinningsModal.tsx` (turbo claim).
 - **Funding and dialogs:** `lib/solana/funding.ts`, `deposit-prompt.ts`, `mock/wallet.ts`, `wallet.ts`
@@ -662,7 +662,7 @@ worktree's preview on its port 4175 (no Create entry, 0 SOL); the rerun of `smok
   close with the Pyth account (7UVimffx…) and round links.
 - `parlay-flow.spec.ts` (port 4177, `venueMarkets,resolution,committee,parlays`): a venue buy short of private USDC
   offers the deposit and does not take it; two approved legs go on the slip; the slip offers a deposit first; the
-  prefilled dialog deposits; PARLAY_BUY places a 2-leg ticket with no wallet signature; My Parlays shows it and the
+  prefilled dialog deposits; PARLAY_BUY places a 2-leg ticket with no wallet signature; My Multis shows it and the
   pool; Trust cancels both leg markets; the ticket refunds its stake (PARLAY_CLAIM).
 - `smoke.spec.ts`: Trust's table has the committee and turbo keeper rows (9 rows).
 - `flow.spec.ts` F3 and F7 and `devnet.spec.ts` check the done state: the confirm step is reached, the balance line
@@ -684,7 +684,7 @@ and that the wallet signed nothing. `npx playwright test --list` loads both.
 | `turbo-bet.png` | A bet relayed ("Submitted:"), the round's Pyth source |
 | `turbo-verify.png` | VerifyTurbo: baseline and close read on chain, Pyth and round links |
 | `parlay-slip.png` | The slip: live quote, two legs, the deposit offered first |
-| `parlay-ticket.png` | My Parlays: the 2-leg ticket and the house pool (read only) |
+| `parlay-ticket.png` | My Multis: the 2-leg ticket and the house pool (read only) |
 | `parlay-claim.png` | The refund of a ticket whose legs were cancelled |
 
 ### S3.8 Known issues and notes for the reviewer
@@ -694,8 +694,8 @@ and that the wallet signed nothing. `npx playwright test --list` loads both.
   markets have their trade history and moved prices. Re-run `venue-flow` with this in mind (I did; see the gates).
 - **Pages without the nav:** `/turbo` and `/my-parlays` had no header on NEAR (they were reached from other pages).
   Both now render `DashboardHeader` and its spacer, as My Bets does.
-- **The parlay receipt vanished**: placing a ticket empties the slip, and the confirm modal lived inside the slip's
-  tree, so "Parlay confirmed!" disappeared within a second. The modal now sits outside it. Its labels name USDC (not
+- **The multi receipt vanished**: placing a ticket empties the slip, and the confirm modal lived inside the slip's
+  tree, so "Multi confirmed!" disappeared within a second. The modal now sits outside it. Its labels name USDC (not
   "USDCX") and the ticket's leg count; `TransactionLink` says "View on Solana Explorer" (was "View on NearBlocks").
 - **Turbo bets were left "pending"**: `betTurbo` returns once the relayed transaction is confirmed, so the panel now
   confirms the bet record at once; before, Portfolio's Open Positions skipped it.
@@ -710,7 +710,7 @@ and that the wallet signed nothing. `npx playwright test --list` loads both.
 **parlay-devnet stopped at its second leg (spec line 75).** Adding a leg opened the slip drawer (`aside`, fixed,
 right, z-50), and it stayed open on the next market, over that page's trade panel and its outcome buttons. Now:
 
-- `addLeg` no longer opens the drawer: the slip shows as its badge ("Parlay Slip · 1 leg"), and the market's button
+- `addLeg` no longer opens the drawer: the slip shows as its badge ("Multi Slip · 1 leg"), and the market's button
   turns into `Remove "…" from Parlay`. A drawer the user opened stays open when a leg is added from the dashboard.
 - Any page change closes the drawer to its badge (`ParlaySlip`, on `pathname`).
 - `parlay-flow.spec.ts` checks both: the drawer stays hidden after each add, and opens from the badge and closes on a
