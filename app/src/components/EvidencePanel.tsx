@@ -7,13 +7,18 @@
 //
 // Colours follow the rest of the app: the market's public price is "day" blue (as on the price chart), the AI's
 // forecast is the brand gold, moves toward an outcome are yes-green and away from it no-red.
+//
+// Type follows the market page: the section title as "Market Sentiment" (text-lg), the pot as the page's stat tiles,
+// figures in the sans face with tabular numbers (mono only for a model name), and secondary text in surface-300 or
+// lighter, the shades that read on both themes (surface-500 and 600 sink into the dark theme's background).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { forecastTickGap, forecastTickLabel } from '@/lib/forecast-axis'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { ExternalLink, FileSearch, FileText, Loader2, Paperclip, Send, X } from 'lucide-react'
+import { Clock, Coins, ExternalLink, FileText, Loader2, Paperclip, Send, Wallet, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useThemeInk } from '@/lib/theme-colors'
+import { useLiveCountdown } from '@/hooks/useGlobalTicker'
 import { OUTCOME_STYLE_TOKENS } from '@/lib/market-outcomes'
 import { explorerTx } from '@/lib/solana/explorer'
 import { formatUsdc, formatUsdcChange } from '@/lib/solana/format'
@@ -74,15 +79,6 @@ function ago(t: number): string {
   return `${Math.floor(d / 86_400)} d ago`
 }
 
-function until(t: number): string {
-  const d = t - nowSec()
-  if (d <= 0) return 'closed'
-  if (d < 60) return `in ${d} s`
-  if (d < 3_600) return `in ${Math.floor(d / 60)} min ${d % 60} s`
-  if (d < 86_400) return `in ${Math.floor(d / 3_600)} h ${Math.floor((d % 3_600) / 60)} min`
-  return `in ${Math.floor(d / 86_400)} d ${Math.floor((d % 86_400) / 3_600)} h`
-}
-
 const SEND_STEP: Record<PrivateStep, string> = {
   unlocking: 'Unlocking your notes…',
   syncing: 'Reading your notes…',
@@ -93,6 +89,9 @@ const SEND_STEP: Record<PrivateStep, string> = {
 }
 
 /** The verdict's colour: new information in gold, refusals quiet, a pending item amber. */
+/** The outcome buttons sit in one row of 2, 3 or 4 (two rows of two on a phone for 4). */
+const OUTCOME_COLUMNS: Record<number, string> = { 2: 'grid-cols-2', 3: 'grid-cols-1 sm:grid-cols-3', 4: 'grid-cols-2 sm:grid-cols-4' }
+
 const VERDICT_TONE: Record<number, string> = {
   0: 'border-amber-400/25 bg-amber-400/10 text-amber-200',
   1: 'border-brand-400/30 bg-brand-400/10 text-brand-200',
@@ -136,15 +135,16 @@ function ForecastChart({ rows, label }: { rows: Row[]; label: string }) {
   const tick = (t: number) => forecastTickLabel(t, from, to)
   return (
     <figure className="m-0">
-      <div className="h-[200px] w-full" aria-hidden>
+      <div className="h-[220px] w-full" aria-hidden>
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
-            <CartesianGrid stroke={ink(0.05)} strokeDasharray="2 4" vertical={false} />
-            <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} scale="time" tickFormatter={tick} tick={{ fill: '#6b7280', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={forecastTickGap(from, to)} />
-            <YAxis domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tickFormatter={(v: number) => `${v}%`} tick={{ fill: '#6b7280', fontSize: 10 }} axisLine={false} tickLine={false} />
+          {/* Axes, grid and tooltip as on the price chart (ProbabilityChart), so the two charts read alike. */}
+          <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -14 }}>
+            <CartesianGrid stroke={ink(0.04)} strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} scale="time" tickFormatter={tick} tick={{ fontSize: 10, fill: ink(0.35) }} stroke={ink(0.15)} tickLine={false} minTickGap={forecastTickGap(from, to)} />
+            <YAxis domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tickFormatter={(v: number) => `${v}%`} tick={{ fontSize: 10, fill: ink(0.35) }} axisLine={false} tickLine={false} />
             <Tooltip
-              contentStyle={{ background: panel('12, 14, 22', 0.95), border: `1px solid ${ink(0.08)}`, borderRadius: 10, fontSize: 12 }}
-              labelFormatter={(t) => new Date(Number(t) * 1000).toLocaleString()}
+              contentStyle={{ backgroundColor: panel('15, 15, 25', 0.95), border: `1px solid ${ink(0.1)}`, borderRadius: '8px', fontSize: '12px', backdropFilter: 'blur(8px)' }}
+              labelFormatter={(t) => new Date(Number(t) * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
               formatter={(v, name) => [`${Number(v).toFixed(1)}%`, name === 'ai' ? 'AI forecast' : 'Market price']}
             />
             <Line type="stepAfter" dataKey="market" stroke={day} strokeWidth={1.5} strokeDasharray="4 3" dot={false} connectNulls isAnimationActive={false} />
@@ -184,7 +184,7 @@ function ItemPayout({ item, pot, labels }: { item: EvidenceItem; pot: EvidencePo
   return (
     <>
       <p
-        className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 pl-11 text-xs text-surface-400"
+        className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-xs text-surface-300"
         data-testid="evidence-payout"
         title={`What this item gains or loses on its ${formatUsdc(item.stake)} stake if each outcome wins, as the pot stands now, before the claim's relayer fee`}
       >
@@ -193,12 +193,12 @@ function ItemPayout({ item, pot, labels }: { item: EvidenceItem; pot: EvidencePo
           : gains.map((g, i) => (
               <span key={i}>
                 If {labels[i] ?? `Outcome ${i + 1}`} wins{' '}
-                <span className={cn('font-mono tabular-nums', g > 0n ? 'text-yes-400' : g < 0n ? 'text-no-400' : 'text-surface-300')}>{formatUsdcChange(g, { unit: false })}</span>
+                <span className={cn('font-semibold tabular-nums', g > 0n ? 'text-yes-400' : g < 0n ? 'text-no-400' : 'text-surface-200')}>{formatUsdcChange(g, { unit: false })}</span>
               </span>
             ))}
       </p>
       {item.prepaid > 0n && (
-        <p className="mt-0.5 pl-11 text-xs text-surface-500" data-testid="evidence-advance" title="Paid out of the pot before the result: part of the payout above, never more than its worst case">
+        <p className="mt-0.5 text-xs text-surface-300" data-testid="evidence-advance" title="Paid out of the pot before the result: part of the payout above, never more than its worst case">
           {formatUsdc(item.prepaid)} of it paid early as an advance
         </p>
       )}
@@ -212,29 +212,29 @@ function ItemPayout({ item, pot, labels }: { item: EvidenceItem; pot: EvidencePo
  */
 function ItemFiles({ files }: { files: EvidenceFileInfo[] }) {
   return (
-    <ul className="mt-2 space-y-1" aria-label="Attached files" data-testid="evidence-files">
+    <ul className="mt-2.5 space-y-1.5" aria-label="Attached files" data-testid="evidence-files">
       {files.map((f) => {
         const href = evidenceFileHref(f)
         const inner = (
           <>
             {href && isEvidenceImage(f.type) ? (
-              <img src={href} alt="" loading="lazy" className="h-8 w-8 shrink-0 rounded border border-white/[0.06] object-cover" />
+              <img src={href} alt="" loading="lazy" className="h-8 w-8 shrink-0 rounded-md border border-white/[0.06] object-cover" />
             ) : (
               <FileText aria-hidden className="h-3.5 w-3.5 shrink-0" />
             )}
             <span className="break-all">{f.name}</span>
-            <span className="shrink-0 text-surface-500">{evidenceFileLabel(f.type)} · {formatFileSize(f.bytes)}</span>
+            <span className="shrink-0 tabular-nums text-surface-300">{evidenceFileLabel(f.type)} · {formatFileSize(f.bytes)}</span>
             {href && <ExternalLink aria-hidden className="h-3 w-3 shrink-0" />}
           </>
         )
         return (
           <li key={`${f.sha256}:${f.name}`} data-testid="evidence-file">
             {href ? (
-              <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-xs text-brand-300 hover:text-brand-200" title={`sha256 ${f.sha256}`}>
+              <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-xs text-brand-400 hover:text-brand-300" title={`sha256 ${f.sha256}`}>
                 {inner}
               </a>
             ) : (
-              <span className="inline-flex items-center gap-2 text-xs text-surface-300" title={`sha256 ${f.sha256}`}>{inner}</span>
+              <span className="inline-flex items-center gap-2 text-xs text-surface-200" title={`sha256 ${f.sha256}`}>{inner}</span>
             )}
           </li>
         )
@@ -268,13 +268,13 @@ export function EvidenceNote({ note }: { note: string }) {
   }
   return (
     <>
-      <p className="whitespace-pre-wrap break-words text-sm text-surface-200" data-testid="evidence-note">{shown}</p>
+      <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-surface-200" data-testid="evidence-note">{shown}</p>
       {long && (
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          className="mt-1 text-xs text-brand-400 hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/60 rounded"
+          className="mt-1.5 rounded text-xs font-medium text-brand-400 hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/60"
           data-testid="evidence-note-toggle"
         >
           {open ? 'Show less' : `Show the whole note (${note.length.toLocaleString('en-US')} characters)`}
@@ -303,92 +303,95 @@ export function EvidenceItemRow({ item, pot, labels, outcome, label, mine, revea
     return () => { live = false }
   }, [item.verdict, item.receiptHash])
   return (
-    <li className="py-3.5" data-testid="evidence-item" data-index={item.index} data-verdict={item.verdict}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span className="w-8 shrink-0 font-mono text-xs tabular-nums text-surface-500">#{item.index}</span>
-        <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-2xs font-medium', VERDICT_TONE[item.verdict])} title={VERDICT_HELP[item.verdict]}>
-          {item.verdict === 0 && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-300" aria-hidden />}
-          {VERDICT_LABEL[item.verdict]}
-        </span>
-        {firstIndex !== null && (
-          <span className="text-2xs text-surface-400" data-testid="evidence-duplicate-of" title="The earlier item was committed on chain first: its slot is the proof">
-            #{firstIndex} was first
+    // Two columns: the item's number, then everything about it, so every line under the verdict starts at one edge.
+    <li className="grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3 py-4" data-testid="evidence-item" data-index={item.index} data-verdict={item.verdict}>
+      <span className="pt-0.5 text-sm font-medium tabular-nums text-surface-300">#{item.index}</span>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium', VERDICT_TONE[item.verdict])} title={VERDICT_HELP[item.verdict]}>
+            {item.verdict === 0 && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-300" aria-hidden />}
+            {VERDICT_LABEL[item.verdict]}
           </span>
-        )}
-        {mine &&<span className="rounded-full border border-white/[0.08] px-2 py-0.5 text-2xs text-surface-300">Yours</span>}
-        <span className="ml-auto flex items-center gap-3">
-          {moved ? (
-            <span className="flex items-center gap-2" title={`${label}: ${pct(before)} before, ${pct(after)} after`}>
-              <MoveBar before={before} after={after} />
-              <span className="font-mono text-xs tabular-nums text-surface-300" data-testid="evidence-move">
-                {pct(before)} <span className="text-surface-500">to</span>{' '}
-                <span className={cn(after > before ? 'text-yes-400' : after < before ? 'text-no-400' : 'text-surface-300')}>{pct(after)}</span>
+          {firstIndex !== null && (
+            <span className="text-xs text-surface-300" data-testid="evidence-duplicate-of" title="The earlier item was committed on chain first: its slot is the proof">
+              #{firstIndex} was first
+            </span>
+          )}
+          {mine && <span className="rounded-full border border-white/[0.08] px-2.5 py-0.5 text-xs font-medium text-surface-200">Yours</span>}
+          <span className="ml-auto flex items-center gap-3">
+            {moved ? (
+              <span className="flex items-center gap-2.5" title={`${label}: ${pct(before)} before, ${pct(after)} after`}>
+                <MoveBar before={before} after={after} />
+                <span className="text-sm tabular-nums text-surface-200" data-testid="evidence-move">
+                  {pct(before)} <span className="text-surface-300">to</span>{' '}
+                  <span className={cn('font-semibold', after > before ? 'text-yes-400' : after < before ? 'text-no-400' : 'text-surface-200')}>{pct(after)}</span>
+                </span>
               </span>
-            </span>
-          ) : (
-            <span className="text-xs text-surface-500">{item.judged ? 'No forecast change' : 'Not read yet'}</span>
-          )}
-        </span>
-      </div>
-      {item.judged && item.verdict > 1 && (
-        <p className="mt-1.5 pl-11 text-xs text-surface-400" data-testid="evidence-verdict-help">{VERDICT_HELP[item.verdict]}</p>
-      )}
-      <ItemPayout item={item} pot={pot} labels={labels} />
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 pl-11 text-xs text-surface-500">
-        <span>
-          Sent {ago(item.committedAt)}
-          {item.content && (
-            item.content.author ? (
-              <> by <Link to={`/leaderboard?handle=${encodeURIComponent(item.content.author.key)}`} className="text-surface-300 hover:text-brand-300" data-testid="evidence-author">{authorLabel(item.content.author)}</Link></>
             ) : (
-              <span data-testid="evidence-author"> by an anonymous sender</span>
-            )
-          )}
-          {item.content?.declared && (
-            <span data-testid="evidence-declared" title="Declared by the sender: committed with the item, not verified">
-              {' '}(declared model <span className="font-mono text-surface-300">{item.content.declared.model}</span>
-              {item.content.declared.agent && <>, {item.content.declared.agent}</>})
-            </span>
-          )}
-        </span>
-        {item.tx && (
-          <a href={explorerTx(item.tx)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-white">
-            Transaction <ExternalLink aria-hidden className="h-3 w-3" />
-          </a>
+              <span className="text-xs text-surface-300">{item.judged ? 'No forecast change' : 'Not read yet'}</span>
+            )}
+          </span>
+        </div>
+        {item.judged && item.verdict > 1 && (
+          <p className="mt-2 text-xs leading-relaxed text-surface-300" data-testid="evidence-verdict-help">{VERDICT_HELP[item.verdict]}</p>
         )}
-        {item.receiptHash && (
-          <a href={evidenceReceiptUrl(item.receiptHash)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-brand-400 hover:text-brand-300" data-testid="evidence-receipt">
-            Judge’s receipt <ExternalLink aria-hidden className="h-3 w-3" />
-          </a>
+        <ItemPayout item={item} pot={pot} labels={labels} />
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-surface-300">
+          <span>
+            Sent {ago(item.committedAt)}
+            {item.content && (
+              item.content.author ? (
+                <> by <Link to={`/leaderboard?handle=${encodeURIComponent(item.content.author.key)}`} className="font-medium text-surface-200 hover:text-brand-300" data-testid="evidence-author">{authorLabel(item.content.author)}</Link></>
+              ) : (
+                <span data-testid="evidence-author"> by an anonymous sender</span>
+              )
+            )}
+            {item.content?.declared && (
+              <span data-testid="evidence-declared" title="Declared by the sender: committed with the item, not verified">
+                {' '}(declared model <span className="font-mono text-surface-200">{item.content.declared.model}</span>
+                {item.content.declared.agent && <>, {item.content.declared.agent}</>})
+              </span>
+            )}
+          </span>
+          {item.tx && (
+            <a href={explorerTx(item.tx)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-white">
+              Transaction <ExternalLink aria-hidden className="h-3 w-3" />
+            </a>
+          )}
+          {item.receiptHash && (
+            <a href={evidenceReceiptUrl(item.receiptHash)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-brand-400 hover:text-brand-300" data-testid="evidence-receipt">
+              Judge’s receipt <ExternalLink aria-hidden className="h-3 w-3" />
+            </a>
+          )}
+        </div>
+        {content ? (
+          <div className="mt-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3" data-testid="evidence-content">
+            {!item.content && <p className="mb-1.5 text-xs font-medium text-surface-300">Only you see this until the cutoff.</p>}
+            <EvidenceNote note={content.note} />
+            {content.links.length > 0 && (
+              <ul className="mt-2.5 space-y-1">
+                {content.links.map((l) => (
+                  <li key={l}>
+                    <a href={l} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 break-all text-xs text-brand-400 hover:text-brand-300">
+                      {l} <ExternalLink aria-hidden className="h-3 w-3 shrink-0" />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {content.files && content.files.length > 0 && <ItemFiles files={content.files} />}
+          </div>
+        ) : (
+          !revealed && <p className="mt-1.5 text-xs text-surface-300">The text is hidden until the cutoff.</p>
+        )}
+        {(status === 'pending' || status === 'files-lost') && (
+          <p className="mt-2 text-xs text-amber-200" data-testid="evidence-content-status" data-status={status}>
+            {status === 'files-lost'
+              ? 'Content not stored: this browser no longer has the attached files, so it cannot send them. Content that never reaches the judge is ruled “could not be checked” and the stake comes back.'
+              : 'Content not stored yet: this browser sends it again when you come back to this market. Content that never arrives gets the stake back.'}
+          </p>
         )}
       </div>
-      {content ? (
-        <div className="mt-2 ml-11 rounded-lg border border-white/[0.04] bg-white/[0.02] px-3 py-2.5" data-testid="evidence-content">
-          {!item.content && <p className="mb-1 text-2xs text-surface-500">Only you see this until the cutoff.</p>}
-          <EvidenceNote note={content.note} />
-          {content.links.length > 0 && (
-            <ul className="mt-1.5 space-y-0.5">
-              {content.links.map((l) => (
-                <li key={l}>
-                  <a href={l} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 break-all text-xs text-brand-300 hover:text-brand-200">
-                    {l} <ExternalLink aria-hidden className="h-3 w-3 shrink-0" />
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-          {content.files && content.files.length > 0 && <ItemFiles files={content.files} />}
-        </div>
-      ) : (
-        !revealed && <p className="mt-1 pl-11 text-xs text-surface-600">The text is hidden until the cutoff.</p>
-      )}
-      {(status === 'pending' || status === 'files-lost') && (
-        <p className="mt-1.5 pl-11 text-xs text-amber-200" data-testid="evidence-content-status" data-status={status}>
-          {status === 'files-lost'
-            ? 'Content not stored: this browser no longer has the attached files, so it cannot send them. Content that never reaches the judge is ruled “could not be checked” and the stake comes back.'
-            : 'Content not stored yet: this browser sends it again when you come back to this market. Content that never arrives gets the stake back.'}
-        </p>
-      )}
     </li>
   )
 }
@@ -470,7 +473,7 @@ export function EvidenceSendForm({ marketId, stake, onSent, initial }: EvidenceS
 
   return (
     <form
-      className="space-y-4 rounded-xl border border-white/[0.04] bg-white/[0.02] p-4"
+      className="space-y-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 lg:p-5"
       aria-label="Send evidence"
       onSubmit={(e) => {
         e.preventDefault()
@@ -490,7 +493,7 @@ export function EvidenceSendForm({ marketId, stake, onSent, initial }: EvidenceS
           aria-describedby="evidence-note-count"
           disabled={step !== null}
         />
-        <p id="evidence-note-count" className="mt-1 text-right font-mono text-2xs tabular-nums text-surface-500" data-testid="evidence-note-count">
+        <p id="evidence-note-count" className="mt-1 text-right text-xs tabular-nums text-surface-300" data-testid="evidence-note-count">
           {note.length.toLocaleString('en-US')} / {EVIDENCE_NOTE_MAX.toLocaleString('en-US')}
           <span className="sr-only"> characters</span>
         </p>
@@ -514,13 +517,13 @@ export function EvidenceSendForm({ marketId, stake, onSent, initial }: EvidenceS
       </div>
       <div data-testid="evidence-attach">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-sm font-medium text-white">Files <span className="font-normal text-surface-500">(optional)</span></p>
-          <p className="font-mono text-2xs tabular-nums text-surface-500" data-testid="evidence-file-count">
+          <p className="text-sm font-medium text-white">Files <span className="font-normal text-surface-300">(optional)</span></p>
+          <p className="text-xs tabular-nums text-surface-300" data-testid="evidence-file-count">
             {files.length} / {EVIDENCE_FILES_MAX}
             <span className="sr-only"> files</span>
           </p>
         </div>
-        <p id="evidence-files-help" className="mt-0.5 text-xs text-surface-500">
+        <p id="evidence-files-help" className="mt-1 text-xs leading-relaxed text-surface-300">
           Up to {EVIDENCE_FILES_MAX} files of 1 MiB each: CSV, text, JSON, PDF, PNG or JPEG. The judge reads them as your
           own material and checks them against your links and the public record. Hidden until the cutoff, like the note.
         </p>
@@ -528,15 +531,15 @@ export function EvidenceSendForm({ marketId, stake, onSent, initial }: EvidenceS
           <ul className="mt-2 space-y-1.5" aria-label="Files to attach" data-testid="evidence-file-list">
             {files.map((f, i) => (
               <li key={`${i}:${f.name}`} className="flex items-center gap-2 rounded-lg border border-white/[0.04] bg-white/[0.02] px-3 py-1.5 text-xs" data-testid="evidence-file">
-                <FileText aria-hidden className="h-3.5 w-3.5 shrink-0 text-surface-400" />
+                <FileText aria-hidden className="h-3.5 w-3.5 shrink-0 text-surface-300" />
                 <span className="min-w-0 flex-1 truncate text-surface-200" title={f.name}>{evidenceFileName(f.name)}</span>
-                <span className="shrink-0 font-mono tabular-nums text-surface-500">{formatFileSize(f.size)}</span>
+                <span className="shrink-0 tabular-nums text-surface-300">{formatFileSize(f.size)}</span>
                 <button
                   type="button"
                   onClick={() => remove(i)}
                   disabled={step !== null}
                   aria-label={`Remove ${f.name}`}
-                  className="shrink-0 rounded p-0.5 text-surface-500 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/40 disabled:opacity-50"
+                  className="shrink-0 rounded p-0.5 text-surface-300 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/40 disabled:opacity-50"
                 >
                   <X aria-hidden className="h-3.5 w-3.5" />
                 </button>
@@ -571,15 +574,18 @@ export function EvidenceSendForm({ marketId, stake, onSent, initial }: EvidenceS
         )}
       </div>
 
-      <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm" data-testid="evidence-cost">
-        <dt className="text-surface-400">Your stake</dt>
-        <dd className="text-right font-mono tabular-nums text-white">{formatUsdc(stake)}</dd>
-        <dt className="text-surface-400">Relayer fee</dt>
-        <dd className="text-right font-mono tabular-nums text-white">{fee === null ? '…' : formatUsdc(fee)}</dd>
-        <dt className="border-t border-white/[0.04] pt-1 text-surface-300">From your private balance</dt>
-        <dd className="border-t border-white/[0.04] pt-1 text-right font-mono tabular-nums text-white">{fee === null ? '…' : formatUsdc(need)}</dd>
+      <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5 text-sm" data-testid="evidence-cost">
+        <dt className="text-surface-300">Your stake</dt>
+        <dd className="text-right tabular-nums text-white">{formatUsdc(stake)}</dd>
+        <dt className="text-surface-300">Relayer fee</dt>
+        <dd className="text-right tabular-nums text-white">{fee === null ? '…' : formatUsdc(fee)}</dd>
+        {/* One rule across both columns over the total. */}
+        <div className="col-span-2 mt-0.5 grid grid-cols-[1fr_auto] gap-x-4 border-t border-white/[0.06] pt-2">
+          <dt className="font-medium text-surface-200">From your private balance</dt>
+          <dd className="text-right font-semibold tabular-nums text-white">{fee === null ? '…' : formatUsdc(need)}</dd>
+        </div>
       </dl>
-      <p className="text-xs leading-relaxed text-surface-400">
+      <p className="text-xs leading-relaxed text-surface-300">
         If your evidence moves the forecast toward the outcome that wins, you get your stake back plus a share of the pot. If
         it moves it the wrong way, you lose part of the stake. Evidence the judge finds already known, off topic or
         impossible to check gets the stake back.
@@ -642,13 +648,15 @@ export function EvidencePanel({ marketId, labels, prices }: { marketId: string; 
   const mine = useMemo(() => ownItemIds(marketId), [marketId, view])
   const revealed = !!pot && nowSec() >= pot.cutoff
   const label = labels[outcome] ?? `Outcome ${outcome + 1}`
+  // The time left to send evidence, written as the page's "Ends In" (2d 18h 32m).
+  const cutoffLeft = useLiveCountdown(pot ? pot.cutoff * 1000 : undefined)
 
   // Most venue markets have no pot: show nothing until the read says there is one, rather than a placeholder that vanishes.
   if (isLoading) return null
   if (error && !view) {
     return (
-      <section className="glass-card p-5 text-sm text-surface-400" aria-label="AI forecast and evidence">
-        The AI forecast could not be read just now. <button type="button" onClick={refetch} className="text-brand-400 hover:text-brand-300">Try again</button>
+      <section className="glass-card p-5 text-sm text-surface-300 lg:p-6" aria-label="AI forecast and evidence">
+        The AI forecast could not be read just now. <button type="button" onClick={refetch} className="font-medium text-brand-400 hover:text-brand-300">Try again</button>
       </section>
     )
   }
@@ -658,32 +666,34 @@ export function EvidencePanel({ marketId, labels, prices }: { marketId: string; 
   return (
     <section className="glass-card overflow-hidden" aria-labelledby="evidence-title" data-testid="evidence-panel">
       <div className="p-5 lg:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-xl">
-            <h2 id="evidence-title" className="flex items-center gap-2 text-base font-heading font-semibold text-white">
-              <FileSearch aria-hidden className="h-4 w-4 text-brand-400" />
-              AI forecast and evidence
-            </h2>
-            <p className="mt-1 text-sm text-surface-400">
-              An AI judge reads the evidence people send, in order, and updates its forecast. Evidence that moves it toward
-              the right answer is paid from the pot.
-            </p>
-          </div>
-          <dl className="grid grid-cols-3 gap-x-6 gap-y-0.5 text-right" data-testid="evidence-pot">
-            <dt className="text-2xs text-surface-500">Stake</dt>
-            <dt className="text-2xs text-surface-500">Pot</dt>
-            <dt className="text-2xs text-surface-500">Evidence closes</dt>
-            <dd className="font-heading text-sm tabular-nums text-white">{formatUsdc(pot.stake, { unit: false })}</dd>
-            <dd className="font-heading text-sm tabular-nums text-white">{formatUsdc(pot.subsidy, { unit: false })}</dd>
-            <dd className="font-heading text-sm tabular-nums text-white" data-testid="evidence-cutoff">{open ? until(pot.cutoff) : 'Closed'}</dd>
-          </dl>
-        </div>
+        <h2 id="evidence-title" className="text-lg font-semibold text-white">AI forecast and evidence</h2>
+        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-surface-300">
+          An AI judge reads the evidence people send, in order, and updates its forecast. Evidence that moves it toward
+          the right answer is paid from the pot.
+        </p>
 
-        <div className="mt-5 flex flex-wrap gap-2" role="radiogroup" aria-label="Outcome shown">
+        {/* The pot, as the page's stat tiles (Volume, Liquidity, Ends In): two columns on a phone, three from sm */}
+        <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3" data-testid="evidence-pot">
+          <div className="rounded-xl bg-white/[0.02] p-4">
+            <dt className="mb-1 flex items-center gap-2 text-sm text-surface-400"><Coins aria-hidden className="h-4 w-4" />Stake per item</dt>
+            <dd className="text-lg font-bold tabular-nums text-white">{formatUsdc(pot.stake)}</dd>
+          </div>
+          <div className="rounded-xl bg-white/[0.02] p-4">
+            <dt className="mb-1 flex items-center gap-2 text-sm text-surface-400"><Wallet aria-hidden className="h-4 w-4" />Reward pot</dt>
+            <dd className="text-lg font-bold tabular-nums text-white">{formatUsdc(pot.subsidy)}</dd>
+          </div>
+          <div className="col-span-2 rounded-xl bg-white/[0.02] p-4 sm:col-span-1">
+            <dt className="mb-1 flex items-center gap-2 text-sm text-surface-400"><Clock aria-hidden className="h-4 w-4" />Evidence closes</dt>
+            <dd className="text-lg font-bold tabular-nums text-white" data-testid="evidence-cutoff">{open ? cutoffLeft : 'Closed'}</dd>
+          </div>
+        </dl>
+
+        <div className={cn('mt-5 grid gap-2', OUTCOME_COLUMNS[n] ?? 'grid-cols-2')} role="radiogroup" aria-label="Outcome shown">
           {Array.from({ length: n }, (_, i) => {
             const on = i === outcome
             const ai = pot.forecast[i] ?? 0
             const market = prices[i]
+            const name = labels[i] ?? `Outcome ${i + 1}`
             return (
               <button
                 key={i}
@@ -692,41 +702,46 @@ export function EvidencePanel({ marketId, labels, prices }: { marketId: string; 
                 aria-checked={on}
                 onClick={() => setPicked(i)}
                 className={cn(
-                  'flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors',
-                  on ? 'border-white/[0.12] bg-white/[0.06] text-white' : 'border-white/[0.04] text-surface-400 hover:text-surface-200',
+                  'min-w-0 rounded-xl border px-3.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/40',
+                  on ? 'border-white/[0.18] bg-white/[0.05]' : 'border-white/[0.06] hover:border-white/[0.12] hover:bg-white/[0.03]',
                 )}
               >
-                <span className={cn('h-2 w-2 rounded-full', OUTCOME_STYLE_TOKENS[i]?.dot ?? 'bg-surface-500')} aria-hidden />
-                <span className="font-medium">{labels[i] ?? `Outcome ${i + 1}`}</span>
-                <span className="font-mono tabular-nums" style={{ color: AI_COLOR }} data-testid={`evidence-ai-${i}`}>AI {pct(ai)}</span>
-                {market !== undefined && <span className="font-mono tabular-nums" style={{ color: MARKET_COLOR }}>market {Math.round(market * 100)}%</span>}
+                <span className="flex items-center gap-2 text-sm font-medium text-white">
+                  <span className={cn('h-2 w-2 shrink-0 rounded-full', OUTCOME_STYLE_TOKENS[i]?.dot ?? 'bg-surface-300')} aria-hidden />
+                  <span className="truncate" title={name}>{name}</span>
+                </span>
+                <span className="mt-1 flex flex-wrap items-baseline gap-x-3 text-xs text-surface-300">
+                  <span data-testid={`evidence-ai-${i}`}>AI <span className="font-semibold tabular-nums" style={{ color: AI_COLOR }}>{pct(ai)}</span></span>
+                  {market !== undefined && <span>Market <span className="font-semibold tabular-nums" style={{ color: MARKET_COLOR }}>{Math.round(market * 100)}%</span></span>}
+                </span>
               </button>
             )
           })}
         </div>
 
-        <div className="mt-4">
-          {rows.length > 1 ? <ForecastChart rows={rows} label={label} /> : <p className="py-8 text-center text-sm text-surface-500">The forecast path starts with the first judged item.</p>}
-          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-surface-400" aria-hidden>
+        <div className="mt-5">
+          {rows.length > 1 ? <ForecastChart rows={rows} label={label} /> : <p className="py-8 text-center text-sm text-surface-300">The forecast path starts with the first judged item.</p>}
+          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-surface-300" aria-hidden>
             <span className="flex items-center gap-2"><span className="h-0.5 w-5 rounded" style={{ background: AI_COLOR }} />AI forecast for {label}</span>
             <span className="flex items-center gap-2"><span className="h-0 w-5 border-t-[1.5px] border-dashed" style={{ borderColor: MARKET_COLOR }} />Market price for {label}</span>
           </div>
         </div>
       </div>
 
-      <div className="border-t border-white/[0.04] p-5 lg:p-6">
+      <div className="border-t border-white/[0.06] p-5 lg:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-heading font-semibold text-white">
-            Evidence <span className="font-mono text-xs font-normal tabular-nums text-surface-500">{view.items.length}</span>
+          <h3 className="flex items-center gap-2 text-base font-semibold text-white">
+            Evidence
+            <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-xs font-medium tabular-nums text-surface-200">{view.items.length}</span>
           </h3>
           {open ? (
             !sending && (
-              <button type="button" onClick={() => { setSending(true); setSent(null) }} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-400/90 px-3 py-1.5 text-xs font-semibold text-surface-950 transition-colors hover:bg-brand-300">
-                <Send aria-hidden className="h-3.5 w-3.5" /> Send evidence
+              <button type="button" onClick={() => { setSending(true); setSent(null) }} className="btn-primary inline-flex items-center gap-2 !rounded-lg !px-4 !py-2 text-sm">
+                <Send aria-hidden className="h-4 w-4" /> Send evidence
               </button>
             )
           ) : (
-            <p className="text-xs text-surface-500" data-testid="evidence-closed">Evidence closed at the cutoff{revealed ? '; every text is public now.' : '.'}</p>
+            <p className="text-sm text-surface-300" data-testid="evidence-closed">Evidence closed at the cutoff{revealed ? '; every text is public now.' : '.'}</p>
           )}
         </div>
 
@@ -757,18 +772,18 @@ export function EvidencePanel({ marketId, labels, prices }: { marketId: string; 
                 refetch()
               }}
             />
-            <button type="button" onClick={() => setSending(false)} className="mt-2 text-xs text-surface-500 hover:text-surface-300">Cancel</button>
+            <button type="button" onClick={() => setSending(false)} className="mt-3 text-sm text-surface-300 hover:text-white">Cancel</button>
           </div>
         )}
 
         {items.length > 0 ? (
-          <ol className="mt-2 divide-y divide-white/[0.04]" aria-label="Evidence, newest first">
+          <ol className="mt-2 divide-y divide-white/[0.06]" aria-label="Evidence, newest first">
             {items.map((it) => (
               <EvidenceItemRow key={it.index} item={it} pot={pot} labels={labels} outcome={outcome} label={label} mine={mine.has(it.itemId)} revealed={revealed} />
             ))}
           </ol>
         ) : (
-          <p className="mt-3 text-sm text-surface-400">No evidence yet. {open ? 'Be the first to send some.' : ''}</p>
+          <p className="mt-3 text-sm text-surface-300">No evidence yet. {open ? 'Be the first to send some.' : ''}</p>
         )}
       </div>
     </section>
