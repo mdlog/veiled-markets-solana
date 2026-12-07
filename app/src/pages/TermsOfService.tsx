@@ -48,7 +48,7 @@ export function TermsOfService() {
               Veiled Markets is a prediction market protocol with private positions. The Protocol:
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li>Runs as two programs on Solana devnet: veiled, the private note pool, and veiled_venue, which holds markets, resolution, turbo rounds, parlays and evidence pots. It uses zero-knowledge proofs to keep positions private.</li>
+              <li>Runs as two programs on Solana devnet: veiled, the private note pool, and veiled_venue, which holds markets, resolution, turbo rounds, multis and evidence pots. It uses zero-knowledge proofs to keep positions private.</li>
               <li>Holds deposits in the note pool as private notes, which only the holder of the note key can spend. Deposits and withdrawals are screened, and a withdrawal pays only the wallet that deposited. The Risk Disclosure describes the powers of the program owner, including upgrades.</li>
               <li>Uses mUSDC, a devnet test token with no monetary value.</li>
               <li>Uses AI run by the operator to draft and review new markets, to judge evidence, to cast one bonded vote on each listed market after trading closes, and to check that vote with a second reading before the operator&apos;s team voter keys add votes. These AI steps are not verified on chain.</li>
@@ -95,8 +95,8 @@ export function TermsOfService() {
               <li><strong className="text-surface-300">Liquidity Provider Fee:</strong> 1.0% of every sell, retained in the AMM pool.</li>
               <li><strong className="text-surface-300">Total:</strong> 1.0% per buy and 2.0% per sell.</li>
               <li><strong className="text-surface-300">Turbo Fee:</strong> 0.5% of every turbo bet, sent to the protocol treasury.</li>
-              <li><strong className="text-surface-300">Parlay Fee:</strong> 2% of the payout of a winning parlay, sent to the protocol treasury; each ticket keeps the fee it was bought with.</li>
-              <li><strong className="text-surface-300">Relayer Fee:</strong> each private action repays the relayer the SOL it spends on it (the transaction fee and the rent of the accounts it creates) at Pyth&apos;s SOL/USD price, plus a 20% margin: about 0.13 mUSDC for a trade at a SOL price of $57, more for an action that creates a market, a parlay ticket or an evidence item. It is bound into the proof, shown before you confirm, and capped at 1 USDC by the program.</li>
+              <li><strong className="text-surface-300">Multi Fee:</strong> 2% of the payout of a winning multi, sent to the protocol treasury; each ticket keeps the fee it was bought with.</li>
+              <li><strong className="text-surface-300">Relayer Fee:</strong> each private action repays the relayer the SOL it spends on it (the transaction fee and the rent of the accounts it creates) at Pyth&apos;s SOL/USD price, plus a 20% margin: about 0.13 mUSDC for a trade at a SOL price of $57, more for an action that creates a market, a multi ticket or an evidence item. It is bound into the proof, shown before you confirm, and capped at 1 USDC by the program.</li>
             </ul>
             <p className="mt-3 text-surface-400">
               The market fee rates change only after a public timelock (10 minutes on devnet).
@@ -114,8 +114,8 @@ export function TermsOfService() {
               <li>On each listed market, an AI resolver run by the operator may cast one of the bonded votes once it is at least 90% sure. Its vote can be disputed like any other.</li>
               <li>On devnet, three team voter keys held by the operator may add the votes a market still needs after the AI has voted, only when a second reading of the market&apos;s rules and source agrees with the AI. Their votes can be disputed like any other. When no one else votes, an undisputed market is decided by keys the operator holds, and a disputed one by the committee, which the operator also holds.</li>
               <li>Turbo rounds open and settle from Chainlink price feeds read on chain (rounds opened before 6 Dec 2026, from Pyth price accounts); nobody submits a price. Anyone can settle a round (on devnet a keeper does). There is no voting or dispute, and a round nobody settles in its window can be cancelled by anyone and refunded.</li>
-              <li>Parlays settle from the outcomes of their leg markets.</li>
-              <li>The program owner (one key on devnet) can pause deposits, trading and market creation, resolve or cancel a market before any bonded vote, end trading early, change fees and minimum amounts after a timelock, manage the treasury and the parlay payout pool, and upgrade both programs. It cannot pause redeems, refunds, claims or withdrawals.</li>
+              <li>Multis settle from the outcomes of their leg markets.</li>
+              <li>The program owner (one key on devnet) can pause deposits, trading and market creation, resolve or cancel a market before any bonded vote, end trading early, change fees and minimum amounts after a timelock, manage the treasury and the multi payout pool, and upgrade both programs. It cannot pause redeems, refunds, claims or withdrawals.</li>
             </ul>
             <p className="mt-3 text-surface-400">
               Community governance proposals and token voting are not available on Solana. By using the Protocol, you acknowledge that resolution outcomes and administrative decisions may affect your positions and experience.

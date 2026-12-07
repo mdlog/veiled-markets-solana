@@ -30,7 +30,7 @@ function noteLabel(kind: number, amount: bigint, sub: number, launch = false): s
     case KIND.SHARE: return `${formatShares(amount)} ${sub === 2 ? 'NO' : 'YES'}`;
     case KIND.LP: return `${formatShares(amount)} ${sub === LP_CLASS.FOUNDER ? 'Creator LP' : 'LP'} units`;
     case KIND.TURBO: return `${formatUsdc(amount)} turbo stake on ${sub === 2 ? 'DOWN' : 'UP'}`;
-    case KIND.PARLAY: return 'Parlay ticket';
+    case KIND.PARLAY: return 'Multi ticket';
     case KIND.VENUE_SHARE: return `${formatShares(amount)} ${sub === 1 ? 'Yes' : sub === 2 ? 'No' : `outcome ${sub}`} shares`;
     case KIND.EVIDENCE: return `${formatUsdc(amount)} evidence stake`;
     default: return `${formatShares(amount)} (note kind ${kind})`;

@@ -73,7 +73,7 @@ describe('chainPositions', () => {
     expect(chainPositions(notes, [], () => undefined).map((b) => b.id)).toEqual(['chain:turbo:42:1']);
   });
 
-  it('does not list a parlay ticket (kind 5) as a market position: My Parlays shows it', () => {
+  it('does not list a multi ticket (kind 5) as a market position: My Multis shows it', () => {
     expect(chainPositions([note({ kind: KIND.PARLAY, asset: 77n, sub: 0 })], [], () => undefined)).toHaveLength(0);
   });
 });

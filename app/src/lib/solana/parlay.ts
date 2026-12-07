@@ -107,7 +107,7 @@ export interface PlacedParlay {
 
 /** The venue's refusal of a parlay in plain words (the program's error name, as /quote and /tickets give it). */
 export function parlayRefusalText(name: string | null | undefined): string {
-  return (name && VENUE_REFUSAL_TEXT[name]) || (name ? `The venue would refuse this parlay (${name}).` : 'The venue would refuse this parlay now.');
+  return (name && VENUE_REFUSAL_TEXT[name]) || (name ? `The venue would refuse this multi (${name}).` : 'The venue would refuse this multi now.');
 }
 
 /** The contract's own words for a parlay error code (ERR_…), when it gives one. */
@@ -319,7 +319,7 @@ export async function placeParlay(params: {
 /** Claims a won parlay (payout − fee) or a cancelled one (the stake) into the private balance. */
 export async function claimParlay(parlayId: string, onStep?: (s: PrivateStep) => void): Promise<{ txHash: string; amount: bigint }> {
   const note = await ticketNote(parlayId);
-  if (!note) throw new Error('The private ticket for this parlay is not in this wallet, or it was already claimed.');
+  if (!note) throw new Error('The private ticket for this multi is not in this wallet, or it was already claimed.');
   const t = await readParlayTicket(parlayId);
   if (!t) throw new Error('This ticket is not on this cluster (or it was already claimed).');
   if (!t.claim.claimable) throw new ContractRefusal(parlayRefusalText(t.claim.refusal));

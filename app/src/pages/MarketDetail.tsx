@@ -2487,7 +2487,7 @@ function ParlayButton({ market, selectedOutcome, outcomeLabels }: {
       }`}
     >
       <Ticket className="w-4 h-4" />
-      {isAdded ? `Remove "${label}" from Parlay` : isSwitchingOutcome ? `Switch Parlay to "${label}"` : `Add "${label}" to Parlay`}
+      {isAdded ? `Remove "${label}" from Multi` : isSwitchingOutcome ? `Switch Multi to "${label}"` : `Add "${label}" to Multi`}
     </button>
   )
 }

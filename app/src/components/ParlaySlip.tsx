@@ -169,7 +169,7 @@ export function ParlaySlip() {
   const relayerFees = useRelayerFees()
   const parlayRelayFee = BigInt(relayFeeFor(relayerFees, 'parlay_buy', privateCfg?.minFee ?? 0))
   const parlayRefused = relayerFees?.refused.parlay_buy
-    ? 'The relayer cannot place a parlay right now: the Ticket it pays for costs more than the pool\'s fee cap at this SOL price.'
+    ? 'The relayer cannot place a multi right now: the Ticket it pays for costs more than the pool\'s fee cap at this SOL price.'
     : null
   const funding = useFunding(
     slipStake > 0n ? slipStake + parlayRelayFee : 0n,
@@ -187,8 +187,8 @@ export function ParlaySlip() {
   const legMessage = blockedLegCount === 0
     ? null
     : blockedLegCount === 1
-      ? 'Remove the leg marked above: its market cannot be in a parlay now.'
-      : `Remove the ${blockedLegCount} legs marked above: their markets cannot be in a parlay now.`
+      ? 'Remove the leg marked above: its market cannot be in a multi now.'
+      : `Remove the ${blockedLegCount} legs marked above: their markets cannot be in a multi now.`
   const limitMessage = limitsError ?? (limits ? parlayStakeLimitError(slipStake, limits, slipTokenType) : null)
   const error = legMessage ?? parlayRefused ?? limitMessage ?? balanceError ?? validationMessage
   const canContinue = wallet.connected && !error && !(funding && funding.status !== 'ok')
@@ -221,7 +221,7 @@ export function ParlaySlip() {
                   <Ticket className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-white">Parlay Slip</p>
+                  <p className="text-sm font-semibold text-white">Multi Slip</p>
                   <p className="text-xs text-surface-400">
                     {slipLegs.length} leg{slipLegs.length !== 1 ? 's' : ''} · {combinedDisplay > 0 ? `${combinedDisplay.toFixed(2)}x` : 'Add one more leg'}
                   </p>
@@ -241,7 +241,7 @@ export function ParlaySlip() {
                 exit={{ opacity: 0 }}
                 onClick={closeSlip}
                 className="fixed inset-0 z-40 bg-black/[0.55] backdrop-blur-[2px]"
-                aria-label="Close parlay slip"
+                aria-label="Close multi slip"
               />
 
               <motion.aside
@@ -256,7 +256,7 @@ export function ParlaySlip() {
                     <div className="space-y-1">
                       <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-surface-300">
                         <Ticket className="h-3.5 w-3.5 text-brand-400" />
-                        Multi-leg parlay
+                        2 to 4 legs, one ticket
                       </div>
                       <h3 className="text-2xl font-semibold text-white">Build your slip</h3>
                       <p className="text-sm text-surface-400">
@@ -267,14 +267,14 @@ export function ParlaySlip() {
                       <button
                         onClick={clearSlip}
                         className="rounded-full border border-white/10 bg-white/5 p-2 text-surface-400 transition-colors hover:text-red-300"
-                        title="Clear parlay slip"
+                        title="Clear multi slip"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
                       <button
                         onClick={closeSlip}
                         className="rounded-full border border-white/10 bg-white/5 p-2 text-surface-400 transition-colors hover:text-white"
-                        aria-label="Close parlay slip"
+                        aria-label="Close multi slip"
                       >
                         <X className="h-5 w-5" />
                       </button>
@@ -360,7 +360,7 @@ export function ParlaySlip() {
                                 <button
                                   onClick={() => removeLeg(leg.marketId)}
                                   className="rounded-full border border-white/10 bg-white/5 p-2 text-surface-400 transition-colors hover:text-red-300"
-                                  aria-label={`Remove ${leg.marketQuestion} from parlay`}
+                                  aria-label={`Remove ${leg.marketQuestion} from multi`}
                                 >
                                   <X className="h-4 w-4" />
                                 </button>
@@ -514,7 +514,7 @@ export function ParlaySlip() {
                 {slipLegs.length >= 2 && (
                   <div className="border-t border-white/[0.08] px-5 py-5">
                     {funding?.status === 'deposit-first' && !legMessage && !limitMessage && (
-                      <FundingNotice funding={funding} what="this parlay" className="mb-4" />
+                      <FundingNotice funding={funding} what="this multi" className="mb-4" />
                     )}
                     {error && (
                       <div className="mb-4 flex items-start gap-3 rounded-2xl border border-red-500/15 bg-red-500/10 px-4 py-3 text-sm text-red-200">

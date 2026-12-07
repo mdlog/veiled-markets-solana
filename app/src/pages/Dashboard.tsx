@@ -401,7 +401,7 @@ export function Dashboard() {
                                 )}
                             >
                                 <Ticket className="w-4 h-4 flex-shrink-0" />
-                                {parlayMode ? 'Parlay Mode On' : 'Parlay Mode'}
+                                {parlayMode ? 'Building multi' : 'Build a multi'}
                                 {slipLegs.length > 0 && (
                                     <span className="rounded-full border border-brand-400/15 bg-brand-500/10 px-2 py-0.5 text-[10px] font-semibold text-brand-200">
                                         {slipLegs.length}

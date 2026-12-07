@@ -47,7 +47,7 @@ export function ParlayPoolAdmin() {
       <div className="mb-5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Coins className="h-5 w-5 text-brand-400" />
-          <h3 className="text-lg font-semibold text-white">Parlay Pool</h3>
+          <h3 className="text-lg font-semibold text-white">Multi Pool</h3>
           {pool && (pool.paused || !pool.enabled) && (
             <span className="rounded-full border border-amber-500/20 bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300">Paused</span>
           )}
@@ -89,7 +89,7 @@ export function ParlayPoolAdmin() {
       )}
 
       <p className="mb-4 text-xs leading-relaxed text-surface-500">
-        Every parlay&apos;s potential payout must stay covered 110% by this pool, so a large ticket can be refused until the
+        Every multi&apos;s potential payout must stay covered 110% by this pool, so a large ticket can be refused until the
         pool grows. The pool is funded by the venue operator; this app only reads it.
         {pool && (
           <>

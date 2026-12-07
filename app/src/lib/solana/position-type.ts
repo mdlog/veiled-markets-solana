@@ -14,7 +14,7 @@ export const POSITION_TYPES: readonly PositionType[] = ['markets', 'liquidity', 
 
 /** One position's type in a word, as the Dashboard's Your positions widget tags its lines. */
 export const POSITION_TYPE_TAG: Record<PositionType, string> = {
-  markets: 'Market', liquidity: 'Liquidity', turbo: 'Turbo', launches: 'Launch', evidence: 'Evidence', parlays: 'Parlay',
+  markets: 'Market', liquidity: 'Liquidity', turbo: 'Turbo', launches: 'Launch', evidence: 'Evidence', parlays: 'Multi',
 };
 
 /**

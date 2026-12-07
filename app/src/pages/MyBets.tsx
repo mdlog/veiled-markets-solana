@@ -165,10 +165,10 @@ export function MyBets() {
             <div className="flex items-center gap-2">
               {FEATURES.parlays && (
                 <Link
-                  to="/my-parlays"
+                  to="/my-multis"
                   className="rounded-lg border border-white/10 px-3 py-2 text-sm text-surface-300 transition-colors hover:border-white/20 hover:text-white"
                 >
-                  My Parlays
+                  My Multis
                 </Link>
               )}
               {unlocked && (

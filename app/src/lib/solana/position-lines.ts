@@ -273,6 +273,6 @@ export function positionLine(p: PositionView, src: LineSources): PositionLine {
     }
     case 'parlays':
       // ParlayRow: the ticket pays its size if every leg wins; claimed from My Parlays.
-      return line({ name: 'Parlay ticket', side: null, tone: null, size: formatUsdc(p.shares), value: null, href: `/portfolio?type=${type}`, thumb: null });
+      return line({ name: 'Multi ticket', side: null, tone: null, size: formatUsdc(p.shares), value: null, href: `/portfolio?type=${type}`, thumb: null });
   }
 }

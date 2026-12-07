@@ -34,12 +34,12 @@ describe('HistoryTypeFilter', () => {
     const r = radios(html);
     expect(r.map((x) => x.type)).toEqual(['all', 'cash', 'markets', 'turbo', 'launches', 'parlays']);
     expect(r.every((x) => x.role === 'radio')).toBe(true);
-    expect(text(html)).toBe('All 9 Cash 3 Markets 2 Turbo 1 Launches 2 Parlays 1');
+    expect(text(html)).toBe('All 9 Cash 3 Markets 2 Turbo 1 Launches 2 Multis 1');
   });
 
   it('every type in its place when the history has them all', () => {
     const all = { all: 7, cash: 1, markets: 1, liquidity: 1, turbo: 1, launches: 1, evidence: 1, parlays: 1 };
-    expect(text(chips('all', all))).toBe('All 7 Cash 1 Markets 1 Liquidity 1 Turbo 1 Launches 1 Evidence 1 Parlays 1');
+    expect(text(chips('all', all))).toBe('All 7 Cash 1 Markets 1 Liquidity 1 Turbo 1 Launches 1 Evidence 1 Multis 1');
   });
 
   it('All shows even with no entries', () => {
@@ -48,7 +48,7 @@ describe('HistoryTypeFilter', () => {
 
   it('each name carries the label and the count in entries', () => {
     expect(radios(chips('all')).map((x) => x.name)).toEqual([
-      'All, 9 entries', 'Cash, 3 entries', 'Markets, 2 entries', 'Turbo, 1 entry', 'Launches, 2 entries', 'Parlays, 1 entry',
+      'All, 9 entries', 'Cash, 3 entries', 'Markets, 2 entries', 'Turbo, 1 entry', 'Launches, 2 entries', 'Multis, 1 entry',
     ]);
   });
 
@@ -114,7 +114,7 @@ describe('HistoryTypeEmpty', () => {
 
 describe('copy', () => {
   it('the labels: Positions’ own, and Cash', () => {
-    expect(HISTORY_TYPES.map((t) => HISTORY_LABEL[t])).toEqual(['Cash', 'Markets', 'Liquidity', 'Turbo', 'Launches', 'Evidence', 'Parlays']);
+    expect(HISTORY_TYPES.map((t) => HISTORY_LABEL[t])).toEqual(['Cash', 'Markets', 'Liquidity', 'Turbo', 'Launches', 'Evidence', 'Multis']);
     expect(HISTORY_LABEL.all).toBe('All');
     for (const t of HISTORY_TYPES) if (t !== 'cash') expect(HISTORY_LABEL[t]).toBe(FILTER_LABEL[t]);
   });

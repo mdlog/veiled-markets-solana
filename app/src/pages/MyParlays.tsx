@@ -125,10 +125,10 @@ export function MyParlays() {
         <div className="rounded-[28px] border border-white/[0.08] bg-card px-10 py-12 text-center shadow-[0_18px_50px_rgba(0,0,0,0.3)]">
           <Ticket className="mx-auto h-12 w-12 text-surface-500" />
           <p className="mt-4 text-xl font-semibold text-white">
-            Connect your wallet to view parlays
+            Connect your wallet to view multis
           </p>
           <p className="mt-2 text-sm text-surface-400">
-            Your private parlay tickets and local slip history appear here after you connect.
+            Your private multi tickets and local slip history appear here after you connect.
           </p>
         </div>
       </div>
@@ -150,7 +150,7 @@ export function MyParlays() {
                 Back to Portfolio
               </Link>
               <div>
-                <h1 className="text-3xl font-semibold text-white">My Parlays</h1>
+                <h1 className="text-3xl font-semibold text-white">My Multis</h1>
                 <p className="mt-2 text-sm text-surface-400">
                   Track every multi-leg ticket, claim window, and checkout route from one place.
                 </p>
@@ -208,12 +208,12 @@ export function MyParlays() {
               <Ticket className="h-10 w-10 text-surface-500" />
               <p className="mt-4 text-lg font-medium text-white">
                 {activeTab === 'active'
-                  ? 'No active parlays yet'
+                  ? 'No active multis yet'
                   : activeTab === 'won'
-                    ? 'No winning parlays yet'
+                    ? 'No winning multis yet'
                     : activeTab === 'lost'
-                      ? 'No lost parlays yet'
-                      : 'No parlays placed yet'}
+                      ? 'No lost multis yet'
+                      : 'No multis placed yet'}
               </p>
               <p className="mt-2 max-w-md text-sm text-surface-400">
                 Start from any market detail page, add two or more outcomes to the slip, and your tickets will land here.
@@ -246,7 +246,7 @@ export function MyParlays() {
                             <div className="flex flex-wrap items-center gap-2">
                               <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-sm font-medium text-white">
                                 <Ticket className="h-4 w-4 text-brand-400" />
-                                {parlay.numLegs}-Leg Parlay
+                                {parlay.numLegs}-Leg Multi
                               </div>
                               {getStatusBadge(parlay.status)}
                               {parlay.claimed && (
@@ -370,7 +370,7 @@ export function MyParlays() {
                           ) : (
                             <div className="rounded-2xl border border-white/[0.08] bg-black/20 px-4 py-3 text-sm text-surface-400">
                               {parlay.claimed
-                                ? 'This parlay has already been claimed.'
+                                ? 'This multi has already been claimed.'
                                 : parlay.status === 'lost'
                                   ? 'At least one leg missed, so this ticket cannot be redeemed.'
                                   : 'Waiting for every leg to resolve. A lost leg settles the ticket right away.'}

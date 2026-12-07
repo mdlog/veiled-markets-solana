@@ -123,7 +123,7 @@ async function collectWalletParlayTicketPlaintexts(): Promise<string[]> {
     try {
       addRecords(await (sharedPlaintexts as (programId: string) => Promise<unknown>)(programId))
     } catch (error) {
-      devWarn('[Parlay] Shared requestRecordPlaintexts failed:', error)
+      devWarn('[Multi] Shared requestRecordPlaintexts failed:', error)
     }
   }
 
@@ -132,7 +132,7 @@ async function collectWalletParlayTicketPlaintexts(): Promise<string[]> {
     try {
       addRecords(await (sharedRecords as (programId: string, decrypt?: boolean) => Promise<unknown>)(programId, true))
     } catch (error) {
-      devWarn('[Parlay] Shared requestRecords failed:', error)
+      devWarn('[Multi] Shared requestRecords failed:', error)
     }
   }
 
@@ -273,17 +273,17 @@ export async function getParlayCreateReadiness(params: {
 
   let reason: string | null = null
   if (paused) {
-    reason = 'Parlay placement is currently paused on-chain.'
+    reason = 'Multi placement is currently paused on-chain.'
   } else if (params.stake < minStake) {
     reason = `Stake is below the on-chain minimum of ${formatParlayAmount(minStake)} ${label}.`
   } else if (params.combinedOddsBps > maxCombinedOdds) {
-    reason = `Combined parlay odds exceed the ${maxCombinedMultiplier.toString()}× limit.`
+    reason = `Combined multi odds exceed the ${maxCombinedMultiplier.toString()}× limit.`
   } else if (params.grossPayout > maxPayout) {
     reason = `Potential payout of ${formatParlayAmount(params.grossPayout)} ${label} exceeds the max single payout of ${formatParlayAmount(maxPayout)} ${label}.`
   } else if (capacity < needed) {
     reason = pool === 0n
-      ? `The ${label} parlay pool is not funded yet, so it cannot back a payout. Try again later.`
-      : `The ${label} parlay pool cannot back this payout right now (it keeps 110% of open payouts). Try a smaller stake.`
+      ? `The ${label} multi pool is not funded yet, so it cannot back a payout. Try again later.`
+      : `The ${label} multi pool cannot back this payout right now (it keeps 110% of open payouts). Try a smaller stake.`
   }
 
   return {
@@ -340,14 +340,14 @@ export async function getParlayStakeLimits(
 export function parlayStakeLimitError(stake: bigint, limits: Pick<ParlayStakeLimits, 'maxStake' | 'minStake' | 'pool'>, tokenType: ParlayTokenType): string | null {
   const label = tokenLabel(tokenType)
   if (limits.pool === 0n) {
-    return `The ${label} parlay pool is not funded yet, so it cannot back a payout.`
+    return `The ${label} multi pool is not funded yet, so it cannot back a payout.`
   }
   const most = `${formatParlayAmount(floorToCents(limits.maxStake))} ${label}`
   if (limits.maxStake < limits.minStake) {
     return `These legs can take at most ${most} right now, below the ${formatParlayAmount(limits.minStake)} ${label} minimum. `
       + 'Try fewer legs or markets with more liquidity.'
   }
-  if (stake > limits.maxStake) return `This parlay can take at most ${most} right now. Lower the stake.`
+  if (stake > limits.maxStake) return `This multi can take at most ${most} right now. Lower the stake.`
   return null
 }
 
@@ -368,7 +368,7 @@ export async function checkParlayPlacement(params: {
     grossPayout: BigInt(quote.potential_payout),
   })
   if (!readiness.canCreate) {
-    throw new Error(readiness.reason ?? 'Parlay is not ready for on-chain submission.')
+    throw new Error(readiness.reason ?? 'Multi is not ready for on-chain submission.')
   }
   // A ticket may pay only a share of its thinnest leg's pool, and a leg market's open tickets only a share of it together;
   // the quote's max_stake folds both in with the pool limits.
@@ -395,7 +395,7 @@ export async function computeParlayOnChainId(params: {
     void params;
     return null
   } catch (error) {
-    devWarn('[Parlay] Failed to compute on-chain parlay id:', error)
+    devWarn('[Multi] Failed to compute on-chain multi id:', error)
     return null
   }
 }

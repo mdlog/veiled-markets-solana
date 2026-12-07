@@ -742,11 +742,11 @@ export class MockEngine implements PrivateEngine {
       const stake = a.stake ?? 0n
       const q = mockParlayQuote({ legs, stake, slippageBps: a.slippageBps ?? 200 })
       if (!q.ok || !q.out_amount || !q.min_payout || !q.payout) {
-        throw new DataError('relayer-refused', VENUE_REFUSAL_TEXT[q.refusal ?? ''] ?? 'The venue would refuse this parlay now.', `${q.refusal}. Nothing was spent.`)
+        throw new DataError('relayer-refused', VENUE_REFUSAL_TEXT[q.refusal ?? ''] ?? 'The venue would refuse this multi now.', `${q.refusal}. Nothing was spent.`)
       }
       const parts = partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, BigInt(q.out_amount), fee)
       if (parts.length > 1) {
-        throw new DataError('note-fragmented', 'A parlay is one private action, and your balance is split over more notes than one action can combine.', 'Make a smaller trade first to combine notes, or lower the stake.')
+        throw new DataError('note-fragmented', 'A multi is one private action, and your balance is split over more notes than one action can combine.', 'Make a smaller trade first to combine notes, or lower the stake.')
       }
       const r = await this.demoAction(
         a.keys,
@@ -772,7 +772,7 @@ export class MockEngine implements PrivateEngine {
     if (!t) throw new DataError('unknown', 'No ticket to claim.')
     const assetId = BigInt(t.assetId)
     const total = a.snapshot.notes.filter((n) => n.kind === KIND.PARLAY && n.asset === assetId && n.status !== 'spent').reduce((s, n) => s + n.amount, 0n)
-    if (total === 0n) throw new DataError('insufficient-balance', 'The private ticket for this parlay is not in this wallet, or it was already claimed.')
+    if (total === 0n) throw new DataError('insufficient-balance', 'The private ticket for this multi is not in this wallet, or it was already claimed.')
     const parts = partsFor(a.snapshot.notes, KIND.PARLAY, assetId, 0, total)
     mockParlayClaim({ ticket: t.address, amount: total, dryRun: true })
     const r = await this.demoAction(

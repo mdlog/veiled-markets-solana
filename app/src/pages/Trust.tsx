@@ -86,7 +86,7 @@ const VENUE_AI: [string, string, string, string][] = [
   ],
 ];
 const VENUE_ADMIN_CAN =
-  "Pause deposits and, like the guardian, the venue's entry actions; change caps; change fees, bonds, windows or the screening key only after a public timelock (10 min on devnet, 72 h on mainnet); name the venue committee and its quorum, with no timelock; upgrade both programs, veiled and veiled_venue (one devnet key holds both upgrade authorities); resolve or cancel a venue market only before anyone has cast a bonded vote (a cancel refunds every position); fund the parlay pool and approve parlay legs";
+  "Pause deposits and, like the guardian, the venue's entry actions; change caps; change fees, bonds, windows or the screening key only after a public timelock (10 min on devnet, 72 h on mainnet); name the venue committee and its quorum, with no timelock; upgrade both programs, veiled and veiled_venue (one devnet key holds both upgrade authorities); resolve or cancel a venue market only before anyone has cast a bonded vote (a cancel refunds every position); fund the multi pool and approve multi legs";
 const trustRows = (): [string, string, string, string][] =>
   FEATURES.pmamm
     ? TRUST
@@ -100,7 +100,7 @@ const CONTROLS: [string, string, string][] = [
   ['A1', 'Screened deposits', 'Every deposit carries a signed screening attestation for the depositing wallet, bound to this program and cluster and checked on chain (Range risk API; a deny list on devnet).'],
   ['A2', 'Caps', 'A minimum and a maximum per deposit, a per-wallet cap over 24 hours, and a pool cap measured on the USDC the pool actually holds, all enforced on chain.'],
   ['A3', 'Screened exits', 'Every withdrawal needs an attestation for the recipient wallet.'],
-  ['A4', 'Pauses stop entries, never exits', "The guardian can pause deposits. The guardian or the admin can pause the venue's buying and selling, market creation, liquidity adds, turbo bets and parlay buys. Withdrawals, redemptions, refunds, liquidity withdrawals and turbo and parlay claims can never be paused."],
+  ['A4', 'Pauses stop entries, never exits', "The guardian can pause deposits. The guardian or the admin can pause the venue's buying and selling, market creation, liquidity adds, turbo bets and multi buys. Withdrawals, redemptions, refunds, liquidity withdrawals and turbo and multi claims can never be paused."],
   ['A5', 'Selective disclosure', 'A receipt for any single note, or a viewing key for your full history, verifiable against the chain.'],
   ['B1', 'Origin-bound notes', 'Value never changes owner inside the pool. A withdrawal can only pay the wallet that deposited, enforced by the proof.'],
 ];
@@ -489,7 +489,7 @@ export function Trust() {
               <p className="mb-4 max-w-3xl text-sm text-surface-200">
                 An internal review of the veiled program and the circuit on 2 December 2026 found one critical, one high, three medium and one low issue. It found no way to steal notes,
                 double-spend or drain the pool, but the fee and market paths could move value between people. These rules answer every finding. The venue program&apos;s
-                first stage had its own review (seven findings, all fixed); its resolution, turbo, parlay and evidence code has tests only.
+                first stage had its own review (seven findings, all fixed); its resolution, turbo, multi and evidence code has tests only.
               </p>
               <ul className="grid gap-3 md:grid-cols-2" data-testid="review-fixes">
                 {reviewRows().map(([id, name, rule]) => (

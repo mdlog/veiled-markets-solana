@@ -40,7 +40,7 @@ export function ParlayClaimModal({ parlay, isOpen, onClose }: ParlayClaimModalPr
         setTicketMessage(
           currentParlay.claimed
             ? 'This ticket was already claimed.'
-            : 'The private ticket for this parlay is not in this wallet. Unlock your private balance on the Portfolio page with the wallet that placed it, then refresh.',
+            : 'The private ticket for this multi is not in this wallet. Unlock your private balance on the Portfolio page with the wallet that placed it, then refresh.',
         )
         return
       }
@@ -51,7 +51,7 @@ export function ParlayClaimModal({ parlay, isOpen, onClose }: ParlayClaimModalPr
         if (status === 'active' || status === 'lost') {
           setTicketLookupState('blocked')
           setTicketMessage(status === 'lost'
-            ? 'A leg of this parlay lost, so there is nothing to claim.'
+            ? 'A leg of this multi lost, so there is nothing to claim.'
             : 'Some legs are still open. The ticket becomes claimable once every leg market is resolved.')
           return
         }
@@ -83,7 +83,7 @@ export function ParlayClaimModal({ parlay, isOpen, onClose }: ParlayClaimModalPr
 
   const handleClaim = async () => {
     if (ticketLookupState !== 'ready' || !ticketRecord) {
-      setError(ticketMessage || 'Parlay ticket is not ready to claim yet.')
+      setError(ticketMessage || 'Multi ticket is not ready to claim yet.')
       setStep('error')
       return
     }
@@ -97,7 +97,7 @@ export function ParlayClaimModal({ parlay, isOpen, onClose }: ParlayClaimModalPr
       markParlayClaimed(parlay.id)
       setStep('success')
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to claim parlay.')
+      setError(err instanceof Error ? err.message : 'Failed to claim multi.')
       setStep('error')
     }
   }
@@ -142,7 +142,7 @@ export function ParlayClaimModal({ parlay, isOpen, onClose }: ParlayClaimModalPr
                   Claim Center
                 </div>
                 <h2 className="text-2xl font-semibold text-white">
-                  {step === 'success' ? (isRefund ? 'Stake refunded' : 'Winnings claimed') : (isRefund ? 'Refund your parlay' : 'Redeem your parlay')}
+                  {step === 'success' ? (isRefund ? 'Stake refunded' : 'Winnings claimed') : (isRefund ? 'Refund your multi' : 'Redeem your multi')}
                 </h2>
                 <p className="text-sm text-surface-400">
                   {parlay.numLegs}-leg ticket · {payoutDisplay} {tokenLabel(parlay.tokenType)} potential return
@@ -151,7 +151,7 @@ export function ParlayClaimModal({ parlay, isOpen, onClose }: ParlayClaimModalPr
               <button
                 onClick={handleClose}
                 className="rounded-full border border-white/10 bg-white/5 p-2 text-surface-400 transition-colors hover:text-white"
-                aria-label="Close parlay claim modal"
+                aria-label="Close multi claim modal"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -178,7 +178,7 @@ export function ParlayClaimModal({ parlay, isOpen, onClose }: ParlayClaimModalPr
                     <div>
                       <p className="text-sm font-medium text-white">Private ticket status</p>
                       <p className="text-xs text-surface-400">
-                        Claiming spends the private ticket note minted when you placed the parlay.
+                        Claiming spends the private ticket note minted when you placed the multi.
                       </p>
                     </div>
                     <button

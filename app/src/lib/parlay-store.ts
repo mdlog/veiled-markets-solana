@@ -108,8 +108,8 @@ export function calculateParlayPayout(stake: bigint, combinedOddsBps: bigint): {
   return { gross, fee, net: gross - fee }
 }
 
-export const PARLAY_LEG_NOT_APPROVED = 'Not open for parlays: only markets the operator approved can be parlay legs.'
-export const PARLAY_LEG_CLOSED = 'This market is closed, so it cannot join a new parlay.'
+export const PARLAY_LEG_NOT_APPROVED = 'Not open for multis: only markets the operator approved can be multi legs.'
+export const PARLAY_LEG_CLOSED = 'This market is closed, so it cannot join a new multi.'
 
 /**
  * Why this market cannot be a parlay leg right now, or null when it can. Mirrors the contract's price_legs: the
@@ -156,7 +156,7 @@ function syncParlaysToSupabase(parlays: ParlayRecord[]) {
     const { address, encryptionKey } = useWalletStore.getState().wallet
     if (!address) return
     sbUpsertParlays(parlays, address, encryptionKey).catch(err =>
-      devWarn('[Parlay] Supabase sync failed:', err),
+      devWarn('[Multi] Supabase sync failed:', err),
     )
   }).catch(() => {})
 }
@@ -356,11 +356,11 @@ export const useParlayStore = create<ParlayState>()(
             ...remoteParlays.filter((p: ParlayRecord) => !localIds.has(p.id)),
           ]
           if (merged.length > local.length) {
-            devLog(`[Parlay] Merged ${merged.length - local.length} parlays from Supabase`)
+            devLog(`[Multi] Merged ${merged.length - local.length} multis from Supabase`)
             set({ parlays: merged })
           }
         } catch (e) {
-          devWarn('[Parlay] Supabase sync failed:', e)
+          devWarn('[Multi] Supabase sync failed:', e)
         }
       },
 
@@ -418,7 +418,7 @@ export const useParlayStore = create<ParlayState>()(
           }
           set({ parlays: next })
         } catch (e) {
-          devWarn('[Parlay] Chain sync failed:', e)
+          devWarn('[Multi] Chain sync failed:', e)
         }
       },
 
@@ -449,7 +449,7 @@ export const useParlayStore = create<ParlayState>()(
         }
         const combinedOdds = calculateCombinedOdds(slipLegs)
         if (combinedOdds > MAX_COMBINED_PAYOUT_MULTIPLIER * ODDS_PRECISION) {
-          return 'Combined parlay odds exceed the 1000x protocol limit'
+          return 'Combined multi odds exceed the 1000x protocol limit'
         }
         if (slipStake <= 0n) return 'Enter stake amount'
         if (slipStake < MIN_STAKE) return `Minimum stake: 0.1 token`

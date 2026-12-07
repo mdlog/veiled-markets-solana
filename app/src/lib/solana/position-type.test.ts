@@ -33,7 +33,7 @@ describe('positionType', () => {
     expect(positionType({ kind: KIND.TURBO, outcome: 2, launch: true })).toBe('launches');
   });
 
-  it('evidence stakes and parlay tickets have their own types', () => {
+  it('evidence stakes and multi tickets have their own types', () => {
     expect(positionType({ kind: KIND.EVIDENCE })).toBe('evidence');
     expect(positionType({ kind: KIND.PARLAY })).toBe('parlays');
   });

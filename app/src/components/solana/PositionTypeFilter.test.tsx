@@ -116,7 +116,7 @@ describe('PositionTypeEmpty', () => {
 
 describe('copy', () => {
   it('a label for each chip, in sentence case', () => {
-    expect(Object.values(FILTER_LABEL)).toEqual(['All', 'Markets', 'Liquidity', 'Turbo', 'Launches', 'Evidence', 'Parlays']);
+    expect(Object.values(FILTER_LABEL)).toEqual(['All', 'Markets', 'Liquidity', 'Turbo', 'Launches', 'Evidence', 'Multis']);
   });
 
   it('one plain sentence per type and list: sentence case, one full stop, no exclamation mark', () => {

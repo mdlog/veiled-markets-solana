@@ -159,7 +159,7 @@ export function MarketCard({
             <div className="mb-2 flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-brand-300/90 whitespace-nowrap">
                 <Ticket className="h-3 w-3 flex-shrink-0" />
-                <span className="truncate">Parlay Quick Add</span>
+                <span className="truncate">Add to multi</span>
               </div>
               {selectedParlayOutcome ? (
                 <span className="rounded-full border border-brand-500/20 bg-brand-500/10 px-2 py-1 text-[10px] font-semibold text-brand-300">

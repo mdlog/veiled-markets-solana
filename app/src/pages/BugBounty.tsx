@@ -43,7 +43,7 @@ export function BugBounty() {
               {[
                 {
                   title: 'Smart Contract Scope',
-                  desc: `The two programs on Solana devnet: veiled (${VEILED_PROGRAM}), the private note pool with its relayer fee bounds, screened USDC deposits and withdrawals to the depositing wallet; and veiled_venue (${VENUE_PROGRAM_ID}), its markets, bonded resolution, turbo rounds, parlays and evidence pots`,
+                  desc: `The two programs on Solana devnet: veiled (${VEILED_PROGRAM}), the private note pool with its relayer fee bounds, screened USDC deposits and withdrawals to the depositing wallet; and veiled_venue (${VENUE_PROGRAM_ID}), its markets, bonded resolution, turbo rounds, multis and evidence pots`,
                 },
                 {
                   title: 'Zero-Knowledge Scope',

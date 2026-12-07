@@ -12,7 +12,7 @@ import { HISTORY_TYPES, type HistoryCounts, type HistoryFilter, type HistoryType
 export type FilterView = 'all' | 'claimable'
 
 export const FILTER_LABEL: Record<PositionFilter, string> = {
-  all: 'All', markets: 'Markets', liquidity: 'Liquidity', turbo: 'Turbo', launches: 'Launches', evidence: 'Evidence', parlays: 'Parlays',
+  all: 'All', markets: 'Markets', liquidity: 'Liquidity', turbo: 'Turbo', launches: 'Launches', evidence: 'Evidence', parlays: 'Multis',
 }
 
 /** A type's empty state on the Positions tab: what would be listed under it, in one sentence. */
@@ -22,7 +22,7 @@ export const FILTER_EMPTY: Record<PositionType, string> = {
   turbo: 'No turbo stakes: a stake on a turbo Up or Down round shows up under Turbo.',
   launches: 'No launch pledges: a pledge to a market launch shows up under Launches.',
   evidence: 'No evidence stakes: the stake on evidence you send to a market shows up under Evidence.',
-  parlays: 'No parlay tickets: a parlay ticket you buy shows up under Parlays.',
+  parlays: 'No multi tickets: a multi ticket you buy shows up under Multis.',
 }
 
 /** A type's empty state on the Claimable tab: when a claim of that type would be listed, in one sentence. */
@@ -32,7 +32,7 @@ export const FILTER_EMPTY_CLAIM: Record<PositionType, string> = {
   turbo: 'No turbo stakes to claim: they show up under Turbo once their round settles your way or is refunded.',
   launches: 'No launch pledges to claim: they show up under Launches once their launch closes without opening, is cancelled, or its market is final.',
   evidence: 'No evidence stakes to claim: they show up under Evidence once their market resolves or is cancelled.',
-  parlays: 'No parlay tickets to claim here: a ticket is claimed in My Parlays once every leg is final.',
+  parlays: 'No multi tickets to claim here: a ticket is claimed in My Multis once every leg is final.',
 }
 
 /** The History tab's chip labels: the position types' own, and Cash. */
@@ -46,7 +46,7 @@ export const HISTORY_EMPTY: Record<HistoryType, string> = {
   turbo: 'No turbo entries: a bet on a turbo Up or Down round, or its claim, shows up under Turbo.',
   launches: 'No launch entries: a pledge to a market launch, or its withdrawal or exit, shows up under Launches.',
   evidence: 'No evidence entries: evidence you send to a market, or a claim on its stake, shows up under Evidence.',
-  parlays: 'No parlay entries: buying a parlay ticket, or claiming one, shows up under Parlays.',
+  parlays: 'No multi entries: buying a multi ticket, or claiming one, shows up under Multis.',
 }
 
 /** The chips shown over a list: All, then each of `types` with at least one entry, in that order. */

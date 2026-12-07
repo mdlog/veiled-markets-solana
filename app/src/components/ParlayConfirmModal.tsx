@@ -131,7 +131,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
     try {
       const walletAddress = wallet.address
       if (!wallet.connected || !walletAddress) {
-        throw new Error('Connect your wallet before placing a parlay.')
+        throw new Error('Connect your wallet before placing a multi.')
       }
       const currentValidationError = validationError()
       if (currentValidationError) {
@@ -139,7 +139,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
       }
       if (short) {
         throw new Error(
-          `Not enough private ${tokenLabel(slipTokenType)} for this parlay: it needs ${formatParlayAmount(slipStake + relayerFee)} `
+          `Not enough private ${tokenLabel(slipTokenType)} for this multi: it needs ${formatParlayAmount(slipStake + relayerFee)} `
           + `(stake and relayer fee). Deposit first, then place it.`,
         )
       }
@@ -180,10 +180,10 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
       setFundingSourceUsed('private')
       setTxId(placed.txHash)
       setConfirmationStatus('confirmed')
-      setRouteNote('Placed privately through the relayer: your account does not appear in the transaction. Track it in My Parlays.')
+      setRouteNote('Placed privately through the relayer: your account does not appear in the transaction. Track it in My Multis.')
       setStep('success')
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to place parlay.'
+      const message = err instanceof Error ? err.message : 'Failed to place multi.'
       setError(message)
       setStep('error')
     }
@@ -224,13 +224,13 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                 <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-surface-300">
                   <Ticket className="h-3.5 w-3.5 text-brand-400" />
                   {step === 'success'
-                    ? (confirmationStatus === 'confirmed' ? 'Confirmed' : 'Parlay Submitted')
-                    : 'Parlay Checkout'}
+                    ? (confirmationStatus === 'confirmed' ? 'Confirmed' : 'Multi Submitted')
+                    : 'Multi Checkout'}
                 </div>
                 <h2 className="text-2xl font-semibold text-white">
                   {step === 'success'
-                    ? (confirmationStatus === 'confirmed' ? 'Parlay confirmed!' : 'Pending confirmation...')
-                    : 'Review your parlay'}
+                    ? (confirmationStatus === 'confirmed' ? 'Multi confirmed!' : 'Pending confirmation...')
+                    : 'Review your multi'}
                 </h2>
                 <p className="text-sm text-surface-400">
                   {savedParlay?.numLegs ?? slipLegs.length}-leg slip · {describeParlayFundingSource(fundingSourceUsed ?? fundingRoute.recommendedSource ?? undefined)}
@@ -239,7 +239,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
               <button
                 onClick={handleClose}
                 className="rounded-full border border-white/10 bg-white/5 p-2 text-surface-400 transition-colors hover:text-white"
-                aria-label="Close parlay confirmation"
+                aria-label="Close multi confirmation"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -382,7 +382,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                     <div className="space-y-1">
                       <p className="font-medium text-brand-100">Private ticket receipt</p>
                       <p className="text-xs leading-relaxed text-brand-200/85">
-                        The buy mints a private ticket note (its amount is the payout), readable only with your keys. The ticket account on chain names the legs, never your wallet. My Parlays finds the note once the indexer has it.
+                        The buy mints a private ticket note (its amount is the payout), readable only with your keys. The ticket account on chain names the legs, never your wallet. My Multis finds the note once the indexer has it.
                       </p>
                     </div>
                   </div>
@@ -394,7 +394,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                   </div>
                 )}
 
-                <FundingNotice funding={funding} what="this parlay" />
+                <FundingNotice funding={funding} what="this multi" />
 
                 <button
                   onClick={handleConfirm}
@@ -409,10 +409,10 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                   {step === 'submitting' ? (
                     <span className="flex items-center justify-center gap-2">
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Placing parlay...
+                      Placing multi...
                     </span>
                   ) : (
-                    `Place ${slipLegs.length}-leg parlay`
+                    `Place ${slipLegs.length}-leg multi`
                   )}
                 </button>
               </>
@@ -468,7 +468,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
 
                 {!txId && (
                   <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-sm text-surface-300">
-                    No explorer link yet: the relayer has not returned the transaction's signature. The ticket is in My Parlays.
+                    No explorer link yet: the relayer has not returned the transaction's signature. The ticket is in My Multis.
                   </div>
                 )}
 
@@ -493,7 +493,7 @@ export function ParlayConfirmModal({ isOpen, onClose }: ParlayConfirmModalProps)
                   <AlertCircle className="h-8 w-8 text-red-300" />
                 </div>
                 <div className="space-y-2">
-                  <p className="text-2xl font-semibold text-white">Parlay placement failed</p>
+                  <p className="text-2xl font-semibold text-white">Multi placement failed</p>
                   <p className="text-sm leading-relaxed text-red-300">{error}</p>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">

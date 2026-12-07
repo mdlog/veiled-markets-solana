@@ -46,14 +46,14 @@ export function RiskDisclosure() {
             <h2 className="text-lg font-semibold text-white mb-4">2. Smart Contract Risk</h2>
             <p className="mb-3">
               The Protocol runs on two programs on Solana devnet, veiled (<span className="font-mono break-all">{VEILED_PROGRAM}</span>) and veiled_venue (<span className="font-mono break-all">{VENUE_PROGRAM_ID}</span>). Together they hold the private
-              note pool, the prediction markets, market resolution, turbo rounds, parlays and evidence pots. This carries inherent risks:
+              note pool, the prediction markets, market resolution, turbo rounds, multis and evidence pots. This carries inherent risks:
             </p>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
               <li><strong className="text-surface-300">Code Vulnerabilities:</strong> Despite testing and review, the contract may contain undiscovered bugs that could result in loss of funds.</li>
-              <li><strong className="text-surface-300">Shared Programs:</strong> Every private balance is held by one program (the note pool), and every venue market, turbo round and parlay pool by one vault of the venue program, so a flaw in one part could affect funds held for the others. Neither program has been audited.</li>
+              <li><strong className="text-surface-300">Shared Programs:</strong> Every private balance is held by one program (the note pool), and every venue market, turbo round and multi pool by one vault of the venue program, so a flaw in one part could affect funds held for the others. Neither program has been audited.</li>
               <li><strong className="text-surface-300">Zero-Knowledge Circuit:</strong> Private actions are verified with a Groth16 proof. A flaw in the circuit or in its trusted setup could allow invalid spends. The setup comes from a ceremony with three contributions, all by one party (the project owner), plus a public randomness beacon; whoever controlled those machines and kept the randomness could forge proofs. The circuit has not been audited.</li>
               <li><strong className="text-surface-300">Upgrades and Redeployment:</strong> The team holds the upgrade authority of both programs, veiled and veiled_venue (one key on devnet), and can deploy new code or a new program version. A new version may not carry over devnet balances or markets.</li>
-              <li><strong className="text-surface-300">Owner Controls:</strong> The owner account (one key on devnet) can pause deposits, trading (which also stops selling), market creation, liquidity adds, turbo and parlays; resolve or cancel a market before any bonded vote; end trading early; change fees and minimum amounts after a timelock; withdraw protocol fees and forfeited bonds to the treasury; withdraw parlay pool funds that open parlays do not need; and change the parlay limits. Redeems, refunds, claims and withdrawals cannot be paused.</li>
+              <li><strong className="text-surface-300">Owner Controls:</strong> The owner account (one key on devnet) can pause deposits, trading (which also stops selling), market creation, liquidity adds, turbo and multis; resolve or cancel a market before any bonded vote; end trading early; change fees and minimum amounts after a timelock; withdraw protocol fees and forfeited bonds to the treasury; withdraw multi pool funds that open multis do not need; and change the multi limits. Redeems, refunds, claims and withdrawals cannot be paused.</li>
             </ul>
           </section>
 
@@ -75,13 +75,13 @@ export function RiskDisclosure() {
           </section>
 
           <section>
-            <h2 className="text-lg font-semibold text-white mb-4">2b. Parlay Risk</h2>
+            <h2 className="text-lg font-semibold text-white mb-4">2b. Multi Risk</h2>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
-              <li><strong className="text-surface-300">All Legs Must Win:</strong> A parlay combines 2 to 4 legs. If any leg resolves to a different outcome, the whole stake is lost.</li>
-              <li><strong className="text-surface-300">Inherited Resolution:</strong> Each leg follows its market&apos;s resolution, including votes, disputes, committee decisions and cancellations. A parlay with a cancelled leg is refunded only after every leg market is final, which can take until the last leg resolves.</li>
-              <li><strong className="text-surface-300">Odds at Placement:</strong> Odds are fixed from each leg market&apos;s reserves at the start of the slot in which the parlay is placed. Prices can move before your transaction lands; the minimum payout you confirm protects you, and the parlay fails rather than accept less.</li>
-              <li><strong className="text-surface-300">Payout Pool:</strong> Winning parlays are paid from a pool funded by the operator. A new parlay is accepted only while the pool covers 110% of what open parlays are owed, and new parlays are refused when it does not. A contract flaw could still affect the pool.</li>
-              <li><strong className="text-surface-300">Fee:</strong> 2% of the payout of a winning parlay goes to the protocol treasury.</li>
+              <li><strong className="text-surface-300">All Legs Must Win:</strong> A multi combines 2 to 4 legs. If any leg resolves to a different outcome, the whole stake is lost.</li>
+              <li><strong className="text-surface-300">Inherited Resolution:</strong> Each leg follows its market&apos;s resolution, including votes, disputes, committee decisions and cancellations. A multi with a cancelled leg is refunded only after every leg market is final, which can take until the last leg resolves.</li>
+              <li><strong className="text-surface-300">Odds at Placement:</strong> Odds are fixed from each leg market&apos;s reserves at the start of the slot in which the multi is placed. Prices can move before your transaction lands; the minimum payout you confirm protects you, and the multi fails rather than accept less.</li>
+              <li><strong className="text-surface-300">Payout Pool:</strong> Winning multis are paid from a pool funded by the operator. A new multi is accepted only while the pool covers 110% of what open multis are owed, and new multis are refused when it does not. A contract flaw could still affect the pool.</li>
+              <li><strong className="text-surface-300">Fee:</strong> 2% of the payout of a winning multi goes to the protocol treasury.</li>
             </ul>
           </section>
 
@@ -101,7 +101,7 @@ export function RiskDisclosure() {
             <h2 className="text-lg font-semibold text-white mb-4">3. Blockchain &amp; Network Risk</h2>
             <ul className="list-disc list-inside space-y-2 text-surface-400">
               <li><strong className="text-surface-300">Devnet Risk:</strong> The Protocol is deployed on Solana devnet. Devnet tokens have no monetary value, and the network or the contract may be reset at any time.</li>
-              <li><strong className="text-surface-300">Relayer Dependency:</strong> Private actions (trades, market creation, liquidity, bets, parlays, evidence, redemptions, claims and withdrawals) are submitted by a relayer. If the relayer is offline, you cannot perform them until it returns. The relayer cannot change or redirect a transaction, because the proof binds it.</li>
+              <li><strong className="text-surface-300">Relayer Dependency:</strong> Private actions (trades, market creation, liquidity, bets, multis, evidence, redemptions, claims and withdrawals) are submitted by a relayer. If the relayer is offline, you cannot perform them until it returns. The relayer cannot change or redirect a transaction, because the proof binds it.</li>
               <li><strong className="text-surface-300">Network Congestion and RPC Outages:</strong> Busy or unavailable Solana RPC endpoints may delay or fail transactions.</li>
               <li><strong className="text-surface-300">Transaction Fees:</strong> Public calls from your wallet (deposits, votes, disputes, bond claims) cost SOL in fees, and votes and disputes take their bond from your wallet&apos;s own USDC. Failed transactions may still cost fees. The relayer pays the fees and rent of private actions and charges for them in USDC, within the program&apos;s cap.</li>
               <li><strong className="text-surface-300">Network Upgrades:</strong> Solana protocol upgrades could affect the Protocol&apos;s behavior.</li>
@@ -130,10 +130,10 @@ export function RiskDisclosure() {
               <li><strong className="text-surface-300">Selling shares:</strong> 2.0% in total: the same 1.0%, plus 1.0% to liquidity providers (it stays in the market and is paid out when LPs withdraw).</li>
               <li><strong className="text-surface-300">Relayer:</strong> each private action pays the relayer 0.01 to 0.2 USDC on devnet, bound into its proof and capped at 1 USDC by the program.</li>
               <li><strong className="text-surface-300">Turbo bets:</strong> 0.5% of each bet, to the treasury.</li>
-              <li><strong className="text-surface-300">Parlays:</strong> 2% of the payout of a winning parlay, to the treasury.</li>
+              <li><strong className="text-surface-300">Multis:</strong> 2% of the payout of a winning multi, to the treasury.</li>
             </ul>
             <p className="mt-3 text-surface-400">
-              Market fee rates, minimum amounts and the resolution settings change only through a timelocked proposal (propose_config, then apply_config at least 10 minutes later on devnet; 72 hours is the value planned for mainnet, where there is no deployment). The owner sets the parlay fee directly, but each ticket keeps the fee it was bought with; the turbo fee is fixed in the program.
+              Market fee rates, minimum amounts and the resolution settings change only through a timelocked proposal (propose_config, then apply_config at least 10 minutes later on devnet; 72 hours is the value planned for mainnet, where there is no deployment). The owner sets the multi fee directly, but each ticket keeps the fee it was bought with; the turbo fee is fixed in the program.
             </p>
           </section>
 
@@ -143,7 +143,7 @@ export function RiskDisclosure() {
               <li><strong className="text-surface-300">USDC on Devnet:</strong> The Protocol supports USDC. USDC here is pm-AMM&apos;s devnet test token (mUSDC), obtained from pm-AMM&apos;s devnet faucet; it has no monetary value, and its mint is operated by pm-AMM, not by Veiled Markets.</li>
               <li><strong className="text-surface-300">De-peg and Issuer Risk:</strong> Stablecoins can lose their peg or be frozen by their issuer.</li>
               <li><strong className="text-surface-300">Withdrawals Go to Your Wallet:</strong> Solana has no account registration. A deposit is screened before your wallet signs it, and a withdrawal pays only the wallet the notes were deposited from (its USDC token account), and it needs a fresh screening check for that wallet; the program refuses any other recipient. If the screening service refuses your wallet or is offline, you cannot withdraw until it approves.</li>
-              <li><strong className="text-surface-300">Deposit First:</strong> A trade, bet or parlay spends only your private balance. If it is short, the app offers a separate deposit first, a public step your wallet signs; nothing is deposited inside the trade, which is sent only after you return to it. A deposit stays in your private balance until you use or withdraw it.</li>
+              <li><strong className="text-surface-300">Deposit First:</strong> A trade, bet or multi spends only your private balance. If it is short, the app offers a separate deposit first, a public step your wallet signs; nothing is deposited inside the trade, which is sent only after you return to it. A deposit stays in your private balance until you use or withdraw it.</li>
             </ul>
           </section>
 

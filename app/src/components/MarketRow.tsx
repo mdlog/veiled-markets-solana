@@ -279,7 +279,7 @@ export function MarketRow({
                     <div className="mb-2 flex items-center justify-between gap-3">
                         <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-brand-300/90">
                             <Ticket className="h-3.5 w-3.5" />
-                            Parlay Quick Add
+                            Add to multi
                         </div>
                         {selectedParlayOutcome ? (
                             <span className="rounded-full border border-brand-500/15 bg-brand-500/10 px-2 py-1 text-[10px] font-semibold text-brand-300">

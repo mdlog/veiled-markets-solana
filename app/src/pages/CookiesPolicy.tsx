@@ -62,7 +62,7 @@ export function CookiesPolicy() {
                 <p className="text-surface-400 mb-2">Enhances your experience but is not strictly necessary.</p>
                 <ul className="list-disc list-inside space-y-1.5 text-surface-400">
                   <li><strong className="text-surface-300">Market Question Mappings:</strong> Cached mappings between market IDs and question text (stored as <code className="text-surface-300 bg-white/[0.04] px-1 rounded">veiled_markets_questions</code> in localStorage).</li>
-                  <li><strong className="text-surface-300">Saved State:</strong> Your theme, sidebar settings, the parlay slip and ticket addresses, bookmarks, a draft of a market you are creating, a cache of recent turbo prices, and, if you add one, your Pyth API key.</li>
+                  <li><strong className="text-surface-300">Saved State:</strong> Your theme, sidebar settings, the multi slip and ticket addresses, bookmarks, a draft of a market you are creating, a cache of recent turbo prices, and, if you add one, your Pyth API key.</li>
                 </ul>
               </div>
 

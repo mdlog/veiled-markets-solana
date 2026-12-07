@@ -41,7 +41,7 @@ beforeEach(() => {
 });
 
 describe('fetchMarkets', () => {
-  it('marks the markets the owner approved as parlay legs', async () => {
+  it('marks the markets the owner approved as multi legs', async () => {
     reader.fetchAllMarkets.mockResolvedValueOnce([row(true)]);
     await useRealMarketsStore.getState().fetchMarkets();
     expect(useRealMarketsStore.getState().markets[0].parlayLeg).toBe(true);

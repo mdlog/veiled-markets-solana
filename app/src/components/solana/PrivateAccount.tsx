@@ -410,13 +410,13 @@ function ParlayRow({ p, hidden, report }: { p: PositionView; hidden: (s: RowStat
       hidden={hidden('open')}
       times={p.times}
       attrs={{ 'data-testid': 'parlay-position' }}
-      name={<Link to="/my-parlays" className="hover:text-brand-300">Parlay ticket {(p.market ?? '').slice(0, 6)}…</Link>}
-      detail="Claimed from My Parlays once every leg is final."
+      name={<Link to="/my-multis" className="hover:text-brand-300">Multi ticket {(p.market ?? '').slice(0, 6)}…</Link>}
+      detail="Claimed from My Multis once every leg is final."
       side="Ticket"
       size={formatUsdc(p.shares)}
       price="—"
       value="—"
-      action={<RowLink to="/my-parlays">View</RowLink>}
+      action={<RowLink to="/my-multis">View</RowLink>}
     />
   )
 }
@@ -764,7 +764,7 @@ export function PositionsTable({ positions, byId, venues, view, type = 'all', re
 const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
   deposit: 'Deposit', buy: 'Bought', sell: 'Sold', redeem: 'Redeemed', withdraw: 'Withdrew',
   refund: 'Refunded', lp_add: 'Added liquidity', lp_withdraw: 'Withdrew liquidity', create: 'Created market',
-  turbo_bet: 'Turbo bet', turbo_claim: 'Turbo claim', parlay_buy: 'Parlay ticket', parlay_claim: 'Parlay claim',
+  turbo_bet: 'Turbo bet', turbo_claim: 'Turbo claim', parlay_buy: 'Multi ticket', parlay_claim: 'Multi claim',
   evidence_commit: 'Sent evidence', evidence_claim: 'Evidence claim', evidence_advance: 'Evidence advance',
 }
 /** Entries that moved USDC into or out of a position: the amount is shown on the right. */
@@ -890,7 +890,7 @@ export function History({ history, byId, multiTree, venues, rounds: given }: {
                 <Link to={`/verify/turbo/${h.market}`} className="truncate text-xs text-surface-500 hover:text-brand-300">Turbo round {h.market.slice(0, 6)}…</Link>
               )}
               {h.launch && h.marketId && <p className="truncate text-xs text-surface-500">{venues.get(h.marketId)?.name ?? `Launch #${h.marketId}`}</p>}
-              {h.parlay && <Link to="/my-parlays" className="truncate text-xs text-surface-500 hover:text-brand-300">My Parlays</Link>}
+              {h.parlay && <Link to="/my-multis" className="truncate text-xs text-surface-500 hover:text-brand-300">My Multis</Link>}
               {h.evidence && h.marketId && (() => {
                 const id = evidenceMarketOf(h.marketId)
                 return id ? (

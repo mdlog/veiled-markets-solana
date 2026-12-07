@@ -66,7 +66,7 @@ const NOT_IN_APP = [
   !FEATURES.liquidity && 'Providing liquidity from your private balance: deployed on devnet, not in the app yet',
   !FEATURES.resolution && 'Bonded voting, disputes and the committee for Veiled’s own markets: deployed on devnet, not in the app yet',
   !FEATURES.turbo && 'Turbo rounds priced by Chainlink: deployed on devnet, not in the app yet',
-  !FEATURES.parlays && 'Parlays: planned, not deployed yet',
+  !FEATURES.parlays && 'Multis: planned, not deployed yet',
 ].filter((x): x is string => typeof x === 'string')
 
 /** Bonded voting on Veiled's own markets (FEATURES.resolution), devnet settings. */
@@ -226,13 +226,13 @@ const mechanisms: Mechanism[] = [
   {
     on: FEATURES.parlays,
     icon: Ticket,
-    title: 'Parlays (2 to 4 legs)',
+    title: 'Multis (2 to 4 legs)',
     description: 'Combine outcomes from different markets into one ticket that pays only if every leg wins:',
     items: [
       'Pick one outcome in each of 2 to 4 of Veiled’s own markets approved as legs, then stake USDC from your private balance',
       'Each leg is priced from its market’s reserves at the start of the slot, so a trade in the same slot cannot move the odds',
       'Placing and claiming are private actions through the pool; as with a trade, the legs and the amount are visible on chain',
-      'Winning tickets pay from a parlay pool that must cover 110% of what open tickets can win, minus a 2% fee',
+      'Winning tickets pay from a multi pool that must cover 110% of what open tickets can win, minus a 2% fee',
       'Each leg is capped at 100× and the ticket at 1,000×; one ticket pays at most 250 mUSDC on devnet',
     ],
   },

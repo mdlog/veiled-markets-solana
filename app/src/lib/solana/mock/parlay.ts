@@ -268,7 +268,7 @@ export function mockParlayQuote(q: { legs: Slip; stake: bigint; minPayout?: bigi
 }
 
 const words = (refusal: string): never => {
-  throw new DataError('relayer-refused', `The venue would refuse this parlay (${refusal}).`, `${refusal}. Nothing was spent.`);
+  throw new DataError('relayer-refused', `The venue would refuse this multi (${refusal}).`, `${refusal}. Nothing was spent.`);
 };
 
 /** PARLAY_BUY on the demo pool: the ticket the planner derived, its stake (after the relayer fee) and min payout. */

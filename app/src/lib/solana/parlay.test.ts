@@ -32,11 +32,11 @@ beforeEach(() => {
 describe('refusals in plain words', () => {
   it('names each venue refusal, and falls back to its program name', () => {
     expect(parlayRefusalText('ParlayPoolCapacity')).toMatch(/cannot back this payout/);
-    expect(parlayRefusalText('ParlayLegNotApproved')).toMatch(/not approved for parlays/);
+    expect(parlayRefusalText('ParlayLegNotApproved')).toMatch(/not approved for multis/);
     expect(parlayRefusalText('ParlayLegOddsTooLow')).toMatch(/house margin/);
     expect(parlayRefusalText('ParlayLegExposure')).toMatch(/Open tickets on one of these markets/);
-    expect(parlayRefusalText('SomethingNew')).toBe('The venue would refuse this parlay (SomethingNew).');
-    expect(parlayRefusalText(null)).toBe('The venue would refuse this parlay now.');
+    expect(parlayRefusalText('SomethingNew')).toBe('The venue would refuse this multi (SomethingNew).');
+    expect(parlayRefusalText(null)).toBe('The venue would refuse this multi now.');
   });
 
   it('explains a relayer refusal by its venue name too (turbo included)', () => {
@@ -67,7 +67,7 @@ describe('the demo pool', () => {
     const q = await quoteParlay(TOKEN.USDCX, 1_000_000n, slip);
     expect(BigInt(q.combined_odds_bps)).toBeGreaterThan(10_000n);
     expect(BigInt(q.potential_payout)).toBeGreaterThan(1_000_000n);
-    await expect(quoteParlay(TOKEN.USDCX, 1_000_000n, slip.slice(0, 1))).rejects.toThrow('A parlay has 2 to 4 legs.');
+    await expect(quoteParlay(TOKEN.USDCX, 1_000_000n, slip.slice(0, 1))).rejects.toThrow('A multi has 2 to 4 legs.');
   });
 
   it('sells each leg at its fair odds less the house margin, and books a ticket\'s payout on its legs\' markets', async () => {

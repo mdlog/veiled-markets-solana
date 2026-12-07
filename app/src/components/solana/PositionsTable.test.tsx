@@ -88,7 +88,7 @@ describe('PositionsTable type filter', () => {
     expect(shown(table('launches'))).toEqual(['launch-position:31']);
   });
 
-  it('evidence and parlays', () => {
+  it('evidence and multis', () => {
     expect(shown(table('evidence'))).toEqual(['evidence-position']);
     expect(shown(table('parlays'))).toEqual(['parlay-position']);
   });

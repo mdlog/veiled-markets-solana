@@ -227,7 +227,7 @@ function tocFor(pmamm: boolean): TocGroup[] {
         { id: 'resolution', label: 'Resolution' },
         ...(pmamm ? [] : [{ id: 'evidence', label: 'Evidence pots' }]),
         { id: 'turbo', label: 'Turbo rounds' },
-        { id: 'parlays', label: 'Parlays' },
+        { id: 'parlays', label: 'Multis' },
         ...(FEATURES.launches ? [{ id: 'launches', label: 'Crowd launches' }] : []),
         { id: 'tokens', label: 'Token' },
       ],
@@ -564,7 +564,7 @@ export function Docs() {
               </P>
             ) : (
               <P muted>
-                Trades, redemptions, liquidity, market creation, turbo bets, parlays and evidence all go through one
+                Trades, redemptions, liquidity, market creation, turbo bets, multis and evidence all go through one
                 instruction, <C>transact</C>: your browser proves that you own the notes it spends, and the relayer signs
                 and pays for the transaction, so your wallet never signs it. Deposits are ordinary public transactions
                 from your wallet, and a withdrawal can only pay the wallet that deposited. Votes, disputes and bond
@@ -698,13 +698,13 @@ services/api, on the app's origin (scripts/deploy/serve-web.mjs proxies /v1/*)
    └─ proof + args ─▶ POST /v1/relay ─▶ relayer signs transact ─▶  veiled  DUq696…Ss4i
                                                                     ├─ note pool: trees, roots, nullifier PDAs
                                                                     └─ CPI veiled_venue  8SBHdD…qNos: execute
-                                                                         markets, LP, turbo, parlays, evidence
+                                                                         markets, LP, turbo, multis, evidence
 
 services/api, on the app's origin (scripts/deploy/serve-web.mjs proxies /v1/*)
   screening      deposit and withdrawal attestations (a deny list on devnet)
   relayer        fee payer WryP7…aBd: quotes, signs and sends transact
   indexer        the programs' events: tree leaves, memos, nullifiers, venue markets, votes
-  venue          markets and their metadata, quotes, turbo rounds, parlays
+  venue          markets and their metadata, quotes, turbo rounds, multis
   evidence       pots, item text after its commit, the judge's and the AI resolver's receipts
 services/resolver (/ai)   Claude: drafting, review, source check, forecasts, verdicts and vote decisions
 services/keeper           turbo rounds; with AI_AGENT=1 it sends the judge's forecasts and the AI resolver's votes,
@@ -740,7 +740,7 @@ services/keeper           turbo rounds; with AI_AGENT=1 it sends the judge's for
                       ['vote_outcome, dispute_resolution, claim_voter_bond, claim_dispute_bond', 'the voter or disputer, the AI resolver and the team voters included', 'everything'],
                       ['refresh_forecast, judge_evidence', 'the pot’s judge (the AI judge’s key)', 'everything on chain; the receipt behind each hash is public from the pot’s cutoff'],
                       ['committee_vote_resolve', 'a committee member (on devnet, keys the operator holds)', 'everything'],
-                      ['admin_resolve, set_committee, open_evidence_pot, the parlay pool and its legs, config changes', 'the admin', 'everything'],
+                      ['admin_resolve, set_committee, open_evidence_pot, the multi pool and its legs, config changes', 'the admin', 'everything'],
                     ]
               }
             />
@@ -774,14 +774,14 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
                       ['2', 'pm-AMM shares', 'pm-AMM market id', '1 YES, 2 NO', 'shares'],
                       ['3', 'Venue LP', 'venue market id', '0 regular, 1 founder (the creator’s)', 'LP units'],
                       ['4', 'Turbo stake', 'round id', '1 UP, 2 DOWN', 'stake after the fee'],
-                      ['5', 'Parlay ticket', 'ticket id', '0', 'the potential payout'],
+                      ['5', 'Multi ticket', 'ticket id', '0', 'the potential payout'],
                       ['6', 'Venue shares', 'venue market id', 'outcome 1–4', 'shares'],
                     ]
                   : [
                       ['1', 'Private balance', '1 (USDC)', '0', 'micro-USDC'],
                       ['3', 'Venue LP', 'venue market id', '0 regular, 1 founder (the creator’s)', 'LP units'],
                       ['4', 'Turbo stake', 'round id', '1 UP, 2 DOWN', 'stake after the fee'],
-                      ['5', 'Parlay ticket', 'ticket id', '0', 'the potential payout'],
+                      ['5', 'Multi ticket', 'ticket id', '0', 'the potential payout'],
                       ['6', 'Venue shares', 'venue market id', 'outcome 1–4', 'shares'],
                       ['7', 'Evidence item', 'item id', '0', 'the pot’s stake'],
                     ]
@@ -805,7 +805,7 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
                   </ul>
                 ) : (
                   <ul className="text-xs text-surface-300 space-y-1 leading-relaxed">
-                    <li>• Which wallet holds which shares, LP note, turbo stake, parlay ticket or evidence item</li>
+                    <li>• Which wallet holds which shares, LP note, turbo stake, multi ticket or evidence item</li>
                     <li>• Which wallet placed each trade, redemption, bet or ticket, or sent each piece of evidence</li>
                     <li>• Your private balance</li>
                     <li>• Your history of trades and claims</li>
@@ -826,7 +826,7 @@ nullifier   = Poseidon(sk, commitment)                 published when the note i
                   <ul className="text-xs text-surface-300 space-y-1 leading-relaxed">
                     <li>• Deposits and withdrawals: wallet, amount</li>
                     <li>• Each venue action and turbo bet: market or round, outcome, amount, time</li>
-                    <li>• Each parlay ticket: legs, outcomes, stake and payout</li>
+                    <li>• Each multi ticket: legs, outcomes, stake and payout</li>
                     <li>• Each evidence item: content hash, stake, verdict and the forecasts around it; its text from the pot&apos;s cutoff</li>
                     <li>• Votes, disputes and bonds, the AI resolver&apos;s and the team voters&apos; included</li>
                     <li>• To the relayer: the IP address a request comes from</li>
@@ -955,7 +955,7 @@ sell outcome i, releasing t (gross) for the shares offered:
               <li>One private buy can use at most 20% of the market&apos;s reserves (<C>max_buy_bps</C> 2,000).</li>
               <li>Buying, selling and adding liquidity stop at the market&apos;s close time, even if nobody has written Closed yet.</li>
               <li>Create bounds: the close at least 1 hour and at most 366 days away; the resolution deadline at least two vote windows plus one dispute window after the close, and at most 90 days.</li>
-              <li>Pauses (admin or guardian) stop buys and sells, market creation, adding liquidity, turbo opens and bets, and parlay buys. Redeem, refund, LP withdrawal and turbo and parlay claims have no pause.</li>
+              <li>Pauses (admin or guardian) stop buys and sells, market creation, adding liquidity, turbo opens and bets, and multi buys. Redeem, refund, LP withdrawal and turbo and multi claims have no pause.</li>
               <li>LP withdrawal opens when the market is resolved (after the winner-claim priority window, 0 on devnet) or cancelled.</li>
             </Bullets>
             <H3>Market statuses</H3>
@@ -1213,11 +1213,12 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
           </section>
 
           <section className="mb-16">
-            <SectionHeader id="parlays" icon={ListOrdered} title="Parlays" />
+            <SectionHeader id="parlays" icon={ListOrdered} title="Multis" />
             {pm ? (
               <>
                 <P muted>
-                  Parlays are deployed on devnet on Veiled&apos;s own markets: a ticket of 2 to 4 legs, each one outcome on
+                  Multis (what other venues call parlays or accumulators; the program keeps the name parlay) are
+                  deployed on devnet on Veiled&apos;s own markets: a ticket of 2 to 4 legs, each one outcome on
                   a different market approved as a leg, that pays only if every leg wins, against a house pool the admin
                   funds. The buy (action 14, PARLAY_BUY) and the claim (15, PARLAY_CLAIM) are private and relayed, with
                   note kind 5. pm-AMM markets cannot be legs. {status(FEATURES.parlays)}
@@ -1225,7 +1226,7 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
                 <Bullets>
                   <li>Each leg is priced from its market&apos;s reserves at the start of the slot, so a trade in the same slot cannot move the odds; at most 100× per leg and 1000× combined.</li>
                   <li>On devnet each leg is sold at its fair odds less a 3% margin (<C>leg_margin_bps</C> 300).</li>
-                  <li>The parlay pool must cover 110% of what open tickets can win, and each leg&apos;s payout is capped at a share of its market&apos;s depth (1% by default). On devnet the open tickets on one market can pay at most 100% of its depth together (<C>leg_exposure_cap_bps</C> 10,000).</li>
+                  <li>The multi pool must cover 110% of what open tickets can win, and each leg&apos;s payout is capped at a share of its market&apos;s depth (1% by default). On devnet the open tickets on one market can pay at most 100% of its depth together (<C>leg_exposure_cap_bps</C> 10,000).</li>
                   <li>A winning ticket pays its potential payout minus a 2% fee.</li>
                 </Bullets>
               </>
@@ -1239,7 +1240,7 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
                 <Bullets>
                   <li>Each leg is priced from its market&apos;s reserves at the start of the slot, so a trade in the same slot cannot move the odds; at most 100× per leg and 1,000× combined.</li>
                   <li>Each leg is sold at its fair odds less the house margin (odds × (10,000 − margin) / 10,000, rounded down) before the legs are combined; the ticket keeps those odds. A leg that would be at or below 1× after the margin is refused. On devnet the margin is 300 bps, 3% per leg (<C>leg_margin_bps</C>).</li>
-                  <li>The parlay pool must cover 110% of what open tickets can win, and each leg&apos;s payout is capped at a share of its market&apos;s depth (1% by default).</li>
+                  <li>The multi pool must cover 110% of what open tickets can win, and each leg&apos;s payout is capped at a share of its market&apos;s depth (1% by default).</li>
                   <li>An aggregate cap bounds everything the open tickets on one market can win together. On devnet it is 10,000 bps (<C>leg_exposure_cap_bps</C>): the open tickets on one market can pay at most 100% of its depth. A ticket that would go over it is refused, and settling a ticket frees its share.</li>
                   <li>The ticket&apos;s address is derived from the legs, the outcomes and the first nullifier, so the relayer cannot swap a leg.</li>
                   <li>A winning ticket pays its potential payout minus a 2% fee, fixed at purchase. A lost leg loses the ticket; a cancelled leg with none lost returns the stake, without the fee. A claim needs every leg final.</li>
@@ -1276,7 +1277,7 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
               rows={[
                 pm
                   ? ['mUSDC (devnet USDC)', <A key="m" href={addressUrl(MUSDC)}>{MUSDC}</A>, '6', 'the private balance, every market, bonds and turbo stakes']
-                  : ['mUSDC (devnet test dollar)', <A key="m" href={addressUrl(MUSDC)}>{MUSDC}</A>, '6', 'the private balance, every market, bonds, turbo stakes, parlay tickets and evidence stakes'],
+                  : ['mUSDC (devnet test dollar)', <A key="m" href={addressUrl(MUSDC)}>{MUSDC}</A>, '6', 'the private balance, every market, bonds, turbo stakes, multi tickets and evidence stakes'],
               ]}
             />
             <P muted>
@@ -1364,8 +1365,8 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
                 ...(pm
                   ? []
                   : [
-                      ['14', 'PARLAY_BUY', 'balance', 'parlay ticket', 'a ticket of 2–4 legs against the parlay pool; the note holds its potential payout'],
-                      ['15', 'PARLAY_CLAIM', 'parlay ticket', 'balance', 'a won ticket’s payout less the win fee, or the stake when a leg was cancelled'],
+                      ['14', 'PARLAY_BUY', 'balance', 'multi ticket', 'a ticket of 2–4 legs against the multi pool; the note holds its potential payout'],
+                      ['15', 'PARLAY_CLAIM', 'multi ticket', 'balance', 'a won ticket’s payout less the win fee, or the stake when a leg was cancelled'],
                       ['16', 'EVIDENCE_COMMIT', 'balance', 'evidence item', 'stakes on an item whose content hash is in recipient; before the pot’s cutoff'],
                       ['17', 'EVIDENCE_CLAIM', 'evidence item', 'balance', 'the item’s payout less its advance once the market is resolved or cancelled; before that, exactly its advance'],
                     ]),
@@ -1393,7 +1394,7 @@ payout  = your stake × pool / winning side's total stake`}</CodeBlock>
 return data: VenueResult { minted: u64 LE, usdc_out: u64 LE }
 accounts: [caller = veiled Authority PDA (signer), payer = relayer (signer), config, vault,
            market | round | ticket | evidence item, caller_usdc, fee_to, token_program, system_program]
-remaining accounts: parlays (14–15) the parlay pool, then the leg markets; evidence (16–17) the pot, then the market`}</CodeBlock>
+remaining accounts: multis (14–15) the multi pool, then the leg markets; evidence (16–17) the pot, then the market`}</CodeBlock>
             <P muted>
               After every action the vault must equal its balance before minus <C>usdc_out</C>; the venue checks this,
               and <C>veiled</C> measures the same deltas on its side.
@@ -1435,10 +1436,10 @@ remaining accounts: parlays (14–15) the parlay pool, then the leg markets; evi
             />
             {!pm && (
               <>
-                <H3>veiled_venue: parlays</H3>
+                <H3>veiled_venue: multis (the parlay instructions)</H3>
                 <MethodList
                   methods={[
-                    { name: 'init_parlay(params), set_parlay_config(params)', tag: 'admin', desc: 'Creates the parlay pool, or replaces its settings. Open tickets keep their payout and the fee they were bought under.' },
+                    { name: 'init_parlay(params), set_parlay_config(params)', tag: 'admin', desc: 'Creates the multi pool, or replaces its settings. Open tickets keep their payout and the fee they were bought under.' },
                     { name: 'fund_parlay_pool(amount)', tag: 'admin', desc: 'Moves USDC from the admin into the pool.' },
                     { name: 'withdraw_parlay_pool(amount), withdraw_parlay_fees', tag: 'admin', desc: 'To Veiled’s Treasury USDC only. The pool keeps 110% of the open exposure.' },
                     { name: 'set_parlay_leg(approved, cap_bps)', tag: 'admin', desc: 'Approves or withdraws a market as a leg, with its own payout cap (0 = the pool’s default). Open tickets are never affected.' },
@@ -1542,7 +1543,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/evidence/board', '—', 'each handle’s and each declared model’s revealed items, verdicts, settled earnings and score (cached 60 s)'],
                     ['GET /v1/evidence/receipts/:hash, GET /v1/ai/receipts/:hash', '—', 'a judge receipt (whole from the cutoff), or an AI resolver vote receipt'],
                     ['GET /v1/venue/rounds, GET /v1/venue/rounds/:id, GET /v1/venue/turbo/feeds', 'symbol, status, offset, limit', 'turbo rounds with per-side totals, one round, and the feeds with their oracle (chainlink or pyth) and on-chain price (plus the live Pyth Hermes price for a Pyth feed)'],
-                    ['GET /v1/venue/parlay, /parlay/legs, /parlay/quote, /parlay/tickets/:address', 'legs = <market_id>:<outcome>,…, stake, min_payout, slippage_bps (quote)', 'the parlay pool, the markets a slip may use, a slip priced as PARLAY_BUY would price it, and a ticket'],
+                    ['GET /v1/venue/parlay, /parlay/legs, /parlay/quote, /parlay/tickets/:address', 'legs = <market_id>:<outcome>,…, stake, min_payout, slippage_bps (quote)', 'the multi pool, the markets a slip may use, a slip priced as PARLAY_BUY would price it, and a ticket'],
                   ]}
                 />
                 <P muted>
@@ -1609,7 +1610,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                     ['GET /v1/venue/rounds', 'symbol, status = active | resolved | cancelled, offset, limit', 'turbo rounds, newest first, with per-side totals only'],
                     ['GET /v1/venue/rounds/:id', '—', 'one round: open and close prices, pools, betting deadline'],
                     ['GET /v1/venue/turbo/feeds', '—', 'the turbo feeds with their oracle (chainlink or pyth), the on-chain price rounds settle on, and for a Pyth feed the live Pyth Hermes price'],
-                    ['GET /v1/venue/parlay', '—', 'the parlay pool: balance, open exposure, limits'],
+                    ['GET /v1/venue/parlay', '—', 'the multi pool: balance, open exposure, limits'],
                     ['GET /v1/venue/parlay/legs', 'offset, limit', 'the markets a slip may use, with odds and caps'],
                     ['GET /v1/venue/parlay/quote', 'legs = <market_id>:<outcome>,…, stake, min_payout, slippage_bps', 'the slip priced as PARLAY_BUY would price it now, with the relayer fee'],
                     ['GET /v1/venue/parlay/tickets/:address', '—', 'a ticket, its legs and what a claim would get now'],
@@ -1690,7 +1691,7 @@ mintOwnerBlind, revealOrigin, originOut`}</CodeBlock>
                 ...(pm
                   ? []
                   : [
-                      ['Parlay pool', <A key="24" href={addressUrl(PARLAY_POOL)}>{PARLAY_POOL}</A>],
+                      ['Multi pool', <A key="24" href={addressUrl(PARLAY_POOL)}>{PARLAY_POOL}</A>],
                       ['AI judge and AI resolver (one key)', <A key="25" href={addressUrl(AI_JUDGE)}>{AI_JUDGE}</A>],
                       ['Team voters (3 operator-held keys)', <span key="26">{TEAM_VOTERS.map((k, i) => <span key={k}>{i ? ', ' : ''}<A href={addressUrl(k)}>{k}</A></span>)}</span>],
                     ]),
@@ -1912,7 +1913,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                       ['Bonded resolution, disputes', 'deployed', FEATURES.resolution ? 'yes' : 'not yet'],
                       ['Committee', 'deployed: 3 operator-held keys, quorum 2', FEATURES.governance ? 'yes' : 'no: its desk is not in this build; escalation and votes go through scripts/devnet/venue-resolution.mts'],
                       ['Turbo rounds', 'deployed: SOL, BTC, ETH and LINK feeds on Chainlink, run by a keeper', FEATURES.turbo ? 'yes' : 'not yet'],
-                      ['Parlays', 'deployed: a house pool of about 300 mUSDC from the admin', FEATURES.parlays ? 'yes' : 'not yet'],
+                      ['Multis', 'deployed: a house pool of about 300 mUSDC from the admin', FEATURES.parlays ? 'yes' : 'not yet'],
                     ]
                   : [
                       ['Note pool: deposit, withdraw', 'deployed', 'yes'],
@@ -1925,7 +1926,7 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                       ['Evidence pots and the AI judge', 'deployed: the judge runs in the keeper', FEATURES.evidence ? 'yes' : 'not yet'],
                       ['The AI resolver’s bonded vote', 'deployed: the keeper votes with the AI key', FEATURES.evidence ? 'yes' : 'not yet'],
                       ['Turbo rounds', 'deployed: SOL, BTC, ETH and LINK feeds on Chainlink, run by a keeper', FEATURES.turbo ? 'yes' : 'not yet'],
-                      ['Parlays', 'deployed: a house pool of about 300 mUSDC from the admin', FEATURES.parlays ? 'yes' : 'not yet'],
+                      ['Multis', 'deployed: a house pool of about 300 mUSDC from the admin', FEATURES.parlays ? 'yes' : 'not yet'],
                     ]
               }
             />
@@ -1957,8 +1958,8 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
             {pm ? (
               <P muted>
                 Veiled&apos;s own markets, private creation, liquidity, bonded resolution, the committee, Turbo,
-                parlays, evidence pots and the AI resolver&apos;s votes are deployed on devnet, and turbo bets and
-                parlays are relayed like trades; the app switches them on one at a time, and the table above shows
+                multis, evidence pots and the AI resolver&apos;s votes are deployed on devnet, and turbo bets and
+                multis are relayed like trades; the app switches them on one at a time, and the table above shows
                 which are on. Governance proposals are not on Solana.
               </P>
             ) : (
@@ -1993,11 +1994,11 @@ npm run dev          # copies the circuit build (circuits/build) into public/zk 
                 <li><B>Trusted setup.</B> The proving key comes from a ceremony whose three contributions came from one party. See <A href="#circuit">Circuit</A>.</li>
                 <li><B>Resolution trust.</B> The committee is three keys the operator holds (quorum 2), so the operator can decide a disputed market. The AI resolver and the three team voters are keys the operator holds too: when no one else votes, an undisputed market is decided by those keys, and a disputed one by the committee. See <A href="#resolution">Resolution</A>.</li>
                 <li><B>The AI judge.</B> One key the operator runs, trusted for its forecasts only; its model call is not verified on chain. Every forecast is on chain before the outcome is known, with a receipt that is public from the cutoff. See <A href="#evidence">Evidence pots</A>.</li>
-                <li><B>Central roles.</B> The admin changes caps at once and fees or the screening key after the timelock, pauses deposits and venue trading, opens evidence pots, funds the parlay pool and approves its legs, and upgrades both programs. Some venue settings take effect at once, without the timelock: the creation fee (<C>set_creation_fee</C>, at most 100 mUSDC) and the parlay pool&apos;s settings and risk limits (<C>set_parlay_config</C>, <C>set_parlay_risk</C>). It cannot freeze withdrawals, take more than the capped fee, send fees anywhere but the Treasury, or spend notes.</li>
+                <li><B>Central roles.</B> The admin changes caps at once and fees or the screening key after the timelock, pauses deposits and venue trading, opens evidence pots, funds the multi pool and approves its legs, and upgrades both programs. Some venue settings take effect at once, without the timelock: the creation fee (<C>set_creation_fee</C>, at most 100 mUSDC) and the multi pool&apos;s settings and risk limits (<C>set_parlay_config</C>, <C>set_parlay_risk</C>). It cannot freeze withdrawals, take more than the capped fee, send fees anywhere but the Treasury, or spend notes.</li>
                 <li><B>One relayer.</B> If it is down, private actions wait. It pays the fees and cannot alter a trade.</li>
                 <li><B>Small anonymity set.</B> With few users, a position is hidden among few. The pool hides who trades, not when or how much. See <A href="#privacy">Privacy model</A>.</li>
                 <li><B>Screened exits.</B> The screening service can refuse a wallet&apos;s attestation, and with it that wallet&apos;s withdrawal.</li>
-                <li><B>The parlay house.</B> The parlay pool takes the other side of every ticket. Leg caps bound one ticket, and on devnet the open tickets on one market can pay at most 100% of its depth together (<C>leg_exposure_cap_bps</C> 10,000; tickets bought before the 5 December 2026 upgrade are not counted). A run of winning tickets across markets can still drain the pool down to what the 110% rule allows.</li>
+                <li><B>The multi house.</B> The multi pool takes the other side of every ticket. Leg caps bound one ticket, and on devnet the open tickets on one market can pay at most 100% of its depth together (<C>leg_exposure_cap_bps</C> 10,000; tickets bought before the 5 December 2026 upgrade are not counted). A run of winning tickets across markets can still drain the pool down to what the 110% rule allows.</li>
                 <li><B>Your note key.</B> It is derived from your wallet&apos;s signature. If you lose the wallet, you lose the notes.</li>
               </Bullets>
             )}

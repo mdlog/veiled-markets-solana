@@ -175,9 +175,9 @@ describe('positionLine: each type named as its Portfolio row names it', () => {
     expect(lost.name).toBe('Evidence stake on item 98765432…');
   });
 
-  it('a parlay ticket: "Parlay ticket", what it pays, Portfolio filtered to parlays, no market logo', () => {
+  it('a multi ticket: "Multi ticket", what it pays, Portfolio filtered to multis, no market logo', () => {
     expect(positionLine(PARLAY, sources())).toMatchObject({
-      type: 'parlays', tag: 'Parlay', pending: false, name: 'Parlay ticket', side: null, size: '5.00 USDC', value: null,
+      type: 'parlays', tag: 'Multi', pending: false, name: 'Multi ticket', side: null, size: '5.00 USDC', value: null,
       href: '/portfolio?type=parlays', thumb: null,
     });
   });
@@ -202,7 +202,7 @@ describe('positionLine while its name is read: a placeholder, never a wrong name
     }
   });
 
-  it('a parlay ticket needs no read', () => {
+  it('a multi ticket needs no read', () => {
     expect(positionLine(PARLAY, NOTHING_READ).pending).toBe(false);
   });
 
@@ -308,7 +308,7 @@ describe('only open positions are listed: a finished round or a resolved market 
     expect(lineStatus({ ...PMAMM_SHARE, side: 'yes' }, { ...src, pmamm: settledPm })).toBe('owed');
   });
 
-  it('launch pledges, LP, evidence stakes and parlay tickets stay listed', () => {
+  it('launch pledges, LP, evidence stakes and multi tickets stay listed', () => {
     for (const p of [LAUNCH, LP, EVIDENCE, PARLAY]) expect(lineStatus(p, src)).toBe('open');
   });
 

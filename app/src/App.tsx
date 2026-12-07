@@ -122,10 +122,12 @@ function App() {
           }
         />
 
-        {/* My Parlays Page: a venue feature, shown only when FEATURES.parlays is on */}
+        {/* My Multis (the program's parlays): a venue feature, shown only when FEATURES.parlays is on. The page was
+            /my-parlays until 7 Dec 2026; that address still leads here. */}
+        {FEATURES.parlays && <Route path="/my-parlays" element={<Navigate to="/my-multis" replace />} />}
         {FEATURES.parlays && (
           <Route
-            path="/my-parlays"
+            path="/my-multis"
             element={
               <ProtectedRoute>
                 <MyParlays />

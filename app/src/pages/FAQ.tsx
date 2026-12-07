@@ -79,7 +79,7 @@ const faqs: FAQItem[] = [
   {
     category: 'Trading',
     question: 'What fees are charged?',
-    answer: `${PMAMM ? `pm-AMM charges a 2% swap fee on the USDC side of every buy and sell, split between the pm-AMM DAO and the market’s creator.${VENUE ? VENUE_FEES : ''}` : VENUE_FEES.trim()}${FEATURES.turbo ? ' Turbo bets pay 0.5%.' : ''}${FEATURES.parlays ? ' A winning parlay pays 2% of its payout.' : ''} The relayer pays the Solana fees and the rent of two nullifier accounts for each private action and charges for them in USDC (0.01 to 0.2 mUSDC on devnet), paid to the Veiled Treasury; the program never lets it exceed 1 USDC.`,
+    answer: `${PMAMM ? `pm-AMM charges a 2% swap fee on the USDC side of every buy and sell, split between the pm-AMM DAO and the market’s creator.${VENUE ? VENUE_FEES : ''}` : VENUE_FEES.trim()}${FEATURES.turbo ? ' Turbo bets pay 0.5%.' : ''}${FEATURES.parlays ? ' A winning multi pays 2% of its payout.' : ''} The relayer pays the Solana fees and the rent of two nullifier accounts for each private action and charges for them in USDC (0.01 to 0.2 mUSDC on devnet), paid to the Veiled Treasury; the program never lets it exceed 1 USDC.`,
   },
   {
     category: 'Trading',
@@ -93,9 +93,9 @@ const faqs: FAQItem[] = [
   },
   {
     category: 'Trading',
-    question: 'Can I combine multiple markets into a parlay?',
+    question: 'Can I combine multiple markets into a multi?',
     on: FEATURES.parlays,
-    answer: 'Yes. A parlay combines 2 to 4 legs, each one outcome on a different one of Veiled’s own markets, and pays only if every leg wins. Only markets approved as parlay legs offer them. Each leg is priced from its market’s reserves at the start of the slot, at most 100× per leg and 1000× combined, and a winning ticket pays its potential payout minus a 2% fee from a parlay pool that must cover 110% of what open tickets can win. Placing and claiming are private actions through the pool; as with a trade, the legs and the amount are visible on chain. One losing leg loses the parlay. Track and claim your tickets on My Parlays, linked from Portfolio.',
+    answer: 'Yes. A multi (a parlay or an accumulator elsewhere) combines 2 to 4 legs, each one outcome on a different one of Veiled’s own markets, and pays only if every leg wins. Only markets approved as multi legs offer them. Each leg is priced from its market’s reserves at the start of the slot, at most 100× per leg and 1000× combined, and a winning ticket pays its potential payout minus a 2% fee from a multi pool that must cover 110% of what open tickets can win. Placing and claiming are private actions through the pool; as with a trade, the legs and the amount are visible on chain. One losing leg loses the multi. Track and claim your tickets on My Multis, linked from Portfolio.',
   },
   // Markets
   {

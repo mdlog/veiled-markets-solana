@@ -92,8 +92,8 @@ describe('PositionLineList', () => {
     expect(html).toContain('href="/portfolio?type=markets"');
   });
 
-  it('a parlay ticket: the ticket icon instead of a market logo, no side', () => {
-    const html = render(<PositionLineList lines={[line({ type: 'parlays', tag: 'Parlay', name: 'Parlay ticket', side: null, tone: null, value: null, thumb: null, href: '/portfolio?type=parlays' })]} />);
+  it('a multi ticket: the ticket icon instead of a market logo, no side', () => {
+    const html = render(<PositionLineList lines={[line({ type: 'parlays', tag: 'Multi', name: 'Multi ticket', side: null, tone: null, value: null, thumb: null, href: '/portfolio?type=parlays' })]} />);
     expect(html).not.toContain('<img');
     expect(html).toContain('lucide-ticket');
     expect(html).toContain('href="/portfolio?type=parlays"');

@@ -57,7 +57,7 @@ describe('historyType by action', () => {
     for (const kind of ['evidence_commit', 'evidence_claim', 'evidence_advance'] as const) expect(historyType({ kind, evidence: true })).toBe('evidence');
   });
 
-  it('parlays: a ticket bought and claimed', () => {
+  it('multis: a ticket bought and claimed', () => {
     for (const kind of ['parlay_buy', 'parlay_claim'] as const) expect(historyType({ kind, parlay: true })).toBe('parlays');
   });
 });
@@ -77,7 +77,7 @@ describe('historyType: the flags win over the action', () => {
     }
   });
 
-  it('the turbo, evidence and parlay flags each name their type, whatever the action', () => {
+  it('the turbo, evidence and multi flags each name their type, whatever the action', () => {
     for (const kind of KINDS) {
       expect(historyType({ kind, turbo: true })).toBe('turbo');
       expect(historyType({ kind, evidence: true })).toBe('evidence');
@@ -256,7 +256,7 @@ describe('the types of the entries a scan finds', () => {
   };
   const usdc = (amount: bigint): Note => ({ kind: KIND.USDC, asset: USDC_ASSET, amount });
 
-  it('a deposit, a launch pledge and its exit, a turbo bet, an evidence stake, a parlay, a venue buy and a market opened', () => {
+  it('a deposit, a launch pledge and its exit, a turbo bet, an evidence stake, a multi, a venue buy and a market opened', () => {
     const ID = 4_009_151_831_334_233_383n;
     const { launch, market } = launchAddresses(ID);
     const ROUND = 'Fg6PaFpoGXkYsidMpWTK6W2BeZ7FEfcYkg476zPFsLnS';

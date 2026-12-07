@@ -60,20 +60,20 @@ const views = {
     renderToStaticMarkup(<MarketRow market={m} index={0} onClick={() => {}} parlayMode selectedParlayOutcome={selected} />),
 };
 
-describe.each(Object.entries(views))('%s in Parlay Mode', (_name, render) => {
+describe.each(Object.entries(views))('%s in Multi Mode', (_name, render) => {
   it('offers the outcomes of an approved, open market as legs', () => {
     const html = render(market());
     expect(html).toContain('implied');
     expect(html).not.toContain(PARLAY_LEG_NOT_APPROVED);
   });
 
-  it('says a market the owner has not approved is not open for parlays, with no outcome to tap', () => {
+  it('says a market the owner has not approved is not open for multis, with no outcome to tap', () => {
     const html = render(market({ parlayLeg: false }));
     expect(html).toContain(PARLAY_LEG_NOT_APPROVED);
     expect(html).not.toContain('implied');
   });
 
-  it('says a closed market cannot join a new parlay, with no outcome to tap', () => {
+  it('says a closed market cannot join a new multi, with no outcome to tap', () => {
     const html = render(market({ status: 3 }));
     expect(html).toContain(PARLAY_LEG_CLOSED);
     expect(html).not.toContain('implied');

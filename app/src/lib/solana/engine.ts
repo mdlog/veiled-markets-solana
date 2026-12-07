@@ -1246,12 +1246,12 @@ export class SdkEngine {
         throw toDataError(e, '/v1/venue/parlay/quote');
       });
       if (!q.ok || !q.out_amount || !q.relayer_fee || !q.min_payout || !q.payout) {
-        throw new DataError('relayer-refused', VENUE_REFUSAL_TEXT[q.refusal ?? ''] ?? 'The venue would refuse this parlay now.', `${q.refusal ?? 'No relayer quote'}. Nothing was spent.`);
+        throw new DataError('relayer-refused', VENUE_REFUSAL_TEXT[q.refusal ?? ''] ?? 'The venue would refuse this multi now.', `${q.refusal ?? 'No relayer quote'}. Nothing was spent.`);
       }
       const fee = feeFor(BigInt(q.relayer_fee), 0n, cfg);
       const parts = partsFor(a.snapshot.notes, KIND.USDC, USDC_ASSET, 0, BigInt(q.out_amount));
       if (parts.length > 1) {
-        throw new DataError('note-fragmented', 'A parlay is one private action, and your balance is split over more notes than one action can combine.', 'Make a smaller trade first to combine notes, or lower the stake.');
+        throw new DataError('note-fragmented', 'A multi is one private action, and your balance is split over more notes than one action can combine.', 'Make a smaller trade first to combine notes, or lower the stake.');
       }
       const part = parts[0] as Part<OwnedNote>;
       let plan: TransactPlan;
@@ -1280,7 +1280,7 @@ export class SdkEngine {
         planError(e);
       }
       const ticket = plan.parlay;
-      if (!ticket) throw new DataError('unknown', 'The planner did not derive a ticket for this parlay.');
+      if (!ticket) throw new DataError('unknown', 'The planner did not derive a ticket for this multi.');
       const r = await this.proveRelay(
         plan,
         (args, current) => ({
@@ -1305,7 +1305,7 @@ export class SdkEngine {
     const assetId = BigInt(t.assetId);
     const notes = a.snapshot.notes.filter((n) => n.kind === KIND.PARLAY && n.asset === assetId && n.status !== 'spent' && n.amount > 0n);
     const total = notes.reduce((s, n) => s + n.amount, 0n);
-    if (!notes.length) throw new DataError('insufficient-balance', 'The private ticket for this parlay is not in this wallet, or it was already claimed.');
+    if (!notes.length) throw new DataError('insufficient-balance', 'The private ticket for this multi is not in this wallet, or it was already claimed.');
     const parts = partsFor(a.snapshot.notes, KIND.PARLAY, assetId, 0, total);
     if (parts.length > 1) throw new DataError('note-fragmented', 'This ticket is split over notes in different trees.', 'A claim spends the whole ticket in one action.');
     const part = parts[0] as Part<OwnedNote>;
@@ -1531,7 +1531,7 @@ export function launchFootprint(a: Pick<LaunchInput, 'action' | 'launch' | 'side
 /** The footprint of a parlay buy or claim. */
 export function parlayFootprint(action: 'buy' | 'claim', relayer: string, amount: bigint, legs: number): FootprintLine[] {
   return [
-    { label: 'Transaction', value: action === 'buy' ? `Veiled pool bought a ${legs}-leg parlay ticket for ${usdc(Number(amount))}` : 'Veiled pool claimed a parlay ticket' },
+    { label: 'Transaction', value: action === 'buy' ? `Veiled pool bought a ${legs}-leg multi ticket for ${usdc(Number(amount))}` : 'Veiled pool claimed a multi ticket' },
     { label: 'Signed and paid by', value: `${relayer.length > 20 ? short(relayer) : relayer} (Veiled relayer)`, mono: true },
     { label: 'Your wallet', value: 'Not in this transaction' },
   ];
