@@ -477,6 +477,8 @@ async function shortSpec(): Promise<Spec> {
     resolutionSource: `https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=60&start=${at}&end=${at + 600n}`,
     closeTs: close,
     resolutionDeadline: at + 4n * 3_600n,
+    // The candle is complete a minute after it starts: no AI or team vote before then.
+    decidesAt: `${new Date(Number(at + 60n) * 1000).toISOString().slice(0, 19)}Z`,
   };
 }
 
