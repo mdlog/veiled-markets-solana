@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'vitest';
 import {
-  judgeEvidence, normalizeForecast, openingForecast, parseForecastRequest, parseJudgeRequest, parseVoteRequest, teamVoteDecision, voteDecision, VOTE_MIN_CONFIDENCE,
-  type JudgeInput, type ReadSource, type VoteInput,
+  finalAtOf, judgeEvidence, normalizeForecast, openingForecast, parseForecastRequest, parseJudgeRequest, parseVoteRequest, teamVoteDecision, voteDecision, VOTE_MIN_CONFIDENCE,
+  VOTE_SCHEMA, type JudgeInput, type ReadSource, type VoteInput,
 } from '../src/evidence-ai.js';
 import { buildMessageParams } from '../src/anthropic-model.js';
 import { InvalidRequest, ModelFailure, type ModelCall, type ModelRequest } from '../src/market-ai.js';
@@ -41,6 +41,8 @@ function fakeModel(answers: unknown[]): ModelCall & { calls: ModelRequest[] } {
   f.calls = calls;
   return f;
 }
+/** The two facts a vote answer states before its outcome (VOTE_SCHEMA), with a time already past at NOW. */
+const FACTS = { source_shows: 'Press release: the deposit facility rate is lowered by 25 basis points.', final_at: '2026-12-02T13:15:00Z' };
 const pages: Record<string, string> = {
   'https://example.org/poll': 'Reuters poll text: 41 of 45 economists expect a cut.',
   'https://www.ecb.europa.eu/press/pr/html/index.en.html': 'Press release 17 December 2026: the Governing Council decided to lower the deposit facility rate by 25 basis points.',
@@ -201,7 +203,7 @@ describe('openingForecast (POST /forecast)', () => {
 
 describe('voteDecision', () => {
   test('reads the resolution source and the revealed evidence, and answers an outcome with a confidence', async () => {
-    const model = fakeModel([{ outcome: 1, confidence: 0.97, reasoning: 'The press release states a 25 bp cut.' }]);
+    const model = fakeModel([{ ...FACTS, outcome: 1, confidence: 0.97, reasoning: 'The press release states a 25 bp cut.' }]);
     const input: VoteInput = { market: MARKET, evidence: [{ ...EARLIER[0]!, verdict: 1 }], now: NOW };
     const d = await voteDecision(input, { model, read, modelName: 'm' });
     assert.ok(model.calls[0]!.user.includes('lower the deposit facility rate by 25 basis points'));
@@ -247,15 +249,136 @@ describe('both votes wait while the result can still change', () => {
     const team = fakeModel([{ outcome: 0, confidence: 0.4, reasoning: 'r' }]);
     await teamVoteDecision({ market: ziurs, now: NOW }, { model: team, read: stale, modelName: 'm' });
     for (const m of [ai, team]) assert.ok(m.calls[0]!.user.includes('The newest date written in the source text is 2022-11-08'));
-    const fresh = fakeModel([{ outcome: 1, confidence: 0.97, reasoning: 'r' }]);
+    const fresh = fakeModel([{ ...FACTS, outcome: 1, confidence: 0.97, reasoning: 'r' }]);
     await voteDecision({ market: MARKET, evidence: [], now: NOW }, { model: fresh, read, modelName: 'm' });
     assert.ok(!fresh.calls[0]!.user.includes('newest date'));
   });
 });
 
+// 7 Dec 2026, market 5701732483348338111 (Rhine at Kaub, the 12:00 UTC measurement): at 11:30 UTC the AI answered
+// outcome 2 at confidence 0.97, and its own explanation ended "the answer should be 0 because the deciding figure is
+// not published and the time has not passed". The answer's fields were written outcome first, so the number was
+// given before the source was looked at, and nothing compared the answer with the clock. The vote was cast.
+describe('a vote waits until its result is final', () => {
+  const rhine = {
+    ...MARKET,
+    id: '5701732483348338111',
+    question: 'Will the Rhine at Kaub read below 85 cm at 12:00 UTC on 7 December 2026?',
+    rules: 'Resolves Yes if the water level (W) of gauge KAUB is below 85 cm in the measurement for 12:00 UTC (13:00+01:00) on 7 December 2026, else No.',
+    closeTs: Date.parse('2026-12-07T06:00:00Z') / 1000,
+    resolutionDeadline: Date.parse('2026-12-08T06:00:00Z') / 1000,
+  };
+  const EARLY = '2026-12-07T11:30:24.641Z';
+  const LATER = '2026-12-07T12:32:14.000Z';
+  const answer = (over: Record<string, unknown> = {}) => ({
+    source_shows: 'none: the newest entry is 2026-12-07T12:15:00+01:00, 90 cm',
+    final_at: '2026-12-07T12:00:00Z',
+    outcome: 2,
+    confidence: 0.97,
+    reasoning: 'The level has been steady at 89 to 90 cm.',
+    ...over,
+  });
+  const runs = [
+    (now: string, a: unknown, lastCall = false) => voteDecision({ market: rhine, evidence: [], now, ...(lastCall ? { lastCall } : {}) }, { model: fakeModel([a]), read, modelName: 'm' }),
+    (now: string, a: unknown, lastCall = false) => teamVoteDecision({ market: rhine, now, ...(lastCall ? { lastCall } : {}) }, { model: fakeModel([a]), read, modelName: 'm' }),
+  ];
+
+  test('the answer is written facts first: what the source shows and from when the result is final, then the outcome', () => {
+    const order = ['source_shows', 'final_at', 'outcome', 'confidence', 'reasoning'];
+    assert.deepEqual(Object.keys(VOTE_SCHEMA.properties as object), order);
+    assert.deepEqual(VOTE_SCHEMA.required, order);
+  });
+
+  test('an outcome given before the time the rules name is not a vote: both readings answer 0 and say why', async () => {
+    for (const run of runs) {
+      const d = await run(EARLY, answer());
+      assert.equal(d.outcome, 0);
+      assert.equal(d.confidence, 0.97);
+      assert.match(d.held ?? '', /final only from 2026-12-07T12:00:00\.000Z/);
+      assert.ok(d.held!.includes(EARLY));
+      assert.equal(d.finalAt, '2026-12-07T12:00:00Z');
+      assert.equal(d.sourceShows, 'none: the newest entry is 2026-12-07T12:15:00+01:00, 90 cm');
+      // The same time written with its offset.
+      assert.equal((await run(EARLY, answer({ final_at: '2026-12-07T13:00:00+01:00' }))).outcome, 0);
+    }
+  });
+
+  test('once that time has passed the same answer is a vote', async () => {
+    for (const run of runs) {
+      const d = await run(LATER, answer({ source_shows: '2026-12-07T13:00:00+01:00: 89 cm' }));
+      assert.equal(d.outcome, 2);
+      assert.equal(d.held, undefined);
+    }
+  });
+
+  test('rules that name no time ("none") do not hold a vote; a final_at that is not a time does', async () => {
+    for (const run of runs) {
+      assert.equal((await run(EARLY, answer({ final_at: 'none' }))).outcome, 2);
+      for (const final_at of ['soon', 'after the 12:00 measurement', '']) {
+        const d = await run(EARLY, answer({ final_at }));
+        assert.equal(d.outcome, 0, final_at);
+        assert.match(d.held ?? '', /did not say from when the result is final/);
+      }
+    }
+  });
+
+  test('an outcome without the two facts is a model failure; an answer of 0 needs neither', async () => {
+    for (const run of runs) {
+      await assert.rejects(run(LATER, { outcome: 2, confidence: 0.97, reasoning: 'r' }), ModelFailure);
+      await assert.rejects(run(LATER, answer({ source_shows: 7 })), ModelFailure);
+      const d = await run(EARLY, { outcome: 0, confidence: 0.3, reasoning: 'Not published yet.' });
+      assert.deepEqual({ outcome: d.outcome, held: d.held }, { outcome: 0, held: undefined });
+    }
+  });
+
+  test('the last call decides on the source as it stands at the deadline, but still waits for a time before it', async () => {
+    const lastCall = '2026-12-08T04:00:00.000Z'; // two hours before the resolution deadline
+    for (const run of runs) {
+      // "If none is published by the deadline, No": final at the deadline, which the last call stands in for.
+      assert.equal((await run(lastCall, answer({ final_at: '2026-12-08T06:00:00Z' }), true)).outcome, 2);
+      // Outside the last call the same answer waits.
+      assert.equal((await run(lastCall, answer({ final_at: '2026-12-08T06:00:00Z' }))).outcome, 0);
+      // A measurement still ahead, before the deadline: the keeper asks again in five minutes.
+      const d = await run(lastCall, answer({ final_at: '2026-12-08T05:00:00Z' }), true);
+      assert.equal(d.outcome, 0);
+      assert.match(d.held ?? '', /final only from 2026-12-08T05:00:00\.000Z/);
+      // A final_at that is not a time does not block the last call: there is no later reading to wait for.
+      assert.equal((await run(lastCall, answer({ final_at: 'soon' }), true)).outcome, 2);
+    }
+  });
+
+  test('both prompts ask for the two facts first and rule out a trend or an earlier figure', async () => {
+    const ai = fakeModel([answer()]);
+    await voteDecision({ market: rhine, evidence: [], now: LATER }, { model: ai, read, modelName: 'm' });
+    const team = fakeModel([answer()]);
+    await teamVoteDecision({ market: rhine, now: LATER }, { model: team, read, modelName: 'm' });
+    for (const m of [ai, team]) {
+      assert.ok(m.calls[0]!.system.includes('First state the two facts the answer rests on'));
+      assert.ok(m.calls[0]!.system.includes('never from a trend, a forecast or an earlier figure'));
+      assert.equal(m.calls[0]!.schema, VOTE_SCHEMA);
+    }
+  });
+
+  test('final_at is read as a time in UTC; a date alone is final when that day is over', () => {
+    const iso = (v: string) => { const t = finalAtOf(v); return t instanceof Date ? t.toISOString() : t; };
+    assert.equal(iso('2026-12-07T12:00:00Z'), '2026-12-07T12:00:00.000Z');
+    assert.equal(iso(' 2026-12-07T13:00:00+01:00 '), '2026-12-07T12:00:00.000Z');
+    assert.equal(iso('2026-12-07T12:00Z'), '2026-12-07T12:00:00.000Z');
+    assert.equal(iso('2026-12-07T12:00:00'), '2026-12-07T12:00:00.000Z');
+    assert.equal(iso('2026-12-07 12:00:00 UTC'), '2026-12-07T12:00:00.000Z');
+    assert.equal(iso('2026-12-07'), '2026-12-08T00:00:00.000Z');
+    assert.equal(iso('none'), null);
+    assert.equal(iso('None.'), null);
+    assert.equal(iso(''), 'unclear');
+    assert.equal(iso('soon'), 'unclear');
+    assert.equal(iso('2026-13-40T12:00:00Z'), 'unclear');
+    assert.equal(iso('12:00 UTC on 7 December 2026'), 'unclear');
+  });
+});
+
 describe('teamVoteDecision', () => {
   test('reads the source and the rules only: no evidence, no other vote, and a prompt of its own that waits for the times the rules name', async () => {
-    const model = fakeModel([{ outcome: 1, confidence: 0.96, reasoning: 'The press release states a 25 bp cut.' }]);
+    const model = fakeModel([{ ...FACTS, outcome: 1, confidence: 0.96, reasoning: 'The press release states a 25 bp cut.' }]);
     const d = await teamVoteDecision({ market: MARKET, now: NOW }, { model, read, modelName: 'm' });
     const call = model.calls[0]!;
     assert.ok(call.user.includes('lower the deposit facility rate by 25 basis points'));
@@ -265,7 +388,7 @@ describe('teamVoteDecision', () => {
     assert.deepEqual({ outcome: d.outcome, confidence: d.confidence }, { outcome: 1, confidence: 0.96 });
     assert.deepEqual(d.sources, [{ url: MARKET.source, sha256: 'ab'.repeat(32), fetchedAt: NOW }]);
     // Its prompt hash is not the AI resolver's.
-    const ai = fakeModel([{ outcome: 1, confidence: 0.96, reasoning: 'r' }]);
+    const ai = fakeModel([{ ...FACTS, outcome: 1, confidence: 0.96, reasoning: 'r' }]);
     const v = await voteDecision({ market: MARKET, evidence: [], now: NOW }, { model: ai, read, modelName: 'm' });
     assert.notEqual(v.promptSha256[0], d.promptSha256[0]);
   });
@@ -278,11 +401,11 @@ describe('the last call', () => {
       (lastCall: boolean, model: ReturnType<typeof fakeModel>) => voteDecision({ market, evidence: [], now: NOW, ...(lastCall ? { lastCall } : {}) }, { model, read, modelName: 'm' }),
       (lastCall: boolean, model: ReturnType<typeof fakeModel>) => teamVoteDecision({ market, now: NOW, ...(lastCall ? { lastCall } : {}) }, { model, read, modelName: 'm' }),
     ]) {
-      const on = fakeModel([{ outcome: 2, confidence: 0.95, reasoning: 'r' }]);
+      const on = fakeModel([{ ...FACTS, outcome: 2, confidence: 0.95, reasoning: 'r' }]);
       await run(true, on);
       assert.ok(on.calls[0]!.user.includes('This is the last call'));
       assert.ok(on.calls[0]!.user.includes('2026-12-20T00:00:00.000Z'));
-      const off = fakeModel([{ outcome: 2, confidence: 0.95, reasoning: 'r' }]);
+      const off = fakeModel([{ ...FACTS, outcome: 2, confidence: 0.95, reasoning: 'r' }]);
       await run(false, off);
       assert.ok(!off.calls[0]!.user.includes('last call'));
     }
@@ -496,7 +619,7 @@ describe('attached files and the 6,000-character note', () => {
     const model = twoAnswers();
     await judgeEvidence(judgeInput({ earlier: [{ ...EARLIER[0]!, files: [ref] }] }), { model, read, modelName: 'm' });
     for (const c of model.calls) assert.ok(c.user.includes('Files (named only, not shown): old.csv (text/csv)'));
-    const vote = fakeModel([{ outcome: 1, confidence: 0.95, reasoning: 'r' }]);
+    const vote = fakeModel([{ ...FACTS, outcome: 1, confidence: 0.95, reasoning: 'r' }]);
     await voteDecision({ market: MARKET, evidence: [{ ...EARLIER[0]!, verdict: 1, files: [ref] }], now: NOW }, { model: vote, read, modelName: 'm' });
     assert.ok(vote.calls[0]!.user.includes('Files (named only, not shown): old.csv (text/csv)\nVerdict: 1'));
     assert.ok(!('attachments' in vote.calls[0]!));
@@ -557,7 +680,7 @@ describe('POST /internal/judge and /internal/vote-decision', () => {
     const model = fakeModel([
       { probabilities: [60, 40], reasoning: 'r1' },
       { verdict: 'new', duplicate_of: -1, probabilities: [75, 25], reasoning: 'r2' },
-      { outcome: 1, confidence: 0.95, reasoning: 'r3' },
+      { ...FACTS, outcome: 1, confidence: 0.95, reasoning: 'r3' },
     ]);
     const on = await start(cfg({ internalToken: TOKEN, apiKey: 'k' }), { evidenceModel: model, readSource: read });
     try {
@@ -584,6 +707,26 @@ describe('POST /internal/judge and /internal/vote-decision', () => {
       await on.close();
     }
   });
+
+  test('an outcome given before its time comes back over both routes as 0 with the reason: the keeper casts nothing', async () => {
+    const early = { ...FACTS, final_at: '2026-12-03T12:00:00Z', outcome: 2, confidence: 0.97, reasoning: 'The trend points to No.' };
+    const on = await start(cfg({ internalToken: TOKEN, apiKey: 'k' }), { evidenceModel: fakeModel([early, early]), readSource: read });
+    try {
+      for (const [path, body] of [
+        ['/internal/vote-decision', { market: MARKET, evidence: [], now: NOW }],
+        ['/internal/team-vote-decision', { market: MARKET, now: NOW }],
+      ] as const) {
+        const r = await on.request(path, body, { 'x-internal-token': TOKEN });
+        assert.equal(r.status, 200);
+        const d = JSON.parse(r.body);
+        assert.equal(d.outcome, 0);
+        assert.equal(d.held, `The result is final only from 2026-12-03T12:00:00.000Z, after the current time (${NOW}).`);
+        assert.equal(d.finalAt, '2026-12-03T12:00:00Z');
+      }
+    } finally {
+      await on.close();
+    }
+  });
 });
 
 describe('body limits', () => {
@@ -593,7 +736,7 @@ describe('body limits', () => {
     const model = fakeModel([
       { probabilities: [60, 40], reasoning: 'r1' },
       { verdict: 'unverifiable', duplicate_of: -1, probabilities: [60, 40], reasoning: 'r2' },
-      { outcome: 1, confidence: 0.95, reasoning: 'r3' },
+      { ...FACTS, outcome: 1, confidence: 0.95, reasoning: 'r3' },
     ]);
     const on = await start(cfg({ internalToken: TOKEN, apiKey: 'k' }), { evidenceModel: model, readSource: read });
     try {

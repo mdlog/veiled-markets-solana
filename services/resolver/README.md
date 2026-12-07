@@ -38,6 +38,13 @@ Internal routes (header `x-internal-token`, one shared limiter; 503 without a to
   network failure is not retried this way
 - `POST /internal/team-vote-decision` — the keeper's team voters: `{ market, now }` (evidence, if sent, is dropped),
   read with a prompt of its own that answers 0 while the result can still change before the times the rules name.
+  Both vote routes answer `{ outcome, confidence, reasoning, sourceShows, finalAt, held? }`. The model states two
+  facts before its outcome: what the source shows (`sourceShows`) and the time from which the result is final under
+  the rules (`finalAt`, ISO 8601 UTC or "none"). The route compares that time with `now`: an outcome whose time has
+  not passed comes back as `outcome: 0` with the reason in `held`, so the keeper casts nothing and asks again. Until
+  7 Dec 2026 the answer was written outcome first and nothing checked it against the clock: on the Rhine market the
+  AI voted half an hour before the measurement its rules name (a replay of that reading voted early 12 times in 12
+  with the old answer shape, 0 times in 12 with this one).
   With `lastCall: true` (the keeper's last 3 hours before the resolution deadline) both vote routes add a note: no later
   reading, decide on the source as it stands
 - `POST /internal/standards` — the API's market standards check, `{ question, rules, source, outcomes }` →
