@@ -43,6 +43,7 @@ import {
   checkEvidenceFileList,
   checkEvidenceInput,
   duplicateOfReceipt,
+  judgeSupport,
   evidenceDue,
   evidenceFileHref,
   evidenceFileName,
@@ -576,10 +577,44 @@ describe('what each verdict means, in one line under the item', () => {
     expect(VERDICT_HELP[1]).not.toMatch(/did not move/);
   });
 
-  it('names the three ways an item cannot be checked: no date, links that do not back it, content that never arrived', () => {
+  it('names the three ways an item cannot be checked: no date, no linked page that holds it, content that never arrived', () => {
     expect(VERDICT_HELP[3]).toMatch(/date/);
-    expect(VERDICT_HELP[3]).toMatch(/links/);
+    expect(VERDICT_HELP[3]).toMatch(/no page it links to holds it/);
     expect(VERDICT_HELP[3]).toMatch(/never reached/);
+  });
+
+  it('says what "new" rests on (a page the item links to), and that a duplicate may be of the market’s own source', () => {
+    expect(VERDICT_HELP[1]).toMatch(/found the claim in a page the item links to/);
+    expect(VERDICT_HELP[2]).toMatch(/An earlier item, or the market’s own resolution source, already said this/);
+  });
+});
+
+describe('judgeSupport: the page and the characters an accepted item rests on, from its public receipt', () => {
+  const head = { hash: 'ab'.repeat(32), kind: 'evidence' as const, marketId: '3046565608907295194', revealAt: 1_796_283_000 };
+  const whole = (answer: Record<string, unknown>) => ({
+    ...head, redacted: false as const,
+    receipt: {
+      v: 1 as const, kind: 'evidence' as const, market: head.marketId, index: 4, model: 'm', promptSha256: [], sources: [], revealAt: head.revealAt,
+      answer: { verdict: 1, pRefresh: [5000, 5000], pAfter: [6600, 3400], duplicateOf: null, contentStatus: 'ok', refresh: { reasoning: 'r' }, item: { reasoning: 'i' }, ...answer },
+    },
+  });
+  const support = { url: 'https://www.swpc.noaa.gov/text/3-day-forecast.txt', quote: ' The greatest expected 3 hr Kp for Dec 07-Dec 09 2026 is 3.67 ' };
+
+  it('gives the host (without www), the link and the quote', () => {
+    expect(judgeSupport(whole({ support }) as never)).toEqual({
+      url: support.url, host: 'swpc.noaa.gov', quote: 'The greatest expected 3 hr Kp for Dec 07-Dec 09 2026 is 3.67',
+    });
+  });
+
+  it('is null before the cutoff, for a receipt without it, for another verdict, and for anything but an http(s) page', () => {
+    expect(judgeSupport(null)).toBeNull();
+    expect(judgeSupport({ ...head, redacted: true, index: 0, verdict: 1, pRefresh: [5000, 5000], pAfter: [6600, 3400], duplicateOf: null })).toBeNull();
+    expect(judgeSupport(whole({}) as never)).toBeNull();
+    expect(judgeSupport(whole({ support, verdict: 3 }) as never)).toBeNull();
+    expect(judgeSupport(whole({ support: { ...support, quote: '  ' } }) as never)).toBeNull();
+    expect(judgeSupport(whole({ support: { ...support, url: 'javascript:alert(1)' } }) as never)).toBeNull();
+    expect(judgeSupport(whole({ support: { ...support, url: 'not a url' } }) as never)).toBeNull();
+    expect(judgeSupport(whole({ support: { url: 5, quote: 'q' } }) as never)).toBeNull();
   });
 });
 

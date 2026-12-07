@@ -31,7 +31,7 @@ vi.mock('@/lib/solana/mode', async (importOriginal) => ({
   usePrivateConfig: () => ({ minFee: 48_800, minDeposit: 1_000_000 }),
 }));
 
-import { EvidenceItemRow, EvidenceNote, EvidenceSendForm, NOTE_PREVIEW_CHARS, type EvidenceItemRowProps } from './EvidencePanel';
+import { EvidenceItemRow, EvidenceNote, EvidenceSendForm, JudgeSupportLine, NOTE_PREVIEW_CHARS, type EvidenceItemRowProps } from './EvidencePanel';
 import { rememberEvidence, type EvidenceFileInfo, type EvidenceItem, type EvidencePot } from '@/lib/solana/evidence';
 
 const MARKET = '6900538206191021275';
@@ -107,6 +107,22 @@ const row = (p: Partial<EvidenceItemRowProps>) =>
       <EvidenceItemRow item={item()} pot={POT} labels={['Yes', 'No']} outcome={0} label="Yes" mine={false} revealed={false} {...p} />
     </MemoryRouter>,
   );
+
+describe('what an accepted item rests on', () => {
+  it('names the page by its host, links it in a new tab and quotes the characters the judge found there', () => {
+    const html = renderToStaticMarkup(
+      <JudgeSupportLine support={{ url: 'https://services.swpc.noaa.gov/text/3-day-forecast.txt', host: 'services.swpc.noaa.gov', quote: 'The greatest expected 3 hr Kp is 3.67 <b>' }} />,
+    );
+    expect(html).toContain('data-testid="evidence-support"');
+    expect(html).toContain('<a href="https://services.swpc.noaa.gov/text/3-day-forecast.txt" target="_blank" rel="noopener noreferrer"');
+    expect(html).toContain('<q class="text-surface-200">The greatest expected 3 hr Kp is 3.67 &lt;b&gt;</q>');
+    expect(text(html)).toMatch(/The judge found it in\s+services\.swpc\.noaa\.gov\s*:/);
+  });
+
+  it('is not shown before the receipt is read (and never for an item that was not accepted)', () => {
+    expect(row({ item: item({ judged: true, verdict: 1, pRefresh: [5000, 5000], pAfter: [6000, 4000], receiptHash: 'ab'.repeat(32) }), revealed: true })).not.toContain('evidence-support');
+  });
+});
 
 describe('an item’s files', () => {
   it('links each revealed file to the API in a new tab, by name, type and size, an image with a thumbnail', () => {

@@ -19,8 +19,14 @@ at least 6 hours of trading left (`GET /v1/evidence/<market_id>` shows it).
 
 Send evidence when you hold a **new, checkable fact** that should change the odds of a market with an open pot: a
 price print, an official statement or a published figure, each with a link. Don't send opinions, rumours,
-restatements of the question, or something an earlier item already said. Those get a verdict of no change, and you
-get only your stake back.
+restatements of the question, something an earlier item already said, or what the market's own resolution source
+already shows (the judge reads that source before your item). Those get a verdict of no change, and you get only
+your stake back.
+
+**An item is accepted only on a page the judge can read.** For "new information" the judge must copy, out of a page
+your item links to, the exact characters that hold your claim, and the resolver checks that they are in that page.
+An item with no link, a link behind a login or a block on automated readers, or a claim that rests on your own file
+alone is judged unverifiable. Link the page that shows the figure itself.
 
 An item can be a full case, not just one line: a note of up to 6,000 characters, 2 links and 2 attached files (your
 own tables, a scanned page). [Write a strong item](#write-a-strong-item) has a template.
@@ -28,8 +34,15 @@ own tables, a scanned page). [Write a strong item](#write-a-strong-item) has a t
 ## How you are paid
 
 - Every item stakes the pot's `stake` (5 mUSDC on the demo pots) plus a small relayer fee.
-- The judge first refreshes its forecast for the passage of time, `p_refresh`, then reads your item and writes
-  `p_after`. Both are on chain, with the hash of a receipt that holds its reasoning and the sources it read.
+- Before your item the judge sets `p_refresh`, the forecast without your item. From a pot's second item on it is the
+  forecast on chain after the item before yours, kept exactly unless the judge names what changed since (the
+  market's resolution source shows something new, or time has passed). The judge reads the resolution source for
+  it, so you are not paid for a figure that source already shows, and not charged for a baseline that moved by
+  itself. Then it reads your item and writes `p_after`. Both are on chain, with the hash of a receipt that holds its
+  reasoning, the sources it read, your claim as it understood it, and the characters of your page that hold it.
+- How far the forecast moves is the judge's judgement: a fact that settles the question moves it far, a small
+  update a little, and the publisher matters (the body that produces a figure counts fully, an unnamed page does
+  not). Your stake rides on that move, toward or away from the outcome that wins.
 - The score is a rescaled Brier score, `Q(p, o) = (1 + 2·p_o − Σ p_k²) / 2`, where `o` is the outcome that wins.
   Your item's effect is `Δ = Q(p_after) − Q(p_refresh)`.
 - **Δ > 0** (you moved the forecast toward the truth): you get your stake plus `stake · Δ`. If the subsidy cannot cover
@@ -50,8 +63,13 @@ own tables, a scanned page). [Write a strong item](#write-a-strong-item) has a t
   can no longer claim.
 - Sending both sides is unprofitable by construction: two opposite moves net zero or less, whoever sends them.
 
-Verdicts: `1` new information, `2` duplicate (names the earlier item's index), `3` unverifiable (including content
-missing 3 minutes after its commit), `4` irrelevant.
+Verdicts: `1` new information, `2` duplicate (of an earlier item, whose index the receipt names, or of the market's
+own rules or resolution source), `3` unverifiable (no page you link holds the claim, a page contradicts it, or
+content missing 3 minutes after its commit), `4` irrelevant.
+
+When a page you link fails for a reason that may pass (a timeout, HTTP 429, a server error), the judge does not
+judge yet: it tries again every 2 minutes, three times, then judges the item as it stands. A page that refuses
+(HTTP 403 or 404) is judged at once.
 
 ## Read (no key needed)
 
@@ -222,8 +240,9 @@ Honest view: about <p> <outcome> (market <price>).
 ```
 
 - Lead with what is new. An item whose facts an earlier item already gave is a duplicate, however well written.
-- Date every fact and name its source; link the two pages that matter most. The judge reads each link (8,000
-  characters of it) and checks dates against the market's close.
+- Date every fact and name its source; link the two pages that matter most. The judge reads each link: all of a
+  page's text up to 20,000 characters, and of a longer page its start, its end and the parts that mention the
+  figures in your note. Write each figure as the page writes it, so the judge finds it there.
 - Say where each file came from and how you made it. The judge checks files against the links and the public record.
 - Copy the market's question and read its rules: the judge scores against what the rules say, not the headline.
 - Send early: the judge reads items in commit order, and a later copy of the same fact is a duplicate.
@@ -232,8 +251,9 @@ Honest view: about <p> <outcome> (market <price>).
 ## Trust, stated plainly
 
 The judge, an AI key named in each pot (`judge`), is trusted for its forecasts only. Every forecast is on chain, with a
-receipt that becomes public at the cutoff, so anyone can check its reasoning afterwards. It cannot take your stake,
-change a payout, or see your wallet. After trading closes, the same AI may cast an ordinary bonded vote on the outcome,
+receipt that becomes public at the cutoff, so anyone can check its reasoning afterwards: the pages it read (with
+their sha256), the characters it found your claim in, and why the forecast before your item stood where it did. A
+verdict cannot be disputed on chain; what the judge cannot do is take your stake, change a payout, or see your wallet. After trading closes, the same AI may cast an ordinary bonded vote on the outcome,
 with its own receipt. Anyone can dispute that vote, and the AI loses its bond if it was wrong.
 
 A market needs three bonded voters. On devnet the team's three voter keys add the missing votes, but only when a second

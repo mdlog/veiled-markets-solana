@@ -23,7 +23,7 @@ we lead with. Two additions make it the market where AI agents work for the trad
 
 | Delphi (seen first-hand, 25 Nov–3 Dec) | Veiled |
 |---|---|
-| "Duplicate: We already have this information": no proof of who was first or what was known | Each item's hash is committed on chain before judging; the slot orders them. A duplicate verdict names the earlier item's index |
+| "Duplicate: We already have this information": no proof of who was first or what was known | Each item's hash is committed on chain before judging; the slot orders them. A duplicate verdict names the earlier item's index, or says the market's own source already shows it (the receipt holds that source's read) |
 | The forecaster is a black box; the direction of a move is hidden | The judge writes the forecast before and after every item on chain, with the hash of a receipt (reasoning, sources read). Content and receipts become public at the evidence cutoff, so anyone can audit every verdict |
 | Bounties "can be voided during the 24 h hold"; we saw 7 pot drops reversed | The payout is a formula in the program over numbers already on chain; nobody can void it |
 | The public feed never names the market; we rebuilt it from pot amounts | Pot, items, verdicts and payouts are per market and public |
@@ -80,7 +80,10 @@ In fixed point with p in bps, `Q·1e8 = (1e8 + 2e4·p_o − Σ p_k²) / 2`, an e
 ### 3.3 Items and payout
 
 The judge processes items strictly in commit order. For item i it posts two forecasts:
-- `p_refresh`: the forecast from public information only, as of judging time (the "house" move, paid to nobody);
+- `p_refresh`: the forecast from public information only, as of judging time (the "house" move, paid to nobody).
+  From a pot's second judgement on it starts from the forecast on chain (the `p_after` of the item before) and is
+  that forecast exactly unless the judge names what changed: the resolution source shows something new, or time
+  has passed (§5, "How an item is judged");
 - `p_after`: the forecast once item i is read.
 
 The item's credit for each possible winner o is `Δ_i(o) = Q(p_after, o) − Q(p_refresh, o)`, in [−1, 1]. Verdicts other
@@ -277,6 +280,44 @@ and `POST /internal/team-vote-decision`. The keeper runs them with `AI_AGENT=1`.
   answers), post `judge_evidence`. At most six model calls per pot per rolling hour, and a pot that fails waits
   5 minutes, doubling up to an hour; a pending item past `close_ts` is simply refunded. The resolver also caps its
   internal calls, all callers together (60 an hour and 400 a UTC day by default).
+- How an item is judged (since 8 Dec 2026; `services/resolver/src/evidence-ai.ts`). An audit of the 74 items judged
+  on devnet up to 7 Dec found four defects, each fixed in code rather than by wording alone:
+  1. *The baseline moved by itself.* Call 1 worked the forecast out afresh each time, so between one item's
+     `p_after` and the next item's `p_refresh` it moved by a median of 300 bps (up to 1,400) with nothing new: an
+     item could be paid, or charged, for the judge's own noise. Now the keeper sends the forecast on chain (and when
+     it was posted); the answer must say what changed, and when it says nothing did, the resolver keeps the forecast
+     on chain exactly, whatever numbers the answer wrote. The receipt records `house: { from, changed, whatChanged }`.
+     A pot's first judgement has no such forecast (the pot opens at an even split) and is worked out freely.
+  2. *The house did not read the market's source.* The first item on a price market was paid for the source's
+     current value. Now both calls are shown what the resolution source shows right now (its first 20,000
+     characters), and an item that restates it is a duplicate (`duplicate_of` −1, no earlier item named). The
+     receipt records the read as `marketSource`.
+  3. *A linked page was cut at 8,000 characters.* A feed that lists its newest reading last (the Rhine gauge items
+     of 4 and 5 Dec) was judged unverifiable although the claim was true. Now a page is shown whole up to 20,000
+     characters; of a longer one its start, its end and the stretches that mention the note's figures, each cut
+     marked (`src/page-excerpt.ts`). Each source in the receipt carries `chars` and `shown`.
+  4. *"New" rested on the model's word.* Now the answer states the claim, then copies the characters of a linked
+     page that hold it, before its verdict; the resolver looks for those characters in the page's whole text
+     (spacing aside). Not there: asked once more, then the item is unverifiable (`unsupported`). With no page
+     read, "new" is not among the verdicts the schema offers. The receipt carries `claim` and
+     `support: { url, quote }`, so anyone can open the page and find the words.
+  A page that fails for a reason that may pass (a timeout, HTTP 408, 425, 429, a 5xx) is no reading of the item:
+  the resolver answers `unread` without asking the model, and the keeper tries again every 2 minutes, three times
+  (not at all within 8 minutes of the close, because the items behind wait on it), then sends `lastTry` and the item
+  is judged as it stands. A refusal (403, 404, a private address, a host that does not exist) is judged at once; a
+  DNS lookup that failed for now counts as passing.
+  Nothing an item carries can hold up the queue behind it. Text goes to the model without half surrogate pairs (a
+  lone half in a note or a page would make the model API refuse the same call on every retry; cuts never split a
+  pair). An item the model declines to read is unverifiable (`declined` in the receipt), because the forecast before
+  it was just given for the same market, so it is the item's content that was declined. An error of the model API
+  itself stays an error and is tried again. A page longer than the 1 MB the resolver reads is introduced to the
+  judge as its first part, never as reaching its end. A support of fewer than 8 characters cannot be placed in a
+  page: the task says so, and the second asking says "too short", not "absent".
+  What stays a matter of trust: how far a "new" item moves the forecast is the judge's judgement, bounded only by
+  the rubric in its prompt (the publisher's weight, never 0 or 100 before the result) and open to check in the
+  receipt; a verdict has no on-chain dispute; the judge sees the newest 40 accepted items (it is told how many are
+  left out); an item refused as unverifiable costs its sender only the relayer fee; forfeited stakes go to the
+  protocol treasury, which is run by the party that runs the judge.
 - Voter loop (every minute): the markets of the pots this key judges and, since commit `1de0da7` (6 Dec 2026), every
   market the API lists without a pot; a market whose pot names another judge is left out. For each one past
   `close_ts`, still open to votes under `vote_outcome`'s own rule (until the resolution deadline; below the quorum

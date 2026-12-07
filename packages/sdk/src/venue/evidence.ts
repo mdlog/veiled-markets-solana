@@ -102,8 +102,8 @@ export function evidenceItemId(marketId: bigint, nf1: Uint8Array): bigint {
 }
 
 /**
- * What one item may carry. The note and the links are read by the AI judge (the linked pages up to 8,000 characters
- * each); files are sent with the content and committed by their sha256 in the hash, so a file cannot be swapped after
+ * What one item may carry. The note and the links are read by the AI judge (a linked page whole up to 20,000
+ * characters, a longer one by its start, its end and the parts that mention the note's figures); files are sent with the content and committed by their sha256 in the hash, so a file cannot be swapped after
  * the commit. All of it stays private until the pot's cutoff.
  */
 export const EVIDENCE_LIMITS = {

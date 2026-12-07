@@ -39,6 +39,7 @@ import {
   checkEvidenceFileList,
   checkEvidenceInput,
   duplicateOfReceipt,
+  judgeSupport,
   evidenceFileHref,
   evidenceFileLabel,
   evidenceFileName,
@@ -58,6 +59,8 @@ import {
   type EvidenceFileInfo,
   type EvidenceItem,
   type EvidencePot,
+  type EvidenceReceipt,
+  type JudgeSupport,
   type EvidenceView,
   type SentEvidence,
 } from '@/lib/solana/evidence'
@@ -284,6 +287,17 @@ export function EvidenceNote({ note }: { note: string }) {
   )
 }
 
+/** Under an accepted item, once receipts are public: the page that holds its claim and the characters the judge found there. */
+export function JudgeSupportLine({ support }: { support: JudgeSupport }) {
+  return (
+    <p className="mt-2 text-xs leading-relaxed text-surface-300" data-testid="evidence-support">
+      The judge found it in{' '}
+      <a href={support.url} target="_blank" rel="noopener noreferrer" className="font-medium text-surface-200 hover:text-white">{support.host}</a>
+      : <q className="text-surface-200">{support.quote}</q>
+    </p>
+  )
+}
+
 export function EvidenceItemRow({ item, pot, labels, outcome, label, mine, revealed }: EvidenceItemRowProps) {
   const own = mine ? ownEvidence(item.itemId) : null
   const content = item.content ?? own
@@ -292,16 +306,20 @@ export function EvidenceItemRow({ item, pot, labels, outcome, label, mine, revea
   const before = item.pRefresh?.[outcome]
   const after = item.pAfter?.[outcome]
   const moved = before !== undefined && after !== undefined
-  // A duplicate names the earlier item (in its receipt): the chain's commit order is what proves who was first.
-  const [firstIndex, setFirstIndex] = useState<number | null>(null)
+  // A duplicate of an earlier item names it (in its receipt, at any time): the chain's commit order is what proves who
+  // was first. From the cutoff the whole receipt is public: an accepted item's shows the page that holds its claim.
+  const [receipt, setReceipt] = useState<EvidenceReceipt | null>(null)
+  const wanted = item.receiptHash && (item.verdict === 2 || (revealed && item.verdict === 1)) ? item.receiptHash : null
   useEffect(() => {
-    if (item.verdict !== 2 || !item.receiptHash) return
+    if (!wanted) return
     let live = true
-    readEvidenceReceipt(item.receiptHash)
-      .then((r) => { if (live) setFirstIndex(duplicateOfReceipt(r)) })
+    readEvidenceReceipt(wanted)
+      .then((r) => { if (live) setReceipt(r) })
       .catch(() => {})
     return () => { live = false }
-  }, [item.verdict, item.receiptHash])
+  }, [wanted])
+  const firstIndex = item.verdict === 2 ? duplicateOfReceipt(receipt) : null
+  const support = item.verdict === 1 ? judgeSupport(receipt) : null
   return (
     // Two columns: the item's number, then everything about it, so every line under the verdict starts at one edge.
     <li className="grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3 py-4" data-testid="evidence-item" data-index={item.index} data-verdict={item.verdict}>
@@ -335,6 +353,7 @@ export function EvidenceItemRow({ item, pot, labels, outcome, label, mine, revea
         {item.judged && item.verdict > 1 && (
           <p className="mt-2 text-xs leading-relaxed text-surface-300" data-testid="evidence-verdict-help">{VERDICT_HELP[item.verdict]}</p>
         )}
+        {support && <JudgeSupportLine support={support} />}
         <ItemPayout item={item} pot={pot} labels={labels} />
         <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-surface-300">
           <span>

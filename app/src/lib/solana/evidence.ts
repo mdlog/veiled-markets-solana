@@ -205,9 +205,9 @@ export const VERDICT_LABEL: Record<EvidenceVerdict, string> = {
  * forecast where it was, so the item neither gains nor loses). */
 export const VERDICT_HELP: Record<EvidenceVerdict, string> = {
   0: 'The AI judge reads items one at a time, in the order they were sent.',
-  1: 'The judge found dated, checkable information that the earlier evidence did not have, and moved its forecast.',
-  2: 'An earlier item already said this, so the forecast did not move.',
-  3: 'The judge could not confirm it: the claim has no date, its links do not back it, or its content never reached the judge. The forecast did not move.',
+  1: 'The judge found the claim in a page the item links to, dated and not already known, and moved its forecast.',
+  2: 'An earlier item, or the market’s own resolution source, already said this, so the forecast did not move.',
+  3: 'The judge could not confirm it: the claim has no date, no page it links to holds it, or its content never reached the judge. The forecast did not move.',
   4: 'The judge found it does not bear on how this market resolves, so the forecast did not move.',
 };
 
@@ -419,6 +419,9 @@ export interface ReceiptSource {
   /** ISO time. */
   fetchedAt: string;
   error?: string;
+  /** The characters of the page's text, and how many of them the judge was shown (receipts from 8 Dec 2026). */
+  chars?: number;
+  shown?: number;
 }
 
 /** GET /v1/evidence/receipts/:hash: before its reveal time (the pot's cutoff) the verdict and the numbers only. */
@@ -449,6 +452,8 @@ export type EvidenceReceipt =
         model: string;
         promptSha256: string[];
         sources: ReceiptSource[];
+        /** The read of the market's resolution source the judge was shown before the item (receipts from 8 Dec 2026). */
+        marketSource?: ReceiptSource;
         /** The item's attached files the judge was given (absent when it had none); `read` false: the model refused it. */
         files?: { name: string; type: string; sha256: string; read?: boolean }[];
         answer: {
@@ -459,10 +464,45 @@ export type EvidenceReceipt =
           contentStatus: string;
           refresh: { reasoning: string };
           item: { reasoning: string } | null;
+          /** How the forecast before the item was reached: the forecast on chain it started from, and what changed. */
+          house?: { from?: number[]; changed: boolean; whatChanged?: string };
+          /** The item's claim as the judge stated it before its verdict. */
+          claim?: string;
+          /** For "new information": the characters of a linked page that hold the claim, found in that page by the resolver. */
+          support?: { url: string; quote: string };
+          /** The answer was "new" but no linked page held the characters it gave, so the item is unverifiable. */
+          unsupported?: boolean;
         };
         revealAt: number;
       };
     };
+
+/** What a public judge receipt says an accepted item rests on: the page, and the characters in it that hold the claim. */
+export interface JudgeSupport {
+  url: string;
+  /** The page's host, as shown to the reader. */
+  host: string;
+  quote: string;
+}
+
+/**
+ * The support of a "new information" verdict from its receipt, once the receipt is public (from the cutoff): null
+ * before that, for another verdict, for a receipt from before 8 Dec 2026, and for a page that is not an http(s) URL.
+ */
+export function judgeSupport(r: EvidenceReceipt | null): JudgeSupport | null {
+  if (!r || r.redacted) return null;
+  const s = r.receipt.answer.support;
+  if (r.receipt.answer.verdict !== 1 || !s || typeof s.url !== 'string' || typeof s.quote !== 'string' || !s.quote.trim()) return null;
+  let host: string;
+  try {
+    const u = new URL(s.url);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    host = u.hostname.replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+  return { url: s.url, host, quote: s.quote.trim() };
+}
 
 /** GET /v1/ai/receipts/:hash: a vote receipt of the AI resolver, always whole. */
 export interface AiReceipt {
