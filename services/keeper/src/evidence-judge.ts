@@ -79,7 +79,7 @@ export class JudgeState {
   /** Pot → { until, failures }. */
   readonly cooldown = new Map<string, { until: number; failures: number }>();
   /** Pot → the index after the last judgement this process sent, and when: the time of the forecast on chain. */
-  readonly judgedAt = new Map<string, { judged: number; at: number }>();
+  readonly judgedAt = new Map<string, { judged: number; at: number; sourceNow?: string }>();
   /** `${pot}:${index}` whose linked page could not be fetched for now → how often, and when it is tried again. */
   readonly unread = new Map<string, { tries: number; next: number }>();
   /** Content hash (hex) → content checked against it, without the files' bytes (only the judged item needs them). */
@@ -309,9 +309,14 @@ async function judgePot(
     // after a restart the API's forecast path gives it when it is up to date.
     const onChain = index > 0 ? pot.forecast.slice(0, pot.n) : null;
     let forecastAt: string | undefined;
+    // What the house said the market's source showed at that judgement: the next house forecast compares the source
+    // as it reads now with it. Known only for a judgement this process sent (the receipt that holds it is hidden
+    // until the cutoff); without it the house checks the forecast against the source as it reads now.
+    let sourceThen: string | undefined;
     const mine = d.state.judgedAt.get(potKey);
     if (onChain && mine?.judged === index) {
       forecastAt = new Date(mine.at * 1000).toISOString();
+      sourceThen = mine.sourceNow;
     } else if (onChain) {
       try {
         const last = (await d.api.evidence(marketId)).forecast?.at(-1);
@@ -335,7 +340,7 @@ async function judgePot(
           ? { index, note: content.note, links: content.links, ...(files.length ? { files: files.map((f, i) => ({ ...aiFile(f), data: data[i]! })) } : {}) }
           : null,
         now: new Date(now * 1000).toISOString(),
-        ...(onChain && forecastOk(onChain, pot.n) ? { forecast: onChain, ...(forecastAt ? { forecastAt } : {}) } : {}),
+        ...(onChain && forecastOk(onChain, pot.n) ? { forecast: onChain, ...(forecastAt ? { forecastAt } : {}), ...(sourceThen ? { sourceThen } : {}) } : {}),
         ...(earlier.length > MAX_AI_NOTES ? { earlierOmitted: earlier.length - MAX_AI_NOTES } : {}),
         ...(lastTry ? { lastTry: true } : {}),
       });
@@ -395,6 +400,9 @@ async function judgePot(
         verdict, pRefresh, pAfter, duplicateOf, contentStatus: status, refresh: decision.refresh, item: content ? decision.item : null,
         ...(house ? { house } : {}), ...(claim ? { claim } : {}), ...(support ? { support } : {}),
         ...(content && decision.unsupported === true ? { unsupported: true } : {}),
+        ...(content && decision.ofSource === true ? { ofSource: true } : {}),
+        ...(content && typeof decision.adds === 'string' && decision.adds ? { adds: decision.adds.slice(0, 400) } : {}),
+        ...(content && decision.addsNothing === true ? { addsNothing: true } : {}),
         ...(content && decision.declined === true ? { declined: true } : {}),
       },
       revealAt: Number(pot.cutoff),
@@ -426,7 +434,8 @@ async function judgePot(
       if (res.dryRun) d.state.done.add(itemKey);
       else {
         d.state.pending.delete(itemKey);
-        d.state.judgedAt.set(potKey, { judged: index + 1, at: now });
+        const sourceNow = decision.house?.sourceNow;
+        d.state.judgedAt.set(potKey, { judged: index + 1, at: now, ...(typeof sourceNow === 'string' && sourceNow ? { sourceNow: sourceNow.slice(0, 400) } : {}) });
       }
       d.log.info(res.dryRun ? 'dry run: evidence judged, not sent' : 'evidence judged', {
         ...ctx, verdict, pRefresh, pAfter, receipt: rec.hash, ...(res.dryRun ? {} : { signature: res.signature }),

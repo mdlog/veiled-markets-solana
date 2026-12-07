@@ -172,6 +172,8 @@ export interface JudgeInput {
   forecast?: number[];
   /** When that forecast was posted (ISO), when the API's forecast path shows it. */
   forecastAt?: string;
+  /** What the house said the market's source showed when `forecast` was posted (the last judgement's `house.sourceNow`). */
+  sourceThen?: string;
   /** Accepted earlier items left out of `earlier` (older than the newest MAX_AI_NOTES). */
   earlierOmitted?: number;
   /** The resolver judges the item as it stands, even when a linked page could not be fetched for now. */
@@ -204,7 +206,7 @@ export interface JudgeDecision {
    */
   files?: Array<AiFile & { read: boolean }>;
   /** How the forecast before the item was reached: the forecast on chain it started from, and what changed, if anything. */
-  house?: { from?: number[]; changed: boolean; whatChanged?: string };
+  house?: { from?: number[]; changed: boolean; sourceNow?: string; whatChanged?: string };
   /** The read of the market's resolution source that both calls were shown. */
   marketSource?: SourceRead;
   /** The item's claim as the judge stated it before its verdict. */
@@ -213,6 +215,12 @@ export interface JudgeDecision {
   support?: { url: string; quote: string };
   /** The answer was "new" but no linked page held the characters it gave: the resolver made it "unverifiable". */
   unsupported?: boolean;
+  /** The answer was "new" but its support stands in the market's own resolution source: the resolver made it a duplicate. */
+  ofSource?: boolean;
+  /** What the answer said the claim tells beyond the market's source and the earlier items. */
+  adds?: string;
+  /** The answer was "new" but said itself that the claim adds nothing: the resolver made it a duplicate. */
+  addsNothing?: boolean;
   /** The model declined to read the item: the resolver judged it "unverifiable". */
   declined?: boolean;
 }

@@ -33,8 +33,14 @@ Internal routes (header `x-internal-token`, one shared limiter; 503 without a to
   each file: sha256 of the system prompt, `\n\n`, the user text, and `\n\nfile <sha256>` per file in the item's
   order (without files the form is unchanged). Body limits: 4 MiB for `/internal/judge`, 2 MiB for the vote routes.
   The request may carry `forecast` (the pot's forecast on chain, n bps summing to 10,000; from a pot's second
-  judgement on), `forecastAt`, `earlierOmitted` and `lastTry`. With `forecast`, call 1 starts from it and must say
-  what changed (`what_changed`, `changed`); when nothing did, `pRefresh` is that forecast exactly. Both calls are shown
+  judgement on), `forecastAt`, `sourceThen`, `earlierOmitted` and `lastTry`. With `forecast`, call 1 starts from it
+  and must say what the source shows now and what changed (`source_now`, `what_changed`, `changed`); when nothing
+  did, `pRefresh` is that forecast exactly. `sourceThen` is the `house.sourceNow` of the judgement before (at most
+  400 characters): with it the house compares the source now with the source then, without it it goes by the dates.
+  Call 2 writes `adds` (what the claim tells beyond the market's source and the earlier items) before its verdict:
+  a "new" whose `adds` is "nothing" (`addsNothing`), or whose support stands in the market's source as read before
+  the item (`ofSource`), is a duplicate. After the source and each linked page the prompt lists the calendar time
+  of the numbers that read as Unix times (`src/source-dates.ts`). Both calls are shown
   the market's resolution source as read just now (20,000 characters; `marketSource` in the decision). A linked page
   is shown whole up to 20,000 characters, a longer one by its start, its end and the stretches that mention the
   note's figures (`src/page-excerpt.ts`; `sources[].chars` and `.shown`). The item call writes `claim` and `support`

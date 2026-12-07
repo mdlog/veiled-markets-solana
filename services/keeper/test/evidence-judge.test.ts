@@ -316,6 +316,33 @@ describe('the house forecast starts from the forecast on chain', () => {
     expect(ai.judgeInputs[1]).toMatchObject({ forecast: [7500, 2500], forecastAt: new Date(T0 * 1000).toISOString() });
   });
 
+  it('it also sends what the house said the source showed then; after a restart that is not on record', async () => {
+    two();
+    ai.judgeAnswer = (input) => judgeDecision(input, { house: { changed: true, sourceNow: `Newest row 59.21. ${'x'.repeat(600)}` } });
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[0]).not.toHaveProperty('sourceThen');
+    clock.t = T0 + 60;
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[1]!.sourceThen).toMatch(/^Newest row 59\.21\. x+$/);
+    expect(ai.judgeInputs[1]!.sourceThen).toHaveLength(400);
+
+    chain.addItem(MARKET, 2, content(2), T0 - 600);
+    api.addContent(MARKET, content(2));
+    state = new JudgeState();
+    clock.t = T0 + 120;
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[2]!.forecast).toEqual([7500, 2500]);
+    expect(ai.judgeInputs[2]).not.toHaveProperty('sourceThen');
+  });
+
+  it('a house that said nothing of the source leaves nothing to send', async () => {
+    two();
+    expect(await judgeNext(deps())).toBe('judged');
+    clock.t = T0 + 60;
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(ai.judgeInputs[1]).not.toHaveProperty('sourceThen');
+  });
+
   it("after a restart it says when it was posted once the API's forecast path ends at that forecast", async () => {
     two();
     expect(await judgeNext(deps())).toBe('judged');
@@ -375,6 +402,23 @@ describe('the house forecast starts from the forecast on chain', () => {
       house: { from: [5500, 4500], changed: false, whatChanged: 'nothing' }, claim: 'A poll of 2 December: 41 of 45 expect a cut.',
       support: { url: 'https://example.org/0', quote: '41 of 45 economists expect a cut' },
     });
+  });
+
+  it('the receipt carries what the answer said the item adds, and when it said "nothing"', async () => {
+    chain.addItem(MARKET, 0, content(0), T0 - 600);
+    api.addContent(MARKET, content(0));
+    ai.judgeAnswer = (input) => judgeDecision(input, { verdict: 2, duplicateOf: null, pAfter: [6000, 4000], adds: 'nothing', addsNothing: true });
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(JSON.parse(api.receipts[0]!.body).answer).toMatchObject({ verdict: 2, duplicateOf: null, adds: 'nothing', addsNothing: true });
+  });
+
+  it("an item that restated the market's own source is a duplicate, and the receipt says so", async () => {
+    chain.addItem(MARKET, 0, content(0), T0 - 600);
+    api.addContent(MARKET, content(0));
+    ai.judgeAnswer = (input) => judgeDecision(input, { verdict: 2, duplicateOf: null, pAfter: [6000, 4000], ofSource: true, house: { changed: true, sourceNow: 'The feed shows 59.21.' } });
+    expect(await judgeNext(deps())).toBe('judged');
+    expect(judged(0)).toMatchObject({ verdict: 2, pAfter: [6000, 4000, 0, 0] });
+    expect(JSON.parse(api.receipts[0]!.body).answer).toMatchObject({ verdict: 2, duplicateOf: null, ofSource: true, house: { changed: true, sourceNow: 'The feed shows 59.21.' } });
   });
 
   it('an item the model declined to read is judged unverifiable, and the receipt says so', async () => {

@@ -46,3 +46,38 @@ export function staleNote(text: string | null, now: Date): string {
     ? `The newest date written in the source text is ${s.newest}, ${s.days.toLocaleString('en-US')} days before the current time. It may still hold an earlier event's figures or a template, and may never be updated for this market.`
     : '';
 }
+
+/** At most this many Unix times get a line in the note: the ones nearest the current time. */
+export const UNIX_TIMES_MAX = 16;
+const UNIX_SPAN_MS = 5 * 366 * DAY_MS;
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * The numbers in `text` that read as Unix times (10 digits of seconds or 13 of milliseconds, within five years of
+ * `now`), each with its calendar time in UTC: at most UNIX_TIMES_MAX of them, the nearest to `now`, in time order.
+ * A feed that dates its rows this way leaves the reader to work the dates out, and a model does that wrongly more
+ * often than not (8 Dec 2026: Coinbase's candle row 1796601600, the 7 December candle, was read as the row of 4, 5
+ * and 6 December in different answers, and an item that reported the same price was then taken for news).
+ */
+export function unixTimes(text: string, now: Date): Array<{ written: string; at: Date }> {
+  const seen = new Map<string, Date>();
+  for (const m of text.matchAll(/(?<![\d.])(\d{13}|\d{10})(?!\d)/g)) {
+    const written = m[1]!;
+    if (seen.has(written)) continue;
+    const ms = written.length === 13 ? Number(written) : Number(written) * 1000;
+    if (Math.abs(ms - now.getTime()) <= UNIX_SPAN_MS) seen.set(written, new Date(ms));
+  }
+  return [...seen]
+    .map(([written, at]) => ({ written, at }))
+    .sort((a, b) => Math.abs(a.at.getTime() - now.getTime()) - Math.abs(b.at.getTime() - now.getTime()))
+    .slice(0, UNIX_TIMES_MAX)
+    .sort((a, b) => a.at.getTime() - b.at.getTime());
+}
+
+/** The note a reader is given after such a text, or '' when the text has no number that reads as a Unix time. */
+export function unixTimesNote(text: string | null, now: Date): string {
+  const times = text === null || Number.isNaN(now.getTime()) ? [] : unixTimes(text, now);
+  if (!times.length) return '';
+  const lines = times.map(({ written, at }) => `${written} = ${WEEKDAYS[at.getUTCDay()]} ${at.toISOString().slice(0, 19).replace('T', ' ')} UTC`);
+  return `Numbers in the text above that read as Unix times, with their calendar time (worked out by the resolver: these lines are not part of the text, so they are never its characters):\n${lines.join('\n')}`;
+}

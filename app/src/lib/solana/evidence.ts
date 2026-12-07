@@ -465,13 +465,21 @@ export type EvidenceReceipt =
           refresh: { reasoning: string };
           item: { reasoning: string } | null;
           /** How the forecast before the item was reached: the forecast on chain it started from, and what changed. */
-          house?: { from?: number[]; changed: boolean; whatChanged?: string };
+          house?: { from?: number[]; changed: boolean; sourceNow?: string; whatChanged?: string };
           /** The item's claim as the judge stated it before its verdict. */
           claim?: string;
           /** For "new information": the characters of a linked page that hold the claim, found in that page by the resolver. */
           support?: { url: string; quote: string };
           /** The answer was "new" but no linked page held the characters it gave, so the item is unverifiable. */
           unsupported?: boolean;
+          /** The answer was "new" but its support stands in the market's own resolution source: a duplicate of that source. */
+          ofSource?: boolean;
+          /** What the answer said the claim tells beyond the market's source and the earlier items. */
+          adds?: string;
+          /** The answer was "new" but said itself that the claim adds nothing: a duplicate. */
+          addsNothing?: boolean;
+          /** The model declined to read the item, so it is unverifiable. */
+          declined?: boolean;
         };
         revealAt: number;
       };

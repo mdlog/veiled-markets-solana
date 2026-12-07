@@ -366,7 +366,9 @@ This is the mechanism of Gensyn's Delphi "evidence mining" contest, which we ent
   text as text, PDFs and images as documents), both on chain with the sha256 of a receipt (its reasoning, the sources
   it fetched and the files it read). "New information" needs the exact characters of a linked page that hold the
   claim: the resolver checks that they are in the page, and the receipt carries them. A duplicate is of an earlier
-  item (the receipt names its index) or of the market's own source. Text and receipts are public from the cutoff on.
+  item (the receipt names its index) or of the market's own source: the judge says what the claim adds beyond those,
+  and a reading of a figure that source already shows adds nothing, whichever page it is quoted from. Text and
+  receipts are public from the cutoff on.
 - **Payout** is computed by the program at claim time from a rescaled Brier score, `Q = (1 + 2·p_o − Σ p_k²) / 2`, and
   `Δ = Q(after) − Q(refresh)`. Δ > 0 pays the stake plus `stake·Δ`, scaled down if the subsidy cannot cover every
   gain; Δ < 0 loses `stake·|Δ|`, which stays in the pot. No move, an unjudged item or a cancelled market returns the
@@ -788,8 +790,8 @@ source, so run `cd packages/sdk && npm ci` before their tests.
 | App, end to end (Playwright): `npm run e2e` runs the flow and smoke specs; 69 tests exist, 11 of them in the opt-in devnet specs | `cd app && npm run e2e` | 45 | `npx playwright test --list` |
 | SDK (and the npm pack) | `cd packages/sdk && npm ci && npm test` | 328 | CI |
 | Services API (12 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 556 | CI |
-| Keeper | `cd services/keeper && npm ci && npm test` | 255 | CI |
-| Resolver | `cd services/resolver && npm ci && npm test` | 197 | CI |
+| Keeper | `cd services/keeper && npm ci && npm test` | 259 | CI |
+| Resolver | `cd services/resolver && npm ci && npm test` | 211 | CI |
 | Both programs, LiteSVM with the real pm-AMM, p-token and Metaplex binaries (from a clean clone, as CI runs it) | `(cd circuits && npm ci) && ./solana/scripts/fetch-programs.sh && ./solana/scripts/build.sh && ./solana/scripts/test.sh` | 270 | CI |
 | Program crates, unit (`veiled-venue`, `veiled-fpmm`, `veiled-pyth`) | `cd solana && cargo test -p veiled-venue -p veiled-fpmm -p veiled-pyth --lib` | 37 | CI |
 | Circuit | `cd circuits && npm ci && npm test` | 32 | CI |

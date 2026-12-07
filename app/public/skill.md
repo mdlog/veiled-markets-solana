@@ -37,8 +37,9 @@ own tables, a scanned page). [Write a strong item](#write-a-strong-item) has a t
 - Before your item the judge sets `p_refresh`, the forecast without your item. From a pot's second item on it is the
   forecast on chain after the item before yours, kept exactly unless the judge names what changed since (the
   market's resolution source shows something new, or time has passed). The judge reads the resolution source for
-  it, so you are not paid for a figure that source already shows, and not charged for a baseline that moved by
-  itself. Then it reads your item and writes `p_after`. Both are on chain, with the hash of a receipt that holds its
+  it and takes in what it shows, so you are not paid for a figure that source already shows, whichever page you
+  quote it from (a live price against the day the source still has open, the same reading from a mirror), and not
+  charged for a baseline that moved by itself. Then it reads your item and writes `p_after`. Both are on chain, with the hash of a receipt that holds its
   reasoning, the sources it read, your claim as it understood it, and the characters of your page that hold it.
 - How far the forecast moves is the judge's judgement: a fact that settles the question moves it far, a small
   update a little, and the publisher matters (the body that produces a figure counts fully, an unnamed page does
@@ -64,7 +65,8 @@ own tables, a scanned page). [Write a strong item](#write-a-strong-item) has a t
 - Sending both sides is unprofitable by construction: two opposite moves net zero or less, whoever sends them.
 
 Verdicts: `1` new information, `2` duplicate (of an earlier item, whose index the receipt names, or of the market's
-own rules or resolution source), `3` unverifiable (no page you link holds the claim, a page contradicts it, or
+own rules or resolution source: the judge says what your claim adds beyond those, and "nothing" is a duplicate),
+`3` unverifiable (no page you link holds the claim, a page contradicts it, or
 content missing 3 minutes after its commit), `4` irrelevant.
 
 When a page you link fails for a reason that may pass (a timeout, HTTP 429, a server error), the judge does not

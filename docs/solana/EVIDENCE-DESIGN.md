@@ -313,6 +313,31 @@ and `POST /internal/team-vote-decision`. The keeper runs them with `AI_AGENT=1`.
   itself stays an error and is tried again. A page longer than the 1 MB the resolver reads is introduced to the
   judge as its first part, never as reaching its end. A support of fewer than 8 characters cannot be placed in a
   page: the task says so, and the second asking says "too short", not "absent".
+  The first live judgement under these rules (8 Dec, market 143106278283593726, item #3) showed a fifth defect:
+  5. *An item that reported the market's own source was still paid.* The item quoted the market's own candle feed,
+     the verdict was "new" and the forecast moved 56 → 48. The house had kept the forecast on chain (it could not
+     tell what the source had shown when that forecast was posted), and the item call then corrected the baseline
+     to the item's credit. Replayed against the model, a ticker reading of the same price did the same. Now:
+     - Call 1 says in `source_now` what the source shows before it decides anything, and the keeper sends back, as
+       `sourceThen`, what the house said at the judgement before: the house compares the two and takes in what the
+       source shows now. That move is the house's own, credited to nobody. The keeper holds `sourceThen` in memory
+       only (the receipt that carries it is hidden until the cutoff, and it may name hidden items); after a restart
+       it is "not on record" and the house goes by the dates: a figure from after the forecast was posted is taken
+       in, an older one is in the forecast already.
+     - A "new" answer whose support stands in the text of the market's source, as the judge read it before the
+       item, is a duplicate of that source (`ofSource` in the receipt): checked in code.
+     - Call 2 says in `adds` what the claim tells that neither the market's source nor an earlier item tells,
+       before its verdict; the same quantity read at about the same time from another page adds nothing. "New" with
+       an `adds` of "nothing" is a duplicate (`addsNothing`), and the forecast moves by what `adds` names only: where
+       the judge would have put the baseline elsewhere, that is not the item's doing.
+     - The model worked out a feed's Unix times wrongly more often than not (the 7 December candle was read as the
+       row of 4, 5 and 6 December), which made the same price look like news. The resolver now lists, after the
+       source and after each linked page, the calendar time of the numbers that read as Unix times
+       (`src/source-dates.ts`), and tells the house how long ago the forecast was posted.
+     Replayed with the model on 12 cases (4 runs each for the house, 3 for an item): a forecast whose source had
+     not changed was kept exactly in every run; a price that had fallen under the line since moved the house
+     56 → 46–48; the ticker and the candle-feed items were duplicates in every run; a NOAA forecast that the
+     market's source does not carry stayed "new" (11 → 4–7) and a false figure stayed unverifiable.
   What stays a matter of trust: how far a "new" item moves the forecast is the judge's judgement, bounded only by
   the rubric in its prompt (the publisher's weight, never 0 or 100 before the result) and open to check in the
   receipt; a verdict has no on-chain dispute; the judge sees the newest 40 accepted items (it is told how many are
