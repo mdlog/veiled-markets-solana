@@ -17,8 +17,8 @@ checked against the code. The parameters that differ between devnet and mainnet 
 | Disputer | 3 × the total bonded | The same as a voter if the committee agrees with it | `instructions/votes.rs` |
 | Evidence sender | A stake per item | Stake back plus `stake·Δ` when its item moved the forecast toward the result; loses `stake·|Δ|` when it moved it away | `evidence/math.rs` |
 | Turbo bettor | 0.5 % of each bet | A pari-mutuel share of the losing side | `turbo/` |
-| Parlay bettor | The stake and a relayer fee | The payout at the margined odds, less a 2 % win fee | `parlay/math.rs` |
-| Operator (Treasury) | AI calls, RPC, hosting, the evidence subsidy, the parlay pool's capital, the relayer's SOL, the rent of each proposed launch and of the market it graduates into, the bonds of its AI and team voter keys | See the next section | `TREASURY_USDC`, the only place protocol money can go |
+| Multi bettor | The stake and a relayer fee | The payout at the margined odds, less a 2 % win fee | `parlay/math.rs` |
+| Operator (Treasury) | AI calls, RPC, hosting, the evidence subsidy, the multi pool's capital, the relayer's SOL, the rent of each proposed launch and of the market it graduates into, the bonds of its AI and team voter keys | See the next section | `TREASURY_USDC`, the only place protocol money can go |
 
 ## Where the operator's money comes from
 
@@ -35,13 +35,13 @@ Every protocol fee can leave the venue's vault only for `veiled`'s Treasury USDC
 3. **The relayer fee** on every private action: the action's network cost × 1.2, paid to Treasury. The relayer is
    reimbursed its SOL from it; the 20 % margin is the operator's.
 4. **Turbo**: 0.5 % of each bet, and any stake still unclaimed 30 days after the round, swept by `close_round`.
-5. **Parlays**: a 2 % fee on each winning payout, and the house pool's edge from the 3 % margin per leg (below). The
+5. **Multis**: a 2 % fee on each winning payout, and the house pool's edge from the 3 % margin per leg (below). The
    pool is the operator's capital and carries the risk of a run of winning tickets.
 6. **Evidence pots**: forfeited stake, rounding dust, and items still unclaimed 30 days after the market is final, swept
    by the permissionless `sweep_evidence_pot`.
 
 The operator's costs are the AI's model calls, RPC and hosting, the evidence subsidies it chooses to fund, and the
-parlay pool's losses when bettors win. Since 6 Dec 2026 it also pays the rent of every launch proposed through the
+multi pool's losses when bettors win. Since 6 Dec 2026 it also pays the rent of every launch proposed through the
 API (the relayer, 818,850 lamports on devnet) and of the market each launch graduates into (the keeper key,
 1,545,000 lamports on devnet); the proposer pays nothing, so the API limits proposals (by default 3 per client IP
 per hour and 20 a day for everyone).
@@ -99,7 +99,7 @@ if it cannot cover them all, so two opposite items sent by one person net at mos
 subsidy nobody earned when the pot closes. What items lose, and what nobody claims within 30 days of the market
 becoming final, is swept to Treasury.
 
-## Parlays
+## Multis
 
 Each leg is sold at its fair odds less the house margin: `odds' = floor(odds × (10,000 − 300) / 10,000)`. The house
 edge on a ticket is `1 − 0.97^n` of fair value, before the 2 % win fee:
@@ -121,7 +121,7 @@ Every private action is relayed, and its fee covers what the relayer pays in SOL
 
 - 5,000 lamports per signature, and a priority fee of 20,000 micro-lamports per compute unit;
 - two nullifier accounts (8 B each), never recovered;
-- the rent of any account the action creates: a Market (472 B), a parlay Ticket (218 B), an evidence item (176 B) or a
+- the rent of any account the action creates: a Market (472 B), a multi Ticket (218 B), an evidence item (176 B) or a
   token account (165 B).
 
 Rent is what the cluster charges (`getMinimumBalanceForRentExemption`, `services/api/src/relayer/fees.ts`). On devnet
@@ -178,8 +178,8 @@ model calls per hour and per day, so the cost per day is bounded whatever the tr
 | Minimum liquidity / trade | 10 / 0.1 USDC | same | timelocked config |
 | Vote bond | max(1 USDC, 1 % of collateral) | same | timelocked config |
 | Resolver reward | 50 % of the fee pot | same | timelocked config |
-| Parlay margin / aggregate cap | 300 bps / 10,000 bps | same | `set_parlay_risk` |
-| Parlay win fee | 2 % | same | `set_parlay_config` |
+| Multi margin / aggregate cap | 300 bps / 10,000 bps | same | `set_parlay_risk` |
+| Multi win fee | 2 % | same | `set_parlay_config` |
 | Turbo fee | 0.5 % | same | turbo config |
 | Relayer floor / cap | 0.01 / 1 USDC | same | `veiled` config, timelocked |
 | Relayer SOL price | Pyth, live | Pyth, live | API `RELAYER_SOL_USD` |

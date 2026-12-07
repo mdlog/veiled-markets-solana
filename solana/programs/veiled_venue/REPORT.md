@@ -70,7 +70,7 @@ The venue's create bounds:
 | Vault (SPL token) | `["vault"]` | 165 | 0.00075 SOL | admin, once |
 | Market | `["market", id u64 LE]` | 472 | 0.00155 SOL | relayer, per MKT_CREATE (recovered by the fee floor) |
 
-`VenueConfig` and `Market` end with `reserved: [u8; 128]`. The resolution, turbo and parlay stages carve new fields
+`VenueConfig` and `Market` end with `reserved: [u8; 128]`. The resolution, turbo and multi stages carve new fields
 from it, so deployed accounts keep their size. `reserved_space_is_zero_and_sizes_are_fixed` pins 526 and 472.
 
 ## V1–V7 (NEAR-PORT §2.2), where they are enforced and tested
@@ -307,7 +307,7 @@ held, so a closed round leaves nothing of its own in the vault.
   `min_output`; a losing note sent as the winning side (proof fails); V1, V2 and V4 for both actions; pause;
   CU and size with ALTs.
 - One existing assertion changed: `transact.rs` `bad_action_side_reveal_recipient_combinations` used action 12 as
-  "an action this program does not know". It now uses 14 (parlay, still unknown → `BadAction`), and also checks
+  "an action this program does not know". It now uses 14 (multi, still unknown → `BadAction`), and also checks
   that 12 and 13 without venue accounts are `MissingMarketAccounts`.
 
 SDK (`packages/sdk`): `npx tsc --noEmit` clean, `npx vitest run` **100 passed** (9 files), including the new
@@ -544,10 +544,11 @@ What `venue_resolution.rs` covers:
 - The IDL was not regenerated (`--no-idl`). The SDK and indexer need the new instructions, events and accounts from
   it.
 
-# Parlays (Stage 4, NEAR-PORT N-33 to N-38)
+# Multis (Stage 4, NEAR-PORT N-33 to N-38)
 
-Combined bets of 2–4 legs against a house pool, ported from NEAR `parlay.rs` and bought and claimed privately
-through `veiled` (actions 14 and 15). Everything parlay-specific is in `src/parlay/` (`constants.rs`, `math.rs`,
+Combined bets of 2–4 legs against a house pool (a parlay elsewhere; the code keeps that name), ported from NEAR
+`parlay.rs` and bought and claimed privately
+through `veiled` (actions 14 and 15). Everything multi-specific is in `src/parlay/` (`constants.rs`, `math.rs`,
 `state.rs`, `events.rs`, `execute.rs`, `instructions.rs`). The shared files changed only as the brief allows:
 - `lib.rs`: `pub mod parlay`, and eight instructions appended at the end of `#[program]`;
 - `instructions/execute.rs`: one match arm, 14 | 15 → `parlay::execute::execute_parlay`. `lp_add` now also takes
@@ -643,7 +644,7 @@ Events: `ParlayPlaced`, `ParlaySettled` (ticket, legs, leg states, stake, payout
 
 Legs are priced on `snap_reserves` when `snap_slot` is the current slot, else on the live reserves. `Market::snapshot`
 runs on MKT_BUY, MKT_SELL and now LP_ADD, so a trade or an LP add earlier in the same slot moves neither a leg's odds
-nor its depth (the leg cap) for a parlay bought in that slot (`k1_*` tests: refused in the add's slot, accepted the
+nor its depth (the leg cap) for a multi bought in that slot (`k1_*` tests: refused in the add's slot, accepted the
 next). Market creation sets the snapshot to the opening reserves.
 
 ## Pricing and payout (NEAR integer for integer)
@@ -704,8 +705,8 @@ The fields were carved from reserved space in 834274e; account sizes are unchang
 
 ## Solvency
 
-After every step the tests check `vault = Σ market books (credits, fee pots, bonds, resolver reward) + parlay pool +
-parlay fees`, and `pool ≥ exposure` (a buy keeps the pool at 110 % of the exposure; every payout is at least its
+After every step the tests check `vault = Σ market books (credits, fee pots, bonds, resolver reward) + multi pool +
+multi fees`, and `pool ≥ exposure` (a buy keeps the pool at 110 % of the exposure; every payout is at least its
 stake, as combined odds are above 1×). Through `veiled` they also check that every unclaimed ticket's kind-5 note is
 unspent and worth its payout, and that the exposure is exactly what the open tickets owe (ACTIVE or WON: the payout;
 CANCELLED: the stake; LOST: nothing).
@@ -740,10 +741,10 @@ CANCELLED: the stake; LOST: nothing).
   globals accounts (V1), the venue program (V5), a taken ticket address (V1), a claim against another ticket (V2);
   lost and cancelled tickets; the prefunded ticket address; 4-leg CU and size.
 - `venue_market.rs` `reserved_space_is_zero_and_sizes_are_fixed` also checks the two carved fields and the zero tail.
-- Venue unit tests (`cargo test --lib`): 19 passed, 6 of them parlay math (NEAR's odds and behaviour numbers,
+- Venue unit tests (`cargo test --lib`): 19 passed, 6 of them multi math (NEAR's odds and behaviour numbers,
   per-leg caps, settlement, claims, the ticket id preimage).
 - SDK: `npx tsc --noEmit` clean; `npx vitest run` **107 passed** (10 files), with `venue-parlay-vectors.test.ts`
-  and the parlay cases in `venue-planner.test.ts`.
+  and the multi cases in `venue-planner.test.ts`.
 
 ## Compute and size
 

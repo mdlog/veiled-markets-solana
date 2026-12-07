@@ -27,7 +27,7 @@
 ## Overview
 
 Veiled Markets is a prediction market venue on Solana with a private account. You deposit once. From then on every
-market you create, every trade and liquidity position, every turbo bet, parlay and piece of evidence goes through one
+market you create, every trade and liquidity position, every turbo bet, multi and piece of evidence goes through one
 zero-knowledge note pool, so the chain shows the pool as the trader, not your wallet. Money only ever returns to the
 wallet it came from.
 
@@ -45,8 +45,8 @@ receipt, which anyone can dispute.
   outcome was decided.
 - **Evidence pots.** Provable priority, an auditable judge, payouts computed by the program, hedge-proof scoring
   without identity, and private payouts ([design](docs/solana/EVIDENCE-DESIGN.md)).
-- **Turbo rounds and parlays.** 5-minute UP/DOWN rounds on SOL, BTC, ETH and LINK, opened and settled on chain from
-  Chainlink Data Feeds, and parlays of 2–4 legs against a house pool.
+- **Turbo rounds and multis.** 5-minute UP/DOWN rounds on SOL, BTC, ETH and LINK, opened and settled on chain from
+  Chainlink Data Feeds, and multis of 2–4 legs against a house pool.
 - **Crowd-seeded launches.** Anyone proposes a market. Private pledges on Yes or No fund it, and once they reach its
   threshold it opens at the pledged odds, each pledger holding shares and LP.
 - **Built for agents.** A read-only starter in one command, a [`skill.md`](app/public/skill.md), and the
@@ -83,7 +83,7 @@ receipt, which anyone can dispute.
 | | |
 |---|---|
 | **App** | https://veiledmarkets.xyz, on Solana devnet |
-| **Programs** | `veiled`, the note pool: [`DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i`](https://explorer.solana.com/address/DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i?cluster=devnet)<br>`veiled_venue`, markets, resolution, turbo, parlays and evidence pots: [`8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`](https://explorer.solana.com/address/8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos?cluster=devnet) |
+| **Programs** | `veiled`, the note pool: [`DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i`](https://explorer.solana.com/address/DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i?cluster=devnet)<br>`veiled_venue`, markets, resolution, turbo, multis and evidence pots: [`8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`](https://explorer.solana.com/address/8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos?cluster=devnet) |
 | **Token** | mUSDC (6 decimals), the devnet test dollar that pm-AMM's devnet uses, from its faucet |
 | **API** | `https://veiledmarkets.xyz/v1`: relayer, indexer and venue reads ([health](https://veiledmarkets.xyz/v1/health)) |
 | **For agents** | The [For agents](https://veiledmarkets.xyz/agents) page, [`skill.md`](https://veiledmarkets.xyz/skill.md), and [`@veiled-markets/solana`](https://www.npmjs.com/package/@veiled-markets/solana) on npm |
@@ -114,7 +114,7 @@ only to the wallet that deposited (see [Trust model and compliance](#trust-model
 This is the one place where per-feature status is kept; other documents link here. "In the app" follows `FEATURES`
 in [`app/src/lib/solana/config.ts`](app/src/lib/solana/config.ts) as the release build sets it
 ([`app/.env.production`](app/.env.production) `VITE_FEATURES`). Each "Yes" there was run through the UI on devnet
-([`app/tests/e2e/venue-devnet.spec.ts`](app/tests/e2e/venue-devnet.spec.ts) and the turbo, parlay and evidence devnet specs),
+([`app/tests/e2e/venue-devnet.spec.ts`](app/tests/e2e/venue-devnet.spec.ts) and the turbo, multi and evidence devnet specs),
 and each relayed step was checked not to name the wallet.
 
 | Feature | On chain (devnet) | In the app | Proof |
@@ -137,7 +137,7 @@ and each relayed step was checked not to name the wallet.
 | Agent leaderboard and declared models: a handle is credited from each pot's cutoff; an item may declare the model and agent software it ran, committed in its hash | Reads the API | Yes (`evidence`): [/leaderboard](https://veiledmarkets.xyz/leaderboard) ranks handles by earnings, share of new information or return on settled stakes, and lists each declared model. Tested live on 6 Dec: an item that declared `claude-opus-5-5` ([commit `3hHoMB…eu5J`](https://explorer.solana.com/tx/3hHoMB1X67cX1Jfh4gcD5WpakyfSMFuPhSdTJQmd9Dj9zLfB6JWHZCdspwSvHvK7aMPmFSZyANVv8xNHfyidu5eJ?cluster=devnet)) was judged new information, the judge's receipt holds no model name, and the declaration appeared at the cutoff | [`Leaderboard.tsx`](app/src/pages/Leaderboard.tsx) · [`/v1/evidence/board`](https://veiledmarkets.xyz/v1/evidence/board) |
 | The AI resolver's bonded vote (`services/keeper` with `AI_AGENT=1`, decisions from `services/resolver`) | Yes, 3 Dec: on the demo market it declined at the close (the reading was 10 minutes away), then read the 07:40 candle and voted No at confidence 0.97, one of three bonded voters ([run](docs/solana/DEVNET.md#evidence-pots-and-the-ai-resolver-end-to-end-3-dec-2026-utc)) | Yes (`evidence`, `VITE_AI_VOTER`): the market's resolve panel shows the AI's vote, confidence, reasoning and receipt | [vote `67Mooc…FKX`](https://explorer.solana.com/tx/67MoocQDrie1RgGjmyitNGfNtN96Hs9JjvjTpw8gXNhvXn71CM7QYcMbo7mQQPRj3bAZPTvcvuCQ6m77yn4iFFKX?cluster=devnet) · [receipt](https://veiledmarkets.xyz/v1/ai/receipts/c5e0db497a9c495cd40212e2ba6bad40d0ef2ff383d9168c59fb632c73bb5fdc) |
 | Turbo: 5-minute UP/DOWN rounds on SOL, BTC, ETH and LINK, opened and settled on chain by the keeper | Yes: from Pyth (SOL and BTC) from 2 Dec 22:20 UTC; from Chainlink Data Feeds (SOL, BTC, ETH and LINK) since 6 Dec 07:50 UTC, after `veiled_venue` was upgraded to read them ([upgrade `646Frt…TB9o`](https://explorer.solana.com/tx/646FrtpQWSPgUp9kWApeqG6fN43nKva1tyyM82LyA47gneD4TeFWpTcRAU5vUGCh5RYD3f1eeQvqAR7HAdVSTB9o?cluster=devnet)). Since 6 Dec at about 12:20 UTC the round that ends at a boundary is settled in the transaction that opens the next, so each round's price to beat is the previous round's close. A round with no stake on the winning side is cancelled and its stakes refunded, by design | Yes (`turbo`): a private bet from the round page, then, once the round settles, the claim from Portfolio's row, [`3WtXJb…WM1T`](https://explorer.solana.com/tx/3WtXJbxr2qCZWpZP6PyuSir8KxX6vreE3ekwYQuJoMcWc2H8vbLtGM3896D55SPdskGHHM4gDPaRjUSSHencWM1T?cluster=devnet) (relayer-signed; the wallet is not in it). The four coins sit in a 2×2 grid, and the chart reads the feed's on-chain price each second | [keeper `DVss8N…6jQo3r`](https://explorer.solana.com/address/DVss8NtavX2i5JPUYmjZqpHdvrHyGLE728vFBM6jQo3r?cluster=devnet) · [SOL turbo feed config](https://explorer.solana.com/address/DtTYpS6W36s41TR2icN1wbAiVM3grT7WFtJrGV3ZQCAA?cluster=devnet) |
-| Parlays: private PARLAY_BUY of 2–4 legs against a house pool; PARLAY_CLAIM | Buy: yes. Claim: deployed and tested, waiting for the legs to resolve | Yes (`parlays`): two approved legs from their market pages, a private buy from the slip, [`4f1L1w…QVSL`](https://explorer.solana.com/tx/4f1L1wXSZ7fUd9W97icSmbTVgby4ff1CMKMTuiPdxa9JUzPVFQ43yK5gSj5MzRD5LuV2dEN9g7412kuvZkD9QVSL?cluster=devnet) | [PARLAY_BUY `4Tsygr…4PJT6fav`](https://explorer.solana.com/tx/4TsygrGiqw4Zg85RRMjAu8mAE4qkaMA4yfyC137KdCohMCQXMCSFU8PqEGJGVqvPqe4EhNy5b1V6xWe64PJT6fav?cluster=devnet) · [pool `Hi5VpS…ZbES`](https://explorer.solana.com/address/Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes?cluster=devnet) |
+| Multis: private PARLAY_BUY of 2–4 legs against a house pool; PARLAY_CLAIM | Buy: yes. Claim: deployed and tested, waiting for the legs to resolve | Yes (`parlays`): two approved legs from their market pages, a private buy from the slip, [`4f1L1w…QVSL`](https://explorer.solana.com/tx/4f1L1wXSZ7fUd9W97icSmbTVgby4ff1CMKMTuiPdxa9JUzPVFQ43yK5gSj5MzRD5LuV2dEN9g7412kuvZkD9QVSL?cluster=devnet) | [PARLAY_BUY `4Tsygr…4PJT6fav`](https://explorer.solana.com/tx/4TsygrGiqw4Zg85RRMjAu8mAE4qkaMA4yfyC137KdCohMCQXMCSFU8PqEGJGVqvPqe4EhNy5b1V6xWe64PJT6fav?cluster=devnet) · [pool `Hi5VpS…ZbES`](https://explorer.solana.com/address/Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes?cluster=devnet) |
 | Launching (devnet): crowd-seeded markets. A proposed market collects private pledges on Yes or No; once they reach its threshold, with each side at least 5 %, anyone graduates it into a market that opens at the pledged odds (Yes = Y / A), each pledger holding shares and LP | Live on devnet since 6 Dec 2026: `veiled_venue` upgrade (`propose_launch`, `graduate_launch`, `cancel_launch`; pledges, withdrawals and exits through the turbo action codes 12 and 13). The first launch opened [market 5434802403434267666](https://veiledmarkets.xyz/market/5434802403434267666) at 47.62 % Yes from four private pledges ([DEVNET.md](docs/solana/DEVNET.md#crowd-seeded-launches-live-6-dec-2026-utc)) | `launches`: the Dashboard's Launching section lists the launches still funding, with progress, opening odds and time left (`GET /v1/venue/launches`); each card opens `/launch/:id`, with the rules checked against the Launch account and a private pledge panel: an amount, a Yes/No split (or auto-tuned to a target opening price), the twin's preview (price before → after, shares, LP slice, the 5 % fee, the payout if Yes or No wins), one private action per side, and a withdrawal while it funds. Portfolio withdraws a pledge, or exits it once its market is final. The keeper graduates a launch within seconds of its threshold (`KEEPER_GRADUATE`); anyone proposes a launch from the create page ("Launch with the crowd" beside "Fund it yourself", for Yes/No markets: a funding target and a funding window instead of liquidity), and the API's relayer signs and pays `propose_launch` (`POST /v1/venue/launches`, rate-limited per IP and capped per day), so no wallet is named and the proposer spends nothing ([design §5](docs/solana/LAUNCH-DESIGN.md#5-off-chain)) | [LAUNCH-DESIGN](docs/solana/LAUNCH-DESIGN.md) |
 | Selective disclosure: a note receipt checked against the chain | Reads the chain | Yes (`/verify`) | [screenshot](app/docs/port-screens/verify.png) |
 | Private BUY and SELL on pm-AMM markets | Yes: relayer-signed, the user's key is not in the transaction | Sunset on 3 Dec: no new buys; held shares still sell on the market page. `VITE_FEATURES=pmamm` lists the markets and opens buys again | [BUY `5Bf3SW…VMVFnB3`](https://explorer.solana.com/tx/5Bf3SWTZkQz9jqWtqAMaUAFAHyB4zPip1vV6SRLG2TAsjT17Q2bJHZ1v8zZz4GGxvbeVVjdPkoh22ZYC5VMVFnB3?cluster=devnet) · [SELL `67fT8j…wxsbhh`](https://explorer.solana.com/tx/67fT8jWvtvpbFPFkHH9TzFMqbNddTat2P8str8iHUgREffNV7FGGysy3QQxYwqhNR1SrNHQSmqHk8v5EZmwxsbhh?cluster=devnet) |
@@ -225,7 +225,7 @@ flowchart LR
    only with a fresh screening attestation for that recipient.
 
 **One circuit, seven note kinds.** `spend_v2` did not change for the venue. The program, not the caller, derives each
-note's kind from the action and the market account: 1 USDC, 2 pm-AMM shares, 3 venue LP, 4 turbo stake, 5 parlay
+note's kind from the action and the market account: 1 USDC, 2 pm-AMM shares, 3 venue LP, 4 turbo stake, 5 multi
 ticket, 6 venue shares, 7 evidence item ([`NEAR-PORT.md`](docs/solana/NEAR-PORT.md) §2.2,
 [`EVIDENCE-DESIGN.md`](docs/solana/EVIDENCE-DESIGN.md) §3.4). Every minted note stays bound to its origin wallet,
 whatever its kind.
@@ -323,9 +323,11 @@ Live on devnet since 6 Dec 2026.
   (`KEEPER_GRADUATE`).
 - **Exit.** TURBO_CLAIM on the launched market turns a pledge into its position's payout once the market is final.
 
-### Parlays (actions 14–15)
+### Multis (actions 14–15)
 
-2–4 legs on approved venue markets, against a house pool the admin funds (300 mUSDC on devnet).
+2–4 legs on approved venue markets, against a house pool the admin funds (300 mUSDC on devnet). A multi is what
+other venues call a parlay or an accumulator. The program, the SDK and the API keep the name parlay
+(`PARLAY_BUY`, `ParlayGlobals`, `venue.parlay`, `/v1/venue/parlay`).
 
 - **Pricing.** Legs are priced on reserves snapshotted at the start of the slot, so a leg trade in the same slot
   cannot move the odds (the K-1 fix).
@@ -431,7 +433,7 @@ new buys; SELL and REDEEM of shares already held still work
 | Venue markets | The question's hash, reserves, prices, collateral; each trade's outcome and amounts; LP changes | Who created the market, who traded, who holds LP |
 | Resolution | Every vote, dispute and committee vote, with the signer's wallet and bond | Nothing: resolution is public by design |
 | Turbo | Each round's baseline and close price; each bet's round, side and net stake | Which wallet placed or claimed a bet |
-| Parlays | Each ticket's legs, outcomes, stake and payout | Which wallet holds the ticket |
+| Multis | Each ticket's legs, outcomes, stake and payout | Which wallet holds the ticket |
 | Evidence pots | Each item's content hash, slot, stake, verdict, the forecasts before and after it, its receipt hash, and the payout claimed; from the cutoff, the text and the receipts | Which wallet sent or claimed an item; the text until the cutoff |
 | The AI resolver's vote | The vote, its bond, the AI key and its receipt (reasoning, sources) | Nothing: it votes in public, like every voter |
 | pm-AMM trading | Each pool trade: market, side, amount, time; the pool's total holdings per market | Which wallet owns which position |
@@ -442,7 +444,7 @@ The services API keeps less than the chain: it stores no turbo bet amounts and n
 ## Why Solana
 
 <!-- Numbers: solana/README.md "Measured compute units and transaction sizes"; solana/programs/veiled_venue/REPORT.md
-     (perf.rs); docs/solana/DEVNET.md (devnet smoke and parlay). -->
+     (perf.rs); docs/solana/DEVNET.md (devnet smoke and multi). -->
 
 - **Prediction markets already run here, in public.** pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`) runs
   the same program on devnet and mainnet, and every position on it can be read by wallet. Veiled's pool traded that
@@ -465,7 +467,7 @@ The services API keeps less than the chain: it stores no turbo bet amounts and n
 | WITHDRAW (with the attestation) | 200,378 | 1,104 |
 | Venue MKT_CREATE / MKT_BUY / MKT_SELL / LP_ADD | 220,769 / 221,348 / 232,950 / 218,358 | 951 |
 | TURBO_BET / TURBO_CLAIM | 210,857 / 209,646 | 951 |
-| PARLAY_BUY / PARLAY_CLAIM, 4 legs | 257,687 / 251,626 | 992, with the parlay globals and the legs in a lookup table |
+| PARLAY_BUY / PARLAY_CLAIM, 4 legs | 257,687 / 251,626 | 992, with the multi globals and the legs in a lookup table |
 
 **Measured on devnet:** deposit 47,399 CU and 877 B; BUY / SELL 679,988 / 633,091 CU, 931 B each; WITHDRAW
 200,864 CU and 1,112 B; a 2-leg PARLAY_BUY 228,957 CU and 1,059 B.
@@ -506,7 +508,7 @@ build with `VITE_FEATURES=pmamm` lists pm-AMM markets again.
 
 **Why the venue has its own AMM.** The venue program exists for what this design cannot do on pm-AMM:
 - private creation, with the creator's liquidity held as a note;
-- parlay legs priced on same-slot snapshots (pm-AMM's prices live in another program and are not
+- multi legs priced on same-slot snapshots (pm-AMM's prices live in another program and are not
   snapshot-protected: NEAR-PORT §2.8);
 - pari-mutuel turbo rounds;
 - resolution we can make checkable: hashed rules, bonded votes, disputes, a committee, evidence pots and the AI's vote.
@@ -537,12 +539,12 @@ The pool hides your positions from the public. It does not hide them from the la
 | A1 Screened deposits | Signed attestation for the depositing wallet (Range risk API when a key is set; a deny list on devnet) | program + services |
 | A2 Caps | Minimum and maximum per deposit, 24-hour cap per wallet, pool cap measured on the USDC the pool holds | program |
 | A3 Screened exits | Every WITHDRAW needs an attestation for the recipient | program |
-| A4 Pauses stop entries, never exits | The guardian can pause deposits; the guardian or the admin can pause the venue's buying and selling, market creation, liquidity adds, turbo bets and parlay buys. Withdrawals, redemptions, refunds, liquidity withdrawals and turbo and parlay claims can never be paused | program |
+| A4 Pauses stop entries, never exits | The guardian can pause deposits; the guardian or the admin can pause the venue's buying and selling, market creation, liquidity adds, turbo bets and multi buys. Withdrawals, redemptions, refunds, liquidity withdrawals and turbo and multi claims can never be paused | program |
 | A5 Selective disclosure | A receipt for one note, or a viewing key for the full history, checkable at `/verify` | SDK + app |
 | B1 Origin-bound notes | Value never changes owner inside the pool; a withdrawal pays only the wallet that deposited | circuit + program |
 
-In the venue, REDEEM, REFUND, LP withdrawal and turbo and parlay claims have no pause check. A pause can stop only
-BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
+In the venue, REDEEM, REFUND, LP withdrawal and turbo and multi claims have no pause check. A pause can stop only
+BUY and SELL, market creation, LP adds, turbo opens and bets, and multi buys
 ([`veiled_venue/REPORT.md`](solana/programs/veiled_venue/REPORT.md)).
 
 ### Reviews
@@ -555,7 +557,7 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
   regression test in `solana/tests/tests/review_poc.rs`.
 - **`veiled_venue`.** The venue's first stage was reviewed. Its seven findings (F1–F7) are fixed, each with a test
   ([`veiled_venue/REPORT.md`](solana/programs/veiled_venue/REPORT.md)). We have no review record for the resolution,
-  turbo, parlay and evidence stages beyond their tests, and the `veiled` changes for actions 5–17 were not part of
+  turbo, multi and evidence stages beyond their tests, and the `veiled` changes for actions 5–17 were not part of
   the 2 Dec review.
 - **Trusted setup.** The proving key comes from a phase-2 ceremony with three contributions, **all by one party**
   (the project owner, on a desktop and a Google Cloud Shell VM), and a Solana mainnet blockhash beacon announced in
@@ -615,8 +617,8 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
   value between bettors.
 - **Unclaimed turbo stakes go to the Treasury after 30 days**, when `close_round` sweeps the round. Stakes whose
   payout does not exceed the relayer fee cannot be claimed through the relayer.
-- **An unclaimed winning parlay ticket keeps its payout reserved** in the pool's exposure forever. There is no expiry.
-- **Parlay tickets bought before the 5 Dec upgrade are not counted** in any leg's aggregate total (devnet runs a
+- **An unclaimed winning multi ticket keeps its payout reserved** in the pool's exposure forever. There is no expiry.
+- **Multi tickets bought before the 5 Dec upgrade are not counted** in any leg's aggregate total (devnet runs a
   300 bps margin per leg and an aggregate cap of 100 % of each leg's depth since then).
 - **The twin disagrees in one case.** For a payout above `u64`, the SDK twin reports `MaxPayout` and the program
   reports `Overflow`. The API follows the program (`services/api/VENUE-REPORT.md` W3.7).
@@ -686,7 +688,7 @@ BUY and SELL, market creation, LP adds, turbo opens and bets, and parlay buys
 - R-2, the new program and the `veiled` CPI change are unaudited.
 - R-4, oracles on devnet: eased since turbo moved to Chainlink on 6 Dec.
 - R-6, compute and size. The tightest relayed action is a 4-leg PARLAY_BUY at 1,125 B as the relayer sends it, with
-  the parlay globals and the legs as static keys (the 992 B above puts them in a lookup table).
+  the multi globals and the legs as static keys (the 992 B above puts them in a lookup table).
 - R-7, the app's NEAR-to-Solana shim layer is fragile.
 - R-8, TypeScript and Rust math can drift. Shared vectors guard it, and W3.7 above is the one known gap.
 - R-9, the committee is operator-held.
@@ -782,13 +784,13 @@ scripts/e2e/stop.sh
 ### Devnet
 
 The full record is [`docs/solana/DEVNET.md`](docs/solana/DEVNET.md): addresses, Config values, every bootstrap and
-smoke signature, the listed markets and how they were vetted, the venue, the keeper and the parlay pool. Its "How to
+smoke signature, the listed markets and how they were vetted, the venue, the keeper and the multi pool. Its "How to
 run it again" section is the runbook (`scripts/devnet/run.mjs`).
 
 | What | Devnet |
 |---|---|
 | Admin and upgrade authority of both programs | `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R` (one key) |
-| Guardian (pauses deposits and the venue's entries: trading, market creation, LP adds, turbo bets and parlay buys; never an exit) | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
+| Guardian (pauses deposits and the venue's entries: trading, market creation, LP adds, turbo bets and multi buys; never an exit) | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
 | Relayer fee payer | `WryP7sK5uBoqWAg5kWW9onr34xydpoSC2JCehbdqaBd` |
 | Treasury USDC (every relay fee) | `CpNd5VxBvNnvbmF4wGQiZgN2uyc9m2TNCiLPM6jLgw85` |
 | VenueConfig / venue vault | `fS5RpBUikiyLWo1ZCQ252aFmN3ix1bU4zJyVYNiejgB` / `C5NwwBJ5CBtwayrKvRvYcwjmZp97VW2wEjWCURHuyNmz` |
@@ -858,7 +860,7 @@ and the baseline files in `docs/`) was changed. `git diff pre-solana-hackathon s
 | What | Where it came from | How it was reused | Evidence |
 |---|---|---|---|
 | The app's UI: pages, components, layout, landing, styles | `frontend/` at the tag | 263 files copied verbatim into `app/` in one commit, then ported: `lib/near/*` replaced by `lib/solana/*` with the same exports | `08192e9` (copy), `2cb54c8` (port), [`app/PORT-REPORT.md`](app/PORT-REPORT.md); `git diff pre-solana-hackathon:frontend solana:app` |
-| The venue's design: FPMM markets, resolution, turbo and parlay rules | `near/contract/` | Re-implemented in Rust/Anchor. The FPMM and parlay math match NEAR integer for integer | [`NEAR-PORT.md`](docs/solana/NEAR-PORT.md) §1–§2 |
+| The venue's design: FPMM markets, resolution, turbo and multi rules | `near/contract/` | Re-implemented in Rust/Anchor. The FPMM and multi math match NEAR integer for integer | [`NEAR-PORT.md`](docs/solana/NEAR-PORT.md) §1–§2 |
 | AI drafting, review and source check | `backend/src/` | Copied into `services/resolver/`; each copied file says so in its first line | `04255be`, [`services/resolver/REPORT.md`](services/resolver/REPORT.md) |
 | The spend circuit's structure | `near/circuits/spend.circom` | `spend_v2` is derived from it and adds origin binding, so it needed a new setup | `76a6570`, [`circuits/NOTES.md`](circuits/NOTES.md) |
 | The relayer's guard pattern; the brand | `backend/`, `frontend/` | Re-implemented in `services/api` and `web/` | — |
@@ -872,7 +874,7 @@ File counts are at commit `33a7052` (2 Dec).
 
 | What | Where | Added files | Key commits |
 |---|---|--:|---|
-| `veiled` (note pool, pm-AMM CPI, private actions) and `veiled_venue` (markets, resolution, turbo, parlays), the `veiled-fpmm` and `veiled-pyth` crates, the LiteSVM suite | `solana/` | 131 | `20535bf`, `20b3934`, `d192543`, `54a45de`, `283a9e6`, `81bed8f`, `977e648`, `c066f63` |
+| `veiled` (note pool, pm-AMM CPI, private actions) and `veiled_venue` (markets, resolution, turbo, multis), the `veiled-fpmm` and `veiled-pyth` crates, the LiteSVM suite | `solana/` | 131 | `20535bf`, `20b3934`, `d192543`, `54a45de`, `283a9e6`, `81bed8f`, `977e648`, `c066f63` |
 | `spend_v2` circuit, ceremony tooling and result | `circuits/` | 36 | `76a6570`, `0c16fa4`, `5233772` |
 | `@veiled/sdk`: notes, proofs, planning for every action, program and API clients, math twins | `packages/sdk/` | 66 | `f4aebfb`, `a9bd532` |
 | Relayer, indexer, screening, Radar and venue API; turbo keeper; AI create helper (copied, above) | `services/` | 125 | `64fc555`, `1a689bd`, `cf8fb30`, `c2cc19c`, `bd9090f` |
@@ -884,7 +886,7 @@ File counts are at commit `33a7052` (2 Dec).
 | Resolution you can check, and a venue-only app (3 Dec): the settlement report, the rules-locked card, the AI review's manipulation score and duplicate check, opening at the AI forecast, refunds in Portfolio, the For agents page and starter, 14 real-event markets with pots; pm-AMM taken off the list | `app/`, `services/resolver/`, `scripts/devnet/` | — | `1c375f8`, `250c7c4`, `568b073`, `7f56d6b`, `de7c809`, `55f7498`, `9f0ed74` |
 | The evidence advance and the agent on npm (4 Dec): part of a payout before the result, `veiled-agent` in the SDK, `@veiled-markets/solana` 0.1.0 | `solana/programs/veiled_venue/`, `packages/sdk/`, `app/` | — | `648e707`, `9900588` |
 | Production deployment (4 Dec): Railway, `veiledmarkets.xyz`, Pyth's live price on the turbo chart, light and dark themes, and the build's secret guard | `deploy/railway/`, `scripts/deploy/`, `services/api/`, `app/` | — | `afaefb1`, `4a2e4d3`, `a649ec1`, `86280a8`, `d95a1eb` |
-| The economics stage, on devnet since 5 Dec (both programs upgraded to `d33b8e3`): a 5 USDC creation fee funds each market's resolution, the creator's founder LP class takes the creator fee alone, every winning bond shares the resolver reward by bond, a 3 % parlay margin per leg and an aggregate exposure cap per leg market, evidence pots swept to Treasury, protocol fees withdrawn only from final markets, relay fees at Pyth's SOL/USD with a 1 USDC fee cap, [`ECONOMICS.md`](docs/solana/ECONOMICS.md) | `solana/programs/`, `packages/sdk/`, `services/api/`, `app/`, `docs/` | — | `834274e`, `696e959`, `7b5a227`, `9b00875`, `2c152e3`, `d33b8e3` |
+| The economics stage, on devnet since 5 Dec (both programs upgraded to `d33b8e3`): a 5 USDC creation fee funds each market's resolution, the creator's founder LP class takes the creator fee alone, every winning bond shares the resolver reward by bond, a 3 % multi margin per leg and an aggregate exposure cap per leg market, evidence pots swept to Treasury, protocol fees withdrawn only from final markets, relay fees at Pyth's SOL/USD with a 1 USDC fee cap, [`ECONOMICS.md`](docs/solana/ECONOMICS.md) | `solana/programs/`, `packages/sdk/`, `services/api/`, `app/`, `docs/` | — | `834274e`, `696e959`, `7b5a227`, `9b00875`, `2c152e3`, `d33b8e3` |
 | Release and agents (5 Dec): GitHub Actions CI for every suite, SDK 0.2.0 published from CI with npm provenance, `veiled-agent recover`, relayer rent at the cluster's rate (`getMinimumBalanceForRentExemption`) | `.github/workflows/`, `packages/sdk/`, `services/api/` | — | `7c2a398`, `88a0e2f`, `5cbff6d` |
 | Evidence handles and the board (5 Dec): an optional signing key per agent bound into the committed hash, names registered once, `GET /v1/evidence/board`, `veiled-agent handle`, `board` and `send --as`, SDK 0.3.0; SDK 0.3.1: a send spends up to two private notes before it deposits, and its automatic deposit is 50 mUSDC (about nine items), not 10 | `packages/sdk/`, `services/api/`, `services/keeper/`, `app/` | — | `501fff6` |
 | Market standards and the comparison (6 Dec): seven kinds of market never listed, checked by the AI review and refused by the API and the relayer, the `/standards` page; resolution compared line by line with Trueo's and Polymarket's | `services/`, `app/`, `docs/solana/` | — | `8e0d9ab`, `2946ab0`, `2c83765`, `af1dbf6` |
@@ -917,9 +919,9 @@ File counts are at commit `33a7052` (2 Dec).
 | [`docs/solana/LAUNCH-DESIGN.md`](docs/solana/LAUNCH-DESIGN.md) | Crowd-seeded launches: the flow, the accounts, the opening price from the pledges, fees and failure paths |
 | [`docs/solana/MARKET-STANDARDS.md`](docs/solana/MARKET-STANDARDS.md) | The seven kinds of market that are never listed, and how each layer enforces them |
 | [`docs/solana/COMPARISON.md`](docs/solana/COMPARISON.md) | Who can change the outcome and who can see a position: Veiled, Trueo and Polymarket, with sources |
-| [`docs/solana/ECONOMICS.md`](docs/solana/ECONOMICS.md) | Who pays and who earns: fees, the creation fee, voter rewards, the creator's founder LP, parlay margin, relayer fees, the AI's cost, a market worked through |
+| [`docs/solana/ECONOMICS.md`](docs/solana/ECONOMICS.md) | Who pays and who earns: fees, the creation fee, voter rewards, the creator's founder LP, multi margin, relayer fees, the AI's cost, a market worked through |
 | [`docs/solana/NEAR-PORT.md`](docs/solana/NEAR-PORT.md) | The 54 NEAR features and how each maps to Solana; risks |
-| [`solana/programs/veiled_venue/REPORT.md`](solana/programs/veiled_venue/REPORT.md) | The venue: instructions, invariants, turbo, resolution, parlays, residual risks |
+| [`solana/programs/veiled_venue/REPORT.md`](solana/programs/veiled_venue/REPORT.md) | The venue: instructions, invariants, turbo, resolution, multis, residual risks |
 | [`docs/solana/reviews/program-review-2026-12-02.md`](docs/solana/reviews/program-review-2026-12-02.md) | Security review of `veiled`, with PoCs |
 | [`docs/solana/PRD.md`](docs/solana/PRD.md), [`docs/solana/POSITIONING.md`](docs/solana/POSITIONING.md) | Product requirements and trust model; positioning (Indonesian) |
 | [`docs/solana/research/`](docs/solana/research/) | Judges and organizer, problem and competition, feasibility and compliance, Pyth on devnet |

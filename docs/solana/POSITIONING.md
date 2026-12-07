@@ -19,7 +19,7 @@ publik. Yang tersembunyi hanya *wallet mana memegang posisi apa*. Uang hanya bis
 
 **[7 Des] Posisi yang berlaku sejak 3 Des: "Veiled — pasar prediksi privat di Solana, dengan resolusi yang bisa
 dicek."** Veiled kini **venue dengan pasar dan likuiditasnya sendiri**: pasar Ya/Tidak dari peristiwa nyata,
-peluncuran yang didanai crowd, ronde turbo 5 menit, dan parlay, semuanya lewat akun privat yang sama. Aturan tiap
+peluncuran yang didanai crowd, ronde turbo 5 menit, dan multi (parlay), semuanya lewat akun privat yang sama. Aturan tiap
 pasar di-hash on-chain, review AI dan standar pasar menyaring pasar baru, pot bukti membayar agen untuk fakta, AI
 memberi satu vote ber-jaminan dengan receipt publik, dan tiap pasar menunjukkan bagaimana ia diputuskan. Harga,
 volume, setiap trade, dan resolusi tetap publik; yang tersembunyi tetap *wallet mana memegang posisi apa*. Uang tetap
@@ -95,7 +95,7 @@ sumber resolusi tertulis, resolver AI + voting ber-jaminan dari versi NEAR, fee 
   pertama dibuka pada perkiraan AI, masing-masing dengan pot bukti;
 - peluncuran yang didanai crowd: janji (pledge) privat Ya/Tidak, lalu pasar dibuka pada peluang hasil janji;
 - ronde turbo 5 menit pada SOL, BTC, ETH dan LINK, dihargai dari Chainlink Data Feeds sejak 6 Des;
-- parlay 2–4 kaki melawan pool house.
+- multi (parlay) 2–4 kaki melawan pool house.
 
 Resolusinya: vote ber-jaminan, satu dispute, lalu komite. AI memberi satu vote ber-jaminan dengan receipt publik;
 pasar butuh tiga voter. Di devnet, kunci komite, kunci juri AI, dan tiga kunci voter tim dipegang tim; kunci tim
@@ -124,7 +124,7 @@ per aksi privat di bawah batas 1.232 byte, dan turbo membaca akun harga Chainlin
 operator tidak pernah memasok harga (README, "Why Solana"). Privacy Rings sebagai rel keluar belum dibangun.
 
 **Dibuang dari v1:** ronde Turbo dan parlay (ramai), multi-token (USDC saja), governance penuh (diganti multisig).
-**[7 Des]** Turbo dan parlay kini ada di venue. Yang tetap di luar v1: multi-token (USDC saja) dan perps. Halaman
+**[7 Des]** Turbo dan multi (parlay) kini ada di venue. Yang tetap di luar v1: multi-token (USDC saja) dan perps. Halaman
 Govern disembunyikan di build rilis; komite tetap berjalan, dan admin masih satu kunci di devnet.
 
 ## Bounty yang diikuti (maks 3 track per submisi)

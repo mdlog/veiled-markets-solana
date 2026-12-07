@@ -208,7 +208,7 @@ that, every existing exit applies.
 
 - **Market standards:** a launch exists only for metadata that passed. Same rule and same limit as MKT_CREATE: the
   program does not enforce it, and anyone can propose an unlisted launch directly; the API simply never lists it.
-- **Evidence pots and parlays:** none before graduation, since both need a `Market` (`open_evidence_pot` reads it;
+- **Evidence pots and multis:** none before graduation, since both need a `Market` (`open_evidence_pot` reads it;
   `set_parlay_leg` writes it). After graduation the admin opens a pot or approves a leg as for any market.
 - **Turbo:** unrelated, except for the minimal cut's alias (§7).
 - **AI opening forecast** (`components/solana/OpeningPrice.tsx`): not needed. The crowd sets the price. The panel can
@@ -386,7 +386,7 @@ not 12**. Adding the pledge panel makes it about 17.
 3. Extend the venue ProgramData (1,016,616 B) if the ELF outgrows it: 65,536 B, as on 5 Dec.
 4. `node scripts/devnet/run.mjs upgrade-program venue <so>`, with the buffer checked against the sha256.
    - The full design also upgrades `veiled` here (extend + `upgrade-program veiled`).
-5. Run `venue-smoke.mts`, a turbo bet and claim (alias regression), and a parlay quote.
+5. Run `venue-smoke.mts`, a turbo bet and claim (alias regression), and a multi quote.
 6. Deploy the API and the web with the new IDL.
 7. Run `venue-launch.mts` once end to end.
 8. `venue-admin unpause create`. Record the signatures in `DEVNET.md`.
@@ -402,7 +402,7 @@ the upgrade and the first launch). The loader then trimmed the ProgramData to th
    venue, which holds every venue market's USDC. A dispatch bug in the alias could break turbo; the regression tests
    and step 5 above guard it.
 2. **New market state.** A market born with shares outstanding and uneven reserves is new to every reader: API views,
-   volume and holders stats, and the parlay depth. The solvency argument (§2.3) needs its invariant test before
+   volume and holders stats, and the multi depth. The solvency argument (§2.3) needs its invariant test before
    anything ships.
 3. **Late-pledge tilt.** A pledge moves the opening price with no slippage. A large last-minute pledge can tilt it and
    then trade against the new pool, and the LP loss is shared by every pledger. The pledger does hold the tilted side

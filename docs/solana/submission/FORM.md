@@ -114,7 +114,7 @@ round up:
 - wallets = distinct `depositor` in `Deposited` events on `DUq696…`, **minus the team's wallets** (on 4 Dec all six
   depositing wallets were the team's: 3 test keys, the lead's wallet and 2 agent-test wallets);
 - private actions = `/v1/tree` leaves by action, one per signature: venue trades (actions 5–8), turbo bets (12),
-  parlay buys (14) and evidence commits (16);
+  multi buys (14) and evidence commits (16);
 - venue volume = `/v1/venue/markets` `volume`, summed.
 
 **The last recount**, from the live indexer (`/v1/tree`, `/v1/venue/*`) on 6 Dec 2026 at about 23:13 UTC, devnet only
@@ -138,7 +138,7 @@ and nearly all of it our own testing:
 | Crowd launches | 3 proposed, all 3 graduated into markets |
 | Evidence | 33 items in 19 pots, all judged: 20 new information, 2 duplicate, 10 unverifiable, 1 irrelevant |
 | Turbo rounds opened by the keeper (since 2 Dec 22:20 UTC) | 2,561: 1,821 from Pyth (976 SOL, 845 BTC) until 6 Dec 07:50 UTC, then 185 each on SOL, BTC, ETH and LINK from Chainlink. 11 took bets (16 bets): 9 settled, and 2 were cancelled and refunded because the winning side had no stake. Every other round had no bet and was cancelled |
-| Parlay pool | 308.5 mUSDC; open exposure 38.07 mUSDC on 4 tickets |
+| Multi pool | 308.5 mUSDC; open exposure 38.07 mUSDC on 4 tickets |
 
 The 6 wallets of 4 Dec are the team's, so we count no users from them. Turbo rounds open and settle every 5 minutes
 from Chainlink whether or not anyone bets.

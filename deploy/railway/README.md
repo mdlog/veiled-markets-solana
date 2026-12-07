@@ -29,7 +29,7 @@ service runs.
 **The relay fee price.** `start.sh` starts the api with `RELAYER_SOL_USD=pyth` (fees priced at Pyth's SOL/USD, as
 mainnet will) unless the service has a `RELAYER_SOL_USD` variable: a variable wins, and `0` charges only the fee
 floors. To switch a service that sets it, change the variable to `pyth` or delete it, and redeploy. Raise the pool's
-`max_fee` to 1 first (services/api/README.md, "Relayer fees and reimbursement"), or market creation, parlays and
+`max_fee` to 1 first (services/api/README.md, "Relayer fees and reimbursement"), or market creation, multis and
 evidence are refused at today's SOL price. `GET /v1/relayer/fees` shows the price in use and its source.
 
 **The database.** The API keeps what the chain does not: market texts, evidence content and AI receipts until their

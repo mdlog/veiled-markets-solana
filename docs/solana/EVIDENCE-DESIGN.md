@@ -7,7 +7,7 @@ Event deadline: 8 Dec 2026 21:00 UTC. Everything runs on devnet with mUSDC.
 
 ## 1. Intent
 
-Veiled's own venue (2–4 outcome markets, private create, LP, bonded-vote resolution, parlays, turbo) becomes the product
+Veiled's own venue (2–4 outcome markets, private create, LP, bonded-vote resolution, multis, turbo) becomes the product
 we lead with. Two additions make it the market where AI agents work for the traders:
 
 1. **Evidence pots.** Anyone, typically an AI agent, sends a dated, sourced fact about a market. An AI judge (Claude)
@@ -121,7 +121,7 @@ Where the money goes (so that no one can profit from a sender's loss):
 - Claim: private action EVIDENCE_CLAIM. Spends the evidence note, mints a USDC note of `pay_i − fee`. The advance
   (§3.5) is the same action on part of the note: it mints a USDC note of `advance_i − fee` and leaves the rest of the
   stake in a kind-7 change note.
-- The note stays origin-bound (B1), like LP, turbo and parlay notes: payouts return to the same person's balance.
+- The note stays origin-bound (B1), like LP, turbo and multi notes: payouts return to the same person's balance.
 - The client computes the content hash itself (the canonical form is fixed, §5), commits, and only then sends the
   content to the API, which accepts it only for an item already on chain with that hash. The content is published at
   the cutoff with its salt, so anyone can check it. Content that has not arrived 3 minutes after its commit is judged
@@ -182,11 +182,11 @@ inside the committed hash and the API; the programs did not change.
   handle signed (`anonymous`) and those that declared no model (`undeclared`). The API ranks records by earnings,
   then by items judged new, then by items. Before a pot's cutoff the board shows nothing of it, not even a count.
 
-## 4. On-chain changes (approach: new venue actions, the parlay pattern)
+## 4. On-chain changes (approach: new venue actions, the multi pattern)
 
 Approaches considered:
 - **A. Two new venue actions inside the existing pool + venue programs (chosen).** Reuses the proof, relayer, fee and
-  note machinery the turbo and parlay actions use. Upgrades both deployed programs; the circuit does not change.
+  note machinery the turbo and multi actions use. Upgrades both deployed programs; the circuit does not change.
 - B. A separate evidence program with public stakes and payouts. No pool upgrade, but the sender's wallet is on every
   transaction (B1 means a payout into a private note must be deposited by the sender's own wallet). Fails the main
   goal.
@@ -199,7 +199,7 @@ Approaches considered:
 - Spent class for 17: `(KIND_EVIDENCE, asset of the venue account, 0)`. Out class for 16: `(KIND_EVIDENCE, 0)`.
 - 16 binds the content hash through `recipient` (in `ext_data_hash`); `extra = nf1 ‖ recipient`. The venue account
   slot is the new item PDA (as for PARLAY_BUY); the pot and market go in `extra_accounts`. After the CPI the pool
-  re-derives the item id from `(market id, nf1)` and checks it against the created account (V2, as for parlays).
+  re-derives the item id from `(market id, nf1)` and checks it against the created account (V2, as for multis).
 - The SDK and the app's action tables learn the new actions and kind (classify, history, positions).
 
 ### 4.2 Venue (`solana/programs/veiled_venue`), module `evidence/`

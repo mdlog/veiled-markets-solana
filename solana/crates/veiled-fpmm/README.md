@@ -95,7 +95,7 @@ reach this code are the ones summarised in `docs/solana/research/03-feasibility-
 
 | finding | does it touch the math? | how the crate handles it |
 |---|---|---|
-| K-1 parlay pool drain | no (parlay.rs) | outside this crate |
+| K-1 multi pool drain | no (parlay.rs) | outside this crate |
 | K-2 cheap resolution capture | no (resolution/bonds) | `vote_winner` is the only piece here and is unchanged |
 | T-3 state paid by the contract, two zero-value inputs, tree ceiling | no (notes/tree) | outside this crate |
 | T-4 relayer drain | no (relayer fee) | outside this crate |

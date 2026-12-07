@@ -65,14 +65,14 @@ Each item below differs from, or adds to, §5–§7 of `docs/solana/ARCHITECTURE
 14. **Tree rollover** replaced the single tree (§12 F-02); see "Security review fixes". A full tree still fails with
     `TreeFull` at 2^20 leaves, but rollover is allowed from `ROLLOVER_MARGIN` free leaves on.
 15. **Venue actions 5–17 (2–3 Dec).** `transact` also runs the private actions of `veiled_venue` by CPI: markets 5–11,
-    turbo 12–13 (since 6 Dec also the launch pledge, withdrawal and exit), parlays 14–15 and evidence pots 16–17. The
+    turbo 12–13 (since 6 Dec also the launch pledge, withdrawal and exit), multis 14–15 and evidence pots 16–17. The
     venue's own report is `programs/veiled_venue/REPORT.md`.
     - Four optional accounts follow the pm-AMM ones: `venue_market`, `venue_program`, `venue_config`, `venue_vault`.
-      PARLAY_BUY / PARLAY_CLAIM and EVIDENCE_COMMIT / EVIDENCE_CLAIM add remaining accounts (the legs and the parlay
+      PARLAY_BUY / PARLAY_CLAIM and EVIDENCE_COMMIT / EVIDENCE_CLAIM add remaining accounts (the legs and the multi
       globals; the pot and its market). `TransactArgs` is unchanged.
     - Five more note kinds, each derived from the action and the venue account, never from the caller: 3 venue LP
       (sub = LP class: 0 regular from LP_ADD, 1 founder from MKT_CREATE), 4 turbo stake or launch pledge (sub = side),
-      5 parlay ticket, 6 venue shares (sub = outcome), 7 evidence item. The asset is the id at byte 8 of the venue
+      5 multi ticket, 6 venue shares (sub = outcome), 7 evidence item. The asset is the id at byte 8 of the venue
       account (`venue::market_id_of`), or, for an account the action creates, the id derived from bound fields
       (MKT_CREATE's metadata hash, PARLAY_BUY's ticket, EVIDENCE_COMMIT's market id and `nf1`). The circuit did not
       change.

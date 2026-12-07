@@ -16,7 +16,7 @@ below are UTC. Q26–Q29 are new: the team voters, crowd launches, declared mode
 ## Say these before anyone asks
 
 - **What is real.** "Everything on the explorer is real devnet. The app runs on our venue program: real-event
-  markets, private creation, trading and liquidity, evidence pots, bonded resolution, turbo and parlays. Each was run
+  markets, private creation, trading and liquidity, evidence pots, bonded resolution, turbo and multis. Each was run
   through the UI on devnet, and the README links a transaction for each. Crowd launches went live on 6 Dec; the
   first one ran from a script. The in-browser demo pool runs only with `?source=mock`, and it says so."
 - **Setup, keys and audit.** "Devnet only. Unaudited. The proving key comes from a ceremony with one party: three
@@ -41,7 +41,7 @@ opens, the AI votes with a bond and a public receipt, anyone can dispute, and th
 **If pressed.**
 - **It worked.** Relayer-signed BUY, SELL and REDEEM ran on devnet. The five CPIs, their LiteSVM tests and the devnet
   record stay, and a build with `VITE_FEATURES=pmamm` lists the markets again.
-- **The venue does more in this design:** private creation, crowd-funded launches, parlay legs priced on same-slot
+- **The venue does more in this design:** private creation, crowd-funded launches, multi legs priced on same-slot
   snapshots, pari-mutuel turbo, and resolution we can make checkable. Its markets are Yes/No, like pm-AMM's.
 - **The bounty.** We do not enter Spark's "Best use of the pm-AMM". Its rule that pm-AMM be "a core part of the
   product" no longer holds, by our choice.
@@ -220,7 +220,7 @@ as the signer.
 
 **If pressed.**
 - **Exits are never paused.** Neither the pool nor the venue can pause WITHDRAW, REDEEM, REFUND, LP withdrawal or
-  turbo and parlay claims.
+  turbo and multi claims.
 - **A proof expires.** The relayer can hold one only until `valid_until`, capped at 1 hour, and it can sandwich a
   trade only up to your `min_output`.
 - **Fees** never go to the relayer: they go to the Treasury and are capped on chain.
@@ -241,7 +241,7 @@ an external audit and a legal review. The relayer refuses to start on mainnet in
 - **What we did instead of an audit.** A review of `veiled` with a PoC per finding (1 critical, 1 high, 3 medium,
   1 low, all six fixed with regression tests); a review of the venue's first stage (7 fixes); 270 LiteSVM tests on
   both programs, which CI runs on every push with the other suites (README "Tests").
-- **Not reviewed.** The venue's resolution, turbo and parlay stages, the evidence pots added on 3 Dec and their
+- **Not reviewed.** The venue's resolution, turbo and multi stages, the evidence pots added on 3 Dec and their
   advance added on 4 Dec, the economics stage of 5 Dec, the crowd launches and the Chainlink reader of 6 Dec, and the
   `veiled` changes for the venue actions have no review on record beyond their tests.
 
@@ -281,7 +281,7 @@ attestation. We hide the positions you held in between, not where the money went
 **If pressed.**
 - **The one way around this was closed.** Our review found it: an uncapped relayer fee paid to any account (F-01,
   critical). Fees now go only to the Treasury, capped at 1 USDC, and the PoC is a regression test.
-- **Venue notes are origin-bound too.** LP, turbo, parlay, share and evidence notes all keep the same origin.
+- **Venue notes are origin-bound too.** LP, turbo, multi, share and evidence notes all keep the same origin.
   Protocol fees leave the venue only for the Treasury.
 - **Value can still move by trading.** Winning against a counterparty moves value, as on any market. The AI review's
   manipulation score is there to refuse markets that someone could steer.
@@ -308,7 +308,7 @@ an owner can hand over a receipt or a viewing key that anyone can check against 
 
 **Say.** No one can freeze withdrawals.
 - **Pool.** The guardian can only pause deposits.
-- **Venue.** A pause can stop only BUY and SELL, creation, LP adds, turbo opens and bets, and parlay buys. REDEEM,
+- **Venue.** A pause can stop only BUY and SELL, creation, LP adds, turbo opens and bets, and multi buys. REDEEM,
   REFUND, LP withdrawal and claims have no pause check.
 - **Timelocked settings.** Settings that could block exits change only after a public timelock: 10 minutes on devnet,
   72 hours on mainnet.
@@ -329,10 +329,10 @@ and vary amounts.
 
 **If pressed.**
 - **One pool, one set.** The pool serves every market and every venue feature: trades, liquidity, turbo bets, launch
-  pledges, parlays and evidence.
+  pledges, multis and evidence.
 - **Exits reveal the net.** A withdrawal reveals its origin and amount, so the net result of each deposit-to-exit is
   visible. The positions in between are not.
-- **Sizes are public.** Trades, turbo bets, parlay tickets and evidence stakes show their size on chain, not their
+- **Sizes are public.** Trades, turbo bets, multi tickets and evidence stakes show their size on chain, not their
   owner.
 - **No batching in v1.** We do not batch or delay relays.
 
@@ -390,7 +390,7 @@ transaction that opens the next round, so the next round's price to beat is this
 **Evidence.** README "Turbo rounds (actions 12–13)", "Known limits" (venue economics, oracles on devnet);
 `solana/programs/veiled_venue/src/turbo/oracle.rs`; `services/keeper/README.md`.
 
-### Q21. "Can parlays drain your house pool?"
+### Q21. "Can multis drain your house pool?"
 
 **Say.** The pool takes the house side, so a run of winners costs it. The rules bound it: approved legs only, odds
 from reserves snapshotted at the start of the slot so a leg trade in the same slot cannot skew them, a house margin
@@ -406,8 +406,8 @@ what all open tickets may pay on each leg market.
 - **An unclaimed winning ticket keeps its payout reserved forever.** There is no expiry.
 - **Claims** are deployed and tested, waiting for the first ticket's legs to resolve.
 
-**Evidence.** README "Parlays (actions 14–15)", "Known limits"; `solana/programs/veiled_venue/REPORT.md` "Parlays";
-`docs/solana/ECONOMICS.md` "Parlays"; DEVNET.md (the pool and the first ticket).
+**Evidence.** README "Multis (actions 14–15)", "Known limits"; `solana/programs/veiled_venue/REPORT.md` "Multis";
+`docs/solana/ECONOMICS.md` "Multis"; DEVNET.md (the pool and the first ticket).
 
 ### Q22. "What did you build in this hackathon, and what came from your NEAR project?"
 
@@ -418,7 +418,7 @@ what all open tickets may pay on each leg market.
 - on 3 Dec: the rules-locked check, the settlement report, the review's manipulation score and duplicate check,
   opening at the AI forecast, refunds in Portfolio, the For agents page and 14 real-event markets;
 - on 4 Dec: the evidence advance, the agent on npm and the deployment on Railway;
-- on 5 Dec: the economics stage (a creation fee that funds each market's resolution, the founder LP, parlay margin
+- on 5 Dec: the economics stage (a creation fee that funds each market's resolution, the founder LP, multi margin
   and caps), CI with the SDK published from it with npm provenance, and agent handles with the board;
 - on 6 Dec: the market standards, crowd-seeded launches, turbo on Chainlink for SOL, BTC, ETH and LINK, the team
   voters on the keeper, the agent leaderboard with declared models (SDK 0.4.0), and in the app Portfolio history and
@@ -426,7 +426,7 @@ what all open tickets may pay on each leg market.
 
 Reused, and disclosed:
 - **The app's UI** is our pre-hackathon NEAR frontend, copied verbatim in one commit and then ported.
-- **The venue** re-implements the NEAR contract's rules for markets, resolution, turbo and parlays.
+- **The venue** re-implements the NEAR contract's rules for markets, resolution, turbo and multis.
 - **The AI drafting and review helper** is copied from the NEAR backend.
 
 **If pressed.**
@@ -470,7 +470,7 @@ jurisdiction. Whether a given operator may run this on mainnet is a legal questi
   - half of each market's fee pot: the 0.5 % protocol fee on every trade and the 5 USDC creation fee (the other half
     pays its voters), so 0.25 % of volume net;
   - turbo's 0.5 % of each bet;
-  - the parlay pool's 3 % margin per leg and a 2 % win fee;
+  - the multi pool's 3 % margin per leg and a 2 % win fee;
   - what evidence pots sweep after they close.
 
 **If pressed.** The unit economics are not proven:
@@ -479,7 +479,7 @@ jurisdiction. Whether a given operator may run this on mainnet is a legal questi
 - **The fee cap.** The program caps every fee at 1 USDC. An action that creates an account is refused when its cost
   alone is above that: on mainnet, MKT_CREATE above SOL $225.19. A 1 USDC buy pays 12 % of it to the relayer on
   mainnet at SOL $70.
-- **The operator's costs**: model calls, RPC, hosting, the evidence subsidies and the parlay pool's risk.
+- **The operator's costs**: model calls, RPC, hosting, the evidence subsidies and the multi pool's risk.
 
 **Evidence.** `docs/solana/ECONOMICS.md`; `services/api/NOTES.md`; README "Venue markets", "Known limits" (costs and
 infrastructure).

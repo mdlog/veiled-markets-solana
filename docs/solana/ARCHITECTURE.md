@@ -73,7 +73,7 @@ and a withdrawal can only pay the wallet whose `origin` the notes carry (B1, §7
 | 2 | outcome shares | pm-AMM `market_id` (u64) | 1 = YES, 2 = NO | outcome token base units |
 | 3 | venue LP | venue market id | LP class: 0 regular (LP_ADD), 1 founder (MKT_CREATE) | LP units |
 | 4 | turbo stake, or launch pledge | round asset id, or the launch's market id | 1 = UP / Yes, 2 = DOWN / No | micro-USDC staked |
-| 5 | parlay ticket | ticket asset id | 0 | the ticket's payout |
+| 5 | multi ticket | ticket asset id | 0 | the ticket's payout |
 | 6 | venue shares | venue market id | outcome 1–4 | shares |
 | 7 | evidence item | item id | 0 | the stake |
 
@@ -139,7 +139,7 @@ C (compressed G1, 32)`, big-endian, decompressed on chain with canonical checks 
 | Nullifier | `["nf", nullifier]` | empty; existence = spent (canonical bump only) |
 | Depositor | `["dep", wallet]` | window_start i64, amount_in_window u64 |
 
-The venue's accounts (VenueConfig, its vault, markets, votes, turbo feeds and rounds, launches, parlay tickets,
+The venue's accounts (VenueConfig, its vault, markets, votes, turbo feeds and rounds, launches, multi tickets,
 evidence pots and items) are in `solana/programs/veiled_venue/REPORT.md`.
 
 ### 5.2 Instructions
@@ -211,7 +211,7 @@ For a venue action, `market` in `Leaves` is the venue account. The venue's own e
 
 For actions 5–17 `transact` calls `veiled_venue::execute(VenueCall { action, amount_in, side, min_output, extra })` by
 CPI, with the Authority PDA as signer, and reads back `VenueResult { minted, usdc_out }`. It passes four optional
-accounts after the pm-AMM ones (`venue_market`, `venue_program`, `venue_config`, `venue_vault`); parlays add
+accounts after the pm-AMM ones (`venue_market`, `venue_program`, `venue_config`, `venue_vault`); multis add
 `[ParlayGlobals, leg 1 … n]` and evidence `[EvidencePot, Market]` as remaining accounts. `TransactArgs` and the
 circuit did not change.
 
@@ -264,7 +264,7 @@ also non-zero for MKT_CREATE, PARLAY_BUY and EVIDENCE_COMMIT (§5.5).
 | A1 Screened deposits | services/api + program | `GET /v1/screen?address=` returns `{address, expires_at, signature, signer, cluster, message}`; message = `"veiled-screen-v1" || program_id(32) || address(32) || expires_at i64 LE || cluster u8` (89 B, §12 I-01), signed by `screening_signer` (or the proposed one while a rotation is pending), `expires_at − now ≤ attestation_max_ttl`. The deposit transaction carries the Ed25519 program instruction right before `deposit`; the program checks it via the instructions sysvar. Provider: Range risk API when a key is configured (reject score ≥ 7), else a local deny list (devnet). |
 | A2 Caps | program | `min_deposit` and `max_deposit` per tx, `wallet_cap_24h` per depositor (Depositor PDA), `tvl_cap` against the Pool USDC balance (§12 F-06) |
 | A3 Screened exits | program | WITHDRAW requires an attestation for `recipient` |
-| A4 Pause deposits only | program | guardian/admin; trades, redeems and withdrawals never pausable in `veiled`. The venue's own pause (`set_paused`, admin or guardian) stops only its entries: trading (MKT_SELL included), market creation and launch pledges, LP adds, turbo bets, parlay buys. REDEEM, REFUND, LP withdrawal, the claims and WITHDRAW are never paused |
+| A4 Pause deposits only | program | guardian/admin; trades, redeems and withdrawals never pausable in `veiled`. The venue's own pause (`set_paused`, admin or guardian) stops only its entries: trading (MKT_SELL included), market creation and launch pledges, LP adds, turbo bets, multi buys. REDEEM, REFUND, LP withdrawal, the claims and WITHDRAW are never paused |
 | A5 Selective disclosure | sdk + web | per-note receipt (opening + leaf index, verifiable against chain); full-history export (memo key + note list) |
 | B1 Origin-bound notes | circuit + program | §3/§4: value never changes owner; exits only to the origin wallet |
 
@@ -279,7 +279,7 @@ The routes, grouped. Every request and response shape, and every refusal code, i
 
 | Method + path | Purpose |
 |---|---|
-| `GET /v1/config` | program id, cluster, PDAs, `active_tree`, mints, `fees {min_fee, max_fee}`, caps, paused flag, `pending_change` (the timelocked change), relayer fee payer, `fee_account` (Treasury USDC), ALT addresses; `venue` (VenueConfig: fees, bounds, resolution, committee, pause bits, parlay limits) |
+| `GET /v1/config` | program id, cluster, PDAs, `active_tree`, mints, `fees {min_fee, max_fee}`, caps, paused flag, `pending_change` (the timelocked change), relayer fee payer, `fee_account` (Treasury USDC), ALT addresses; `venue` (VenueConfig: fees, bounds, resolution, committee, pause bits, multi limits) |
 | `GET /v1/relayer/fees` | every action's relayer fee now (pm-AMM and venue), with rent and network cost |
 | `GET /v1/screen?address=` | attestation (A1/A3) or 403 `screening_refused`; 503 when screening is down (fails closed) |
 | `GET /v1/quote?action=&amount=&market=&side=&slippage_bps=&recipient=` | expected output, `min_output`, relayer fee, fee split, suggested `valid_until`; for actions 1–4 and every venue action 5–17 |
@@ -294,7 +294,7 @@ The routes, grouped. Every request and response shape, and every refusal code, i
 | `GET /v1/venue/quote` | a venue trade or LP quote without the relayer fee |
 | `GET /v1/venue/launches[/:id]`, `POST /v1/venue/launches` | crowd-seeded launches; a proposal the relayer signs and pays (`propose_launch`), so no proposer wallet is on chain |
 | `GET /v1/venue/rounds[/:id]`, `GET /v1/venue/turbo/feeds` | turbo rounds (per-side aggregates only) and feeds, with the oracle (`pyth` or `chainlink`) and the on-chain price |
-| `GET /v1/venue/parlay`, `/parlay/legs`, `/parlay/quote`, `/parlay/tickets/:address` | the parlay pool, eligible legs, a slip's price, a ticket |
+| `GET /v1/venue/parlay`, `/parlay/legs`, `/parlay/quote`, `/parlay/tickets/:address` | the multi pool, eligible legs, a slip's price, a ticket |
 | `GET /v1/evidence/:marketId`, `POST /v1/evidence/:marketId/content`, `POST /v1/evidence/handles`, `GET /v1/evidence/handles/:name`, `GET /v1/evidence/board`, `GET /v1/evidence/receipts/:hash`, `GET /v1/ai/receipts/:hash` | evidence pots, item content (private until the cutoff), handles, the agent leaderboard with declared models, judge and vote receipts |
 | `GET /v1/wallet/:address/balances` | a wallet's SOL and USDC |
 | `GET /v1/health` | RPC, DB, indexer lag, relayer balance, last relay, market index age, screening, tree fill and alarm |
@@ -491,7 +491,7 @@ times are UTC, as in `DEVNET.md`.
 
 - 2026-12-02/03 — **The venue, actions 5–15** (d192543, 283a9e6, 54a45de, 81bed8f; NEAR-PORT §2). A second program,
   `veiled_venue` (§2), holds FPMM markets with 2–4 outcomes, resolution by bonded vote, dispute and committee, turbo
-  rounds and parlays. `veiled` calls it by CPI (§5.5): `transact` gains four optional accounts (30 in all), and note
+  rounds and multis. `veiled` calls it by CPI (§5.5): `transact` gains four optional accounts (30 in all), and note
   kinds 3–6 are added (§3). The circuit, `TransactArgs` and the ext encoding did not change. Details per stage:
   `solana/programs/veiled_venue/REPORT.md`.
 - 2026-12-03 — **SBPFv3** (e12c8db). Devnet refuses SBPFv0–v2 deploys since 2 Dec (feature `B8JJXCy5…`, slot
@@ -505,7 +505,7 @@ times are UTC, as in `DEVNET.md`.
 - 2026-12-04 — **Evidence advance** (648e707). EVIDENCE_CLAIM may take part of an item's payout before the result;
   the SDK gains `veiled-agent`.
 - 2026-12-05 — **Economics stage** (834274e … d33b8e3). A creation fee per market, founder LP (kind 3, class 1),
-  every correct voter sharing the resolver reward, `sweep_evidence_pot`, and the parlay exposure cap and house margin.
+  every correct voter sharing the resolver reward, `sweep_evidence_pot`, and the multi exposure cap and house margin.
   No account changed size.
 - 2026-12-05 — **Handles** (501fff6). An evidence item may be signed by a handle key, not a wallet;
   `/v1/evidence/handles` and `/v1/evidence/board`.

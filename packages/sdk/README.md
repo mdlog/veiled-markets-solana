@@ -30,7 +30,7 @@ cross-checked in Rust (groth16-solana + light-poseidon).
 | `@veiled/sdk/wallet` | `prepareDeposit`, `scanNotes`, `selectNotes`, `balances`, `planTransact`, `withProof`, receipts, viewing keys | A |
 | `@veiled/sdk/bytes`, `/constants` | encodings (field ↔ 32-byte BE, u64 LE, base58), `ACTION`, `KIND`, `SIDE`, `CLUSTER`, `KEY_MESSAGE` | A |
 | `@veiled/sdk/program` | Anchor client for the `veiled` program | B |
-| `@veiled/sdk/venue` | Venue ids/PDAs, FPMM math twin, turbo and parlay math, public instruction builders, evidence pots (payouts, the advance, content, handle and declaration hashes, account decoders), the opening planner and the crowd-launch twin (`venue.math`, `venue.ids`, `venue.turbo`, `venue.parlay`, `venue.instructions`, `venue.evidence`, `venue.evidenceAuthor`, `venue.opening`, `venue.launch`) | W5 |
+| `@veiled/sdk/venue` | Venue ids/PDAs, FPMM math twin, turbo and multi math, public instruction builders, evidence pots (payouts, the advance, content, handle and declaration hashes, account decoders), the opening planner and the crowd-launch twin (`venue.math`, `venue.ids`, `venue.turbo`, `venue.parlay`, `venue.instructions`, `venue.evidence`, `venue.evidenceAuthor`, `venue.opening`, `venue.launch`) | W5 |
 | `@veiled/sdk/pmamm`, `/api` | pm-AMM quotes; `VeiledApi`, the client of `services/api`, and its wire types (turbo feeds and rounds carry `oracle`: `TurboOracle`, `pyth` or `chainlink`) | C |
 | `@veiled/sdk/agent` | the evidence agent behind the `veiled-agent` bin (Node only): `runAgent`, `configFromEnv`, `parseAgentArgs`, `USAGE`, `evidenceInput`, `prepareSend`, `repostBody`, `loadProverFiles` | — |
 
@@ -266,9 +266,9 @@ those nullifiers once, so no commitment can land twice. For that reason it accep
 ## Venue
 
 The venue is a second program, `veiled_venue` (`VENUE_PROGRAM_ID = 8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`
-in `@veiled/sdk/constants`), with FPMM markets of 2–4 outcomes, LP, turbo rounds and parlays
+in `@veiled/sdk/constants`), with FPMM markets of 2–4 outcomes, LP, turbo rounds and multis
 (`docs/solana/NEAR-PORT.md` §2.2/§2.3), crowd-seeded launches and evidence pots. It adds note kinds 3–7 (LP,
-turbo, parlay ticket, venue shares, evidence stake) and actions 5–17 on the same `spend_v2` circuit — no circuit
+turbo, multi ticket, venue shares, evidence stake) and actions 5–17 on the same `spend_v2` circuit — no circuit
 change.
 
 - **Planner.** `planTransact` plans every action 5–17 (`UNSUPPORTED_ACTIONS` is empty). Actions 5–11
@@ -308,8 +308,8 @@ change.
   with the same floor rounding and the same failures as a typed `FpmmError` union. It is checked against
   all 2,400 differential vectors in `test/vectors/venue-math.json` (regenerate with
   `node scripts/convert-venue-vectors.mjs`).
-- **Turbo and parlay (`venue.turbo`, `venue.parlay`).** NEAR payout/quote math, pure `bigint`:
-  pari-mutuel turbo payouts (a tie goes DOWN, no winning stake cancels), and parlay leg/combined odds,
+- **Turbo and multi (`venue.turbo`, `venue.parlay`).** NEAR payout/quote math, pure `bigint`:
+  pari-mutuel turbo payouts (a tie goes DOWN, no winning stake cancels), and multi leg/combined odds,
   payout cap, `max_payout`, the 110%-of-exposure pool check, the per-leg depth cap, the house margin per leg
   (`marginOdds`, `config.legMarginBps`) and the aggregate cap per leg market (`exposureRoom`, `config.legExposureCapBps`,
   a leg's `exposure`).

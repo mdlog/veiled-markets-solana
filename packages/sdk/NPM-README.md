@@ -109,7 +109,7 @@ await runAgent(['show', '5585620736154680337'], configFromEnv());
 | `@veiled-markets/solana/prover` | `proveSpend`, `verifySpendProof`, `terminateProver` (snarkjs, Node or browser) |
 | `@veiled-markets/solana/spend` | witness inputs and proof encodings, without snarkjs; `createWorkerProver` |
 | `@veiled-markets/solana/program` | instructions, PDAs, IDLs and event decoding for `veiled` and `veiled_venue` |
-| `@veiled-markets/solana/venue` | venue ids and PDAs; market, turbo, parlay and evidence math (`evidence.evidencePayout`, `evidence.evidenceAdvance`) |
+| `@veiled-markets/solana/venue` | venue ids and PDAs; market, turbo, multi and evidence math (`evidence.evidencePayout`, `evidence.evidenceAdvance`) |
 | `@veiled-markets/solana/api` | `VeiledApi`, the client of the Veiled API (markets, trees, quotes, relay) |
 | `@veiled-markets/solana/agent` | the evidence agent above |
 
@@ -125,7 +125,7 @@ const { markets } = await api.venueMarkets({ limit: 20 });
 ```
 
 Programs on devnet: `veiled` (the note pool) `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i`, `veiled_venue` (markets,
-resolution, turbo, parlays, evidence pots) `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`.
+resolution, turbo, multis, evidence pots) `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos`.
 
 ## License
 

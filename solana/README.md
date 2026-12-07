@@ -7,7 +7,7 @@ This workspace holds the on-chain half of Veiled Markets on Solana: two Anchor p
   [`docs/solana/ARCHITECTURE.md`](../docs/solana/ARCHITECTURE.md) §2, §3, §5–§7, §10–§12. Deviations from it are
   listed at the top of [`NOTES.md`](NOTES.md).
 - `programs/veiled_venue` is the venue: FPMM markets in USDC, resolution by bonded vote, dispute and committee, turbo
-  rounds, crowd-seeded launches, parlays and evidence pots. It accepts private actions only from `veiled`'s Authority
+  rounds, crowd-seeded launches, multis and evidence pots. It accepts private actions only from `veiled`'s Authority
   PDA. Its design is [`docs/solana/NEAR-PORT.md`](../docs/solana/NEAR-PORT.md) §2, and each stage is recorded in
   [`programs/veiled_venue/REPORT.md`](programs/veiled_venue/REPORT.md).
 
@@ -88,7 +88,7 @@ If another harness validator is already running, `start-localnet.sh` fails on th
 | `turbo_transact.rs` | 10 | actions 12–13 through `veiled`: bet, settle, claim, refunds, the relayer fee, sides and `min_output`, V1, V2 and V4, pause (bets only), CU and size |
 | `launch.rs` | 15 | crowd-seeded launches on the venue alone: `propose_launch` bounds, pledges, withdrawals, `cancel_launch`, graduation and the opening book, exits in every order; the SDK's launch vectors |
 | `launch_transact.rs` | 3 | pledge, withdraw, graduate and exit through `veiled` (actions 12–13 on a Launch); a launch note against a round and the reverse |
-| `parlay_venue.rs` | 21 | parlays on the venue alone: every buy refusal, pool capacity, K-1, claims, `settle_ticket`, `close_ticket`, the house margin and the aggregate cap; the SDK's parlay vectors |
+| `parlay_venue.rs` | 21 | multis on the venue alone: every buy refusal, pool capacity, K-1, claims, `settle_ticket`, `close_ticket`, the house margin and the aggregate cap; the SDK's multi vectors |
 | `parlay_transact.rs` | 6 | actions 14–15 through `veiled`: the leg binding, lost and cancelled tickets, the margin and the aggregate cap, the pre-funded ticket address, 4-leg CU and size |
 | `evidence.rs` | 20 | evidence pots: layouts, open, refresh, judging in commit order, claims and the score, the subsidy cap and hedging, cancel, sweeps, the advance; actions 16–17 through `veiled`, the item binding, CU and size |
 | `sdk-tests/program.test.ts` | 17 | every builder byte-for-byte against `@anchor-lang/core` (IDL), PDAs against the program-pinned addresses, Ed25519 layout against web3.js, v0 sizes equal to the LiteSVM measurement, account/event decoders, evidence accounts and sizes |
@@ -199,7 +199,7 @@ LiteSVM measure the same bytes; `sdk-tests/program.test.ts` asserts the first fo
 | WITHDRAW (+ Ed25519 attestation instruction) | 1,104 B | 128 B |
 | WITHDRAW, input tree ≠ active tree | 1,105 B | 127 B |
 | MKT_CREATE / MKT_BUY / MKT_SELL / LP_ADD, TURBO_BET / TURBO_CLAIM | 951 B | 281 B |
-| PARLAY_BUY / PARLAY_CLAIM, 4 legs (the parlay globals and the legs in the second table) | 992 B | 240 B |
+| PARLAY_BUY / PARLAY_CLAIM, 4 legs (the multi globals and the legs in the second table) | 992 B | 240 B |
 | EVIDENCE_COMMIT / EVIDENCE_CLAIM | 1,048 B | 184 B |
 
 The same BUY as a legacy transaction is 1,477 B and does not fit (asserted); a turbo or launch action sent legacy is
@@ -276,7 +276,7 @@ What the program enforces (ARCHITECTURE §7):
   - The guardian can only pause deposits. Withdrawals and every other action keep working.
   - Nobody can move pool funds. The admin can move only Treasury funds: relayer fees, curated-market creator fees,
     and what the venue sends there (protocol fees of final markets, closed rounds' fee pots and unclaimed stakes,
-    withdrawals from the parlay pool and its fees, swept evidence pots).
+    withdrawals from the multi pool and its fees, swept evidence pots).
 
 Trust assumptions and limits:
 - The screening signer is trusted for compliance only. It cannot move funds, and a compromised key only lets

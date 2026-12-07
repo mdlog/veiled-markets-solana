@@ -65,7 +65,7 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 
 | What | Address |
 |---|---|
-| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (ProgramData `EHWBKXqWwEboTuXSFovjS8W5DmeQbD6P3h1FaAWHUqTR`, 633,005 B on 5 Dec after the extend). Upgraded on 2 Dec (UTC) to e04dc17 (venue actions 5–13), then later that day to the parlay build (actions 14–15): SBPFv3 ELF sha256 `0fc333bb…` = commit e12c8db, 628,464 B, upgrade `4AUqCeFx…`. The pm-AMM smoke (deposit → BUY → SELL → WITHDRAW, privacy-checked) passed on it at 22:19 UTC (`smoke.json`). Upgraded on 3 Dec to `d08a320` (below), and on 5 Dec 07:57 UTC (slot 529,675,800) to the economics-stage build of `d33b8e3`, after extending the ProgramData by 16,384 B (`2AoUqaYC…`): upgrade [`2uPKT882…`](https://explorer.solana.com/tx/2uPKT882khw2SYAN51QcYP6Z6zHdLYa4LdFJ4gsHNZaKM9R192YrAEz1yKVmsV2Zz3VTEEC6Skf3AnA1DMtMNC1L?cluster=devnet). |
+| Veiled program | `DUq696n6cmdxBbsggBAz83792mAwGZ3RAdEY7bj9Ss4i` (ProgramData `EHWBKXqWwEboTuXSFovjS8W5DmeQbD6P3h1FaAWHUqTR`, 633,005 B on 5 Dec after the extend). Upgraded on 2 Dec (UTC) to e04dc17 (venue actions 5–13), then later that day to the multi build (actions 14–15): SBPFv3 ELF sha256 `0fc333bb…` = commit e12c8db, 628,464 B, upgrade `4AUqCeFx…`. The pm-AMM smoke (deposit → BUY → SELL → WITHDRAW, privacy-checked) passed on it at 22:19 UTC (`smoke.json`). Upgraded on 3 Dec to `d08a320` (below), and on 5 Dec 07:57 UTC (slot 529,675,800) to the economics-stage build of `d33b8e3`, after extending the ProgramData by 16,384 B (`2AoUqaYC…`): upgrade [`2uPKT882…`](https://explorer.solana.com/tx/2uPKT882khw2SYAN51QcYP6Z6zHdLYa4LdFJ4gsHNZaKM9R192YrAEz1yKVmsV2Zz3VTEEC6Skf3AnA1DMtMNC1L?cluster=devnet). |
 | Admin + upgrade authority | `DcrXynXFRoyh1g5LHqPWHFGigXPTh2LuHYAm8ehXX29R` |
 | Guardian | `HdpqoXu6VoV9V4uBCgyMJdY36BGF7VaB59kNWt4Jom2M` |
 | Screening signer (`/v1/screen`) | `FjtjukKPmJeRwwtmiH7qJx7eoz8G4PD6RGT8gst83Ke6` |
@@ -80,10 +80,10 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 | mUSDC mint (pm-AMM devnet collateral) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
 | pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
 | pm-AMM DAO mUSDC (`dao_usdc`, ATA of `4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph`) | `8b3zL2mXyVC33xuobCRcDhSGxzFHm61HJvZWDEyYm7Dp` |
-| Venue program `veiled_venue` (deployed 2 Dec; upgraded on 2 Dec (UTC) to e04dc17, then later that day to the parlay build: SBPFv3 ELF sha256 `40ae8bd1…` = commit e12c8db, 876,120 B, upgrade `4XQzi7KN…`; to `d08a320` on 3 Dec and `648e707` on 4 Dec (below); on 5 Dec 08:11 UTC (slot 529,679,430) to the economics-stage build of `d33b8e3`, after extending the ProgramData by 65,536 B (`H5Er96EQ…`): upgrade [`4Fx3MTbb…`](https://explorer.solana.com/tx/4Fx3MTbb89jFSCv9u9UUSLNPh3ao9Tcyq8V7NsZC63n4hoax2FnKavTSwq6wCFwc5paGuMpvTMKC5H2Gop2oUEfT?cluster=devnet); on 6 Dec for crowd launches at 00:19 UTC ([`kLyMuG…VePd`](https://explorer.solana.com/tx/kLyMuGZpNsZXdDYKgZo8brFKbzdqH5DQhPTLn89DMa5adfEEmtzYKQwhbz22JjN3F7gYVYBkzHoFP7cKEkLVePd?cluster=devnet), below) and for Chainlink Data Feeds at 07:47 UTC (slot 530,032,839, [`646Frt…TB9o`](https://explorer.solana.com/tx/646FrtpQWSPgUp9kWApeqG6fN43nKva1tyyM82LyA47gneD4TeFWpTcRAU5vUGCh5RYD3f1eeQvqAR7HAdVSTB9o?cluster=devnet), below); upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 1,095,933 B on 7 Dec) |
+| Venue program `veiled_venue` (deployed 2 Dec; upgraded on 2 Dec (UTC) to e04dc17, then later that day to the multi build: SBPFv3 ELF sha256 `40ae8bd1…` = commit e12c8db, 876,120 B, upgrade `4XQzi7KN…`; to `d08a320` on 3 Dec and `648e707` on 4 Dec (below); on 5 Dec 08:11 UTC (slot 529,679,430) to the economics-stage build of `d33b8e3`, after extending the ProgramData by 65,536 B (`H5Er96EQ…`): upgrade [`4Fx3MTbb…`](https://explorer.solana.com/tx/4Fx3MTbb89jFSCv9u9UUSLNPh3ao9Tcyq8V7NsZC63n4hoax2FnKavTSwq6wCFwc5paGuMpvTMKC5H2Gop2oUEfT?cluster=devnet); on 6 Dec for crowd launches at 00:19 UTC ([`kLyMuG…VePd`](https://explorer.solana.com/tx/kLyMuGZpNsZXdDYKgZo8brFKbzdqH5DQhPTLn89DMa5adfEEmtzYKQwhbz22JjN3F7gYVYBkzHoFP7cKEkLVePd?cluster=devnet), below) and for Chainlink Data Feeds at 07:47 UTC (slot 530,032,839, [`646Frt…TB9o`](https://explorer.solana.com/tx/646FrtpQWSPgUp9kWApeqG6fN43nKva1tyyM82LyA47gneD4TeFWpTcRAU5vUGCh5RYD3f1eeQvqAR7HAdVSTB9o?cluster=devnet), below); upgrade authority = admin) | `8SBHdDfBtEo9BniaiM7oi5gJFdVK2W5rZxYBjnknqNos` (ProgramData `7a8qLumXMCZCfaDmWRbDF2XDu9vEg9wTDVnr6XqY7dWM`, 1,095,933 B on 7 Dec) |
 | Venue committee (2 Dec UTC; operator-held devnet keys `devnet-committee-{1,2,3}`, quorum 2, disclosed: NEAR-PORT R-9) | `BCNiToqHjkSTsf3JxzPQcav7dbny7LczLNaVyyDW7u5m` (members `Ef4ZeQPd…`, `CK8dvsDW…`, `CfWssfih…`) |
 | Venue bond floor (2 Dec UTC, timelocked `propose_config` → `apply_config`) | `bond_floor_bps` = 100: a vote's bond is max(1 mUSDC, 1 % of the market's collateral) |
-| Parlay pool `["parlay"]` (2 Dec 22:17 UTC, `venue-admin parlay-init` then `parlay-fund 300`) | `Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes`: enabled; 300 mUSDC from the admin (init `3iR8m8Vg…`, fund `2a5qhHNr…`). NEAR's limits (min stake 0.1, win fee 2 %, combined odds ≤ 1,000×, default leg cap 1 % of depth) except max payout 250 mUSDC. Demo legs get a 25 % cap. House margin and aggregate leg cap 0 (fair odds, no aggregate cap) until `venue-admin parlay-risk <margin_bps> <exposure_cap_bps>` sets them. |
+| Multi pool `["parlay"]` (2 Dec 22:17 UTC, `venue-admin parlay-init` then `parlay-fund 300`) | `Hi5VpSi9LmLuHNMRumVjr4BKJY8KW7pQomQYbCTQbZes`: enabled; 300 mUSDC from the admin (init `3iR8m8Vg…`, fund `2a5qhHNr…`). NEAR's limits (min stake 0.1, win fee 2 %, combined odds ≤ 1,000×, default leg cap 1 % of depth) except max payout 250 mUSDC. Demo legs get a 25 % cap. House margin and aggregate leg cap 0 (fair odds, no aggregate cap) until `venue-admin parlay-risk <margin_bps> <exposure_cap_bps>` sets them. |
 | Turbo feeds (`set_turbo_feed`; Chainlink Data Feeds since 6 Dec 07:48 UTC, 300 s rounds, close window 30 s) | SOL `DtTYpS6W36s41TR2icN1wbAiVM3grT7WFtJrGV3ZQCAA` (Chainlink `99B2bTijsU6f1GCT73HmdR7HCFFjGMBcPZY6jZ96ynrR`); BTC `HWnPwGYmWRexw4w51EpmVKDaq7DkLHXbDw53YetJU6Vk` (`6PxBx93S8x3tno1TsFZwT5VqP8drrRCbCXygEXYNkFJe`); ETH `68z2zgspZr14gML9XBkZcM9JyyAi6uUz3AKuG2iZTNfv` (`669U43LNHx7LsVj95uYksnhXUfWKDsdzVqev3V4Jpw3P`); LINK `Gohp7nBbpmhwURMJES7PZt4sjn3Gw8gSev8uhrgfi5ik` (`HXoZZBWv25N4fm2vfSKnHXTeDJ31qaAcWZe3ZKeM6dQv`). From 2 Dec to 6 Dec: SOL on Pyth `7UVimffx…` (close window 60 s) and BTC on Pyth `4cSM2e6r…` (150 s) |
 | Turbo keeper (`services/keeper`; on Railway since 4 Dec, before that `scripts/devnet/run-keeper.sh`, health 127.0.0.1:18792) | `DVss8NtavX2i5JPUYmjZqpHdvrHyGLE728vFBM6jQo3r`; first rounds opened, settled and closed 2 Dec 16:00–16:06 UTC (SOL settle `3JemTMzu…`, BTC open `66ENxzzZ…`). Since 6 Dec the same key graduates launches and is the devnet script's launch proposer |
 | AI judge and voter (the keeper with `AI_AGENT=1`) | `2W4b5Vx3xyaBPsTTsiUBn12aUWxke2zqvcc2krvFi7VQ` |
@@ -91,11 +91,11 @@ bash scripts/devnet/run-service.sh      # (re)start the service, detached; bash 
 | VenueConfig `["venue"]` (526 B; `caller_authority` = the Authority PDA above) | `fS5RpBUikiyLWo1ZCQ252aFmN3ix1bU4zJyVYNiejgB` |
 | Venue vault `["vault"]` (mUSDC token account owned by the VenueConfig PDA) | `C5NwwBJ5CBtwayrKvRvYcwjmZp97VW2wEjWCURHuyNmz` |
 
-## Demo venue markets and the first parlay (2 Dec, UTC)
+## Demo venue markets and the first multi (2 Dec, UTC)
 
 `venue-demo-markets` created four markets privately as the demo user: a public 250 mUSDC deposit
 `DNeMXzmJ…`, then four relayed MKT_CREATEs of 50 mUSDC each. Every question resolves from a Pyth price, and every
-market is open past the judging. All four are approved parlay legs with a 25 % cap.
+market is open past the judging. All four are approved multi legs with a 25 % cap.
 
 | Key | Market id / address | Question | Outcomes | Closes (UTC) |
 |---|---|---|---|---|
@@ -104,7 +104,7 @@ market is open past the judging. All four are approved parlay legs with a 25 % c
 | btc-buckets-jan1 | 6827298406178734425 / `5Jo3iNvC46xdz2AT6SzxDghJpkzeBpbyN5nZsMKmfTqL` | Where will BTC/USD be at 00:00 UTC on 1 Jan 2027? | Below $55,000; $55,000 to $65,000; Above $65,000 | 31 Dec 23:00 |
 | best-december | 6971941852176166373 / `F1FZPkdJbYH7rWZsmRKvkeZZfV73rg4HbSuTRmeEVQyT` | Which of SOL, BTC and ETH gains the most in December 2026? | SOL, BTC, ETH, None: all three fall | 30 Dec 23:00 |
 
-**The first parlay (`parlay-smoke`).**
+**The first multi (`parlay-smoke`).**
 - **The slip.** Yes on sol-70-dec15 and "$55,000 to $65,000" on btc-buckets-jan1. Stake 2 mUSDC at 6×, so the payout
   is 12 mUSDC.
 - **The transaction.** A private PARLAY_BUY relayed by `WryP7s…`, signature
