@@ -28,7 +28,7 @@ import { ENABLED_TOKEN_KEYS, FEATURES, tokenLabel } from '@/lib/solana/config'
 import { currentTurboRound, turboSymbols } from '@/lib/solana/turbo'
 import { TURBO_SYMBOL_ORDER } from '@/lib/solana/turbo-oracle'
 import { useLoadMoreOnScroll } from '@/hooks/useLoadMoreOnScroll'
-import { marketPage } from '@/lib/market-paging'
+import { createPageLoader, marketPage } from '@/lib/market-paging'
 import { activityItems, readVenueActivity } from '@/lib/solana/activity'
 import type { VenueRecentTrade } from '@veiled/sdk/api/types'
 
@@ -82,6 +82,10 @@ export function Dashboard() {
     const [marketTypeFilter, setMarketTypeFilter] = useState<'all' | 'binary' | 'multi' | 'scalar' | 'conditional'>('all')
     // Pages of the market list loaded so far (MARKETS_PER_PAGE each); a new filter, sort or search starts at page 1 again.
     const [pages, setPages] = useState(1)
+    // While true the list's last row shows "Loading more markets" instead of the button; the next page follows it.
+    const [loadingMore, setLoadingMore] = useState(false)
+    const pageLoader = useMemo(() => createPageLoader({ onLoading: setLoadingMore, onPage: () => setPages(p => p + 1) }), [])
+    useEffect(() => () => pageLoader.cancel(), [pageLoader])
     const [venueTrades, setVenueTrades] = useState<VenueRecentTrade[]>([])
     const [showFilters, setShowFilters] = useState(() => new URLSearchParams(window.location.search).has('token'))
     const [parlayMode, setParlayMode] = useState(false)
@@ -243,14 +247,18 @@ export function Dashboard() {
     const filteredMarkets = [...sortedMarkets.filter(m => m.venue), ...sortedMarkets.filter(m => !m.venue)]
 
     const listKey = `${selectedCategory}|${sortBy}|${searchQuery}|${tokenFilter}|${marketTypeFilter}`
-    useEffect(() => setPages(1), [listKey])
+    useEffect(() => {
+        pageLoader.cancel()
+        setPages(1)
+    }, [listKey, pageLoader])
     const { shown: paginatedMarkets, remaining } = useMemo(() => marketPage(filteredMarkets, pages), [filteredMarkets, pages])
     const venuePage = paginatedMarkets.filter(m => m.venue)
     const ammPage = paginatedMarkets.filter(m => !m.venue)
     const hasMore = remaining > 0
-    const loadMore = useCallback(() => setPages(prev => prev + 1), [])
-    // The next page loads when the visitor scrolls down to "Load more" (one page per scroll), or on its click.
-    const loadMoreRef = useLoadMoreOnScroll(loadMore, hasMore, pages)
+    const loadMore = pageLoader.request
+    // Scrolling down to the end of the list loads the next page on its own (a loading row, then 12 more); one page per
+    // scroll, and none while one is loading. The button does the same on a click.
+    const loadMoreRef = useLoadMoreOnScroll(loadMore, hasMore && !loadingMore, pages)
 
     if (!wallet.connected) return null
 
@@ -573,10 +581,18 @@ export function Dashboard() {
                     {/* More markets: the next page loads as the visitor scrolls down to this row; the button stays for keyboards and clicks. */}
                     {hasMore && (
                         <div ref={loadMoreRef} className="text-center pt-6" data-testid="load-more">
-                            <button onClick={loadMore}
-                                className="px-6 py-3 rounded-xl bg-white/[0.04] border border-white/[0.06] text-surface-400 hover:text-white hover:border-brand-400/20 transition-all text-sm font-medium">
-                                Load more ({remaining} remaining)
-                            </button>
+                            {loadingMore ? (
+                                <div role="status" data-testid="loading-more"
+                                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl border border-white/[0.06] bg-white/[0.02] text-sm font-medium text-surface-400">
+                                    <Loader2 className="w-4 h-4 animate-spin text-brand-400" aria-hidden="true" />
+                                    Loading more markets…
+                                </div>
+                            ) : (
+                                <button onClick={loadMore}
+                                    className="px-6 py-3 rounded-xl bg-white/[0.04] border border-white/[0.06] text-surface-400 hover:text-white hover:border-brand-400/20 transition-all text-sm font-medium">
+                                    Load more ({remaining} remaining)
+                                </button>
+                            )}
                         </div>
                     )}
 
