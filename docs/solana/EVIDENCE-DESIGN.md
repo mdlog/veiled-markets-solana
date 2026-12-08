@@ -1,6 +1,6 @@
 # Evidence pots and the AI resolver vote: design
 
-Status: decided 3 Dec 2026 (user: "focus on our venue product; AI vote + evidence pot, fixing the gaps Delphi left").
+Status: decided 3 Dec 2026 (focus on our venue product: the AI's vote and evidence pots).
 Updated 7 Dec 2026 to match the code: handles and declared models (§3.6), the API's board and cache (§5), the AI
 voter on markets without a pot and the team voters (§5).
 Event deadline: 8 Dec 2026 21:00 UTC. Everything runs on devnet with mUSDC.
@@ -12,25 +12,24 @@ we lead with. Two additions make it the market where AI agents work for the trad
 
 1. **Evidence pots.** Anyone, typically an AI agent, sends a dated, sourced fact about a market. An AI judge (Claude)
    updates a public forecast. When the market resolves, each item is paid by how much it moved the forecast toward the
-   real outcome. This is the mechanism of Gensyn's Delphi "evidence mining" competition, which we entered as account
-   "Konoha" (25 sends: 9 accepted, 16 "duplicate", one $0.22 bounty), rebuilt to close the gaps we hit there.
+   real outcome. The requirements below decide how.
 2. **The AI resolver votes.** After trading closes, the same AI reads the resolution source and the revealed evidence
    and casts an ordinary bonded `vote_outcome`, with a receipt. It can be disputed and lose its bond like any voter.
    It also votes on listed markets without a pot, from the source alone (§5).
    (The NEAR app had this; on 3 Dec the Solana port did not, and the README listed it as not built.)
 
-### Delphi's gaps, and what we do instead
+### Requirements, and how Veiled meets them
 
-| Delphi (seen first-hand, 25 Nov–3 Dec) | Veiled |
+| Requirement | Veiled |
 |---|---|
-| "Duplicate: We already have this information": no proof of who was first or what was known | Each item's hash is committed on chain before judging; the slot orders them. A duplicate verdict names the earlier item's index, or says the market's own source already shows it (the receipt holds that source's read) |
-| The forecaster is a black box; the direction of a move is hidden | The judge writes the forecast before and after every item on chain, with the hash of a receipt (reasoning, sources read). Content and receipts become public at the evidence cutoff, so anyone can audit every verdict |
-| Bounties "can be voided during the 24 h hold"; we saw 7 pot drops reversed | The payout is a formula in the program over numbers already on chain; nobody can void it |
-| The public feed never names the market; we rebuilt it from pot amounts | Pot, items, verdicts and payouts are per market and public |
-| Hedging is stopped by netting per person, so Delphi must know who you are | A proper scoring rule with a stake: moving the forecast both ways nets ≤ 0 whoever you are, so the sender can stay anonymous |
-| Bounties go to a public wallet and leaderboard | Commit and claim are private pool actions sent by the relayer: the stake comes from, and the payout returns to, the sender's private balance. A public record is opt-in, under a handle key that is not a wallet (§3.6) |
-| The organiser sees every submission before anything orders it | The hash is committed on chain first; the content reaches us only afterwards, so we cannot copy a fact ahead of its sender |
-| Submitting both sides is banned by rule only | Submitting both sides is unprofitable by construction (§3.3) |
+| A "duplicate" verdict must be provable: who was first, and what was already known | Each item's hash is committed on chain before judging; the slot orders them. A duplicate verdict names the earlier item's index, or says the market's own source already shows it (the receipt holds that source's read) |
+| Every move of the forecast, and its direction, must be open to audit | The judge writes the forecast before and after every item on chain, with the hash of a receipt (reasoning, sources read). Content and receipts become public at the evidence cutoff, so anyone can audit every verdict |
+| A computed payout must be final: nobody can void it | The payout is a formula in the program over numbers already on chain; nobody can void it |
+| Each market's pot, items, verdicts and payouts must be public | Pot, items, verdicts and payouts are per market and public |
+| Hedging must not pay, without knowing who the sender is | A proper scoring rule with a stake: moving the forecast both ways nets ≤ 0 whoever you are, so the sender needs no identity |
+| Stakes and payouts must not expose the sender's wallet | Commit and claim are private pool actions sent by the relayer: the stake comes from, and the payout returns to, the sender's private balance. A public record is opt-in, under a handle key that is not a wallet (§3.6) |
+| Nobody, the operator included, may read a fact before its place in line is fixed | The hash is committed on chain first; the content reaches us only afterwards, so we cannot copy a fact ahead of its sender |
+| Sending both sides must be unprofitable by construction, not banned by a rule | Submitting both sides is unprofitable by construction (§3.3) |
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -45,7 +44,7 @@ Goals
 
 Non-goals (v1)
 - Evidence on pm-AMM markets (venue only).
-- A direction-free "judgment bounty" paid at once (Delphi's first pot). It pays for moving the forecaster, whichever
+- A direction-free "judgment bounty" paid at once. It pays for moving the forecaster, whichever
   way, so it rewards noise; we pay accuracy only, at resolution.
 - Several judges, TEE attestation, on-chain verification of the judge's LLM call.
 - Changing the ZK circuit.

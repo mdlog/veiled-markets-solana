@@ -84,7 +84,7 @@ describe('evidence handles', () => {
 });
 
 describe('declared models', () => {
-  const decl = { model: 'claude-sonnet-5-5', agent: 'konoha/1.2', nonce: '0f'.repeat(32) };
+  const decl = { model: 'claude-sonnet-5-5', agent: 'my-agent/1.2', nonce: '0f'.repeat(32) };
   const item = (contentHash: Uint8Array): EvidenceItem => ({
     itemId: 7n, marketId: 42n, index: 3, contentHash, committedSlot: 1n, committedAt: 1_796_000_000n, stake: 1_000_000n, verdict: 0,
     judged: false, delta: [0n, 0n, 0n, 0n], pRefresh: [0, 0, 0, 0], pAfter: [0, 0, 0, 0], receiptHash: new Uint8Array(32), claimed: false,

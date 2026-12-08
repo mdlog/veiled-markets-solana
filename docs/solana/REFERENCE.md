@@ -264,9 +264,8 @@ Resolution is ported from NEAR and runs in public, wallet-signed instructions.
   reached, so a REDEEM, REFUND or LP withdrawal needs no crank first.
 
 **How this compares.** [`docs/solana/COMPARISON.md`](COMPARISON.md) sets Veiled's resolution beside
-Trueo's and Polymarket's, with a link to each line of their code it cites. The program counts Veiled's final vote,
-the committee's. Trueo's last two appeal steps are written on chain by an operator role. Polymarket's adapter lets an
-admin resolve a flagged question manually. Positions are private only on Veiled. The weak spots are listed there too:
+the two optimistic-oracle designs most common on public chains. The program counts Veiled's final vote, the
+committee's, and the admin's hand stops at the first bonded vote. Positions are private only on Veiled. The weak spots are listed there too:
 on devnet the operator holds every committee key, and one key upgrades both programs.
 
 ### Turbo rounds (actions 12–13)
@@ -896,7 +895,7 @@ File counts are at commit `33a7052` (2 Dec).
 | The economics stage, on devnet since 5 Dec (both programs upgraded to `d33b8e3`): a 5 USDC creation fee funds each market's resolution, the creator's founder LP class takes the creator fee alone, every winning bond shares the resolver reward by bond, a 3 % multi margin per leg and an aggregate exposure cap per leg market, evidence pots swept to Treasury, protocol fees withdrawn only from final markets, relay fees at Pyth's SOL/USD with a 1 USDC fee cap, [`ECONOMICS.md`](ECONOMICS.md) | `solana/programs/`, `packages/sdk/`, `services/api/`, `app/`, `docs/` | — | `834274e`, `696e959`, `7b5a227`, `9b00875`, `2c152e3`, `d33b8e3` |
 | Release and agents (5 Dec): GitHub Actions CI for every suite, SDK 0.2.0 published from CI with npm provenance, `veiled-agent recover`, relayer rent at the cluster's rate (`getMinimumBalanceForRentExemption`) | `.github/workflows/`, `packages/sdk/`, `services/api/` | — | `7c2a398`, `88a0e2f`, `5cbff6d` |
 | Evidence handles and the board (5 Dec): an optional signing key per agent bound into the committed hash, names registered once, `GET /v1/evidence/board`, `veiled-agent handle`, `board` and `send --as`, SDK 0.3.0; SDK 0.3.1: a send spends up to two private notes before it deposits, and its automatic deposit is 50 mUSDC (about nine items), not 10 | `packages/sdk/`, `services/api/`, `services/keeper/`, `app/` | — | `501fff6` |
-| Market standards and the comparison (6 Dec): seven kinds of market never listed, checked by the AI review and refused by the API and the relayer, the `/standards` page; resolution compared line by line with Trueo's and Polymarket's | `services/`, `app/`, `docs/solana/` | — | `8e0d9ab`, `2946ab0`, `2c83765`, `af1dbf6` |
+| Market standards and the comparison (6 Dec): seven kinds of market never listed, checked by the AI review and refused by the API and the relayer, the `/standards` page; resolution compared with the common optimistic-oracle designs | `services/`, `app/`, `docs/solana/` | — | `8e0d9ab`, `2946ab0`, `2c83765`, `af1dbf6` |
 | Crowd-seeded launches (6 Dec): propose, pledge, withdraw, graduate and exit privately, the keeper's graduation crank, the launch page and pledge panel, proposals relayed from the create page; `veiled_venue` upgraded on devnet | `solana/programs/veiled_venue/`, `packages/sdk/`, `services/`, `app/`, `scripts/devnet/` | — | `90d51cf`, `47388e7`, `8f05b02`, `d08957c`, `bc4c95d` |
 | Turbo on Chainlink (6 Dec): the venue reads Chainlink Data Feeds as well as Pyth (`veiled-chainlink`), rounds on SOL, BTC, ETH and LINK, one price ending a round and starting the next | `solana/`, `services/keeper/`, `services/api/`, `app/` | — | `f856003`, `510fef1`, `5d1166f`, `7cc00d7` |
 | The app day to day (6 Dec): Portfolio filters and a history with each turbo result, a live notification bell, share links with link cards, Recent Activity from `GET /v1/venue/activity`, markets that load as you scroll | `app/`, `services/api/`, `scripts/deploy/` | — | `399f9f4`, `9232200`, `cbd6417`, `607553e`, `5b6d8ec`, `5884e15` |
@@ -925,7 +924,7 @@ File counts are at commit `33a7052` (2 Dec).
 | [`docs/solana/EVIDENCE-DESIGN.md`](EVIDENCE-DESIGN.md) | Evidence pots and the AI resolver: the design and the scoring |
 | [`docs/solana/LAUNCH-DESIGN.md`](LAUNCH-DESIGN.md) | Crowd-seeded launches: the flow, the accounts, the opening price from the pledges, fees and failure paths |
 | [`docs/solana/MARKET-STANDARDS.md`](MARKET-STANDARDS.md) | The seven kinds of market that are never listed, and how each layer enforces them |
-| [`docs/solana/COMPARISON.md`](COMPARISON.md) | Who can change the outcome and who can see a position: Veiled, Trueo and Polymarket, with sources |
+| [`docs/solana/COMPARISON.md`](COMPARISON.md) | Who can change the outcome and who can see a position: Veiled beside the common optimistic-oracle designs |
 | [`docs/solana/ECONOMICS.md`](ECONOMICS.md) | Who pays and who earns: fees, the creation fee, voter rewards, the creator's founder LP, multi margin, relayer fees, the AI's cost, a market worked through |
 | [`docs/solana/NEAR-PORT.md`](NEAR-PORT.md) | The 54 NEAR features and how each maps to Solana; risks |
 | [`solana/programs/veiled_venue/REPORT.md`](../../solana/programs/veiled_venue/REPORT.md) | The venue: instructions, invariants, turbo, resolution, multis, residual risks |
