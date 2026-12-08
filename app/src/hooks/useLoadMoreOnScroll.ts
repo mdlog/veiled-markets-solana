@@ -1,39 +1,50 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-type ObserverCtor = new (cb: IntersectionObserverCallback, init?: IntersectionObserverInit) => Pick<IntersectionObserver, 'observe' | 'disconnect'>
+/** The parts of `window` the watcher uses. */
+export type ScrollWindow = Pick<Window, 'addEventListener' | 'removeEventListener' | 'scrollY' | 'innerHeight'>
 
 /**
- * Watches `node` and calls `onMore` once, the first time it comes within `margin` of the viewport's bottom.
- * Returns the cleanup; without IntersectionObserver it does nothing (the list's own button stays).
+ * Calls `onMore` once, the first time the visitor scrolls down (or turns the wheel down on a page that cannot scroll
+ * further) while `node` is within `margin` px of the bottom of the screen; then stops listening. Nothing loads
+ * until the visitor scrolls, so a tall screen still starts with one page.
  */
-export function observeForMore(node: Element, onMore: () => void, margin: string, IO: ObserverCtor | undefined = globalThis.IntersectionObserver): () => void {
-  if (!IO) return () => {}
-  const io = new IO(
-    (entries) => {
-      if (entries.some((e) => e.isIntersecting)) {
-        io.disconnect()
-        onMore()
-      }
-    },
-    { rootMargin: `0px 0px ${margin} 0px` },
-  )
-  io.observe(node)
-  return () => io.disconnect()
+export function watchScrollForMore(node: Element, onMore: () => void, margin: number, win: ScrollWindow | undefined = globalThis.window): () => void {
+  if (!win) return () => {}
+  let lastY = win.scrollY
+  const near = () => node.getBoundingClientRect().top <= win.innerHeight + margin
+  const stop = () => {
+    win.removeEventListener('scroll', onScroll)
+    win.removeEventListener('wheel', onWheel)
+  }
+  const load = () => {
+    stop()
+    onMore()
+  }
+  function onScroll() {
+    const down = win!.scrollY > lastY
+    lastY = win!.scrollY
+    if (down && near()) load()
+  }
+  function onWheel(e: Event) {
+    if ((e as WheelEvent).deltaY > 0 && near()) load()
+  }
+  win.addEventListener('scroll', onScroll, { passive: true })
+  win.addEventListener('wheel', onWheel, { passive: true })
+  return stop
 }
 
 /**
- * Loads the next page when the returned sentinel comes within `margin` of the viewport, so a list grows as the
- * visitor scrolls instead of waiting for a "Load more" click. `step` changes after every load (pass the visible
- * count): the observer is made again, so a sentinel still in view on a tall screen loads the next page too.
+ * Loads the next page when the visitor scrolls down to the returned sentinel (the list's "Load more" row), one page
+ * per scroll. `step` changes after every load (pass the page count): the watcher is made again for the next page.
  */
-export function useLoadMoreOnScroll(onMore: () => void, enabled: boolean, step: number, margin = '600px') {
+export function useLoadMoreOnScroll(onMore: () => void, enabled: boolean, step: number, margin = 0) {
   const [node, setNode] = useState<Element | null>(null)
   const more = useRef(onMore)
   more.current = onMore
 
   useEffect(() => {
     if (!enabled || !node) return
-    return observeForMore(node, () => more.current(), margin)
+    return watchScrollForMore(node, () => more.current(), margin)
   }, [enabled, node, step, margin])
 
   return useCallback((el: Element | null) => setNode(el), [])

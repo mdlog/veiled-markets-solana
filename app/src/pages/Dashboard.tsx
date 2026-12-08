@@ -28,6 +28,7 @@ import { ENABLED_TOKEN_KEYS, FEATURES, tokenLabel } from '@/lib/solana/config'
 import { currentTurboRound, turboSymbols } from '@/lib/solana/turbo'
 import { TURBO_SYMBOL_ORDER } from '@/lib/solana/turbo-oracle'
 import { useLoadMoreOnScroll } from '@/hooks/useLoadMoreOnScroll'
+import { marketPage } from '@/lib/market-paging'
 import { activityItems, readVenueActivity } from '@/lib/solana/activity'
 import type { VenueRecentTrade } from '@veiled/sdk/api/types'
 
@@ -79,7 +80,8 @@ export function Dashboard() {
         return t === 'NEAR' || t === 'USDCX' ? t : 'all'
     })
     const [marketTypeFilter, setMarketTypeFilter] = useState<'all' | 'binary' | 'multi' | 'scalar' | 'conditional'>('all')
-    const [visibleCount, setVisibleCount] = useState(12)
+    // Pages of the market list loaded so far (MARKETS_PER_PAGE each); a new filter, sort or search starts at page 1 again.
+    const [pages, setPages] = useState(1)
     const [venueTrades, setVenueTrades] = useState<VenueRecentTrade[]>([])
     const [showFilters, setShowFilters] = useState(() => new URLSearchParams(window.location.search).has('token'))
     const [parlayMode, setParlayMode] = useState(false)
@@ -240,12 +242,15 @@ export function Dashboard() {
     // Solana: Veiled's own venue markets first, then the pm-AMM markets in their own section (each keeps the sort).
     const filteredMarkets = [...sortedMarkets.filter(m => m.venue), ...sortedMarkets.filter(m => !m.venue)]
 
-    const paginatedMarkets = useMemo(() => filteredMarkets.slice(0, visibleCount), [filteredMarkets, visibleCount])
+    const listKey = `${selectedCategory}|${sortBy}|${searchQuery}|${tokenFilter}|${marketTypeFilter}`
+    useEffect(() => setPages(1), [listKey])
+    const { shown: paginatedMarkets, remaining } = useMemo(() => marketPage(filteredMarkets, pages), [filteredMarkets, pages])
     const venuePage = paginatedMarkets.filter(m => m.venue)
     const ammPage = paginatedMarkets.filter(m => !m.venue)
-    const hasMore = filteredMarkets.length > visibleCount
-    const loadMore = useCallback(() => setVisibleCount(prev => prev + 12), [])
-    const loadMoreRef = useLoadMoreOnScroll(loadMore, hasMore, visibleCount)
+    const hasMore = remaining > 0
+    const loadMore = useCallback(() => setPages(prev => prev + 1), [])
+    // The next page loads when the visitor scrolls down to "Load more" (one page per scroll), or on its click.
+    const loadMoreRef = useLoadMoreOnScroll(loadMore, hasMore, pages)
 
     if (!wallet.connected) return null
 
@@ -565,12 +570,12 @@ export function Dashboard() {
                         </section>
                     ))}
 
-                    {/* More markets: they load as the list's end scrolls into view; the button stays for keyboards and old browsers. */}
+                    {/* More markets: the next page loads as the visitor scrolls down to this row; the button stays for keyboards and clicks. */}
                     {hasMore && (
                         <div ref={loadMoreRef} className="text-center pt-6" data-testid="load-more">
                             <button onClick={loadMore}
                                 className="px-6 py-3 rounded-xl bg-white/[0.04] border border-white/[0.06] text-surface-400 hover:text-white hover:border-brand-400/20 transition-all text-sm font-medium">
-                                Load more ({filteredMarkets.length - visibleCount} remaining)
+                                Load more ({remaining} remaining)
                             </button>
                         </div>
                     )}
