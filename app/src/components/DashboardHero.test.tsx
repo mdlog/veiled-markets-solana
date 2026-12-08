@@ -108,6 +108,19 @@ describe('DashboardHero Turbo chart', () => {
     }
   });
 
+  it('shows the total volume and the USDC the markets hold, in the market cards\' token, not the same sum twice', () => {
+    const a: Market = { ...pmAmmMarket, id: 'a', totalVolume: 12_500_000n, totalLiquidity: 40_000_000n };
+    const b: Market = { ...pmAmmMarket, id: 'b', totalVolume: 7_500_000n, totalLiquidity: 31_902_008n };
+    const html = renderHero([a, b]);
+
+    expect(html).toContain('Volume and Liquidity');
+    expect(html).toMatch(/Total Volume<\/span><\/div><span[^>]*>20\.00 USDC</);
+    expect(html).toMatch(/Held in Markets<\/span><\/div><span[^>]*>71\.90 USDC</);
+    expect(html).not.toContain('USDC Volume');
+    expect(html).not.toContain('Liquidity by Token');
+    expect(html).not.toContain('mUSDC');
+  });
+
   it('prints no square grid behind the hero card', () => {
     expect(renderHero()).not.toContain('background-size:48px 48px');
   });

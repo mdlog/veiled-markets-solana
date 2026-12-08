@@ -410,16 +410,20 @@ export function DashboardHero({
     [markets]
   )
 
-  const aleoVolume = useMemo(
+  // Every market on Solana is in the one USDC token (mUSDC on devnet), so a per-token split would repeat the same sum:
+  // the card shows what was traded and what the markets hold now, labelled like the market cards.
+  const totalVolume = useMemo(
     () => markets.reduce((sum, m) => sum + m.totalVolume, 0n),
     [markets]
   )
 
-  // Circle USDC markets (internal token key 'USDCX').
-  const usdcxVolume = useMemo(
-    () => markets.filter(m => m.tokenType === 'USDCX').reduce((sum, m) => sum + m.totalVolume, 0n),
+  // A market's totalLiquidity is the USDC it holds now (a venue market's collateral).
+  const heldInMarkets = useMemo(
+    () => markets.reduce((sum, m) => sum + m.totalLiquidity, 0n),
     [markets]
   )
+
+  const tokenSymbol = getTokenSymbol(markets[0]?.tokenType ?? 'USDCX')
 
   const recentActivity = useMemo(
     () => activityFeed.slice(0, 5),
@@ -644,20 +648,20 @@ export function DashboardHero({
 
         <div className="rounded-2xl border border-white/[0.05] bg-white/[0.02] p-4">
           <p className="mb-1 text-[10px] font-medium uppercase tracking-[0.18em] text-surface-500">
-            Liquidity by Token
+            Volume and Liquidity
           </p>
 
           <div className="divide-y divide-white/[0.04]">
             <StatRow
-              icon={<img src="/usdc-logo.svg" alt="mUSDC" className="h-4 w-4 rounded-full object-contain" />}
+              icon={<TrendingUp className="h-4 w-4" />}
               label="Total Volume"
-              value={`${formatCredits(aleoVolume)} mUSDC`}
+              value={`${formatCredits(totalVolume)} ${tokenSymbol}`}
               color="text-brand-400"
             />
             <StatRow
-              icon={<img src="/usdc-logo.svg" alt="USDC" className="h-4 w-4 rounded-full object-contain" />}
-              label="USDC Volume"
-              value={`${formatCredits(usdcxVolume)} USDC`}
+              icon={<img src="/usdc-logo.svg" alt="" className="h-4 w-4 rounded-full object-contain" />}
+              label="Held in Markets"
+              value={`${formatCredits(heldInMarkets)} ${tokenSymbol}`}
               color="text-blue-400"
             />
           </div>
