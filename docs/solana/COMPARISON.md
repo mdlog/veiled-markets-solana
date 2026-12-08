@@ -52,7 +52,7 @@ is about where the power sits in each design, not about maturity.
   public and open to a dispute.
 - **Nobody waits forever.** A market that cannot be decided is cancelled and refunded on a fixed schedule.
 
-Sources for Veiled: [README § Resolution](../../README.md#resolution),
-[README § Known limits](../../README.md#known-limits-and-open-risks), [ECONOMICS.md](ECONOMICS.md), the
+Sources for Veiled: [README § Resolution](REFERENCE.md#resolution),
+[README § Known limits](REFERENCE.md#known-limits-and-open-risks), [ECONOMICS.md](ECONOMICS.md), the
 [trust table](https://veiledmarkets.xyz/trust), `solana/programs/veiled_venue/src/instructions/{votes,committee,resolution}.rs`
 and `services/keeper/src/team-voter.ts`.

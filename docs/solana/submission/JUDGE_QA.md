@@ -9,7 +9,7 @@ Who will ask (`docs/solana/research/01-judges-organizer.md`; the identities are 
 We do not enter Spark's pm-AMM bounty (`FORM.md`, Step 4), so this file has no Spark section.
 
 Format: **Say** is the 2–3 sentence spoken answer. **If pressed** adds detail. **Evidence** is where to point.
-Feature status comes from one place, the README's [What works today](../../../README.md#what-works-today) table.
+Feature status comes from one place, the README's [What works today](../REFERENCE.md#what-works-today) table.
 Re-read it before answering "is X in the app?". Synced with the README at `7d25d3c` (7 Dec 2026, 00:59 UTC); dates
 below are UTC. Q26–Q29 are new: the team voters, crowd launches, declared models, and the comparison.
 

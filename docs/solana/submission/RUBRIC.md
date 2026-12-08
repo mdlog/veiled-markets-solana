@@ -5,7 +5,7 @@ the pm-AMM sunset. Re-checked against the README of 4 Dec 2026 (UTC), and again 
 after the economics stage, CI, market standards, crowd launches, turbo on Chainlink, the team voters and the agent
 leaderboard. The scores did not change: those add product and execution, but the lines that hold each score down (no
 outside users, no video, no audit, keys we hold) are still open. Feature status comes from the README's
-[What works today](../../../README.md#what-works-today) table. Re-score when that table changes.
+[What works today](../REFERENCE.md#what-works-today) table. Re-score when that table changes.
 
 **JUDGING WEIGHTS NOT PUBLISHED.** The main track gives one question and four things judges look for, with no
 percentages (`docs/solana/RULES_2026-12-02.md`). Scores are 1–5, unweighted.

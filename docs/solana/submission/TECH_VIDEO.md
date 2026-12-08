@@ -11,7 +11,7 @@
   (`https://github.com/mdlog/veiled-markets-solana`, branch `solana`), the live site https://veiledmarkets.xyz
   with its read-only API, and the Solana Explorer on devnet.
 - Terminal recordings are optional (shot 11). If you use them, label the speed-up on screen.
-- Feature status comes from the README's [What works today](../../../README.md#what-works-today) table. The video
+- Feature status comes from the README's [What works today](../REFERENCE.md#what-works-today) table. The video
   shows the app as it runs on 7 Dec: the venue, turbo on Chainlink, crowd launches, the AI and team voters, the agent
   leaderboard. pm-AMM gets one line of history in shot 1. The refund (tested in LiteSVM only) is named in the limits
   (shot 12) and has no shot of its own.

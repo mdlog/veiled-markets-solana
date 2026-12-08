@@ -6,10 +6,10 @@
   These were read from the form's code on 2 Dec. Not re-checked since.
 - **Deadline.** **2026-12-08 21:00 UTC** (Tue 8 Dec 4:00 pm ET). Edits are allowed until then (RULES).
 - **What we enter.** The main track only, as a venue-only product. On 3 Dec the team decided to put the entry on
-  Veiled's own venue and to stop listing pm-AMM markets in the app ([README](../../../README.md#why-the-pm-amm-and-why-the-app-sunset-it)).
+  Veiled's own venue and to stop listing pm-AMM markets in the app ([README](../REFERENCE.md#why-the-pm-amm-and-why-the-app-sunset-it)).
   No bounty track is entered (Step 4).
-- **Before pasting.** Replace every `TODO(...)`. Feature status lives in one place, the README's
-  [What works today](../../../README.md#what-works-today) table. If it changes, update the "What works today" lines
+- **Before pasting.** Replace every `TODO(...)`. Feature status lives in one place, the technical reference's
+  [What works today](../REFERENCE.md#what-works-today) table. If it changes, update the "What works today" lines
   below to match.
 
 ---
@@ -86,9 +86,9 @@ are UTC, as in the README: the team voters, the leaderboard and SDK 0.4.0 landed
 Solana devnet · Anchor 1.2.2 (Rust): veiled + veiled_venue · Circom 2.2.3 + Groth16 (snarkjs 0.7.5, groth16-solana, alt_bn128 and Poseidon syscalls) · Chainlink Data Feeds (Pyth before 6 Dec) read on chain · TypeScript SDK, on npm as @veiled-markets/solana 0.4.0 · Fastify 5 relayer/indexer (SQLite or Postgres) · Node 22 keeper (turbo, launch graduation, AI judge, AI and team voters) · AI resolver service (Anthropic SDK, Claude Sonnet 5.5) · React 18 + Vite 5 + Tailwind · LiteSVM, Vitest, Playwright, GitHub Actions · Railway
 ```
 
-Sources: the README's "Built with", "Getting started" and "Tests"; `app/`, `services/*` and `packages/sdk/`
+Sources: the technical reference's (`docs/solana/REFERENCE.md`) "Built with", "Getting started" and "Tests"; `app/`, `services/*` and `packages/sdk/`
 `package.json` (the SDK at 0.5.0, published from CI with npm provenance). The line leaves out pm-AMM (the five CPIs,
-`@pm-amm/sdk` 0.2.0) and Pyth Hermes, which prices the relayer's SOL. Both stay in the code and in the README's
+`@pm-amm/sdk` 0.2.0) and Pyth Hermes, which prices the relayer's SOL. Both stay in the code and in the technical reference's
 "Built with", but the app no longer lists pm-AMM markets.
 
 **Sources for each line of the text fields.**

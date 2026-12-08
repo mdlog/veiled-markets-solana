@@ -11,7 +11,7 @@
   crowd launch, turbo on Chainlink, the For agents page and the leaderboard, the settlement report. pm-AMM markets are
   no longer listed, and Radar is hidden; neither appears. The Portfolio refund shot of 3 Dec is cut: MKT_REFUND has
   still not run on devnet (README).
-- **Feature status.** It comes from the README's [What works today](../../../README.md#what-works-today) table.
+- **Feature status.** It comes from the README's [What works today](../REFERENCE.md#what-works-today) table.
 - **Pace.** About 150 words a minute. Each shot shows its word count.
 
 ## Hard rules
