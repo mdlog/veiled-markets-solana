@@ -37,7 +37,7 @@ beforeEach(() => {
 describe('the smallest amount a private action accepts', () => {
   it('a venue buy: the fee plus min_trade (0.1), rounded up to the cent', () => {
     expect(minSpend(131_522, 100_000)).toBe(240_000);
-    // At SOL $70 and $150 (README "Costs and infrastructure").
+    // At SOL $70 and $150 (technical reference "Costs and infrastructure").
     expect(minSpend(159_947, 100_000)).toBe(260_000);
     expect(minSpend(342_742, 100_000)).toBe(450_000);
   });

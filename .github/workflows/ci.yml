@@ -1,4 +1,4 @@
-# Every push to `solana` and every pull request runs the suites the README's test table lists, from a clean checkout:
+# Every push to `solana` and every pull request runs the suites the technical reference's test table lists (docs/solana/REFERENCE.md), from a clean checkout:
 # the TypeScript packages (typecheck + tests), the circuit, both Anchor programs built for SBF and the LiteSVM suite
 # that runs them, and an npm pack of the SDK exactly as publish-sdk.yml would publish it. Nothing here holds a secret
 # or sends a transaction; the only network reads are package registries and three program dumps from devnet RPC.

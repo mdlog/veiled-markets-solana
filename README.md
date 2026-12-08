@@ -171,6 +171,12 @@ cd app && npm install && npm run dev -- --mode production
 
 Add `?source=mock` to the URL to use an in-browser demo pool.
 
+Agents start from npm, with no clone; this lists the open evidence pots, read-only:
+
+```bash
+npx -y -p @veiled-markets/solana@0.5.0 veiled-agent pots
+```
+
 [CI](.github/workflows/ci.yml) runs every suite on each push: the app, the SDK, the three services, the circuit, and
 both programs built for SBF and tested in LiteSVM. Each suite's command is in the
 [technical reference](docs/solana/REFERENCE.md#tests).

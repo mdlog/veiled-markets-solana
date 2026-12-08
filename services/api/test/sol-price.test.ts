@@ -125,7 +125,7 @@ describe('SOL/USD for the relay fee', () => {
   });
 });
 
-describe('the fee of a private action at a given SOL price (README "Costs and infrastructure")', () => {
+describe('the fee of a private action at a given SOL price (technical reference "Costs and infrastructure")', () => {
   // The devnet policy: 20 % margin, 20,000 µlamports per CU, the venue's 300k CU, the 0.01 USDC floor.
   const policy = (solUsd: number) => ({ solUsd, marginBps: 2000, priorityMicroLamports: 20_000, cuLimit: 1_200_000, minFee: 10_000n });
   const venue = { cuLimit: 300_000 };
