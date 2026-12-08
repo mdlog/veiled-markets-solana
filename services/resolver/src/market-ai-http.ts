@@ -33,7 +33,12 @@ const FAILED_CACHE_MS = 5_000;
 const CACHE_MAX = 500;
 const MAX_IN_FLIGHT = 4;
 const MAX_IN_FLIGHT_PER_CLIENT = 2;
-const MAX_BODY = 4096;
+/**
+ * The largest request body. A review carries the venue's open markets for the duplicate check (at most MAX_EXISTING
+ * questions of up to 500 characters, about 45 KB), so the limit fits that and the market's own fields. It was 4 KB
+ * until 8 Dec 2026, when the 24 new event markets made every review from the create page answer 413.
+ */
+const MAX_BODY = 64 * 1024;
 
 /**
  * The caller's address: the last X-Forwarded-For entry, which is the one the site's proxy set. The proxy is

@@ -187,11 +187,26 @@ test('POST /draft answers 503 when AI drafting is not set up', async () => {
   }
 });
 
-test('a body over 4 KB answers 413', async () => {
+test('a body over 64 KB answers 413', async () => {
   const s = await start(deps({ draft: async () => ({}) }));
   try {
-    const r = await s.request('POST', '/draft', { 'content-type': 'application/json' }, JSON.stringify({ idea: 'x'.repeat(5000) }));
+    const r = await s.request('POST', '/draft', { 'content-type': 'application/json' }, JSON.stringify({ idea: 'x'.repeat(70_000) }));
     assert.equal(r.status, 413);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a review with the most open markets the duplicate check takes reaches the handler', async () => {
+  let reviewed = 0;
+  const s = await start(deps({ review: async () => (reviewed++, { ready: true }) }));
+  try {
+    const existing = Array.from({ length: 80 }, (_, i) => ({ id: String(1_000_000_000 + i), question: `Will market ${i} ${'resolve with a long question '.repeat(20)}`.slice(0, 500) }));
+    const body = JSON.stringify({ ...REVIEW, existing });
+    assert.ok(body.length > 40_000);
+    const r = await s.request('POST', '/review', JSON_HEADERS, body);
+    assert.equal(r.status, 200);
+    assert.equal(reviewed, 1);
   } finally {
     await s.close();
   }
