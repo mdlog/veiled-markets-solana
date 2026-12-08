@@ -786,7 +786,7 @@ source, so run `cd packages/sdk && npm ci` before their tests.
 
 | Suite | Command | Tests | Source |
 |---|---|--:|---|
-| App, unit (and the web build) | `cd app && npm ci && npm test` | 885 | CI |
+| App, unit (and the web build) | `cd app && npm ci && npm test` | 890 | CI |
 | App, end to end (Playwright): `npm run e2e` runs the flow and smoke specs; 69 tests exist, 11 of them in the opt-in devnet specs | `cd app && npm run e2e` | 45 | `npx playwright test --list` |
 | SDK (and the npm pack) | `cd packages/sdk && npm ci && npm test` | 328 | CI |
 | Services API (12 more need a Postgres URL) | `cd services/api && npm ci && npm test` | 557 | CI |

@@ -1,5 +1,6 @@
 // /agents: the one-command starter, the skill and the limits, reachable from the footer; the starter and the skill are
-// served as files at the site root.
+// served as files at the site root. On a build with the evidence flag the top menu's "Agents" entry opens it too
+// (src/components/AgentsNav.test.tsx); this default build has the flag off.
 import { expect, test } from '@playwright/test'
 
 test('the For agents page gives the starter, the skill and the limits', async ({ page, baseURL }) => {

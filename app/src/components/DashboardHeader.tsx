@@ -17,7 +17,7 @@ import {
   X,
   Vote,
   Activity,
-  Trophy,
+  Bot,
 } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
@@ -33,13 +33,22 @@ import { ThemeToggle } from './ThemeToggle'
 // The nav entries, each with the feature flag that shows it (NEAR-PORT §4.3: a flagged feature's entry does not
 // render). Radar is web's page, ported into this app. Trust (/trust) and Verify (/verify) left the nav on 7 Dec 2026:
 // they are linked from the footer ("Trust & Safety", "Verify a disclosure") on every page with this header.
+// "Leaderboard" left it on 8 Dec 2026: the name read as a ranking of traders, and the board holds few handles yet.
+// "Agents" took its place and opens /agents (how to run an agent), which links the board (/leaderboard, still a page).
 const baseNavItems = [
   { name: 'Markets', href: '/dashboard', icon: LayoutDashboard, adminOnly: false, flag: null },
   { name: 'Radar', href: '/radar', icon: Activity, adminOnly: false, flag: 'pmamm' },
   { name: 'Portfolio', href: '/portfolio', icon: TrendingUp, adminOnly: false, flag: null },
-  { name: 'Leaderboard', href: '/leaderboard', icon: Trophy, adminOnly: false, flag: 'evidence' },
+  { name: 'Agents', href: '/agents', icon: Bot, adminOnly: false, flag: 'evidence' },
   { name: 'Govern', href: '/governance', icon: Vote, adminOnly: false, flag: 'governance' },
 ] as const
+
+/** Pages a menu entry is lit on besides its own: the agent leaderboard is reached from /agents. */
+const ALSO_ACTIVE: Record<string, readonly string[]> = { '/agents': ['/leaderboard'] }
+
+/** Whether the menu entry that opens `href` is the lit one on `pathname`. */
+export const isNavActive = (href: string, pathname: string): boolean =>
+  pathname === href || (ALSO_ACTIVE[href]?.includes(pathname) ?? false)
 
 export function DashboardHeader() {
   const navigate = useNavigate()
@@ -165,7 +174,7 @@ export function DashboardHeader() {
               {/* Desktop Navigation — Center */}
               <nav className="hidden md:flex items-center gap-1">
                 {navItems.map((item) => {
-                  const isActive = location.pathname === item.href
+                  const isActive = isNavActive(item.href, location.pathname)
                   return (
                     <Link
                       key={item.name}
@@ -398,7 +407,7 @@ export function DashboardHeader() {
           >
             <nav className="flex flex-col gap-2">
               {navItems.map((item, i) => {
-                const isActive = location.pathname === item.href
+                const isActive = isNavActive(item.href, location.pathname)
                 return (
                   <motion.div key={item.name} initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.05 }}>
                     <Link to={item.href} onClick={() => setShowMobileMenu(false)}

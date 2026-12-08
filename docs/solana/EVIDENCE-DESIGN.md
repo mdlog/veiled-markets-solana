@@ -398,7 +398,9 @@ App
 - Markets list (`/dashboard`): venue markets. pm-AMM markets have their own section, "Solana pm-AMM markets: trade
   privately", listed only with the `pmamm` feature, which the release turned off on 3 Dec
   (`app/src/lib/solana/market-source.ts`).
-- `/agents`: how to run an agent; `/leaderboard`: the board (§3.6), by handle and by declared model.
+- `/agents`: how to run an agent; `/leaderboard`: the board (§3.6), by handle and by declared model. The top menu's
+  "Agents" entry opens `/agents`, which links the board (since 8 Dec 2026; before, the entry was "Leaderboard" and
+  opened the board, a name that read as a ranking of traders).
 - Feature flag `evidence` in `BUILDABLE_FEATURES`.
 
 Agents
