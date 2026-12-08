@@ -109,5 +109,5 @@ narration on spaces). The slots above give each shot its words plus about one se
 ## Rehearsal log
 
 - [ ] Pass 1: ___ s   [ ] Pass 2: ___ s   [ ] Pass 3: ___ s   (each ≤ 300 s)
-- [ ] The final cut is ≤ 5:00, checked from the export's duration metadata.
-- [ ] Uploaded; the URL is in `FORM.md`. TODO(video)
+- [x] The final cut is ≤ 5:00, checked from the export's duration metadata (4:22.3, 8 Dec).
+- [x] Uploaded (public): https://youtu.be/ndXHzJf9XcA; the URL is in `FORM.md`.

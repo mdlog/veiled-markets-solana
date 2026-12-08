@@ -115,5 +115,5 @@ venue (README "Why the pm-AMM, and why the app sunset it"). The pitch does not m
 ## Rehearsal log
 
 - [ ] Pass 1: ___ s   [ ] Pass 2: ___ s   [ ] Pass 3: ___ s   (each ≤ 180 s)
-- [ ] The final cut is ≤ 3:00, checked from the export's duration metadata.
-- [ ] Uploaded; the URL is in `FORM.md`. TODO(video)
+- [x] The final cut is ≤ 3:00, checked from the export's duration metadata (2:52.8, 8 Dec).
+- [x] Uploaded (public): https://youtu.be/HsSBTkabpTw; the URL is in `FORM.md`.

@@ -859,7 +859,7 @@ race for the same items.
 | | |
 |---|---|
 | **Event** | Solana Foundation "Perps and Prediction Markets", 1–8 Dec 2026, main track. The pm-AMM integration built for Spark's "Best use of the pm-AMM" bounty stays in both programs, the SDK and the devnet record, but the app stopped listing pm-AMM markets on 3 Dec ([why](#why-the-pm-amm-and-why-the-app-sunset-it)) |
-| **Videos** | Pitch (≤ 3 min) and technical walkthrough (≤ 5 min): linked here at submission <!-- TODO(video) --> |
+| **Videos** | [Pitch, 2:53](https://youtu.be/HsSBTkabpTw) and [technical walkthrough, 4:22](https://youtu.be/ndXHzJf9XcA), recorded on devnet on 8 Dec 2026 |
 | **Built during the hackathon** | Both programs, the circuit port, the SDK, the services, the keeper, the deployment and the scripts. The app's UI is the pre-hackathon NEAR frontend, ported |
 
 ### What's new during the hackathon

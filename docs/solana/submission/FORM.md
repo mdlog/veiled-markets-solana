@@ -28,10 +28,10 @@ Veiled Markets
 Private prediction markets on Solana with resolution you can check. Your browser checks the rules hashed on chain before a trade, an AI review vets new markets, evidence pots pay agents for facts, and each market shows how it settled. Turbo rounds read Chainlink. Devnet.
 ```
 
-### Full Description (Markdown; 4,954 / 5,000 as drafted on 7 Dec; 4,997 if line breaks count twice)
+### Full Description (Markdown; 4,743 / 5,000 as submitted on 8 Dec)
 
-The traction line holds the counts of 4 Dec 16:15 UTC. TODO(traction): recount on the day (method below), then
-recount the description.
+Submitted on 8 Dec 2026 as below. The user removed the "Why pm-AMM left the app" section before submitting; the
+traction line kept the counts of 4 Dec 16:15 UTC.
 
 ```markdown
 **Every prediction-market position on Solana is public, and you cannot always check how a market was decided.** Veiled is a prediction-market venue on Solana that answers both. You deposit once; every trade, market, liquidity position, bet, pledge and piece of evidence then goes through one zero-knowledge note pool, so the chain shows the pool, not your wallet. Money only returns to the wallet it came from. The resolution stays public, and you can check it.
@@ -58,9 +58,6 @@ One instruction per private action: `veiled` verifies the browser's Groth16 proo
 
 ### Why Solana
 Groth16 verification costs about 100k CU, and a 128-byte proof keeps each private action in one transaction. Turbo reads Chainlink price accounts in the program: no operator supplies a price.
-
-### Why pm-AMM left the app
-Until 3 Dec the app also traded pm-AMM markets privately (five CPIs, still in the program). There a market's authority resolves it, and we could not make that checkable. On our venue we can.
 
 ### Trust and limits
 Private from the public, not from the law: deposits and exits are public, screened and capped. On devnet the admin is one key, and the committee's keys, the team's voter keys and the AI judge's key are ours.
@@ -151,8 +148,8 @@ from Chainlink whether or not anyone bets.
 |---|---|
 | GitHub Repository | `https://github.com/mdlog/veiled-markets-solana` (default branch `solana`) |
 | Demo URL | `https://veiledmarkets.xyz` (devnet) |
-| Pitch Video URL | TODO(video): pitch video URL (script in `PITCH_VIDEO.md`, ≤ 3:00) |
-| Technical Video URL | TODO(video): technical video URL (script in `TECH_VIDEO.md`, ≤ 5:00) |
+| Pitch Video URL | `https://youtu.be/HsSBTkabpTw` (2:53) |
+| Technical Video URL | `https://youtu.be/ndXHzJf9XcA` (4:22) |
 
 The rules set no video length. The 3- and 5-minute limits match what the winners of the platform's previous event
 submitted (`docs/solana/research/01-judges-organizer.md` §4).
@@ -164,14 +161,15 @@ submitted (`docs/solana/research/01-judges-organizer.md` §4).
 | Field | Value |
 |---|---|
 | Team | Invite each teammate by platform username; they must be registered for this hackathon. Prizes go to the team lead's linked wallet (RULES) |
-| How can judges reach you? (≤ 300 characters; only judges, admins and the team see it) | TODO(user) |
+| How can judges reach you? (≤ 300 characters; only judges, admins and the team see it) | The account's email, prefilled by the platform |
 | Linked Solana wallet ("Link a Solana wallet to submit projects and receive prizes") | Linked: the team lead's wallet, seen on the profile on 2 Dec. Check again on the day |
 
 ---
 
 ## Step 4: Bounty Tracks (at most 3)
 
-**No bounty track is entered.** Select none in this step.
+**Submitted with Helius only.** The platform pre-ticks the Helius and OrbitFlare perks; OrbitFlare was unticked (not
+used), Helius kept (the services read the chain through a Helius RPC). Spark is not entered.
 
 ### Main track (Solana Foundation)
 
@@ -195,11 +193,11 @@ Helius RPC on its free plan (README "Known limits"; DEVNET.md "Service"); the Fu
 
 ## Step 5: Review & Submit (only the user can do these)
 
-- [ ] Confirm the profile still shows **Registered** for this hackathon (it did on 2 Dec).
+- [x] Confirm the profile still shows **Registered** for this hackathon (it did on 8 Dec).
 - [ ] Check that the team lead's **Solana wallet** is still linked (it was on 2 Dec).
-- [ ] Fill **How can judges reach you?** TODO(user)
-- [ ] **Invite teammates** and set the team lead.
-- [ ] Upload the **pitch video** (≤ 3:00) and the **technical video** (≤ 5:00), and paste both URLs. TODO(video)
+- [x] Fill **How can judges reach you?** (the account's email, prefilled)
+- [x] **Invite teammates** and set the team lead (solo; @mdlog is the lead).
+- [x] Upload the **pitch video** (≤ 3:00) and the **technical video** (≤ 5:00), and paste both URLs (public on YouTube, 8 Dec).
 - [ ] Open the GitHub link and the demo in a logged-out browser and check that both load.
 - [ ] Open the demo's market list. Markets close every few days up to 31 Dec (DEVNET.md; the live list); judging runs
   to 15 Dec. Since 6 Dec 21:21 UTC the keeper's AI and team voters take each closed listed market: they vote when the
@@ -207,17 +205,17 @@ Helius RPC on its free plan (README "Known limits"; DEVNET.md "Service"); the Fu
   **Settlement report** tab, and look at any market still short of three voters near its resolution deadline (the
   keeper warns about it).
 - [ ] Replace every placeholder: `grep -rn 'TODO(' README.md docs/solana/submission/`.
-- [ ] Recount the Full Description after the traction line goes in (≤ 5,000).
-- [ ] Leave **Bounty Tracks** empty (Step 4).
-- [ ] Submit early. Edits stay open until **8 Dec 21:00 UTC**; re-check the deadline on the event page on the day.
+- [x] Recount the Full Description (4,743 / 5,000 as submitted).
+- [x] **Bounty Tracks** (Step 4): Helius only, see Step 4.
+- [x] Submitted on 8 Dec 2026 ("Your project is in."). Edits stay open until submissions close (the event page said 9 Dec).
 
 ### Formal requirements, checked against `docs/solana/RULES_2026-12-02.md`
 
 | Requirement | Status |
 |---|---|
-| Register, then Submit Project before the deadline | ☐ user |
-| At least one link (GitHub, demo or video) | ☑ GitHub and demo; videos TODO(video) |
-| Contact for judges | ☐ TODO(user) |
+| Register, then Submit Project before the deadline | ☑ submitted 8 Dec |
+| At least one link (GitHub, demo or video) | ☑ GitHub, demo, pitch and technical video |
+| Contact for judges | ☑ the account's email |
 | Linked Solana wallet | ☑ linked (seen 2 Dec); check again on the day |
 | One submission per team | ☑ |
 | "Building on an existing project? Say in your description what you added" | ☑ "What we built during the hackathon" (Full Description) and the README section, measured against `pre-solana-hackathon` |
