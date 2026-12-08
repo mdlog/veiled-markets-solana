@@ -969,8 +969,12 @@ export function TurboMarketPanel({
           </button>
         </div>
 
-        <div className="ml-auto flex items-center gap-4">
+        <div className="ml-auto flex items-center gap-4 sm:gap-5">
         {headerAccessory}
+        {/* A thin rule keeps the coin logos of the accessory apart from the countdown, so they don't read as one group. */}
+        {headerAccessory && isActive && (
+          <span aria-hidden="true" data-testid="turbo-header-divider" className="h-7 w-px shrink-0 bg-surface-700/60" />
+        )}
         {isActive && (
           <div className="flex items-baseline gap-1 tabular-nums">
             <FlipNumber value={String(mins).padStart(2, '0')} className="text-2xl font-black text-rose-400" />
