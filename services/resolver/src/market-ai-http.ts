@@ -134,7 +134,7 @@ export function marketAiRoutes(deps: RouteDeps): (req: IncomingMessage, res: Ser
       // POST /draft and POST /review
       if (req.method !== 'POST') return send(405, { error: 'Use POST.' }), true;
       const raw = await readBody(req, MAX_BODY);
-      if (raw === null) return send(413, { error: 'The request is larger than 4 KB.' }, { connection: 'close' }), true;
+      if (raw === null) return send(413, { error: `The request is larger than ${MAX_BODY / 1024} KB.` }, { connection: 'close' }), true;
       let body: unknown;
       try {
         body = JSON.parse(raw);

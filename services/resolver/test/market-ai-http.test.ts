@@ -192,6 +192,7 @@ test('a body over 64 KB answers 413', async () => {
   try {
     const r = await s.request('POST', '/draft', { 'content-type': 'application/json' }, JSON.stringify({ idea: 'x'.repeat(70_000) }));
     assert.equal(r.status, 413);
+    assert.equal(JSON.parse(r.body).error, 'The request is larger than 64 KB.');
   } finally {
     await s.close();
   }
